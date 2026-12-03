@@ -4,7 +4,8 @@ Everything this project changed on the Mac Studio, and how to undo it:
 
 | Change | Undo |
 |---|---|
-| launchd agents `~/Library/LaunchAgents/local.academic-tts.{gateway,menubar}.plist` | `atts uninstall` (removes both) |
+| launchd agents `~/Library/LaunchAgents/local.academic-tts.{gateway,menubar}.plist` | `atts uninstall` (removes both and the app below) |
+| `~/Applications/Academic TTS.app` (re-opens the menu bar item) | `atts uninstall`, or move it to the Trash |
 | Tailscale Serve route `https://…ts.net/ → 127.0.0.1:8000` | `tailscale serve --https=443 off` |
 | Tailnet HTTPS certificates (enabled in the admin console) | admin console → DNS → HTTPS Certificates → Disable (affects the whole tailnet) |
 | `~/.local/bin/atts` symlink | `rm ~/.local/bin/atts` |

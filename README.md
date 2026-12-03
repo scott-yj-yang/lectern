@@ -39,6 +39,8 @@ Listen: [results/samples/](results/samples/).
 **Menu bar** (the waveform icon, top right; starts at login): shows whether Drama 3 is in memory
 and how many GB, when it will be released, and lets you **Load now**, **Unload now**, choose
 **Unload when idle for** 5 min … 2 h / Never, and start, stop or restart the service.
+If you quit it, open **Academic TTS** (Spotlight, Launchpad or `~/Applications`) to bring it back;
+the service itself keeps running either way.
 
 **Memory policy:** nothing is loaded at start-up; the first speech request (or *Load now*) loads
 Drama 3 (~15–20 s). After **30 min** without requests it is released (back to ~60 MB), sooner

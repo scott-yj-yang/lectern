@@ -81,7 +81,11 @@ def run_doctor(synth: bool = False) -> int:
     report(OK if du.free > 20e9 else WARN, f"disk free {du.free / 1e9:.0f} GB")
 
     section("Service")
-    from .cli import LAUNCHER, ensure_launcher
+    from .cli import LAUNCHER, MENU_LABEL, ensure_launcher, launchctl as _lc
+    from .macapp import APP
+    menu_running = "state = running" in _lc("print", f"gui/{__import__('os').getuid()}/{MENU_LABEL}").stdout
+    report(OK if menu_running else WARN, "menu bar control " + ("running" if menu_running else f"not running: open {APP.name} or `atts menubar`"))
+    report(OK if (APP / "Contents/Info.plist").exists() else WARN, f"{APP} " + ("present" if (APP / "Contents/Info.plist").exists() else "missing: `atts menubar`"))
     fixed = ensure_launcher()
     report(OK, f"process executable {LAUNCHER.name} (real copy of the venv's python){' — refreshed' if fixed else ''}")
     if PLIST.exists():

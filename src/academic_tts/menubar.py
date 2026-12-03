@@ -10,6 +10,7 @@ to the service over its local API. Started at login by `local.academic-tts.menub
 
 from __future__ import annotations
 
+import signal
 import threading
 import time
 
@@ -104,7 +105,8 @@ class Controller(NSObject):
         self._item("Copy API key", "copyKey:")
         self._item("Open log", "openLog:")
         self.menu.addItem_(NSMenuItem.separatorItem())
-        self._item("Quit menu bar item", "quit:")
+        quit_item = self._item("Quit menu bar item", "quit:")
+        quit_item.setToolTip_("Bring it back any time: open “Academic TTS” (Spotlight, Launchpad or ~/Applications). The service keeps running.")
         self.status_item.setMenu_(self.menu)
 
         self.refresh_(None)
@@ -247,7 +249,10 @@ def main() -> None:
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)  # menu bar only, no Dock icon
     delegate = Controller.alloc().init()
     app.setDelegate_(delegate)
-    AppHelper.runEventLoop()
+    # Activity Monitor's Quit (SIGTERM) means the same as the menu's Quit: a clean exit, which
+    # launchd's KeepAlive (restart only on failure) leaves closed until the app is opened again.
+    signal.signal(signal.SIGTERM, lambda *_: app.terminate_(None))
+    AppHelper.runEventLoop(installInterrupt=False)
 
 
 if __name__ == "__main__":

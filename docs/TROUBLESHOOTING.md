@@ -10,7 +10,7 @@ service, the API (including an OpenReader-shaped request) and Tailscale.
 | 403 "This tailnet identity is not allowed" | request came through Serve from a login not in `config/local.toml` | add the login to `allowed_tailscale_logins`, `atts restart` |
 | "Unknown voice 'x'. Available voices: […]" | typo in OpenReader's Voices field, or the voice's model is not installed | use an id from the list |
 | First sentence after a break takes 15–30 s | Drama 3 was released after the idle timeout (or never loaded since start-up) and is loading | press *Load now* in the menu bar before reading, or lengthen the timeout (`atts idle 2h`) |
-| Menu bar icon missing | menu bar item quit, or crashed | `atts menubar`; errors in `~/Library/Logs/academic-tts/menubar.err.log` |
+| Menu bar icon missing | it was quit (menu or Activity Monitor) | open **Academic TTS** (Spotlight / `~/Applications`), or `atts menubar`; errors in `~/Library/Logs/academic-tts/menubar.err.log` |
 | Nothing works after the Mac rebooted | FileVault: nothing starts until you log in | log in once (planned reboots: `sudo fdesetup authrestart`) |
 | 503 "insufficient_memory" | macOS reports less free memory than the model needs + 4 GB | close large apps, or `atts unload`; check `atts status` |
 | 503 "queue_full" | >16 requests waiting (several devices prefetching at once) | transient; OpenReader retries |

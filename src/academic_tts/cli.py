@@ -143,6 +143,8 @@ def install_menubar() -> None:
         _wait_unloaded(label=MENU_LABEL)
     r = launchctl("bootstrap", DOMAIN, str(MENU_PLIST))
     print(f"installed {MENU_PLIST}" + ("" if r.returncode == 0 else f"\nbootstrap: {r.stderr.strip()}"))
+    from .macapp import install_app
+    print(f"installed {install_app()}  (open it to bring the menu bar item back after quitting it)")
 
 
 def cmd_uninstall(a) -> int:
@@ -150,7 +152,9 @@ def cmd_uninstall(a) -> int:
         if launchctl("print", f"{DOMAIN}/{label}").returncode == 0:
             launchctl("bootout", f"{DOMAIN}/{label}")
         plist.unlink(missing_ok=True)
-    print("service removed (models, cache, voices, token and logs were left in place)")
+    from .macapp import remove_app
+    remove_app()
+    print("service, menu bar agent and Academic TTS.app removed (models, cache, voices, token and logs were left in place)")
     return 0
 
 

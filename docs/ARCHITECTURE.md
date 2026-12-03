@@ -61,7 +61,10 @@
   (`atts idle`, the menu bar).
 * The 96 GB budget means BF16 and 8-bit never co-reside: loading one releases the other.
 * Menu bar control: `academic_tts/menubar.py` (PyObjC/AppKit, ~100 MB, no MLX), its own launchd
-  agent `local.academic-tts.menubar`, talking to the local API with the token.
+  agent `local.academic-tts.menubar`, talking to the local API with the token. Quitting it (menu or
+  SIGTERM) exits 0, which `KeepAlive: SuccessfulExit=false` leaves closed; `~/Applications/Academic
+  TTS.app` (`academic_tts/macapp.py`: a shell launcher bundle, no Dock icon) kickstarts or
+  bootstraps the agent to bring it back.
 * Before a load, macOS-reported available memory must reach the model's estimate + 4 GB
   (waiting up to 15 s for memory released by an unload); otherwise 503 instead of swapping.
   Failed preloads (e.g. memory tight right after login) are retried every minute.
