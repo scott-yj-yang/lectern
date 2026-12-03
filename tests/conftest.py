@@ -1,0 +1,79 @@
+"""Hermetic fixtures: a temporary config whose models are fake directories and
+whose engine produces synthetic audio, so API tests need no GPU or weights."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from academic_tts import runtime as runtime_mod
+from academic_tts.config import PROJECT_ROOT, load_settings
+from academic_tts.engines import Engine
+
+TOKEN = "test-token-123"
+
+
+class FakeEngine(Engine):
+    calls: list = []
+
+    def load(self) -> None:
+        self.sample_rate = 24000 if self.spec.engine == "qwen" else 44100
+        self.model = object()
+
+    def design(self, text, seed):
+        return self.synthesize(text, None)
+
+    def synthesize(self, text, voice):
+        FakeEngine.calls.append((voice.id if voice else "design", text))
+        if text.startswith("SILENT"):
+            return np.zeros(self.sample_rate * 2, dtype=np.float32)
+        seconds = 0.4 + 0.065 * len(text)
+        t = np.arange(int(self.sample_rate * seconds)) / self.sample_rate
+        tone = 0.3 * np.sin(2 * np.pi * 180 * t) * (0.6 + 0.4 * np.sin(2 * np.pi * 3 * t))
+        pad = np.zeros(int(self.sample_rate * 0.6), dtype=np.float32)  # leading/trailing silence to trim
+        return np.concatenate([pad, tone.astype(np.float32), pad])
+
+
+@pytest.fixture
+def settings(tmp_path: Path, monkeypatch):
+    cfg = tmp_path / "config"
+    shutil.copytree(PROJECT_ROOT / "config", cfg, ignore=shutil.ignore_patterns("local.toml"))
+    models = tmp_path / "models"
+    lines = []
+    for line in (cfg / "models.toml").read_text().splitlines():
+        if line.startswith("[models."):
+            key = line.strip()[8:-1]
+            (models / key).mkdir(parents=True)
+            (models / key / "config.json").write_text("{}")
+            lines += [line, f'path = "{models / key}"']
+        elif line.startswith(("repo =", "revision =", "path =")):
+            continue
+        else:
+            lines.append(line)
+    (cfg / "models.toml").write_text("\n".join(lines))
+    (tmp_path / "token").write_text(TOKEN)
+    local = (
+        f'[auth]\ntoken_file = "{tmp_path / "token"}"\nallowed_tailscale_logins = ["owner@example.com"]\n'
+        f'[cache]\ndir = "{tmp_path / "cache"}"\n'
+    )
+    (cfg / "local.toml").write_text(local)
+    monkeypatch.setattr(runtime_mod, "make_engine", lambda spec, path: FakeEngine(spec, path))
+    # API tests must not depend on how much memory this Mac has free right now
+    monkeypatch.setattr(runtime_mod, "memory_pressure_level", lambda: "normal")
+    monkeypatch.setattr(runtime_mod.psutil, "virtual_memory", lambda: type("VM", (), {"available": 10**12, "total": 10**12})())
+    FakeEngine.calls = []
+    return load_settings(cfg)
+
+
+@pytest.fixture
+def client(settings):
+    from fastapi.testclient import TestClient
+
+    from academic_tts.app import create_app
+
+    with TestClient(create_app(settings)) as c:
+        c.headers.update({"Authorization": f"Bearer {TOKEN}"})
+        yield c

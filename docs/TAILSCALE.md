@@ -1,0 +1,45 @@
+# Tailscale (private access from your other devices)
+
+## Current configuration (Mac Studio)
+```
+$ tailscale serve status
+https://<mac-studio>.<tailnet>.ts.net (tailnet only)
+|-- / proxy http://127.0.0.1:8000
+```
+* **HTTPS** (since 2026-11-30): `tailscale serve --bg --https=443 http://127.0.0.1:8000` after HTTPS
+  certificates were enabled for the tailnet in the admin console (DNS → HTTPS Certificates).
+  Certificate from Let's Encrypt for the MagicDNS name, renewed automatically by Tailscale. The
+  very first HTTPS request after enabling took ~30 s while the certificate was issued.
+* The earlier plain-HTTP route (port 80) was removed on 2026-11-30 (`tailscale serve --http=80 off`);
+  `http://…ts.net` no longer answers. Use the https URL everywhere.
+* `--bg` routes persist across reboots and Tailscale restarts.
+* **Tailnet only.** No Funnel, nothing reachable from the internet, no router ports. The gateway
+  listens on 127.0.0.1 only, so it is not reachable on the LAN either.
+* Enabling HTTPS certificates publishes the machine's MagicDNS name in public Certificate
+  Transparency logs (the name only; the service stays tailnet-only).
+
+## Who can use it
+Your tailnet contains a device owned by another user. With the
+default ACL policy that device can reach the Mac Studio, so the gateway enforces two checks:
+* a **bearer token** (OpenReader's *API key* field), and
+* an **identity allowlist**: Serve adds `Tailscale-User-Login` to every proxied request (and
+  strips any copy a client sends); `config/local.toml` allows only your login.
+This also keeps the deployment within the Fish Audio Community License, which does not cover
+offering Drama 3 to third parties as a hosted service.
+
+Optional, tailnet-wide (not changed): an ACL grant that lets only your own devices reach port
+80/443 of this machine. Example policy fragment, for your review:
+```jsonc
+{"grants": [{"src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"]}]}
+```
+(only meaningful if you also remove the default allow-all rule; review your other devices first).
+
+## Removing the route
+```bash
+tailscale serve --http=80 off
+```
+(and `tailscale serve --https=443 off` if you enabled HTTPS). This removes only this route.
+
+## Sleep
+`pmset -g` shows `sleep 0` on the Mac Studio (system sleep already disabled; display sleep
+10 min does not affect serving). Nothing was changed.

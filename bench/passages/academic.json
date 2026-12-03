@@ -1,0 +1,87 @@
+{
+  "_about": "Original passages written for this benchmark (no third-party text). 'terms' are words an accurate reading must contain; used for ASR-based term recall.",
+  "short": [
+    {"id": "s1", "text": "Hippocampal place cells fired at the same locations across sessions.", "terms": ["hippocampal", "place cells"]},
+    {"id": "s2", "text": "We trained the policy with reinforcement learning in MuJoCo.", "terms": ["reinforcement learning", "mujoco"]},
+    {"id": "s3", "text": "Proprioception was impaired after the lesion.", "terms": ["proprioception", "lesion"]},
+    {"id": "s4", "text": "The musculoskeletal model had fifty degrees of freedom.", "terms": ["musculoskeletal", "degrees of freedom"]},
+    {"id": "s5", "text": "Cerebellar Purkinje cells were recorded in awake mice.", "terms": ["cerebellar", "purkinje"]},
+    {"id": "s6", "text": "Variational inference approximates the posterior distribution.", "terms": ["variational inference", "posterior"]},
+    {"id": "s7", "text": "Glutamatergic input to the striatum was reduced.", "terms": ["glutamatergic", "striatum"]},
+    {"id": "s8", "text": "Optogenetics allows millisecond control of neural activity.", "terms": ["optogenetics", "millisecond"]},
+    {"id": "s9", "text": "Neuroethology studies behavior in natural contexts.", "terms": ["neuroethology", "behavior"]},
+    {"id": "s10", "text": "The basal ganglia gate the initiation of movement.", "terms": ["basal ganglia", "initiation"]}
+  ],
+  "long_complex": [
+    {"id": "l1", "text": "Although previous studies, which relied largely on anesthetized preparations, suggested that cerebellar output primarily encodes movement kinematics, our recordings in behaving animals indicate that the same neurons also carry information about expected sensory consequences, a finding that is difficult to reconcile with purely motor accounts.", "terms": ["anesthetized", "cerebellar", "kinematics", "sensory consequences"]},
+    {"id": "l2", "text": "To determine whether the improvement in sample efficiency arose from the learned world model rather than from the auxiliary reconstruction loss, we trained an ablated agent in which the latent dynamics were replaced by a fixed random projection while every other hyperparameter was held constant.", "terms": ["sample efficiency", "world model", "auxiliary", "latent dynamics", "hyperparameter"]},
+    {"id": "l3", "text": "Because the tendon moment arms vary nonlinearly with joint angle, a controller that ignores musculoskeletal geometry will systematically misestimate the torque produced by a given pattern of muscle activation, particularly near the limits of the range of motion.", "terms": ["tendon moment arms", "nonlinearly", "musculoskeletal", "torque", "muscle activation"]},
+    {"id": "l4", "text": "Neither the firing rate of individual neurons nor the mean population activity predicted the animal's choice, whereas a linear decoder trained on the full population trajectory did so reliably, implying that the relevant information resides in the geometry of the neural state space.", "terms": ["firing rate", "linear decoder", "trajectory", "neural state space"]}
+  ],
+  "neuro_terms": [
+    {"id": "n1", "text": "GABAergic interneurons in layer five shaped the timing of pyramidal cell spikes.", "terms": ["gabaergic", "interneurons", "pyramidal"]},
+    {"id": "n2", "text": "Electrophysiology revealed theta oscillations in the entorhinal cortex.", "terms": ["electrophysiology", "theta", "entorhinal"]},
+    {"id": "n3", "text": "Dopaminergic neurons in the ventral tegmental area signal reward prediction errors.", "terms": ["dopaminergic", "ventral tegmental", "reward prediction"]},
+    {"id": "n4", "text": "Climbing fiber input evokes complex spikes in Purkinje cells.", "terms": ["climbing fiber", "complex spikes", "purkinje"]},
+    {"id": "n5", "text": "The superior colliculus integrates visual and somatosensory signals.", "terms": ["superior colliculus", "somatosensory"]},
+    {"id": "n6", "text": "Calcium imaging with two-photon microscopy tracked dendritic activity.", "terms": ["calcium imaging", "two-photon", "dendritic"]}
+  ],
+  "ml_terms": [
+    {"id": "m1", "text": "We used proximal policy optimization with generalized advantage estimation.", "terms": ["proximal policy optimization", "generalized advantage estimation"]},
+    {"id": "m2", "text": "The transformer encoder uses multi-head self-attention and layer normalization.", "terms": ["transformer", "self-attention", "layer normalization"]},
+    {"id": "m3", "text": "A variational autoencoder learns a low-dimensional latent representation.", "terms": ["variational autoencoder", "latent representation"]},
+    {"id": "m4", "text": "Stochastic gradient descent with momentum minimized the cross-entropy loss.", "terms": ["stochastic gradient descent", "momentum", "cross-entropy"]},
+    {"id": "m5", "text": "Diffusion models reverse a gradual noising process to generate samples.", "terms": ["diffusion models", "noising"]},
+    {"id": "m6", "text": "Model predictive control optimizes actions over a receding horizon.", "terms": ["model predictive control", "receding horizon"]}
+  ],
+  "math": [
+    {"id": "x1", "text": "The loss is the sum over time of the squared error between predicted and observed joint angles.", "terms": ["squared error", "joint angles"]},
+    {"id": "x2", "text": "We set the learning rate to 3 × 10^-4 and the discount factor γ to 0.99.", "terms": ["learning rate", "discount factor", "gamma"]},
+    {"id": "x3", "text": "The membrane time constant τ was approximately 20 ms.", "terms": ["membrane time constant", "tau"]},
+    {"id": "x4", "text": "Firing rates increased when the stimulus contrast exceeded 0.5 (p < 0.01).", "terms": ["firing rates", "contrast", "0.5"]},
+    {"id": "x5", "text": "The KL divergence between q and p is always greater than or equal to zero.", "terms": ["kl divergence", "greater than or equal to zero"]}
+  ],
+  "numbers": [
+    {"id": "u1", "text": "We recorded 1,248 neurons from 14 mice over 37 sessions.", "terms": ["1,248", "14", "37"]},
+    {"id": "u2", "text": "Accuracy improved from 71.3% to 88.9% after fine-tuning.", "terms": ["71.3", "88.9", "fine-tuning"]},
+    {"id": "u3", "text": "Spikes were sorted at a sampling rate of 30 kHz.", "terms": ["30", "khz"]},
+    {"id": "u4", "text": "The simulation ran for 2.5 million time steps on a single GPU.", "terms": ["2.5 million", "gpu"]}
+  ],
+  "abbreviations": [
+    {"id": "a1", "text": "As shown in Fig. 3B, the effect persisted for several days.", "terms": ["figure 3b", "persisted"]},
+    {"id": "a2", "text": "Several areas, e.g., the motor cortex and the cerebellum, were active.", "terms": ["for example", "motor cortex", "cerebellum"]},
+    {"id": "a3", "text": "Smith et al. reported a similar result using fMRI.", "terms": ["smith", "et al", "fmri"]},
+    {"id": "a4", "text": "We compare the RL agent with an MPC baseline.", "terms": ["rl", "mpc", "baseline"]}
+  ],
+  "paragraphs": [
+    {"id": "p1", "text": "Animals move with remarkable flexibility, yet the neural computations that support this flexibility remain poorly understood. One influential view holds that the motor cortex acts as a dynamical system whose initial state is set during movement preparation. Under this view, the subsequent evolution of population activity generates the muscle commands required for the movement. Here we test this hypothesis using simultaneous recordings from motor cortex and electromyography from the forelimb muscles of mice performing a reaching task.", "terms": ["flexibility", "dynamical system", "movement preparation", "electromyography", "forelimb"]},
+    {"id": "p2", "text": "Deep reinforcement learning has produced agents that control simulated bodies with impressive skill. However, these agents typically require millions of interactions with their environment, far more than an animal needs to acquire a comparable behavior. We propose a model-based approach in which the agent learns a compact latent model of its own body. The model is trained with variational inference and is used to plan actions over a short horizon. On a suite of MuJoCo locomotion tasks, our method reaches the performance of strong model-free baselines with roughly one tenth of the data.", "terms": ["deep reinforcement learning", "model-based", "latent model", "variational inference", "mujoco", "locomotion", "model-free"]}
+  ],
+  "reading_sequence": [
+    "Coordinated movement depends on the continuous integration of sensory feedback with motor commands.",
+    "Proprioceptive signals from muscle spindles and Golgi tendon organs report the length and tension of each muscle.",
+    "These signals reach the spinal cord, the brainstem, the cerebellum, and the cerebral cortex.",
+    "In the cerebellum, mossy fibers convey proprioceptive information to granule cells.",
+    "Granule cells in turn excite Purkinje cells through parallel fibers.",
+    "Purkinje cells provide the sole output of the cerebellar cortex and are GABAergic.",
+    "Their inhibitory projections target the deep cerebellar nuclei.",
+    "Damage to this circuit produces ataxia, a loss of coordination that is especially evident during fast movements.",
+    "Computational models have long proposed that the cerebellum implements an internal forward model.",
+    "A forward model predicts the sensory consequences of a motor command before feedback arrives.",
+    "Such predictions could compensate for the delays inherent in sensory transmission.",
+    "Recent work combining musculoskeletal simulation with reinforcement learning has made these ideas testable.",
+    "In these studies, an agent controls a detailed model of the body in a physics simulator such as MuJoCo.",
+    "The agent receives proprioceptive observations and outputs muscle excitations at each time step.",
+    "By comparing the internal representations of trained agents with recordings from animals, researchers can ask whether similar computations emerge.",
+    "Early results suggest that agents trained to control realistic bodies develop representations resembling those found in the motor cortex.",
+    "However, the agents often rely on information that animals do not have, such as perfect knowledge of joint velocities.",
+    "Adding realistic sensory noise and delays changes the learned strategies substantially.",
+    "Under these conditions, agents that learn predictive models perform markedly better than purely reactive ones.",
+    "This observation is consistent with the hypothesis that prediction is central to biological motor control.",
+    "Future experiments could test whether perturbing the cerebellum in animals produces deficits resembling those of agents without predictive models.",
+    "Optogenetic tools now make such targeted perturbations possible with millisecond precision.",
+    "Combining these tools with detailed simulations may finally connect the cellular and computational levels of motor control.",
+    "Ultimately, a complete account will need to explain not only how movements are produced but also how they are learned.",
+    "Neuroethology reminds us that this learning unfolds in rich natural environments rather than in the laboratory alone."
+  ]
+}

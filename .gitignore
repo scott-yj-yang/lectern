@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Secrets and private data: never commit
+*.token
+config/local.toml
+# Voice references: personal recordings stay private; the synthetic narrator is tracked
+voices/**
+!voices/README.md
+!voices/narrator.wav
+!voices/narrator.txt
+!voices/drama3-[0-9]*.wav
+!voices/drama3-[0-9]*.txt
+results/*/audio/
+.DS_Store
+docs/LOCAL-ENDPOINT.md

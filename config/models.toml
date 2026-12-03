@@ -1,0 +1,29 @@
+# Model registry. Every Hugging Face model is pinned to an exact revision and is
+# loaded from the local cache only (HF_HUB_OFFLINE=1 in the service).
+# est_memory_gb is the measured peak while generating (see results/BENCHMARKS.md).
+
+[models.drama3-bf16]
+engine = "drama3"
+variant = "bf16"
+repo = "mlx-community/fish-audio-drama-3-bf16"
+revision = "8c5496f9af370bb9342ab98130b27b5389d1b1cb"   # converted from fishaudio/drama-3 @ 78e5ab7 (2026-10-29)
+est_memory_gb = 77
+pinned = false              # main voice (chosen by ear). Loaded on first use, released when idle;
+preload = false             # change with `atts idle <min|never>` or the menu bar (saved in local.toml)
+idle_unload_s = 1800
+description = "Fish Audio Drama 3, BF16 (experts dequantized from official FP8). Fish Audio Community License."
+
+[models.drama3-int8]
+engine = "drama3"
+variant = "int8"
+# Converted locally with mlx-audio's fish_drama3 converter from fishaudio/drama-3 @ 78e5ab7
+# (--expert-bits 8 --dense-bits 0 --tower-bits 0). The mlx-community 8-bit repo predates
+# the 2026-10-29 weight update, so it is deliberately not used.
+path = "~/Library/Application Support/academic-tts/models/fish-audio-drama-3-8bit-78e5ab7"
+source_repo = "fishaudio/drama-3"
+source_revision = "78e5ab79e49aa9a25abe8799eff2c4d73a1c3216"
+est_memory_gb = 50
+pinned = false
+preload = false
+idle_unload_s = 1800
+description = "Fish Audio Drama 3, 8-bit routed experts / BF16 elsewhere (local conversion). Fish Audio Community License."

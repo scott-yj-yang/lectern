@@ -1,0 +1,17 @@
+# Scientific pronunciation dictionary, applied (whole word, case-sensitive) only when
+# normalization is enabled. Keys are written forms; values are what is sent to the model.
+# Keep entries that measurably help; remove any that make a voice worse.
+
+[terms]
+"MuJoCo" = "Mu-Jo-Co"
+"GABAergic" = "GABA-ergic"
+"GABA" = "gabba"
+"fMRI" = "f M R I"
+"EMG" = "E M G"
+"EEG" = "E E G"
+"LFP" = "L F P"
+"RL" = "R L"
+"PPO" = "P P O"
+"ReLU" = "rel-you"
+"softmax" = "soft-max"
+"PyTorch" = "Pie-Torch"

@@ -1,0 +1,1 @@
+In this chapter, we examine how neural circuits transform sensory signals into coordinated movement. We begin with a simple question: what information does the brain need in order to act? The answer, as we will see, depends on context, timing, and the structure of the body itself.

@@ -1,0 +1,60 @@
+# academic-tts gateway configuration.
+# Machine-specific overrides (allowed Tailscale logins, etc.) go in config/local.toml,
+# which is git-ignored and deep-merged over this file.
+
+[server]
+host = "127.0.0.1"          # never bind to 0.0.0.0; Tailscale Serve proxies to loopback
+port = 8000
+virtual_model = "academic-tts"
+default_voice = "drama3-narrator"
+max_input_chars = 4096      # OpenReader splits longer segments at 4096 (SPEECH_INPUT_MAX)
+request_timeout_s = 300     # max time a job may wait in the GPU queue (clients that give up are detected and dropped sooner)
+max_request_s = 600         # hard cap on one request; a started job always finishes and is cached
+log_text = false            # never log paper text unless debugging locally
+
+[auth]
+require_token = true
+token_file = "~/Library/Application Support/academic-tts/api.token"
+# If non-empty, requests that arrive through Tailscale Serve (which sets the
+# Tailscale-User-Login header) must come from one of these logins.
+allowed_tailscale_logins = []
+
+[runtime]
+max_queue = 16              # bounded GPU queue; beyond this the API answers 503
+memory_budget_gb = 96       # sum of resident model estimates allowed at once
+min_free_system_gb = 4      # refuse to load a model if macOS reports less available memory than its estimate + this
+mlx_cache_limit_gb = 4      # cap MLX's freed-buffer cache (process-local, not a system setting)
+idle_check_interval_s = 30
+release_under_pressure = true   # release memory early when macOS reports memory pressure:
+pressure_warn_unload_idle_s = 600     #   "warn" (yellow in Activity Monitor): after 10 min idle
+pressure_critical_unload_idle_s = 60  #   "critical" (red): after 1 min idle
+retry_implausible = true    # regenerate once if audio duration is implausible for the text
+max_job_s = 900             # watchdog: a single GPU job running longer than this means a hang -> exit, launchd restarts
+
+[audio]
+mp3_bitrate = "128k"
+trim_silence = true         # OpenReader adds its own sentence/paragraph pauses
+lead_pad_ms = 30
+tail_pad_ms = 150
+peak_limit = 0.97
+
+[cache]
+enabled = true
+dir = "~/Library/Caches/academic-tts/audio"
+max_size_gb = 2.0
+
+[normalization]
+# Conservative scientific-text normalization (expands symbols; never paraphrases or drops words).
+# Enabled after testing: on Drama 3 it raised correctly spoken symbol words from 52% to 96%
+# (results/normalization.json). Per client override: request header  X-ATTS-Normalize: on|off
+enabled = true
+unicode_cleanup = true      # ligatures, soft hyphens, zero-width characters
+hyphenation = true          # "electro- physiology" -> "electrophysiology" (keeps "pre- and post-")
+greek = true                # α -> alpha
+math_symbols = true         # ≤ -> "less than or equal to", ± -> "plus or minus"
+units = true                # "5 μm" -> "5 micrometers" (only after a number)
+scientific_notation = true  # "3 × 10^-4" / "3×10⁻⁴" -> "3 times 10 to the minus 4"
+abbreviations = true        # e.g., i.e., Fig., Eq., et al., vs.
+citations = false           # strip (Author et al., 2020)-style citations; OpenReader already strips [..]
+pronunciations = true
+pronunciation_file = "config/pronunciations.toml"

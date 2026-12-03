@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: `atts install` fills in @PROJECT@ / @HOME@ and writes it to ~/Library/LaunchAgents.
+     .venv/bin/academic-tts is a real copy of the venv's python stub (kept current by `atts`), so the
+     process is listed as "academic-tts" in Activity Monitor, ps and Login Items instead of "python3.12". -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.academic-tts.gateway</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@PROJECT@/.venv/bin/academic-tts</string>
+        <string>-m</string>
+        <string>academic_tts.server</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>@PROJECT@</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>HF_HUB_OFFLINE</key>
+        <string>1</string>
+        <key>TRANSFORMERS_OFFLINE</key>
+        <string>1</string>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+    <!-- Start at login; restart after a crash (non-zero exit), not after a clean stop. -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>15</integer>
+    <!-- Let an in-flight synthesis finish on shutdown. -->
+    <key>ExitTimeOut</key>
+    <integer>45</integer>
+    <!-- Latency-sensitive: do not let macOS throttle it like a background job. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <!-- 077: logs and cache files are private to the user. -->
+    <key>Umask</key>
+    <integer>63</integer>
+    <key>StandardOutPath</key>
+    <string>@HOME@/Library/Logs/academic-tts/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>@HOME@/Library/Logs/academic-tts/launchd.err.log</string>
+</dict>
+</plist>

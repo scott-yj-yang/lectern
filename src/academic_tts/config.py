@@ -1,0 +1,168 @@
+"""Configuration: config/academic-tts.toml (+ git-ignored config/local.toml),
+config/models.toml and config/voices.toml."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_DIR = Path(os.environ.get("ATTS_CONFIG_DIR", PROJECT_ROOT / "config"))
+APP_SUPPORT = Path.home() / "Library/Application Support/academic-tts"
+LOG_DIR = Path(os.environ.get("ATTS_LOG_DIR", Path.home() / "Library/Logs/academic-tts"))
+
+
+def expand_path(value: str | Path) -> Path:
+    path = Path(os.path.expanduser(str(value)))
+    return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def _load_toml(path: Path) -> dict:
+    with open(path, "rb") as fh:
+        return tomllib.load(fh)
+
+
+@dataclass
+class ModelSpec:
+    key: str
+    engine: str  # "qwen" | "drama3"
+    variant: str
+    est_memory_gb: float
+    repo: str | None = None
+    revision: str | None = None
+    path: Path | None = None
+    pinned: bool = False
+    preload: bool = False
+    idle_unload_s: float = 0
+    description: str = ""
+    source_repo: str | None = None
+    source_revision: str | None = None
+
+    @property
+    def identity(self) -> str:
+        """Stable identifier of the exact weights, used in cache keys."""
+        if self.repo:
+            return f"{self.repo}@{self.revision}"
+        return f"{self.path}@{self.source_repo}@{self.source_revision}"
+
+    def local_path(self) -> Path | None:
+        """The weights on disk, never downloading; None when absent."""
+        if self.path is not None:
+            return self.path if (self.path / "config.json").exists() else None
+        from huggingface_hub import snapshot_download
+
+        try:
+            return Path(snapshot_download(self.repo, revision=self.revision, local_files_only=True))
+        except Exception:
+            return None
+
+
+@dataclass
+class VoiceSpec:
+    id: str
+    model: str
+    label: str
+    speaker: str | None = None
+    language: str = "english"
+    instruct: str | None = None
+    ref_audio: Path | None = None
+    ref_text: str | None = None
+    temperature: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    repetition_penalty: float | None = None
+    max_tokens: int | None = None
+    gain_db: float = 0.0
+
+    def fingerprint(self, model: ModelSpec) -> str:
+        """Everything that changes the audio this voice produces."""
+        h = hashlib.sha256()
+        ref_digest = ""
+        if self.ref_audio is not None and self.ref_audio.exists():
+            ref_digest = hashlib.sha256(self.ref_audio.read_bytes()).hexdigest()
+        for part in (
+            model.identity, self.speaker, self.language, self.instruct, ref_digest, self.ref_text,
+            self.temperature, self.top_p, self.top_k, self.repetition_penalty, self.max_tokens, self.gain_db,
+        ):
+            h.update(repr(part).encode() + b"\x00")
+        return h.hexdigest()
+
+
+@dataclass
+class Settings:
+    server: dict[str, Any]
+    auth: dict[str, Any]
+    runtime: dict[str, Any]
+    audio: dict[str, Any]
+    cache: dict[str, Any]
+    normalization: dict[str, Any]
+    models: dict[str, ModelSpec] = field(default_factory=dict)
+    voices: dict[str, VoiceSpec] = field(default_factory=dict)
+
+    @property
+    def token_file(self) -> Path:
+        return expand_path(self.auth["token_file"])
+
+    @property
+    def cache_dir(self) -> Path:
+        return expand_path(self.cache["dir"])
+
+    def model_for(self, voice: VoiceSpec) -> ModelSpec:
+        return self.models[voice.model]
+
+
+def load_settings(config_dir: Path | None = None) -> Settings:
+    cdir = config_dir or CONFIG_DIR
+    main = _load_toml(cdir / "academic-tts.toml")
+    local = cdir / "local.toml"
+    if local.exists():
+        main = _deep_merge(main, _load_toml(local))
+
+    models: dict[str, ModelSpec] = {}
+    model_overrides = main.get("models", {})  # local.toml: [models.<key>] pinned/preload/idle_unload_s
+    for key, raw in _load_toml(cdir / "models.toml")["models"].items():
+        raw = {**raw, **model_overrides.get(key, {})}
+        if "path" in raw:
+            raw["path"] = expand_path(raw["path"])
+        models[key] = ModelSpec(key=key, **raw)
+
+    vraw = _load_toml(cdir / "voices.toml")
+    defaults = vraw.get("defaults", {})
+    overrides = main.get("voices", {})  # local.toml may override voice fields
+    voices: dict[str, VoiceSpec] = {}
+    for vid, raw in vraw["voices"].items():
+        raw = _deep_merge(dict(raw), overrides.get(vid, {}))
+        if isinstance(raw.get("instruct"), str) and raw["instruct"].startswith("@"):
+            raw["instruct"] = defaults[raw["instruct"][1:]]
+        if "ref_audio" in raw:
+            raw["ref_audio"] = expand_path(raw["ref_audio"])
+        if "ref_text_file" in raw:
+            raw["ref_text"] = expand_path(raw.pop("ref_text_file")).read_text().strip()
+        if raw["model"] not in models:
+            raise ValueError(f"voice {vid!r} names unknown model {raw['model']!r}")
+        voices[vid] = VoiceSpec(id=vid, **raw)
+
+    return Settings(
+        server=main["server"],
+        auth=main["auth"],
+        runtime=main["runtime"],
+        audio=main["audio"],
+        cache=main["cache"],
+        normalization=main["normalization"],
+        models=models,
+        voices=voices,
+    )

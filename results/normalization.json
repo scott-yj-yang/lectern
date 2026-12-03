@@ -1,0 +1,171 @@
+{
+ "summary": {
+  "drama3-narrator/off": 0.522,
+  "drama3-narrator/on": 0.957
+ },
+ "rows": [
+  {
+   "voice": "drama3-narrator",
+   "case": 0,
+   "mode": "off",
+   "found": 2,
+   "expected": 3,
+   "missing": [
+    "plus or minus"
+   ],
+   "asr": "The membrane time constant tau was 20 milliseconds, and delta FF rose by 12 plus minus 3%."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 0,
+   "mode": "on",
+   "found": 3,
+   "expected": 3,
+   "missing": [],
+   "asr": "The membrane time constant tau was 20 milliseconds, and delta FF rose by 12 plus or minus 3%."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 1,
+   "mode": "off",
+   "found": 3,
+   "expected": 3,
+   "missing": [],
+   "asr": "We set the learning rate to 3 by 10 minus 4 and gamma equals 0.99."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 1,
+   "mode": "on",
+   "found": 3,
+   "expected": 3,
+   "missing": [],
+   "asr": "We set the learning rate to 3 times 10 to the minus 4, and gamma equals 0.99."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 2,
+   "mode": "off",
+   "found": 1,
+   "expected": 3,
+   "missing": [
+    "micrometers|micrometres|microns|micrometer",
+    "less than"
+   ],
+   "asr": "Neurons were 5 micromers apart at 37 degrees Celsius. P Plank 0 5."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 2,
+   "mode": "on",
+   "found": 2,
+   "expected": 3,
+   "missing": [
+    "less than"
+   ],
+   "asr": "Neurons were 5 micrometers apart at 37 degrees Celsius ."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 3,
+   "mode": "off",
+   "found": 1,
+   "expected": 4,
+   "missing": [
+    "figure",
+    "equation",
+    "for example"
+   ],
+   "asr": "as shown in Fig3B and Equison4, e.g. for alpha-synuclein."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 3,
+   "mode": "on",
+   "found": 4,
+   "expected": 4,
+   "missing": [],
+   "asr": "as shown in figure 3b and equation 4, for example, for alpha-synuclein."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 4,
+   "mode": "off",
+   "found": 1,
+   "expected": 3,
+   "missing": [
+    "less than or equal to",
+    "greater than or equal to"
+   ],
+   "asr": "The loss is Edeus anypoint 1 whenever beta egress 2."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 4,
+   "mode": "on",
+   "found": 3,
+   "expected": 3,
+   "missing": [],
+   "asr": "The loss is less than or equal to 0.1 whenever beta greater than or equal to 2."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 5,
+   "mode": "off",
+   "found": 1,
+   "expected": 2,
+   "missing": [
+    "approximately 40|about 40|around 40|roughly 40"
+   ],
+   "asr": "Recordings lasted 10 to 20 minutes, with Christ 40 trials per session."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 5,
+   "mode": "on",
+   "found": 2,
+   "expected": 2,
+   "missing": [],
+   "asr": "Recordings lasted 10 to 20 minutes, with approximately 40 trials per session."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 6,
+   "mode": "off",
+   "found": 3,
+   "expected": 3,
+   "missing": [],
+   "asr": "Smith et al. used MuJoco to simulate GABAergic circuits."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 6,
+   "mode": "on",
+   "found": 3,
+   "expected": 3,
+   "missing": [],
+   "asr": "Smith et al. used MuJoCo to simulate GABAergic circuits."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 7,
+   "mode": "off",
+   "found": 0,
+   "expected": 2,
+   "missing": [
+    "to the minus 3|to the negative 3|minus three|negative three",
+    "that is"
+   ],
+   "asr": "Accuracy was 1.5 e-minio 3 lower, i.e. negligible."
+  },
+  {
+   "voice": "drama3-narrator",
+   "case": 7,
+   "mode": "on",
+   "found": 2,
+   "expected": 2,
+   "missing": [],
+   "asr": "Accuracy was 1.5 times 10 to the minus 3 lower, that is, negligible."
+  }
+ ]
+}

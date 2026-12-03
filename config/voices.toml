@@ -1,0 +1,40 @@
+# Voice profiles. The voice id is what OpenReader sends as "voice"; the model key
+# selects the engine. Only voices whose model weights are present are offered.
+# Sampling fields left out use the checkpoint / upstream defaults.
+
+# Drama 3 is the only provider (Qwen3-TTS was removed on 2026-11-30 by choice; see
+# docs/MODELS.md to add it back).
+
+[voices.drama3-narrator]
+model = "drama3-bf16"
+label = "Drama 3 · Narrator (BF16)"
+# Synthetic narrator designed with Qwen3-TTS VoiceDesign (not a real person),
+# reading an original passage; transcript verified by Whisper (WER 0).
+ref_audio = "voices/narrator.wav"
+ref_text_file = "voices/narrator.txt"
+
+[voices.drama3-2008]
+model = "drama3-bf16"
+label = "Drama 3 · Voice 2008 (female)"
+# Synthetic voice Drama 3 chose itself (no-reference take, seed 2008, 44.1 kHz), reading the
+# narrator passage; transcript verified by Whisper (WER 0). See voices/README.md.
+ref_audio = "voices/drama3-2008.wav"
+ref_text_file = "voices/drama3-2008.txt"
+
+[voices.drama3-2009]
+model = "drama3-bf16"
+label = "Drama 3 · Voice 2009 (male)"
+ref_audio = "voices/drama3-2009.wav"
+ref_text_file = "voices/drama3-2009.txt"
+
+[voices.drama3-2005]
+model = "drama3-bf16"
+label = "Drama 3 · Voice 2005 (male, lighter)"
+ref_audio = "voices/drama3-2005.wav"
+ref_text_file = "voices/drama3-2005.txt"
+
+[voices.drama3-narrator-int8]
+model = "drama3-int8"
+label = "Drama 3 · Narrator (8-bit, faster)"
+ref_audio = "voices/narrator.wav"
+ref_text_file = "voices/narrator.txt"
