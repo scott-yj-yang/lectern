@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import time
 
 import pytest
@@ -25,7 +26,8 @@ def api(settings, tmp_path):
     settings.studio.update({"batch_holdoff_s": 0, "enrich_holdoff_s": 0, "asr_check": False,
                             "output_dir": str(tmp_path / "Audiobooks"), "data_dir": str(tmp_path / "studio")})
     app = create_app(settings, studio_overrides={"llm": FakeLLM(), "checker": FakeChecker(), "keep_awake": False,
-                                                 "results_dir": tmp_path / "results"})
+                                                 "results_dir": tmp_path / "results",
+                                                 "palette_path": Path(__file__).parent / "fixtures" / "cues.toml"})
     with TestClient(app) as c:
         c.headers.update({"Authorization": f"Bearer {TOKEN}"})
         yield c, tmp_path

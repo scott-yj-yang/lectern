@@ -4,6 +4,7 @@ through the real runtime's batch lane and the job manager."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import subprocess
 import time
 
@@ -19,6 +20,8 @@ from academic_tts.studio.store import Store
 from academic_tts.studio.textmodel import Paragraph, Section
 
 from .conftest import make_epub
+
+FIXTURES = Path(__file__).parent / "fixtures"
 
 P1 = ("Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them. "
       "In all my mountaineering I have enjoyed only one avalanche ride.")
@@ -72,7 +75,8 @@ def studio(settings, tmp_path):
     rt.start()
     store = Store(tmp_path / "studio")
     llm = FakeLLM()
-    services = StudioServices(store=store, runtime=rt, settings=settings, llm=llm, checker=FakeChecker())
+    services = StudioServices(store=store, runtime=rt, settings=settings, llm=llm, checker=FakeChecker(),
+                              palette_path=FIXTURES / "cues.toml")
     manager = JobManager(store, rt, settings, llm, {"take": TakePipeline(services), "render": RenderPipeline(services),
                                                     "calibrate": CalibratePipeline(services)}, keep_awake=False)
     services.manager = manager
@@ -192,3 +196,19 @@ def test_calibration_pass_rule():
     assert verdicts["span:whisper"]["pass"]
     assert verdicts["line:solemnly"]["pass"] and verdicts["line:solemnly"]["effect"] == "unmeasured"
     assert not verdicts["span:slow"]["pass"]                  # WER too high
+
+
+def test_calibration_compares_within_each_probe():
+    """Probes differ in their natural pauses; pooling them hid real effects (2026-12-04 run)."""
+    def row(cue, probe, gap, dur=5.0):
+        return {"cue": cue, "probe": probe, "spoken": False, "wer": 0.0, "max_gap_s": gap, "duration_s": dur, "rms_db": -20.0}
+    data = ([row(None, 0, g) for g in (0.51, 0.59, 0.57)] + [row(None, 1, g) for g in (0.06, 0.05, 0.06)]
+            + [row("point:pause", 0, g) for g in (0.69, 0.74)] + [row("point:pause", 1, g) for g in (0.31, 0.21)]
+            + [row(None, 0, 0.5, d) for d in ()]
+            + [row("span:fast", 0, 0.5, d) for d in (5.97, 6.06)] + [row("span:fast", 1, 0.05, d) for d in (3.78, 3.80)])
+    for r in data:
+        if r["cue"] is None:
+            r["duration_s"] = 5.8 if r["probe"] == 0 else 4.1
+    v = calibration_verdicts(data)
+    assert v["point:pause"]["pass"] is True              # above the no-cue range on both probes
+    assert v["span:fast"]["pass"] is False                # shorter on probe 1 only

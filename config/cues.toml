@@ -1,23 +1,43 @@
 # Drama 3 cue palette for the Audiobook Studio (see docs/DRAMA3-CUES.md).
-# Each cue maps to the lowest Expressiveness level that may use it:
+# Written by `atts studio calibrate` on 2026-12-04 00:11: only cues that were never
+# read aloud and (where measurable) changed the audio are kept. Values = lowest Expressiveness level:
 #   monotone (0-15) < natural (16-40) < lively (41-70) < theatrical (71-100).
-# `atts studio calibrate` measures every candidate on this Mac and rewrites this file with
-# calibrated = true, keeping only cues that are never read aloud and have an effect.
-version = 1
-calibrated = false
+version = 2
+calibrated = true
 
-[point]            # inserted before a phrase: [pause]
+[point]
 "pause" = "monotone"
 "long pause" = "natural"
 "sighs" = "theatrical"
 "laughs softly" = "theatrical"
+"gasps" = "theatrical"
+"clears throat" = "theatrical"
 
-[span]             # wraps a phrase: <emphasis>...</emphasis>
+[span]
 "emphasis" = "natural"
 "slow" = "lively"
 "whisper" = "theatrical"
+"soft" = "lively"
 
-[line]             # a short free-form style before a sentence: [with quiet wonder]
+[line]
 free_form = true
 min_level = "natural"
-examples = ["with quiet wonder", "calm and warm", "with rising excitement", "solemnly", "gently amused"]
+examples = ["with quiet wonder", "with rising excitement", "solemnly", "calm and warm", "tense and urgent"]
+
+[notes]
+"line:calm and warm" = "pass: not read aloud; effect judged by ear"
+"line:solemnly" = "pass: not read aloud; effect judged by ear"
+"line:tense and urgent" = "pass: not read aloud; effect judged by ear"
+"line:with quiet wonder" = "pass: not read aloud; effect judged by ear"
+"line:with rising excitement" = "pass: not read aloud; effect judged by ear"
+"point:clears throat" = "pass: not read aloud; effect judged by ear"
+"point:gasps" = "pass: not read aloud; effect judged by ear"
+"point:laughs softly" = "pass: not read aloud; effect judged by ear"
+"point:long pause" = "pass: max_gap_s probe 0: 0.75–0.75 vs. no-cue 0.51–0.59; probe 1: 0.40–0.41 vs. no-cue 0.05–0.06"
+"point:pause" = "pass: max_gap_s probe 0: 0.69–0.74 vs. no-cue 0.51–0.59; probe 1: 0.21–0.31 vs. no-cue 0.05–0.06"
+"point:sighs" = "pass: not read aloud; effect judged by ear"
+"span:emphasis" = "pass: not read aloud; effect judged by ear"
+"span:fast" = "fail: duration_s probe 0: 5.97–6.06 vs. no-cue 5.73–6.40 (no effect); probe 1: 3.78–3.80 vs. no-cue 4.02–4.18"
+"span:slow" = "pass: duration_s probe 0: 7.11–7.18 vs. no-cue 5.73–6.40; probe 1: 5.14–5.15 vs. no-cue 4.02–4.18"
+"span:soft" = "pass: rms_db probe 0: -26.24–-24.79 vs. no-cue -22.58–-21.05; probe 1: -30.82–-28.50 vs. no-cue -22.49–-20.28"
+"span:whisper" = "pass: rms_db probe 0: -38.91–-38.42 vs. no-cue -22.58–-21.05; probe 1: -36.50–-36.01 vs. no-cue -22.49–-20.28"

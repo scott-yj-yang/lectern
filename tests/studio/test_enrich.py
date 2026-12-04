@@ -3,6 +3,8 @@ drops anything that would not land exactly, so the book's words never change."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import random
 import re
 
@@ -19,7 +21,7 @@ P1 = ("Few Yosemite visitors ever see snow avalanches and fewer still know the e
 P2 = ("The wallowing ascent had taken nearly all day, the descent only about a minute. "
       "When the avalanche swedged and came to rest I found myself on top of the crumpled pile without bruise or scar. "
       "This was a fine experience.")
-PALETTE = load_palette(PROJECT_ROOT / "config" / "cues.toml")
+PALETTE = load_palette(Path(__file__).parent / "fixtures" / "cues.toml")
 SETTINGS = {"expressiveness": 55, "direction": "Calm, like a ranger by the fire."}
 
 

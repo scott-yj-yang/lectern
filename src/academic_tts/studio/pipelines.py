@@ -655,13 +655,20 @@ def calibration_verdicts(rows: list[dict]) -> dict[str, dict]:
             out[cue] = {"pass": False, "effect": "n/a", "reason": f"word errors (max WER {max(r['wer'] for r in rs):.2f})"}
             continue
         if cue in MEASURED and base:
+            # Compare within each probe sentence (their natural pauses and lengths differ),
+            # and require the effect on every probe.
             metric, direction = MEASURED[cue]
-            b = [r[metric] for r in base]
-            values = [r[metric] for r in rs]
-            ok = min(values) > max(b) if direction == "up" else max(values) < min(b)
-            out[cue] = {"pass": ok, "effect": "measured",
-                        "reason": (f"{metric} {min(values):.2f}–{max(values):.2f} vs. no-cue {min(b):.2f}–{max(b):.2f}"
-                                   + ("" if ok else ": no effect beyond normal variation"))}
+            parts, ok = [], True
+            for probe in sorted({r.get("probe", 0) for r in rs}):
+                b = [r[metric] for r in base if r.get("probe", 0) == probe]
+                values = [r[metric] for r in rs if r.get("probe", 0) == probe]
+                if not b or not values:
+                    continue
+                hit = min(values) > max(b) if direction == "up" else max(values) < min(b)
+                ok = ok and hit
+                parts.append(f"probe {probe}: {min(values):.2f}–{max(values):.2f} vs. no-cue {min(b):.2f}–{max(b):.2f}"
+                             + ("" if hit else " (no effect)"))
+            out[cue] = {"pass": ok, "effect": "measured", "reason": f"{metric} " + "; ".join(parts)}
             continue
         out[cue] = {"pass": True, "effect": "unmeasured", "reason": "not read aloud; effect judged by ear"}
     return out

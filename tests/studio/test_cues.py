@@ -3,6 +3,8 @@ syntax escapes the book's own brackets so they are read as text, never as cues."
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from academic_tts.config import PROJECT_ROOT
 from academic_tts.studio.cues import (Cue, cue_positions_valid, load_palette, normalize_protected, render_tts_text,
                                       valid_cue_words)
@@ -38,7 +40,7 @@ def test_overlap_rejected():
 
 
 def test_palette_levels():
-    palette = load_palette(PROJECT_ROOT / "config" / "cues.toml")
+    palette = load_palette(Path(__file__).parent / "fixtures" / "cues.toml")
     natural = palette.allowed("natural")
     assert {"pause", "long pause"} <= set(natural["point"]) and "emphasis" in natural["span"] and natural["line"]
     assert "whisper" not in natural["span"] and "sighs" not in natural["point"]
