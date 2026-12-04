@@ -545,10 +545,12 @@ def take_segments(paras: list[Paragraph], units: list[Unit], spans: list[tuple[f
             for s, e, t0, t1 in meta.get("word_times") or []:
                 words.append({"start": u.char_start + s, "end": u.char_start + e,
                               "t0": round(min(a + t0, b), 3), "t1": round(min(a + t1, b), 3)})
+        sentence_spans = [(0, len(para.text))]
         if para.kind == "text" and para.sentences:
-            sentence_spans = _sentence_spans(para.text, para.sentences)
-        else:
-            sentence_spans = [(0, len(para.text))]
+            try:
+                sentence_spans = _sentence_spans(para.text, para.sentences)
+            except ValueError:  # highlight data must never fail a take
+                log.warning("paragraph %s: sentences not found in its text; timing it as one", pid)
         ranges = [(u.char_start, u.char_start + len(u.plain_text), a, b) for u, a, b, _ in group]
         segments.append({"paragraph_id": pid, "kind": para.kind, "start_s": round(group[0][1], 3),
                          "end_s": round(group[-1][2], 3), "text": para.text,
