@@ -335,14 +335,14 @@ class Runtime:
 
         return self.submit(f"design:{key}:{seed}", run)
 
-    def unload(self, key: str | None, reason: str = "requested") -> Job:
+    def unload(self, key: str | None, reason: str = "requested", *, lane: str = "interactive", priority: int = 0) -> Job:
         def run():
             keys = list(self.engines) if key is None else [key]
             for k in keys:
                 self._unload(k, reason)
             return keys
 
-        return self.submit(f"unload:{key or 'all'}", run)
+        return self.submit(f"unload:{key or 'all'}", run, lane=lane, priority=priority)
 
     def set_policy(self, key: str, idle_unload_s: float | None = None, pinned: bool | None = None) -> dict:
         """Change a model's residency at run time (the CLI and menu bar also persist it)."""

@@ -1,0 +1,240 @@
+"""Job manager: one job at a time by priority (take > render > calibrate), Zotero
+hold-off before model phases, the LLM yields memory to Zotero, and jobs resume after a
+crash without redoing finished steps."""
+
+from __future__ import annotations
+
+import threading
+import time
+from concurrent.futures import Future
+
+import pytest
+
+from academic_tts.studio.jobs import JobManager, Step
+from academic_tts.studio.llm import LLMError
+from academic_tts.studio.store import Store
+
+
+class FakeRuntime:
+    def __init__(self):
+        self.idle = 1e9
+        self.batch_holdoff_s = 0.0
+        self.hooks = []
+        self.unloads = []
+
+    def interactive_idle_s(self):
+        return self.idle
+
+    def add_memory_yield_hook(self, hook):
+        self.hooks.append(hook)
+
+    def submit(self, label, fn, deadline=None, *, lane="interactive", priority=0):
+        fut = Future()
+        try:
+            fut.set_result(fn())
+        except BaseException as exc:  # noqa: BLE001
+            fut.set_exception(exc)
+        return type("Job", (), {"future": fut})()
+
+    def unload(self, key=None, reason="", *, lane="interactive", priority=0):
+        self.unloads.append((key, lane))
+        return self.submit("unload", lambda: [], lane=lane)
+
+
+class FakeLLM:
+    def __init__(self, fail=None):
+        self.loaded = False
+        self.loads = 0
+        self.unloads = 0
+        self.fail = fail
+
+    def is_loaded(self):
+        return self.loaded
+
+    def load(self):
+        if self.fail:
+            raise self.fail
+        self.loads += 1
+        self.loaded = True
+        return 0.0
+
+    def unload(self):
+        was = self.loaded
+        self.loaded = False
+        self.unloads += was
+        return was
+
+
+class SimulatedCrash(BaseException):
+    pass
+
+
+class FakePipeline:
+    def __init__(self, n=5, needs="none", delay=0.0, crash_at=None, log=None, name="p", block=None):
+        self.n, self.needs, self.delay, self.crash_at, self.name, self.block = n, needs, delay, crash_at, name, block
+        self.log = log if log is not None else []
+
+    def phases(self, ctx):
+        return {"narrate": self.n}
+
+    def steps(self, ctx):
+        for i in range(self.n):
+            def run(c, i=i):
+                if self.crash_at == i:
+                    raise SimulatedCrash()
+                if self.block is not None and i == 0:
+                    self.block.wait(5)
+                time.sleep(self.delay)
+                self.log.append(f"{self.name}{i}")
+                c.set_progress("narrate", i + 1, self.n)
+            yield Step("narrate", f"{self.name}:{i}", run, self.needs)
+
+
+def manager(tmp_path, pipelines, runtime=None, llm=None, **studio):
+    settings = type("S", (), {"studio": {"batch_holdoff_s": 0.0, "enrich_holdoff_s": 0.0, **studio}})()
+    m = JobManager(Store(tmp_path / "studio"), runtime or FakeRuntime(), settings, llm or FakeLLM(), pipelines,
+                   keep_awake=False)
+    m.start()
+    return m
+
+
+def wait_for(cond, timeout=5.0):
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_job_runs_steps_in_order(tmp_path):
+    log = []
+    m = manager(tmp_path, {"render": FakePipeline(log=log)})
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "done")
+        assert log == ["p0", "p1", "p2", "p3", "p4"]
+        s = m.job(job.id).to_summary()
+        assert s["phases"]["narrate"] == {"done": 5, "total": 5} and s["progress"] == 1.0
+    finally:
+        m.stop()
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_resume_after_crash_skips_done_units(tmp_path):
+    log = []
+    m = manager(tmp_path, {"render": FakePipeline(crash_at=3, log=log)})
+    job = m.submit("render", "b_1", {"settings": {}})
+    assert wait_for(lambda: len(log) == 3)
+    m.stop(timeout=1)
+    log2 = []
+    m2 = manager(tmp_path, {"render": FakePipeline(log=log2)})
+    try:
+        assert wait_for(lambda: m2.job(job.id).status == "done")
+        assert log2 == ["p3", "p4"]
+    finally:
+        m2.stop()
+
+
+def test_take_preempts_render_between_steps(tmp_path):
+    log = []
+    m = manager(tmp_path, {"render": FakePipeline(n=10, delay=0.03, log=log, name="r"),
+                           "take": FakePipeline(n=3, log=log, name="t")})
+    try:
+        render = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: len(log) >= 2)
+        take = m.submit("take", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(render.id).status == "done" and m.job(take.id).status == "done")
+        first_t, last_t = log.index("t0"), log.index("t2")
+        assert last_t - first_t == 2                      # the take ran without interleaving
+        assert 2 <= first_t < 10 and log[-1] == "r9"      # inside the render, which then finished
+        assert any("sample" in e["text"] for e in m.job(render.id).events)
+    finally:
+        m.stop()
+
+
+def test_llm_step_waits_for_zotero_holdoff(tmp_path):
+    rt, llm = FakeRuntime(), FakeLLM()
+    rt.idle = 0.0
+    m = manager(tmp_path, {"render": FakePipeline(n=2, needs="llm")}, runtime=rt, llm=llm, enrich_holdoff_s=300)
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "waiting")
+        assert m.job(job.id).pause_reason == "zotero" and llm.loads == 0
+        rt.idle = 1e9
+        assert wait_for(lambda: m.job(job.id).status == "done")
+        assert llm.loads == 1 and rt.unloads and rt.unloads[0][1] == "batch"
+    finally:
+        m.stop()
+
+
+def test_tts_step_unloads_llm_first(tmp_path):
+    llm = FakeLLM()
+    llm.loaded = True
+    m = manager(tmp_path, {"render": FakePipeline(n=1, needs="tts")}, llm=llm)
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "done")
+        assert llm.loaded is False
+    finally:
+        m.stop()
+
+
+def test_llm_failure_pauses_job(tmp_path):
+    llm = FakeLLM(fail=LLMError("unreachable", "LM Studio is not reachable"))
+    m = manager(tmp_path, {"render": FakePipeline(n=2, needs="llm")}, llm=llm)
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "paused")
+        j = m.job(job.id)
+        assert j.pause_reason == "llm_unavailable" and "not reachable" in j.message
+    finally:
+        m.stop()
+
+
+def test_memory_yield_interrupts_llm_step(tmp_path):
+    rt, llm = FakeRuntime(), FakeLLM()
+    gate = threading.Event()
+    calls = []
+
+    class LLMPipeline(FakePipeline):
+        def steps(self, ctx):
+            def run(c):
+                calls.append(1)
+                if len(calls) == 1:
+                    gate.wait(5)
+                    if c.should_stop():
+                        raise LLMError("unreachable", "unloaded")
+            yield Step("enrich", "enrich:0", run, "llm")
+
+    m = manager(tmp_path, {"render": LLMPipeline()}, runtime=rt, llm=llm)
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: llm.loaded and calls)
+        assert rt.hooks[0](40.0) is True          # Zotero needs memory: the LLM goes away
+        assert llm.loaded is False
+        gate.set()
+        assert wait_for(lambda: m.job(job.id).status == "done")
+        assert len(calls) == 2 and llm.loads == 2
+    finally:
+        m.stop()
+
+
+def test_pause_resume_cancel(tmp_path):
+    block = threading.Event()
+    log = []
+    m = manager(tmp_path, {"render": FakePipeline(n=4, log=log, block=block)})
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "running")
+        m.pause(job.id)
+        block.set()
+        assert wait_for(lambda: m.job(job.id).status == "paused")
+        assert m.job(job.id).pause_reason == "user" and len(log) == 1
+        m.resume(job.id)
+        assert wait_for(lambda: m.job(job.id).status == "done") and len(log) == 4
+        other = m.submit("render", "b_1", {"settings": {}})
+        m.cancel(other.id)
+        assert wait_for(lambda: m.job(other.id).status == "cancelled")
+    finally:
+        m.stop()
