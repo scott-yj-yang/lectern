@@ -278,5 +278,155 @@ def ingest_epub(path: Path) -> Book:
                 cover=cover, cover_mime=cover_mime)
 
 
-def ingest_pdf(path: Path) -> Book:  # implemented in Task 4
-    raise IngestError("PDF support is not available yet.")
+# ---- PDF -----------------------------------------------------------------------------
+
+def _pdf_lines(page) -> list[dict]:
+    """Text lines of a page: text, size (dominant span), bbox, block number."""
+    out = []
+    for block in page.get_text("dict")["blocks"]:
+        if block.get("type") != 0:
+            continue
+        for line in block["lines"]:
+            spans = [sp for sp in line["spans"] if sp["text"].strip()]
+            if not spans:
+                continue
+            text = "".join(sp["text"] for sp in line["spans"])
+            size = max(spans, key=lambda sp: len(sp["text"]))["size"]
+            out.append({"text": _norm(text), "size": round(size, 1), "y0": line["bbox"][1], "y1": line["bbox"][3],
+                        "block": block["number"]})
+    return out
+
+
+def _join_lines(lines: list[str]) -> str:
+    text = ""
+    for line in lines:
+        if text.endswith("-") and line[:1].islower() and len(text) > 1 and text[-2].isalpha():
+            text = text[:-1] + line
+        else:
+            text = f"{text} {line}" if text else line
+    return _norm(text)
+
+
+def ingest_pdf(path: Path) -> Book:
+    import pymupdf
+
+    try:
+        doc = pymupdf.open(path)
+    except Exception as exc:  # noqa: BLE001 - pymupdf raises its own types
+        raise IngestError(f"Could not open the PDF: {exc}") from exc
+    if doc.needs_pass:
+        raise IngestError("This PDF is password-protected.")
+    if doc.page_count == 0:
+        raise IngestError("This PDF has no pages.")
+    pages = [_pdf_lines(page) for page in doc]
+    chars = sum(len(line["text"]) for lines in pages for line in lines)
+    if chars / doc.page_count < 20:
+        raise IngestError("This PDF has no text layer (scanned pages); OCR is not supported.")
+
+    from collections import Counter
+
+    sizes = Counter()
+    for lines in pages:
+        for line in lines:
+            sizes[line["size"]] += len(line["text"])
+    body = sizes.most_common(1)[0][0]
+
+    # Running headers/footers: lines in the top/bottom 8% that repeat (digits ignored) on >= half the pages.
+    heights = [page.rect.height for page in doc]
+    edge = Counter()
+    for lines, h in zip(pages, heights):
+        seen = set()
+        for line in lines:
+            if line["y0"] < 0.08 * h or line["y1"] > 0.92 * h:
+                seen.add(re.sub(r"\d+", "#", line["text"].lower()))
+        edge.update(seen)
+    repeated = {k for k, n in edge.items() if n >= max(2, 0.5 * doc.page_count)}
+
+    def keep(line, h) -> bool:
+        at_edge = line["y0"] < 0.08 * h or line["y1"] > 0.92 * h
+        if at_edge and (re.sub(r"\d+", "#", line["text"].lower()) in repeated
+                        or re.fullmatch(r"[\divxlcm]+", line["text"].lower())):
+            return False
+        if line["size"] <= body * 0.8 and line["y0"] > 0.85 * h:
+            return False  # footnote
+        return True
+
+    toc = [(title, page) for level, title, page, *_ in doc.get_toc() if level == 1 and page >= 1]
+    heading_size = body * 1.25
+    # Assemble paragraphs per page with their page numbers; headings flagged.
+    items: list[tuple[int, str, str]] = []  # (page_no, kind, text)
+    for page_no, (lines, h) in enumerate(zip(pages, heights), 1):
+        kept = [ln for ln in lines if keep(ln, h)]
+        current: list[str] = []
+        last_block, last_y1 = None, None
+        for line in kept:
+            if line["size"] >= heading_size:
+                if current:
+                    items.append((page_no, "text", _join_lines(current)))
+                    current = []
+                items.append((page_no, "heading", line["text"]))
+                last_block, last_y1 = None, None
+                continue
+            new_para = last_block is not None and (line["block"] != last_block and line["y0"] - last_y1 > body * 0.9)
+            if current and (new_para or (last_y1 is not None and line["y0"] - last_y1 > body * 1.6)):
+                items.append((page_no, "text", _join_lines(current)))
+                current = []
+            current.append(line["text"])
+            last_block, last_y1 = line["block"], line["y1"]
+        if current:
+            items.append((page_no, "text", _join_lines(current)))
+
+    # Merge a paragraph that continues across a page break.
+    merged: list[tuple[int, str, str]] = []
+    for item in items:
+        if merged and item[1] == "text" and merged[-1][1] == "text" and item[0] == merged[-1][0] + 1 \
+                and not re.search(r"[.!?:”\"’)]$", merged[-1][2]) and item[2][:1].islower():
+            merged[-1] = (merged[-1][0], "text", _join_lines([merged[-1][2], item[2]]))
+        else:
+            merged.append(item)
+
+    starts: list[tuple[int, str]] = []
+    if toc:
+        starts = [(page, title) for title, page in toc]
+    elif any(kind == "heading" for _, kind, _ in merged):
+        starts = []  # by headings, handled below
+    else:
+        starts = [(p, f"Pages {p}\u2013{min(p + 9, doc.page_count)}") for p in range(1, doc.page_count + 1, 10)]
+
+    raw: list[tuple[str, list[tuple[str, str]]]] = []  # (heading text, [(kind, text)])
+    if starts:
+        bounds = starts + [(doc.page_count + 1, "")]
+        for (page, title), (next_page, _) in zip(bounds, bounds[1:]):
+            body_items = [(k, t) for p, k, t in merged if page <= p < next_page]
+            if body_items and body_items[0][0] == "heading" and _norm(body_items[0][1]).lower() == _norm(title).lower():
+                body_items = body_items[1:]
+            raw.append((title, [(("subheading" if k == "heading" else k), t) for k, t in body_items]))
+    else:
+        for _, kind, text in merged:
+            if kind == "heading" or not raw:
+                raw.append((text if kind == "heading" else "", []))
+                if kind == "heading":
+                    continue
+            raw[-1][1].append(("text", text))
+
+    sections: list[Section] = []
+    for index, (heading, body_items) in enumerate(raw, 1):
+        sid = f"s{index:02d}"
+        m = LABELLED.match(heading)
+        label, title = (m.group(1), m.group(2)) if m else ("", heading or f"Section {index}")
+        paragraphs = [Paragraph(f"{sid}.p{n:03d}", kind, text) for n, (kind, text) in enumerate(body_items, 1)]
+        section = Section(sid, index, label, title, "chapter", True, None, paragraphs)
+        if FRONT_TITLES.match(title):
+            section.kind, section.include, section.reason = "front", False, "front matter"
+        elif BACK_TITLES.match(title):
+            section.kind, section.include, section.reason = "back", False, "back matter"
+        elif re.match(r"^appendix\b", f"{label} {title}".strip(), re.I):
+            section.kind = "appendix"
+        if section.include and section.words < MIN_WORDS and not label:
+            section.include, section.reason, section.kind = False, "too short", "other"
+        sections.append(section)
+    meta = doc.metadata or {}
+    digest = _sha256(path)
+    return Book(id="b_" + digest[:8], title=_norm(meta.get("title") or "") or path.stem,
+                author=_norm(meta.get("author") or "") or "Unknown author", language="en", source="pdf",
+                source_sha256=digest, sections=sections)
