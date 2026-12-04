@@ -1,0 +1,21 @@
+{
+  "id": "b_ab12cd34",
+  "title": "The Yosemite",
+  "author": "John Muir",
+  "language": "en",
+  "source": "epub",
+  "added_at": 1796385600.0,
+  "has_cover": true,
+  "status": "tuning",
+  "words_included": 60584,
+  "est_audio_s": 23450.0,
+  "sections": [
+    {"id": "s02", "index": 2, "label": "", "title": "Project Gutenberg header", "kind": "front", "include": false, "reason": "front matter", "words": 318, "est_audio_s": 123.0},
+    {"id": "s03", "index": 3, "label": "Chapter 1", "title": "The Approach to the Valley", "kind": "chapter", "include": true, "reason": null, "words": 10936, "est_audio_s": 4233.0},
+    {"id": "s05", "index": 5, "label": "Chapter 3", "title": "Snow-Storms", "kind": "chapter", "include": true, "reason": null, "words": 1878, "est_audio_s": 727.0},
+    {"id": "s19", "index": 19, "label": "Appendix A", "title": "Legislation", "kind": "appendix", "include": true, "reason": null, "words": 1823, "est_audio_s": 705.0},
+    {"id": "s20", "index": 20, "label": "Appendix B", "title": "Table of Distances", "kind": "appendix", "include": false, "reason": "table", "words": 147, "est_audio_s": 57.0},
+    {"id": "s22", "index": 22, "label": "", "title": "Project Gutenberg License", "kind": "back", "include": false, "reason": "back matter", "words": 2913, "est_audio_s": 1127.0}
+  ],
+  "output": {"folder": null, "m4b": null}
+}

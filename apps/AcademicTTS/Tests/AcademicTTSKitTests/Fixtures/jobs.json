@@ -1,0 +1,67 @@
+{
+  "jobs": [
+    {
+      "id": "j_20261204_0941_ab12",
+      "kind": "render",
+      "book_id": "b_ab12cd34",
+      "book_title": "The Yosemite",
+      "author": "John Muir",
+      "status": "done",
+      "pause_reason": null,
+      "message": null,
+      "phase": "package",
+      "phases": {
+        "extract": {"done": 1, "total": 1},
+        "enrich": {"done": 61, "total": 61},
+        "narrate": {"done": 1004, "total": 1004},
+        "package": {"done": 18, "total": 18}
+      },
+      "progress": 1.0,
+      "current": null,
+      "eta_s": 0,
+      "audio_done_s": 23400.0,
+      "audio_total_s": 23400.0,
+      "created_at": 1796391660.0,
+      "started_at": 1796391662.5,
+      "finished_at": 1796405400.0,
+      "settings": {
+        "voice": "drama3-narrator",
+        "expressiveness": 55,
+        "direction": "",
+        "advanced": {"paragraph_pause_s": 0.75, "read_titles": true, "allowed_kinds": null}
+      },
+      "take_id": null,
+      "output": {
+        "folder": "/Users/scottyang/Audiobooks/John Muir – The Yosemite",
+        "m4b": "/Users/scottyang/Audiobooks/John Muir – The Yosemite/The Yosemite.m4b"
+      },
+      "chapters": [],
+      "events": []
+    },
+    {
+      "id": "j_20261204_1012_cd34",
+      "kind": "calibrate",
+      "book_id": null,
+      "book_title": null,
+      "author": null,
+      "status": "queued",
+      "pause_reason": null,
+      "message": null,
+      "phase": null,
+      "phases": {},
+      "progress": 0.0,
+      "current": null,
+      "eta_s": null,
+      "audio_done_s": null,
+      "audio_total_s": null,
+      "created_at": 1796393520.0,
+      "started_at": null,
+      "finished_at": null,
+      "settings": null,
+      "take_id": null,
+      "output": null,
+      "chapters": [],
+      "events": []
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "service": {"up": true, "uptime_s": 812, "version": "0.2.0"},
+  "models": {
+    "loaded": [
+      {"key": "drama3-bf16", "resident_gb": 72.7, "idle_s": 120, "unloads_in_s": 1680, "pinned": false}
+    ],
+    "busy": "synth:drama3-narrator"
+  },
+  "memory": {"total_gb": 137.4, "available_gb": 41.0, "pressure": "normal", "drama3_gb": 72.7, "llm_gb": 0.0},
+  "llm": {"model": "qwen3.8-27b-mlx", "identifier": "atts-enricher", "loaded": false, "reachable": true},
+  "zotero": {"active": false, "last_request_s_ago": 840, "queued": 0},
+  "policy": {"idle_unload_s": 1800, "pinned": false},
+  "job": {
+    "id": "j_20261204_0941_ab12",
+    "kind": "render",
+    "book_id": "b_ab12cd34",
+    "book_title": "The Yosemite",
+    "author": "John Muir",
+    "status": "running",
+    "pause_reason": null,
+    "message": null,
+    "phase": "narrate",
+    "phases": {
+      "extract": {"done": 1, "total": 1},
+      "enrich": {"done": 61, "total": 61},
+      "narrate": {"done": 412, "total": 1004},
+      "package": {"done": 0, "total": 18}
+    },
+    "progress": 0.41,
+    "current": "Ch. 6 · The Forest Trees in General",
+    "eta_s": 8100,
+    "audio_done_s": 9600.0,
+    "audio_total_s": 23400.0,
+    "created_at": 1796391660.0,
+    "started_at": 1796391662.5,
+    "finished_at": null,
+    "settings": {
+      "voice": "drama3-narrator",
+      "expressiveness": 55,
+      "direction": "Calm and unhurried, like a ranger telling a story by the fire.",
+      "advanced": {"paragraph_pause_s": 0.75, "read_titles": true, "allowed_kinds": null}
+    },
+    "take_id": null,
+    "output": {"folder": null, "m4b": null},
+    "chapters": [
+      {"section_id": "s03", "title": "Chapter 1. The Approach to the Valley", "status": "done", "progress": 1.0, "duration_s": 4262.0}
+    ],
+    "events": [
+      {"at": 1796393520.0, "text": "Paused 7 min: you were reading in Zotero"}
+    ]
+  }
+}

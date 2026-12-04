@@ -1,0 +1,37 @@
+{
+  "books": [
+    {
+      "id": "b_ab12cd34",
+      "title": "The Yosemite",
+      "author": "John Muir",
+      "language": "en",
+      "source": "epub",
+      "added_at": 1796385600.0,
+      "has_cover": true,
+      "status": "done",
+      "words_included": 60584,
+      "est_audio_s": 23450.0,
+      "sections": [
+        {"id": "s03", "index": 3, "label": "Chapter 1", "title": "The Approach to the Valley", "kind": "chapter", "include": true, "reason": null, "words": 10936, "est_audio_s": 4233.0}
+      ],
+      "output": {
+        "folder": "/Users/scottyang/Audiobooks/John Muir – The Yosemite",
+        "m4b": "/Users/scottyang/Audiobooks/John Muir – The Yosemite/The Yosemite.m4b"
+      }
+    },
+    {
+      "id": "b_9f31e0c2",
+      "title": "Attention Is All You Need",
+      "author": "Ashish Vaswani",
+      "language": "en",
+      "source": "pdf",
+      "added_at": 1796389200.0,
+      "has_cover": false,
+      "status": "new",
+      "words_included": 5212,
+      "est_audio_s": 2017.0,
+      "sections": [],
+      "output": {"folder": null, "m4b": null}
+    }
+  ]
+}

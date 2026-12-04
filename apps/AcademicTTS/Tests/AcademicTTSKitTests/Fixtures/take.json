@@ -1,0 +1,50 @@
+{
+  "id": "t_0004",
+  "book_id": "b_ab12cd34",
+  "number": 4,
+  "created_at": 1796393940.0,
+  "status": "done",
+  "favorite": false,
+  "settings": {
+    "voice": "drama3-narrator",
+    "expressiveness": 55,
+    "direction": "Calm and unhurried, like a ranger telling a story by the fire. Let the excitement build during the avalanche, then settle.",
+    "advanced": {"paragraph_pause_s": 0.75, "read_titles": true, "allowed_kinds": null}
+  },
+  "passage": {"section_id": "s05", "start": 0, "end": 3, "title": "Ch. 3 · A Ride on an Avalanche", "words": 146},
+  "duration_s": 62.1,
+  "audio_url": "/studio/takes/t_0004/audio",
+  "segments": [
+    {
+      "paragraph_id": "s05.p001",
+      "start_s": 0.0,
+      "end_s": 24.6,
+      "text": "Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them. In all my mountaineering I have enjoyed only one avalanche ride, and the start was so sudden and the end came so soon I had but little time to think of the danger that attends this sort of travel, though at such times one thinks fast.",
+      "cues": [
+        {"kind": "line", "name": "with quiet wonder", "start": 0, "end": 0},
+        {"kind": "point", "name": "pause", "start": 301, "end": 301}
+      ]
+    },
+    {
+      "paragraph_id": "s05.p002",
+      "start_s": 25.35,
+      "end_s": 42.8,
+      "text": "But I was not to get summit views of any sort that day, for deep trampling near the cañon head, where the snow was strained, started an avalanche, and I was swished down to the foot of the cañon as if by enchantment.",
+      "cues": [
+        {"kind": "line", "name": "with rising excitement", "start": 0, "end": 0},
+        {"kind": "span", "name": "emphasis", "start": 195, "end": 215}
+      ]
+    },
+    {
+      "paragraph_id": "s05.p003",
+      "start_s": 43.55,
+      "end_s": 62.1,
+      "text": "The wallowing ascent had taken nearly all day, the descent only about a minute. When the avalanche swedged and came to rest I found myself on top of the crumpled pile without bruise or scar. This was a fine experience.",
+      "cues": [
+        {"kind": "point", "name": "pause", "start": 47, "end": 47},
+        {"kind": "point", "name": "laughs softly", "start": 191, "end": 191}
+      ]
+    }
+  ],
+  "checks": {"fidelity_ok": true, "cues": 6, "cues_per_1000": 41.1, "wer": 0.04, "dropped_edits": 1, "failed_units": 0}
+}

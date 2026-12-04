@@ -1,0 +1,7 @@
+{
+  "version": 2,
+  "calibrated": false,
+  "point": {"pause": "monotone", "long pause": "natural"},
+  "span": ["emphasis"],
+  "line": {"free_form": false, "examples": []}
+}

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "calibrated": true,
+  "point": [
+    {"name": "pause", "min_level": "monotone"},
+    {"name": "long pause", "min_level": "natural"},
+    {"name": "sighs", "min_level": "theatrical"},
+    {"name": "laughs softly", "min_level": "theatrical"}
+  ],
+  "span": [
+    {"name": "emphasis", "min_level": "natural"},
+    {"name": "slow", "min_level": "lively"},
+    {"name": "whisper", "min_level": "theatrical"}
+  ],
+  "line": {
+    "free_form": true,
+    "min_level": "natural",
+    "examples": ["with quiet wonder", "calm and warm", "with rising excitement", "solemnly", "gently amused"]
+  }
+}

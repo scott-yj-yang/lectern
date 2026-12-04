@@ -1,0 +1,50 @@
+{
+  "takes": [
+    {
+      "id": "t_0001",
+      "book_id": "b_ab12cd34",
+      "number": 1,
+      "created_at": 1796390000.0,
+      "status": "done",
+      "favorite": true,
+      "settings": {
+        "voice": "drama3-narrator",
+        "expressiveness": 20,
+        "direction": "",
+        "advanced": {"paragraph_pause_s": 0.75, "read_titles": true, "allowed_kinds": ["point", "span"]}
+      },
+      "passage": {"section_id": "s05", "start": 0, "end": 1, "title": "Ch. 3 · A Ride on an Avalanche", "words": 63},
+      "duration_s": 24.1,
+      "audio_url": "/studio/takes/t_0001/audio",
+      "segments": [
+        {
+          "paragraph_id": "s05.p001",
+          "start_s": 0.0,
+          "end_s": 24.1,
+          "text": "Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them.",
+          "cues": []
+        }
+      ],
+      "checks": {"fidelity_ok": true, "cues": 0, "cues_per_1000": 0.0, "wer": null, "dropped_edits": 0, "failed_units": 0}
+    },
+    {
+      "id": "t_0002",
+      "book_id": "b_ab12cd34",
+      "number": 2,
+      "created_at": 1796390600.0,
+      "status": "failed",
+      "favorite": false,
+      "settings": {
+        "voice": "drama3-2008",
+        "expressiveness": 80,
+        "direction": "Breathless.",
+        "advanced": {"paragraph_pause_s": 0.75, "read_titles": true, "allowed_kinds": null}
+      },
+      "passage": {"section_id": "s05", "start": 0, "end": 1, "title": "Ch. 3 · A Ride on an Avalanche", "words": 63},
+      "duration_s": null,
+      "audio_url": null,
+      "segments": [],
+      "checks": null
+    }
+  ]
+}

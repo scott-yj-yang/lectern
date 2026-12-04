@@ -1,0 +1,319 @@
+import Foundation
+
+public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
+    /// The service did not answer (not running, wrong port, …).
+    case unreachable(String)
+    /// 401/403: the token file is missing or does not match the service.
+    case unauthorized
+    /// Any other non-2xx answer, with the service's own message.
+    case http(status: Int, message: String)
+    case decoding(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unreachable: return "The academic-tts service is not running."
+        case .unauthorized: return "The service rejected the API key (~/Library/Application Support/academic-tts/api.token)."
+        case .http(_, let message): return message
+        case .decoding(let what): return "Unexpected answer from the service (\(what))."
+        }
+    }
+}
+
+/// Sends one HTTP request. The default uses URLSession; tests inject a stub.
+public typealias HTTPTransport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
+
+/// Talks to the academic-tts service (plan: API contract). Every request carries the Bearer token
+/// read from the service's token file; the token never goes into a URL (audio is downloaded with
+/// the header into a temp file and then played from disk).
+public actor APIClient {
+    public static let defaultBaseURL = URL(string: "http://127.0.0.1:8000")!
+    public static var defaultTokenURL: URL {
+        URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Application Support/academic-tts/api.token")
+    }
+
+    public nonisolated let baseURL: URL
+    public nonisolated let tokenURL: URL
+    private let transport: HTTPTransport
+
+    public init(baseURL: URL = APIClient.defaultBaseURL, tokenURL: URL = APIClient.defaultTokenURL,
+                transport: HTTPTransport? = nil) {
+        self.baseURL = baseURL
+        self.tokenURL = tokenURL
+        self.transport = transport ?? Self.urlSessionTransport()
+    }
+
+    private static func urlSessionTransport() -> HTTPTransport {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 60
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: config)
+        return { request in
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            return (data, http)
+        }
+    }
+
+    // MARK: Requests
+
+    /// The token, re-read every time so a rotated key is picked up without restarting the app.
+    public nonisolated func token() -> String? {
+        guard let raw = try? String(contentsOf: tokenURL, encoding: .utf8) else { return nil }
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? nil : token
+    }
+
+    /// Absolute URL of a route (no credentials in it).
+    public nonisolated func url(path: String, query: [URLQueryItem] = []) -> URL {
+        var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
+        components.path = (components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path) + path
+        components.queryItems = query.isEmpty ? nil : query
+        return components.url!
+    }
+
+    /// Kept for the plan's interface name: the absolute URL of an audio route. Never add the token
+    /// to it; use `downloadAudio(path:)` to fetch the file.
+    public nonisolated func audioURL(path: String) -> URL { url(path: path) }
+
+    public nonisolated func request(_ method: String, _ path: String, query: [URLQueryItem] = [],
+                                    body: Data? = nil, accept: String = "application/json",
+                                    timeout: TimeInterval = 60) -> URLRequest {
+        var req = URLRequest(url: url(path: path, query: query), timeoutInterval: timeout)
+        req.httpMethod = method
+        req.setValue(accept, forHTTPHeaderField: "Accept")
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if let token = token() { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        return req
+    }
+
+    private func perform(_ request: URLRequest) async throws -> Data {
+        let data: Data, response: HTTPURLResponse
+        do {
+            (data, response) = try await transport(request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch let error as URLError {
+            throw APIClientError.unreachable(error.localizedDescription)
+        }
+        switch response.statusCode {
+        case 200..<300: return data
+        case 401, 403: throw APIClientError.unauthorized
+        default: throw APIClientError.http(status: response.statusCode, message: Self.message(from: data, status: response.statusCode))
+        }
+    }
+
+    /// FastAPI `{"detail": "…"}` / `{"detail": [{"msg": …}]}` or the service's `{"error": {"message": …}}`.
+    static func message(from data: Data, status: Int) -> String {
+        if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            if let detail = obj["detail"] as? String { return detail }
+            if let details = obj["detail"] as? [[String: Any]] {
+                let msgs = details.compactMap { $0["msg"] as? String }
+                if !msgs.isEmpty { return msgs.joined(separator: "; ") }
+            }
+            if let error = obj["error"] as? [String: Any], let message = error["message"] as? String { return message }
+            if let message = obj["message"] as? String { return message }
+        }
+        return HTTPURLResponse.localizedString(forStatusCode: status).capitalizedFirst
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ data: Data, _ path: String) throws -> T {
+        do {
+            return try StudioJSON.decode(type, from: data)
+        } catch {
+            throw APIClientError.decoding("\(path): \(error)")
+        }
+    }
+
+    private func get<T: Decodable>(_ type: T.Type, _ path: String, query: [URLQueryItem] = []) async throws -> T {
+        try decode(type, try await perform(request("GET", path, query: query)), path)
+    }
+
+    private func send<T: Decodable>(_ type: T.Type, _ method: String, _ path: String,
+                                    json body: some Encodable, timeout: TimeInterval = 60) async throws -> T {
+        let data = try StudioJSON.encode(body)
+        return try decode(type, try await perform(request(method, path, body: data, timeout: timeout)), path)
+    }
+
+    private func sendIgnoringBody(_ method: String, _ path: String, json body: some Encodable,
+                                  timeout: TimeInterval = 60) async throws {
+        _ = try await perform(request(method, path, body: try StudioJSON.encode(body), timeout: timeout))
+    }
+
+    // MARK: Status
+
+    /// `/studio/status`; against a service without the Studio (0.1) it maps `/admin/status`.
+    public func status() async throws -> StudioStatus {
+        do {
+            return try await get(StudioStatus.self, "/studio/status")
+        } catch APIClientError.http(404, _) {
+            let legacy = try await get(LegacyAdminStatus.self, "/admin/status")
+            return StudioStatus(legacy: legacy)
+        }
+    }
+
+    public func voices() async throws -> [Voice] {
+        try await get(VoicesResponse.self, "/v1/audio/voices").voices
+    }
+
+    // MARK: Books
+
+    public func books() async throws -> [Book] {
+        try await get(BooksResponse.self, "/studio/books").books
+    }
+
+    public func importBook(path: String) async throws -> Book {
+        try await send(Book.self, "POST", "/studio/books", json: ImportBody(path: path), timeout: 300)
+    }
+
+    public func book(id: String) async throws -> Book {
+        try await get(Book.self, "/studio/books/\(id)")
+    }
+
+    public func deleteBook(id: String) async throws {
+        _ = try await perform(request("DELETE", "/studio/books/\(id)"))
+    }
+
+    public func setIncluded(bookID: String, _ include: [String: Bool]) async throws -> Book {
+        try await send(Book.self, "PATCH", "/studio/books/\(bookID)/sections", json: IncludeBody(include: include))
+    }
+
+    public func section(bookID: String, sectionID: String) async throws -> SectionText {
+        try await get(SectionText.self, "/studio/books/\(bookID)/sections/\(sectionID)")
+    }
+
+    public enum PassageMode: String, Sendable { case suggest, random }
+
+    public func passages(bookID: String, mode: PassageMode) async throws -> [Passage] {
+        try await get(PassagesResponse.self, "/studio/books/\(bookID)/passages",
+                      query: [URLQueryItem(name: "mode", value: mode.rawValue)]).passages
+    }
+
+    public func coverData(bookID: String) async throws -> Data {
+        try await perform(request("GET", "/studio/books/\(bookID)/cover", accept: "image/*"))
+    }
+
+    // MARK: Takes
+
+    public func createTake(bookID: String, passage: Passage, settings: StyleSettings) async throws -> JobSummary {
+        try await send(JobSummary.self, "POST", "/studio/books/\(bookID)/takes", json: TakeBody(passage: passage, settings: settings))
+    }
+
+    public func takes(bookID: String) async throws -> [Take] {
+        try await get(TakesResponse.self, "/studio/books/\(bookID)/takes").takes
+    }
+
+    public func take(id: String) async throws -> Take {
+        try await get(Take.self, "/studio/takes/\(id)")
+    }
+
+    public func setFavorite(takeID: String, _ favorite: Bool) async throws -> Take {
+        try await send(Take.self, "PATCH", "/studio/takes/\(takeID)", json: FavoriteBody(favorite: favorite))
+    }
+
+    // MARK: Renders and jobs
+
+    public func startRender(bookID: String, settings: StyleSettings, sections: [String]?, fromTake: String?) async throws -> JobSummary {
+        try await send(JobSummary.self, "POST", "/studio/books/\(bookID)/renders",
+                       json: RenderBody(settings: settings, sections: sections, fromTake: fromTake))
+    }
+
+    public func jobs() async throws -> [JobSummary] {
+        try await get(JobsResponse.self, "/studio/jobs").jobs
+    }
+
+    public func job(id: String) async throws -> JobSummary {
+        try await get(JobSummary.self, "/studio/jobs/\(id)")
+    }
+
+    public func pause(jobID: String) async throws -> JobSummary {
+        try await send(JobSummary.self, "POST", "/studio/jobs/\(jobID)/pause", json: Empty())
+    }
+
+    public func resume(jobID: String) async throws -> JobSummary {
+        try await send(JobSummary.self, "POST", "/studio/jobs/\(jobID)/resume", json: Empty())
+    }
+
+    public func cancel(jobID: String) async throws -> JobSummary {
+        try await send(JobSummary.self, "POST", "/studio/jobs/\(jobID)/cancel", json: Empty())
+    }
+
+    // MARK: Palette and settings
+
+    public func palette() async throws -> Palette {
+        try await get(Palette.self, "/studio/palette")
+    }
+
+    public func prefs() async throws -> StudioPrefs {
+        try await get(StudioPrefs.self, "/studio/settings")
+    }
+
+    public func updatePrefs(_ prefs: StudioPrefs) async throws -> StudioPrefs {
+        try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: prefs)
+    }
+
+    /// Applies and persists the idle-unload time for every model (like the old menu's submenu).
+    public func setIdlePolicy(seconds: Int) async throws {
+        try await sendIgnoringBody("POST", "/studio/policy", json: PolicyBody(idleUnloadS: seconds))
+    }
+
+    // MARK: Models (existing admin routes)
+
+    /// Loads Drama 3 with the default voice and runs a short synthesis.
+    public func warmup() async throws {
+        try await sendIgnoringBody("POST", "/admin/warmup", json: Empty(), timeout: 600)
+    }
+
+    /// Unloads every TTS model.
+    public func unloadModels() async throws {
+        try await sendIgnoringBody("POST", "/admin/unload", json: Empty(), timeout: 120)
+    }
+
+    // MARK: Audio
+
+    /// Downloads `/studio/takes/{id}/audio` or a chapter's audio with the Authorization header into
+    /// a temp `.m4a` and returns its file URL (AVPlayer then plays the local file).
+    public func downloadAudio(path: String) async throws -> URL {
+        let data = try await perform(request("GET", path, accept: "audio/mp4", timeout: 300))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("academic-tts-audio", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let name = path.split(separator: "/").filter { $0 != "studio" && $0 != "audio" }.joined(separator: "-")
+        let file = dir.appendingPathComponent((name.isEmpty ? UUID().uuidString : name) + ".m4a")
+        try data.write(to: file, options: .atomic)
+        return file
+    }
+
+    /// The SSE request for `/studio/events` (used by `EventStream`).
+    public nonisolated func eventsRequest() -> URLRequest {
+        var req = request("GET", "/studio/events", accept: "text/event-stream", timeout: 45)
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        return req
+    }
+}
+
+// MARK: - Request bodies
+
+private struct Empty: Encodable {}
+private struct ImportBody: Encodable { let path: String }
+private struct IncludeBody: Encodable { let include: [String: Bool] }
+private struct TakeBody: Encodable { let passage: Passage; let settings: StyleSettings }
+private struct FavoriteBody: Encodable { let favorite: Bool }
+private struct PolicyBody: Encodable { let idleUnloadS: Int }
+
+private struct RenderBody: Encodable {
+    let settings: StyleSettings
+    let sections: [String]?
+    let fromTake: String?
+
+    enum CodingKeys: String, CodingKey { case settings, sections, fromTake }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(settings, forKey: .settings)
+        try c.encode(sections, forKey: .sections)  // null = every included section
+        try c.encode(fromTake, forKey: .fromTake)
+    }
+}

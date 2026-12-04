@@ -1,0 +1,47 @@
+{
+  "id": "j_20261204_0941_ab12",
+  "kind": "render",
+  "book_id": "b_ab12cd34",
+  "book_title": "The Yosemite",
+  "author": "John Muir",
+  "status": "running",
+  "pause_reason": null,
+  "message": null,
+  "phase": "narrate",
+  "phases": {
+    "extract": {"done": 1, "total": 1},
+    "enrich": {"done": 61, "total": 61},
+    "narrate": {"done": 412, "total": 1004},
+    "package": {"done": 0, "total": 18}
+  },
+  "progress": 0.41,
+  "current": "Ch. 6 · The Forest Trees in General",
+  "eta_s": 8100,
+  "audio_done_s": 9600.0,
+  "audio_total_s": 23400.0,
+  "created_at": 1796391660.0,
+  "started_at": 1796391662.5,
+  "finished_at": null,
+  "settings": {
+    "voice": "drama3-narrator",
+    "expressiveness": 55,
+    "direction": "Calm and unhurried, like a ranger telling a story by the fire.",
+    "advanced": {"paragraph_pause_s": 0.75, "read_titles": true, "allowed_kinds": null}
+  },
+  "take_id": null,
+  "output": {"folder": null, "m4b": null},
+  "chapters": [
+    {"section_id": "s03", "title": "Chapter 1. The Approach to the Valley", "status": "done", "progress": 1.0, "duration_s": 4262.0},
+    {"section_id": "s04", "title": "Chapter 2. Winter Storms and Spring Floods", "status": "done", "progress": 1.0, "duration_s": 861.0},
+    {"section_id": "s05", "title": "Chapter 3. Snow-Storms", "status": "done", "progress": 1.0, "duration_s": 729.0},
+    {"section_id": "s06", "title": "Chapter 4. Snow Banners", "status": "done", "progress": 1.0, "duration_s": 1540.0},
+    {"section_id": "s07", "title": "Chapter 5. The Trees of the Valley", "status": "done", "progress": 1.0, "duration_s": 451.0},
+    {"section_id": "s08", "title": "Chapter 6. The Forest Trees in General", "status": "running", "progress": 0.22, "duration_s": null},
+    {"section_id": "s09", "title": "Chapter 7. The Big Trees", "status": "pending", "progress": 0.0, "duration_s": null}
+  ],
+  "events": [
+    {"at": 1796391662.5, "text": "Started render: 17 sections, Expressiveness 55"},
+    {"at": 1796393520.0, "text": "Paused 7 min: you were reading in Zotero"},
+    {"at": 1796393940.0, "text": "Resumed after 1 min of quiet"}
+  ]
+}

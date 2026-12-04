@@ -1,0 +1,9 @@
+{
+  "service": {"up": true, "uptime_s": 45, "version": "0.2.0"},
+  "models": {"loaded": [], "busy": null},
+  "memory": {"total_gb": 137.4, "available_gb": 112.3, "pressure": "normal", "drama3_gb": 0.0, "llm_gb": 0.0},
+  "llm": {"model": "qwen3.8-27b-mlx", "identifier": "atts-enricher", "loaded": false, "reachable": false},
+  "zotero": {"active": false, "last_request_s_ago": null, "queued": 0},
+  "policy": {"idle_unload_s": 0, "pinned": false},
+  "job": null
+}

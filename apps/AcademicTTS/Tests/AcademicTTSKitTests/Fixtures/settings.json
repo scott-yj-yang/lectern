@@ -1,0 +1,8 @@
+{
+  "batch_holdoff_s": 60,
+  "enrich_holdoff_s": 300,
+  "output_dir": "~/Audiobooks",
+  "asr_check": true,
+  "llm_model": "qwen3.8-27b-mlx",
+  "default_voice": "drama3-narrator"
+}

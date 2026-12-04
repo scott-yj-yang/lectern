@@ -1,0 +1,9 @@
+{
+  "voices": [
+    {"id": "drama3-narrator", "name": "Drama 3 · Narrator (BF16)", "model": "drama3-bf16"},
+    {"id": "drama3-2008", "name": "Drama 3 · Voice 2008 (female)", "model": "drama3-bf16"},
+    {"id": "drama3-2009", "name": "Drama 3 · Voice 2009 (male)", "model": "drama3-bf16"},
+    {"id": "drama3-2005", "name": "Drama 3 · Voice 2005 (male, lighter)", "model": "drama3-bf16"},
+    {"id": "drama3-narrator-int8", "name": "Drama 3 · Narrator (8-bit, faster)", "model": "drama3-int8"}
+  ]
+}

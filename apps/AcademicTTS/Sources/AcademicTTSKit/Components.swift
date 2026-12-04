@@ -1,0 +1,151 @@
+import AppKit
+import SwiftUI
+
+// Shared colors and small views used by the panel and the Studio window.
+
+extension Color {
+    init(hex: UInt32, opacity: Double = 1) {
+        self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
+                  blue: Double(hex & 0xFF) / 255, opacity: opacity)
+    }
+}
+
+/// The approved mockups' colors (system blue/purple/orange/green in dark mode).
+public enum Tint {
+    public static let blue = Color(hex: 0x0A84FF)
+    /// Line-style cue pills.
+    public static let purple = Color(hex: 0xBF5AF2)
+    /// Vocal events / emotion cue pills; "Tuning" badges.
+    public static let orange = Color(hex: 0xFF9F0A)
+    public static let green = Color(hex: 0x30D158)
+    public static let red = Color(hex: 0xFF453A)
+    /// "Other" memory in the panel's stacked bar.
+    public static let otherMemory = Color(hex: 0xA1A1A8)
+}
+
+/// White (light) / dark-gray (dark) rounded card, like the panel mockup's sections.
+struct Card<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+    }
+}
+
+/// "ZOTERO          idle · last sentence 14 min ago"
+struct CardLabel: View {
+    var title: String
+    var detail: String = ""
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(0.5)
+            Spacer(minLength: 8)
+            Text(detail).font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.bottom, 6)
+    }
+}
+
+/// Flat rounded button used in the panel ("❚❚ Pause", "Open Studio").
+struct PanelButtonStyle: ButtonStyle {
+    var prominent = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .medium))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .foregroundStyle(prominent ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(prominent ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(.primary.opacity(0.08))))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .contentShape(Rectangle())
+    }
+}
+
+/// A book's cover image, or a generated one (green cloth with the title) like the mockups.
+public struct BookCover: View {
+    var title: String
+    var image: NSImage?
+    var width: CGFloat
+
+    public init(title: String, image: NSImage?, width: CGFloat) {
+        self.title = title
+        self.image = image
+        self.width = width
+    }
+
+    public var body: some View {
+        let height = width * 46 / 34
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            } else {
+                LinearGradient(colors: [Color(hex: 0x2F5D4A), Color(hex: 0x1B3A2E)], startPoint: .top, endPoint: .bottom)
+                    .overlay {
+                        Text(title.uppercased())
+                            .font(.custom("Georgia", size: max(5, width * 0.19)).weight(.semibold))
+                            .foregroundStyle(Color(hex: 0xE9DFC6))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                            .minimumScaleFactor(0.5)
+                            .padding(2)
+                    }
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: width > 30 ? 3 : 2, style: .continuous))
+        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Small colored dot + text ("● Ready · Drama 3 in memory").
+struct StatusDot: View {
+    var color: Color
+    var size: CGFloat = 7
+    var body: some View { Circle().fill(color).frame(width: size, height: size) }
+}
+
+/// Puts the app in front (it is a menu bar app, so windows would otherwise open behind others).
+@MainActor
+public enum AppActivation {
+    public static func bringToFront() {
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        NSApp.activate()
+    }
+
+    /// Back to a menu-bar-only app (no Dock icon) once no regular window is open.
+    public static func returnToMenuBarIfNoWindows() {
+        let visible = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && $0.canBecomeMain }
+        if !visible { NSApp.setActivationPolicy(.accessory) }
+    }
+}
+
+extension Voice {
+    /// "Drama 3 · Narrator (BF16)" → "Narrator".
+    public var shortName: String { Self.shortName(name) }
+
+    static func shortName(_ name: String) -> String {
+        var s = name
+        if let range = s.range(of: " · ") { s = String(s[range.upperBound...]) }
+        if let paren = s.range(of: " (") { s = String(s[..<paren.lowerBound]) }
+        return s
+    }
+}
+
+extension AppState {
+    /// "Narrator" for "drama3-narrator" (from /v1/audio/voices when loaded).
+    public func voiceName(_ id: String) -> String {
+        if let v = voices.first(where: { $0.id == id }) { return v.shortName }
+        let bare = id.replacingOccurrences(of: "drama3-", with: "")
+        return bare.prefix(1).uppercased() + bare.dropFirst()
+    }
+}

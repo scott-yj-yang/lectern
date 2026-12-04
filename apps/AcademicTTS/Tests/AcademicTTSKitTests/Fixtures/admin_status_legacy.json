@@ -1,0 +1,29 @@
+{
+  "worker_alive": true,
+  "busy": null,
+  "busy_for_s": null,
+  "queue_depth": 0,
+  "queue_max": 8,
+  "loaded_models": {
+    "drama3-bf16": {"load_seconds": 14.2, "resident_gb": 72.7, "idle_s": 120, "pinned": false, "unloads_in_s": 1680}
+  },
+  "memory": {
+    "mlx_active_gb": 72.7,
+    "mlx_peak_gb": 75.1,
+    "mlx_cache_gb": 0.4,
+    "budget_gb": 100,
+    "system_total_gb": 137.4,
+    "system_available_gb": 41.0,
+    "swap_used_gb": 0.0,
+    "pressure": "normal"
+  },
+  "last_unload": null,
+  "policy": {
+    "drama3-bf16": {"idle_unload_s": 1800, "pinned": false, "preload": false},
+    "drama3-int8": {"idle_unload_s": 1800, "pinned": false, "preload": false}
+  },
+  "release_under_pressure": true,
+  "counters": {},
+  "uptime_s": 812,
+  "versions": {"mlx": "0.32.5", "mlx-audio": "0.6.9", "fastapi": "0.115.0"}
+}

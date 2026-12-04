@@ -1,0 +1,242 @@
+import AppKit
+import SwiftUI
+
+/// The menu bar panel (approved mockup B "Rich panel"): header with service state and ⋯ menu,
+/// Zotero card, Audiobook card, Memory card, footer.
+public struct PanelView: View {
+    @Environment(AppState.self) private var state
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
+
+    public init() {}
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            PanelHeader()
+            if let alert = state.alert {
+                AlertBanner(text: alert) { state.alert = nil }
+            }
+            if state.serviceUp {
+                ZoteroCard()
+                AudiobookCard(openStudio: openStudio)
+                MemoryCard()
+            } else {
+                ServiceDownCard(openStudio: openStudio)
+            }
+            PanelFooter(openSettings: showSettings)
+        }
+        .padding(.top, 13)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 11)
+        .frame(width: 348)
+        .font(.system(size: 13))
+    }
+
+    private func openStudio() {
+        AppActivation.bringToFront()
+        openWindow(id: "studio")
+    }
+
+    private func showSettings() {
+        AppActivation.bringToFront()
+        openSettings()
+    }
+}
+
+// MARK: - Header
+
+struct PanelHeader: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        HStack(spacing: 9) {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color(hex: 0x222938))
+                .frame(width: 26, height: 26)
+                .overlay(Image(systemName: "waveform").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Academic TTS").font(.system(size: 13.5, weight: .semibold))
+                HStack(spacing: 5) {
+                    if state.actionNote != nil {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        StatusDot(color: dotColor)
+                    }
+                    Text(line).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer()
+            ServiceMenu {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.06)))
+            }
+            .accessibilityLabel("Service and app menu")
+        }
+    }
+
+    private var dotColor: Color {
+        switch state.connection {
+        case .unreachable: return Tint.red
+        case .connecting: return .gray
+        case .live, .polling:
+            if state.status?.zotero.active == true { return Tint.blue }
+            return Color(hex: 0x34C759)
+        }
+    }
+
+    private var line: String {
+        if let note = state.actionNote { return note }
+        switch state.connection {
+        case .connecting: return "Connecting to the service…"
+        case .unreachable: return "Service not running"
+        case .live, .polling: break
+        }
+        guard let s = state.status else { return "Connecting to the service…" }
+        if s.isLoadingModel { return "Loading Drama 3… (about 15 s)" }
+        if s.zotero.active { return "Reading for Zotero" }
+        if s.models.loaded.isEmpty { return "Ready · loads on the next request" }
+        let pinned = s.models.loaded.contains(where: \.pinned) ? " (kept loaded)" : ""
+        return "Ready · Drama 3 in memory" + pinned
+    }
+}
+
+/// Restart / stop / start the service, copy the API key, open the log, quit.
+struct ServiceMenu<Label: View>: View {
+    @Environment(AppState.self) private var state
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        Menu {
+            let up = state.serviceUp
+            let busy = state.actionNote != nil
+            Button("Start Service") { Task { await state.runService(.start) } }.disabled(up || busy)
+            Button("Restart Service") { Task { await state.runService(.restart) } }.disabled(!up || busy)
+            Button("Stop Service (frees all memory)") { Task { await state.runService(.stop) } }.disabled(!up || busy)
+            Divider()
+            Button("Copy API Key") { ServiceControl.copyAPIKey(tokenURL: state.client.tokenURL) }
+            Button("Open Log") { ServiceControl.openLog() }
+            Divider()
+            Button("Quit Academic TTS") { NSApp.terminate(nil) }
+                .help("The service keeps running. Open “Academic TTS” again from Spotlight or ~/Applications.")
+        } label: {
+            label
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+}
+
+// MARK: - Service not running
+
+struct ServiceDownCard: View {
+    @Environment(AppState.self) private var state
+    var openStudio: () -> Void
+
+    var body: some View {
+        Card {
+            if state.connection == .connecting {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Connecting to the service…").foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 60)
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "power.circle")
+                        .font(.system(size: 26, weight: .light))
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Service not running").font(.system(size: 13, weight: .semibold))
+                        Text("Zotero read-aloud and audiobooks need the academic-tts service. Starting it uses no memory until a voice is needed.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                HStack(spacing: 7) {
+                    Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
+                        .buttonStyle(PanelButtonStyle(prominent: true))
+                        .disabled(state.actionNote != nil)
+                    Button("Open Log") { ServiceControl.openLog() }
+                        .buttonStyle(PanelButtonStyle())
+                }
+                .padding(.top, 10)
+            }
+        }
+    }
+}
+
+struct AlertBanner: View {
+    var text: String
+    var dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tint.orange)
+            Text(text).font(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Dismiss")
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tint.orange.opacity(0.14)))
+    }
+}
+
+// MARK: - Footer
+
+struct PanelFooter: View {
+    @Environment(AppState.self) private var state
+    var openSettings: () -> Void
+
+    var body: some View {
+        HStack {
+            Button { openSettings() } label: { Label("Settings", systemImage: "gearshape") }
+                .buttonStyle(.plain)
+            Spacer()
+            ServiceMenu {
+                Text(serviceText).lineLimit(1)
+            }
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 2)
+    }
+
+    private var serviceText: String {
+        guard state.serviceUp, let s = state.status else { return "Service: stopped · ⋯ start" }
+        let version = s.isLegacy ? "" : " \(s.service.version)"
+        return "Service\(version): running · ⋯ restart / stop"
+    }
+}
+
+#Preview("Panel · narrating") {
+    PanelView()
+        .environment(PreviewData.appState())
+}
+
+#Preview("Panel · paused for Zotero") {
+    let state = PreviewData.appState()
+    state.status?.job = PreviewData.zoteroPausedJob
+    state.status?.zotero = ZoteroInfo(active: true, lastRequestSAgo: 2, queued: 1)
+    state.jobs[PreviewData.zoteroPausedJob.id] = PreviewData.zoteroPausedJob
+    return PanelView().environment(state)
+}
+
+#Preview("Panel · idle") {
+    let state = PreviewData.appState(status: PreviewData.idleStatus)
+    state.jobs = [:]
+    return PanelView().environment(state)
+}
+
+#Preview("Panel · service down") {
+    PanelView()
+        .environment(PreviewData.appState(status: nil, connection: .unreachable("Could not connect to the server.")))
+}
