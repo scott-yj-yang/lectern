@@ -1,0 +1,172 @@
+"""Enrichment: the LLM proposes cue edits as JSON; Python applies them as offsets and
+drops anything that would not land exactly, so the book's words never change."""
+
+from __future__ import annotations
+
+import random
+import re
+
+import pytest
+
+from academic_tts.config import PROJECT_ROOT
+from academic_tts.studio.cues import escape_book_text, load_palette, render_tts_text
+from academic_tts.studio.enrich import Enricher, apply_edits, build_request, level_for, make_windows
+from academic_tts.studio.textmodel import Paragraph
+
+P1 = ("Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them. "
+      "In all my mountaineering I have enjoyed only one avalanche ride, and the start was so sudden I had but "
+      "little time to think of the danger, though at such times one thinks fast.")
+P2 = ("The wallowing ascent had taken nearly all day, the descent only about a minute. "
+      "When the avalanche swedged and came to rest I found myself on top of the crumpled pile without bruise or scar. "
+      "This was a fine experience.")
+PALETTE = load_palette(PROJECT_ROOT / "config" / "cues.toml")
+SETTINGS = {"expressiveness": 55, "direction": "Calm, like a ranger by the fire."}
+
+
+def paras():
+    return [Paragraph("s05.p001", "subheading", "A Ride On An Avalanche"),
+            Paragraph("s05.p002", "text", P1), Paragraph("s05.p003", "text", P2)]
+
+
+class FakeLLM:
+    model_key = "fake-model"
+
+    def __init__(self, edits):
+        self.edits, self.calls = edits, []
+
+    def chat_json(self, system, user, schema, **kw):
+        self.calls.append({"system": system, "user": user, "schema": schema, **kw})
+        edits = self.edits(user) if callable(self.edits) else self.edits
+        return {"edits": edits}, {"completion_tokens": 10}
+
+
+def test_level_boundaries():
+    assert [level_for(x) for x in (0, 15, 16, 40, 41, 70, 71, 100)] == [
+        "monotone", "monotone", "natural", "natural", "lively", "lively", "theatrical", "theatrical"]
+
+
+def test_windows_respect_paragraphs():
+    long = Paragraph("s01.p009", "text", "word " * 1500)
+    ps = paras() + [long, Paragraph("s01.p010", "text", "Short one here.")]
+    windows = make_windows(ps, target_words=60)
+    assert all(p.kind == "text" for w in windows for p in w.paragraphs)
+    assert [[p.id for p in w.paragraphs] for w in windows] == [["s05.p002"], ["s05.p003"], ["s01.p009"], ["s01.p010"]]
+    assert windows[1].context.id == "s05.p002" and windows[0].context is None
+    assert len(make_windows(paras(), target_words=1000)) == 1
+
+
+def test_build_request_numbers_sentences_and_caps():
+    window = make_windows(paras())[0]
+    system, user, schema, cap = build_request(window, SETTINGS, PALETTE)
+    assert "[1] Few Yosemite visitors" in user and "[4] When the avalanche swedged" in user
+    assert "Calm, like a ranger by the fire." in user
+    assert "never change" in system.lower()
+    kinds = schema["properties"]["edits"]["items"]["properties"]["kind"]["enum"]
+    assert kinds[0] == "line" and "pause" in kinds and "emphasis" in kinds and "slow" in kinds and "whisper" not in kinds
+    words = len(P1.split()) + len(P2.split())
+    assert cap == round(words * 20 / 1000)
+
+
+def test_apply_edits_offsets():
+    window = make_windows(paras())[0]
+    edits = [{"sentence": 1, "kind": "line", "cue": "with quiet wonder", "phrase": ""},
+             {"sentence": 2, "kind": "pause", "cue": "pause", "phrase": "though at such times"},
+             {"sentence": 3, "kind": "emphasis", "cue": "emphasis", "phrase": "only about a minute"}]
+    result = apply_edits(window, edits, PALETTE, "lively", cap=10)
+    assert result.dropped == []
+    c1 = result.cues["s05.p002"]
+    assert [(c.kind, c.name, c.start) for c in c1] == [("line", "with quiet wonder", 0),
+                                                       ("point", "pause", P1.index("though at such times"))]
+    (span,) = result.cues["s05.p003"]
+    assert P2[span.start:span.end] == "only about a minute"
+    assert render_tts_text(P2, [span]).startswith("The wallowing ascent had taken nearly all day, the descent "
+                                                  "<emphasis>only about a minute</emphasis>.")
+
+
+def test_apply_drops_bad_edits():
+    window = make_windows(paras())[0]
+    edits = [{"sentence": 99, "kind": "pause", "cue": "pause", "phrase": "x y"},                    # unknown sentence
+             {"sentence": 1, "kind": "whisper", "cue": "whisper", "phrase": "snow avalanches"},      # not allowed (lively)
+             {"sentence": 1, "kind": "pause", "cue": "pause", "phrase": "not in the sentence"},     # phrase missing
+             {"sentence": 1, "kind": "line", "cue": "(softly)", "phrase": ""},                      # bad words
+             {"sentence": 3, "kind": "emphasis", "cue": "emphasis", "phrase": "nearly all day"},
+             {"sentence": 3, "kind": "slow", "cue": "slow", "phrase": "all day, the descent"}]       # overlaps the span
+    result = apply_edits(window, edits, PALETTE, "lively", cap=10)
+    reasons = [r for _, r in result.dropped]
+    assert reasons == ["unknown sentence", "kind not allowed", "phrase not found exactly once", "invalid cue words",
+                       "overlaps another cue"]
+    assert len(result.cues["s05.p003"]) == 1
+
+
+def test_curly_apostrophe_phrase_matches():
+    p = Paragraph("s01.p001", "text", "It was Hunt’s avenue that led there. Then rest.")
+    window = make_windows([p])[0]
+    result = apply_edits(window, [{"sentence": 1, "kind": "emphasis", "cue": "emphasis", "phrase": "Hunt's avenue"}],
+                         PALETTE, "lively", cap=5)
+    (cue,) = result.cues["s01.p001"]
+    assert p.text[cue.start:cue.end] == "Hunt’s avenue"
+
+
+def test_density_cap():
+    window = make_windows(paras())[0]
+    edits = [{"sentence": s, "kind": "pause", "cue": "pause", "phrase": w}
+             for s, w in ((1, "and fewer still"), (2, "and the start"), (3, "the descent only"), (4, "I found myself"))]
+    result = apply_edits(window, edits, PALETTE, "natural", cap=2)
+    assert sum(len(v) for v in result.cues.values()) == 2
+    assert [r for _, r in result.dropped] == ["over density cap", "over density cap"]
+    assert [c.start for c in result.cues["s05.p002"]] == [P1.index("and fewer still"), P1.index("and the start")]
+
+
+def test_monotone_skips_llm_when_no_cues_allowed(tmp_path):
+    llm = FakeLLM([])
+    enricher = Enricher(llm, PALETTE, tmp_path)
+    out = enricher.enrich(paras(), {"expressiveness": 0, "direction": ""})
+    # monotone allows only [pause]; with a short window the cap rounds to 0 -> no LLM call
+    assert llm.calls == [] and all(v == [] for v in out.values())
+
+
+def test_cache_hit_skips_llm(tmp_path):
+    llm = FakeLLM([{"sentence": 1, "kind": "line", "cue": "with quiet wonder", "phrase": ""}])
+    first = Enricher(llm, PALETTE, tmp_path).enrich(paras(), SETTINGS)
+    second = Enricher(llm, PALETTE, tmp_path).enrich(paras(), SETTINGS)
+    assert len(llm.calls) == 1 and first == second and first["s05.p002"][0].name == "with quiet wonder"
+    Enricher(llm, PALETTE, tmp_path).enrich(paras(), {**SETTINGS, "direction": "Different."})
+    assert len(llm.calls) == 2
+
+
+def test_bad_output_retried_then_empty(tmp_path):
+    from academic_tts.studio.llm import LLMError
+
+    class Broken(FakeLLM):
+        def chat_json(self, system, user, schema, **kw):
+            self.calls.append(kw)
+            raise LLMError("bad_output", "nope")
+
+    llm = Broken([])
+    out = Enricher(llm, PALETTE, tmp_path).enrich(paras(), SETTINGS)
+    assert len(llm.calls) == 2 and llm.calls[1]["temperature"] == 0.1
+    assert out == {"s05.p002": [], "s05.p003": []}
+
+
+_STRIP = re.compile(r"\[[^\[\]]+\] |</?[a-z][a-z \-]*>")
+
+
+def test_text_never_changes():
+    rng = random.Random(7)
+    window = make_windows(paras())[0]
+    sentences = [s for p in window.paragraphs for s in p.sentences]
+    kinds = ["line", "pause", "long pause", "emphasis", "slow", "whisper", "sighs"]
+    for _ in range(50):
+        edits = []
+        for _ in range(rng.randint(1, 12)):
+            n = rng.randint(1, len(sentences))
+            words = sentences[n - 1].split()
+            i = rng.randint(0, len(words) - 2)
+            phrase = " ".join(words[i:i + rng.randint(1, 4)])
+            kind = rng.choice(kinds)
+            edits.append({"sentence": n, "kind": kind, "cue": "with quiet wonder" if kind == "line" else kind,
+                          "phrase": "" if kind == "line" else phrase})
+        result = apply_edits(window, edits, PALETTE, "theatrical", cap=50)
+        for p in window.paragraphs:
+            rendered = render_tts_text(p.text, result.cues.get(p.id, []))
+            assert _STRIP.sub("", rendered) == escape_book_text(p.text)
