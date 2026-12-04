@@ -309,6 +309,7 @@ public enum PreviewData {
         state.status = status
         state.connection = connection
         state.books = [book, secondBook, thirdBook]
+        state.libraryLoaded = true
         state.selectedBookID = bookID
         state.showsHome = false  // previews show the book; the window opens on Home
         state.tab = tab

@@ -76,10 +76,11 @@ enum Snapshot {
                     state.player.stop()
                 }
                 state.tab = .render
-                state.renderPage = .automatic
+                let bookID = state.selectedBookID ?? PreviewData.bookID
+                state.setRenderPage(.automatic, bookID: bookID)
                 await shot("studio-render-progress")
                 // The setup page: sections, style from a take, summary.
-                state.renderPage = .setup
+                state.setRenderPage(.setup, bookID: bookID)
                 state.renderStyle = .fromTake
                 await shot("studio-render")
                 if demo, appearance == .aqua {
@@ -88,7 +89,7 @@ enum Snapshot {
                     await shot("studio-render-custom")
                     state.renderAdvancedExpanded = false
                 }
-                state.renderPage = .automatic
+                state.setRenderPage(.automatic, bookID: bookID)
                 state.tab = .tune
                 if demo, appearance == .aqua {
                     // The Tune tab while Take 7 is being generated.

@@ -34,6 +34,14 @@ public struct InspectorView: View {
                 generate.padding(14)
             case .takes:
                 TakesLibraryView(book: book)
+                    .background {
+                        // ⌘↩ generates on this tab too (the Generate button lives on Style).
+                        Button("Generate Take") { Task { await state.generateTake() } }
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .disabled(runningJob != nil || state.passages[book.id] == nil || !state.serviceUp)
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    }
                 if let take = useTake {
                     Divider()
                     Button { state.useForWholeBook(take) } label: {

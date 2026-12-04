@@ -14,7 +14,7 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 20) {
                 ServiceStrip()
                 if state.books.isEmpty {
-                    FirstImport(importAction: importAction)
+                    emptyLibrary
                 } else {
                     if let book = recentBook { ContinueCard(book: book) }
                     HStack(alignment: .top, spacing: 22) {
@@ -33,7 +33,28 @@ struct HomeView: View {
             .frame(maxWidth: 1180, alignment: .topLeading)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .task { await state.loadAllTakes() }
+        .task(id: state.books.map(\.id)) { await state.loadAllTakes() }  // again once the library arrives
+    }
+
+    /// No books listed: why, and what to do (the first-launch page only once the library is known
+    /// to be empty).
+    @ViewBuilder private var emptyLibrary: some View {
+        if state.connection == .connecting || (state.serviceUp && !state.libraryLoaded && state.status?.isLegacy != true) {
+            HomeNotice(icon: nil, title: state.connection == .connecting ? "Connecting to the service…" : "Loading your library…",
+                       text: "The academic-tts service on this Mac keeps your books, takes and renders.")
+        } else if !state.serviceUp {
+            HomeNotice(icon: "power.circle", title: "The service isn't running",
+                       text: "The Studio talks to the academic-tts service on this Mac; your books, takes and renders are kept there.") {
+                Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(state.actionNote != nil)
+            }
+        } else if state.status?.isLegacy == true {
+            HomeNotice(icon: "arrow.triangle.2.circlepath", title: "The Studio needs academic-tts 0.2",
+                       text: "The running service predates the Audiobook Studio. Update academic-tts and restart the service from the menu bar.")
+        } else {
+            FirstImport(importAction: importAction)
+        }
     }
 
     private var recentBook: Book? {
@@ -232,6 +253,39 @@ private struct ContinueCard: View {
     private var outputURL: URL? {
         guard let path = book.output.m4b ?? book.output.folder else { return nil }
         return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+    }
+}
+
+/// A centered notice on Home (loading, service down, service too old).
+private struct HomeNotice<Actions: View>: View {
+    var icon: String?
+    var title: String
+    var text: String
+    @ViewBuilder var actions: Actions
+
+    init(icon: String?, title: String, text: String, @ViewBuilder actions: () -> Actions = { EmptyView() }) {
+        self.icon = icon
+        self.title = title
+        self.text = text
+        self.actions = actions()
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let icon {
+                Image(systemName: icon).font(.system(size: 30, weight: .light)).foregroundStyle(.secondary)
+            } else {
+                ProgressView().controlSize(.regular)
+            }
+            Text(title).font(.system(size: 17, weight: .semibold))
+            Text(text).font(.system(size: 12.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
+                .fixedSize(horizontal: false, vertical: true)
+            actions.padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 60)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -516,7 +570,7 @@ private struct RenderRow: View {
             guard let id = job.bookId else { return }
             Task {
                 await state.open(bookID: id, tab: .render)
-                state.renderPage = job.status.isActive ? .automatic : .progress
+                state.setRenderPage(job.status.isActive ? .automatic : .progress(jobID: job.id), bookID: id)
             }
         } label: {
             HStack(spacing: 8) {

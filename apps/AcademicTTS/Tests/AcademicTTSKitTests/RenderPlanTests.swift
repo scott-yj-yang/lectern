@@ -106,6 +106,22 @@ struct RenderPlanTests {
         #expect(sel.ordered == ["s3", "s5"])
     }
 
+    /// A bulk button starts over: the next ⇧-click has no stale anchor to copy.
+    @Test func bulkButtonsResetTheShiftClickAnchor() {
+        var sel = SectionSelection(order: Self.ids)
+        sel.click("s3", .plain)
+        sel.selectNone()
+        #expect(sel.anchor == nil)
+        sel.click("s5", .shift)                       // toggles, like a plain click
+        #expect(sel.ordered == ["s5"])
+        for bulk: (inout SectionSelection) -> Void in [{ $0.selectAll() }, { $0.invert() },
+                                                         { $0.selectIncluded(in: Self.book) }, { $0.selectNotRendered(in: Self.book) }] {
+            sel.click("s2", .plain)
+            bulk(&sel)
+            #expect(sel.anchor == nil)
+        }
+    }
+
     @Test func orderFollowsTheBookNotTheClicks() {
         var sel = SectionSelection(order: Self.ids)
         for id in ["s5", "s1", "s3"] { sel.click(id, .command) }

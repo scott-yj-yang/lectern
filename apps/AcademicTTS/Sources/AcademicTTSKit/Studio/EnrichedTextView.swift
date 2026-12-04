@@ -16,6 +16,8 @@ struct EnrichedTextView: View {
 
     @State private var heights: [Int: CGFloat] = [:]
     @State private var viewport: CGFloat = 0
+    /// One click map per paragraph, kept here so timeline ticks allocate nothing.
+    @State private var recorders = TextHitRecorders()
 
     private var isLoaded: Bool { player.takeID == take.id }
 
@@ -26,10 +28,12 @@ struct EnrichedTextView: View {
                     let cursor = currentCursor
                     VStack(alignment: .leading, spacing: 16) {
                         ForEach(Array(take.segments.enumerated()), id: \.offset) { i, segment in
+                            // Equatable: on a tick only the paragraph whose highlight moved updates.
                             SegmentText(takeID: take.id, index: i, segment: segment, mode: mode,
-                                        highlight: cursor?.highlight(forSegment: i) ?? .none) { target in
+                                        highlight: cursor?.highlight(forSegment: i) ?? .none, recorder: recorders[i]) { target in
                                 play(SeekTarget.time(for: target, in: segment))
                             }
+                            .equatable()
                             .frame(maxWidth: 720, alignment: .leading)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[i] = $0 }
                             .id(i)
@@ -103,23 +107,28 @@ private struct FollowKey: Equatable {
 }
 
 /// One paragraph: the text (built once), the renderer that draws the highlight, clicks and hover.
-private struct SegmentText: View {
+/// Equal when everything but the click action is (that only depends on what is compared).
+private struct SegmentText: View, Equatable {
     var takeID: String
     var index: Int
     var segment: TakeSegment
     var mode: TextMode
     var highlight: TextHighlight
+    var recorder: TextHitRecorder
     var tap: (TextTarget?) -> Void
 
-    @State private var recorder = TextHitRecorder()
     @State private var hovered: TextTarget?
     @Environment(\.colorScheme) private var scheme
+
+    nonisolated static func == (a: SegmentText, b: SegmentText) -> Bool {
+        a.takeID == b.takeID && a.index == b.index && a.mode == b.mode && a.highlight == b.highlight
+            && a.recorder === b.recorder && a.segment == b.segment
+    }
 
     var body: some View {
         StaticCueText(takeID: takeID, index: index, segment: segment, mode: mode)
             .equatable()
-            .textRenderer(CueTextRenderer(highlight: highlight, hovered: hovered, palette: HighlightPalette(scheme),
-                                          recorder: recorder))
+            .textRenderer(CueTextRenderer(highlight: highlight, hovered: hovered, palette: .for(scheme), recorder: recorder))
             .contentShape(Rectangle())
             .onTapGesture { point in tap(recorder.map.target(at: point, lineGap: CueText.lineSpacing)) }
             .onContinuousHover { phase in
@@ -149,6 +158,18 @@ private struct StaticCueText: View, Equatable {
     }
 }
 
+/// The click maps of a take's paragraphs, created on first use.
+final class TextHitRecorders {
+    private var byIndex: [Int: TextHitRecorder] = [:]
+
+    subscript(index: Int) -> TextHitRecorder {
+        if let recorder = byIndex[index] { return recorder }
+        let recorder = TextHitRecorder()
+        byIndex[index] = recorder
+        return recorder
+    }
+}
+
 /// The laid-out word boxes of one paragraph, written while it is drawn and read on a click.
 final class TextHitRecorder: @unchecked Sendable {
     private let lock = NSLock()
@@ -170,18 +191,27 @@ struct TimingMark: TextAttribute {
 }
 
 /// Reading-highlight colors: a yellow marker for the spoken word (dark ink on it in both
-/// appearances), a faint wash of the same yellow on its sentence.
-struct HighlightPalette {
-    var word: Color
-    var wordInk: Color = .black
-    var sentence: Color
-    var paragraph: Color = Color.primary.opacity(0.07)
-    var hover: Color = Color.primary.opacity(0.1)
+/// appearances), a faint wash of the same yellow on its sentence. Two shared instances, so an
+/// unchanged paragraph's renderer compares equal and isn't redrawn.
+struct HighlightPalette: Equatable, Sendable {
+    let isDark: Bool
+    let word: Color
+    let wordInk: Color = .black
+    let sentence: Color
+    let paragraph: Color = Color.primary.opacity(0.07)
+    let hover: Color = Color.primary.opacity(0.1)
 
     init(_ scheme: ColorScheme) {
-        word = Color(hex: scheme == .dark ? 0xFFD60A : 0xFFD426)
-        sentence = Color(hex: 0xFFCC00, opacity: scheme == .dark ? 0.14 : 0.2)
+        isDark = scheme == .dark
+        word = Color(hex: isDark ? 0xFFD60A : 0xFFD426)
+        sentence = Color(hex: 0xFFCC00, opacity: isDark ? 0.14 : 0.2)
     }
+
+    static let light = HighlightPalette(.light)
+    static let dark = HighlightPalette(.dark)
+    static func `for`(_ scheme: ColorScheme) -> HighlightPalette { scheme == .dark ? dark : light }
+
+    static func == (a: HighlightPalette, b: HighlightPalette) -> Bool { a.isDark == b.isDark }
 }
 
 /// Draws an AttributedString from `CueLayout` as one `Text` with a custom attribute per piece
@@ -228,11 +258,15 @@ struct CueText: View {
     }
 }
 
-struct CueTextRenderer: TextRenderer {
+struct CueTextRenderer: TextRenderer, Equatable {
     var highlight: TextHighlight = .none
     var hovered: TextTarget?
     var palette: HighlightPalette
     var recorder: TextHitRecorder?
+
+    static func == (a: CueTextRenderer, b: CueTextRenderer) -> Bool {
+        a.highlight == b.highlight && a.hovered == b.hovered && a.palette == b.palette && a.recorder === b.recorder
+    }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         var boxes: [TextHitMap.Box] = []

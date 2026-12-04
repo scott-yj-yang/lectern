@@ -119,7 +119,7 @@ private struct ABControl: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(active ? "\(side.rawValue): \(take.displayName) is playing" : "Play \(side.rawValue) (\(take.displayName)) from the same place")
+        .help(active ? "\(side.rawValue): \(take.displayName) is loaded" : "Switch to \(side.rawValue) (\(take.displayName)) at the same place")
         .accessibilityLabel("\(side.rawValue): \(take.displayName)\(active ? ", playing" : "")")
     }
 }

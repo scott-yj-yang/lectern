@@ -10,24 +10,14 @@ struct RenderView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let job = progressJob {
-                RenderProgress(book: book, job: job) { state.renderPage = .setup }
+            if let job = state.renderProgressJob(bookID: book.id) {
+                RenderProgress(book: book, job: job) { state.setRenderPage(.setup, bookID: book.id) }
             } else {
                 RenderSetup(book: book)
             }
             if state.player.item != nil, state.player.takeID == nil {
                 PlayerBar(take: nil)
             }
-        }
-    }
-
-    /// The job whose progress the tab shows, if it shows one.
-    private var progressJob: JobSummary? {
-        guard let job = state.renderJob(bookID: book.id) else { return nil }
-        switch state.renderPage {
-        case .automatic: return job.status.isActive ? job : nil
-        case .setup: return nil
-        case .progress: return job
         }
     }
 }
@@ -41,7 +31,7 @@ private struct RenderSetup: View {
     var body: some View {
         VStack(spacing: 0) {
             if let job = state.renderJob(bookID: book.id) {
-                LastRenderBanner(job: job) { state.renderPage = .progress }
+                LastRenderBanner(job: job) { state.setRenderPage(.progress(jobID: job.id), bookID: book.id) }
                 Divider()
             }
             HStack(spacing: 0) {
@@ -732,7 +722,7 @@ private struct EventLog: View {
 
 #Preview("Render · setup") {
     let state = PreviewData.appState(tab: .render)
-    state.renderPage = .setup
+    state.setRenderPage(.setup, bookID: PreviewData.bookID)
     state.renderStyle = .fromTake
     return RenderView(book: PreviewData.book).environment(state).frame(width: 1000, height: 640)
 }

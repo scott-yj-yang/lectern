@@ -25,13 +25,13 @@ public enum RenderStyleChoice: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// What the Render tab shows: the running render's progress (automatic), or the setup page.
-public enum RenderPage: Sendable {
-    /// Progress while a render runs, the setup page otherwise.
+/// What a book's Render tab shows.
+public enum RenderPage: Equatable, Sendable {
+    /// The running render's progress while one runs, the setup page otherwise.
     case automatic
     case setup
-    /// The latest render's progress or report, even when it finished.
-    case progress
+    /// One render's progress or report (finished ones too).
+    case progress(jobID: String)
 }
 
 /// Which passages the takes library lists.
@@ -61,6 +61,9 @@ public final class AppState {
     public var showsHome = true
     public var tab: StudioTab = .chapters
     public var importing = false
+    /// The book list has been read from the service at least once since it was reachable (Home
+    /// shows "loading" rather than the first-launch page until then).
+    public internal(set) var libraryLoaded = false
     public var covers: [String: NSImage] = [:]
     public var sectionTexts: [String: SectionText] = [:]
     public var selectedSectionID: String?
@@ -85,9 +88,11 @@ public final class AppState {
     public var renderFromTake: String?
     public var renderStyle: RenderStyleChoice = .custom
     public var renderAdvancedExpanded = false
-    /// Per book: the sections chosen on Render (defaults until you change them).
+    /// Per book: the sections chosen on Render (defaults until you change them, and again after
+    /// you start a render).
     public var renderSelections: [String: SectionSelection] = [:]
-    public var renderPage: RenderPage = .automatic
+    /// Per book: what its Render tab shows (`.automatic` when not set).
+    public var renderPages: [String: RenderPage] = [:]
 
     // Jobs and settings
     public var jobs: [String: JobSummary] = [:]
@@ -179,11 +184,14 @@ public final class AppState {
         switch job.kind {
         case .take:
             await loadTakes(bookID: bookID)
-            if job.status == .done, let take = takes(for: bookID).first(where: { $0.id == job.takeId }) { selectTake(take) }
+            // Shown when it reads the passage still chosen (you may have picked another meanwhile).
+            if job.status == .done, let take = takes(for: bookID).first(where: { $0.id == job.takeId }),
+               passages[bookID].map({ $0.key == take.passage.key }) ?? true {
+                selectTake(take)
+            }
             if job.status == .failed { alert = job.message ?? "The take failed." }
         case .render:
-            await reloadBook(id: bookID)
-            renderSelections[bookID] = nil  // fresh defaults: what is still not rendered
+            await reloadBook(id: bookID)  // its rendered chapters (the selection you may be editing stays)
             if job.status == .failed { alert = job.message ?? "The render failed." }
         default:
             break
@@ -298,6 +306,7 @@ public final class AppState {
     public func refreshBooks() async -> Bool {
         do {
             books = try await client.books()
+            libraryLoaded = true
             if selectedBookID == nil || book(id: selectedBookID) == nil { selectedBookID = books.first?.id }
             for b in books where b.hasCover && covers[b.id] == nil { Task { await loadCover(bookID: b.id) } }
             if let id = selectedBookID { await selectBook(id) }
@@ -502,6 +511,7 @@ public final class AppState {
         }
         takes[take.bookId]?.removeAll { $0.id == take.id }
         comparison.remove(take.id)
+        if renderFromTake == take.id { renderFromTake = nil }
         if player.takeID == take.id { player.stop() }
         if selectedTakeID == take.id { selectedTakeID = nil }
         if let file = audioFiles.removeValue(forKey: take.id) { try? FileManager.default.removeItem(at: file) }
@@ -569,7 +579,7 @@ public final class AppState {
         renderDraft = take.settings
         renderFromTake = take.id
         renderStyle = .fromTake
-        renderPage = .setup
+        setRenderPage(.setup, bookID: take.bookId)
         tab = .render
     }
 
@@ -624,6 +634,24 @@ public final class AppState {
         renderSelections[book.id] = selection
     }
 
+    public func renderPage(bookID: String) -> RenderPage { renderPages[bookID] ?? .automatic }
+
+    public func setRenderPage(_ page: RenderPage, bookID: String) { renderPages[bookID] = page }
+
+    /// The render whose progress the Render tab shows (nil: the setup page).
+    public func renderProgressJob(bookID: String) -> JobSummary? {
+        switch renderPage(bookID: bookID) {
+        case .automatic:
+            guard let job = renderJob(bookID: bookID), job.status.isActive else { return nil }
+            return job
+        case .setup:
+            return nil
+        case .progress(let id):
+            if let job = jobs[id], job.kind == .render, job.bookId == bookID { return job }
+            return renderJob(bookID: bookID)
+        }
+    }
+
     /// The take Render's "From a take" uses: the one you chose, else the first choice (favorites
     /// first, then newest).
     public func renderTake(bookID: String) -> Take? {
@@ -650,7 +678,8 @@ public final class AppState {
                 job = try await client.startRender(bookID: book.id, settings: renderDraft, sections: sections, fromTake: nil)
             }
             merge(job)
-            renderPage = .automatic
+            renderSelections[book.id] = nil  // the next setup offers what is still not rendered
+            setRenderPage(.automatic, bookID: book.id)
         } catch {
             report(error)
         }

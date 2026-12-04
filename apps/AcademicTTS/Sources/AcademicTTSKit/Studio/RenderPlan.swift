@@ -62,18 +62,25 @@ public struct SectionSelection: Equatable, Sendable {
         if selected.contains(anchor) { selected.formUnion(range) } else { selected.subtract(range) }
     }
 
-    public mutating func selectAll() { selected = Set(order) }
-    public mutating func selectNone() { selected = [] }
-    public mutating func invert() { selected = Set(order).subtracting(selected) }
+    // Bulk buttons start over: the next ⇧-click has no anchor (a stale one could clear a range).
+
+    public mutating func selectAll() { replace(with: Set(order)) }
+    public mutating func selectNone() { replace(with: []) }
+    public mutating func invert() { replace(with: Set(order).subtracting(selected)) }
 
     /// "Chapters only": the sections the Chapters tab includes.
     public mutating func selectIncluded(in book: Book) {
-        selected = Set(book.sections.filter(\.include).map(\.id)).intersection(order)
+        replace(with: Set(book.sections.filter(\.include).map(\.id)))
     }
 
     /// Included sections without a rendered chapter file.
     public mutating func selectNotRendered(in book: Book) {
-        selected = Set(book.sections.filter { $0.include && $0.rendered == nil }.map(\.id)).intersection(order)
+        replace(with: Set(book.sections.filter { $0.include && $0.rendered == nil }.map(\.id)))
+    }
+
+    private mutating func replace(with ids: Set<String>) {
+        selected = ids.intersection(order)
+        anchor = nil
     }
 
     /// The same choices for a book whose sections changed.

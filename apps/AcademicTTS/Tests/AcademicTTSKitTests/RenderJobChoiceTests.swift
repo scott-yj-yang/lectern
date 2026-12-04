@@ -26,6 +26,45 @@ struct RenderJobChoiceTests {
         #expect(state.renderJob(bookID: "b")?.id == "next")
     }
 
+    /// What the Render tab shows is kept per book, and "Show Details" shows the render you chose.
+    @Test func theRenderPageIsPerBookAndNamesItsJob() {
+        let state = AppState(preview: true)
+        for j in [job("old", .done, created: 1), job("new", .done, created: 5), job("other", .running, created: 9, book: "c")] {
+            state.jobs[j.id] = j
+        }
+        #expect(state.renderProgressJob(bookID: "b") == nil)          // nothing running: the setup page
+        #expect(state.renderProgressJob(bookID: "c")?.id == "other")  // running: its progress
+        state.setRenderPage(.progress(jobID: "old"), bookID: "b")
+        #expect(state.renderProgressJob(bookID: "b")?.id == "old")
+        state.setRenderPage(.setup, bookID: "c")
+        #expect(state.renderProgressJob(bookID: "c") == nil)
+        #expect(state.renderProgressJob(bookID: "b")?.id == "old")    // b is untouched
+        state.setRenderPage(.progress(jobID: "gone"), bookID: "b")
+        #expect(state.renderProgressJob(bookID: "b")?.id == "new")    // a job that no longer exists: the newest
+    }
+
+    /// Starting a render consumes the selection (the next setup offers what is still not rendered);
+    /// a render finishing never touches a selection you are editing.
+    @Test func startingARenderResetsTheSelection() async throws {
+        let server = StubServer()
+        try await server.on("POST /studio/books/b_ab12cd34/renders", fixture: "job")
+        let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
+                               transport: { try await server.handle($0) })
+        let state = AppState(client: client)
+        state.status = PreviewData.status
+        state.connection = .live
+        let book = PreviewData.book
+        state.books = [book]
+        state.changeRenderSelection(for: book) { $0.selectNone(); $0.click("s05", .plain) }
+        #expect(state.renderSelection(for: book).ordered == ["s05"])
+        await state.startRender(book: book)
+        let body = try #require((await server.last)?.httpBody)
+        let sent = try #require((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["sections"] as? [String])
+        #expect(sent == ["s05"])
+        #expect(state.renderSelections[book.id] == nil)
+        #expect(state.renderSelection(for: book) == SectionSelection.defaults(for: book))
+    }
+
     @Test func withNothingActiveTheNewestFinishedOne() {
         let state = AppState(preview: true)
         for j in [job("a", .done, created: 1), job("b", .failed, created: 5), job("c", .running, created: 9, book: "other")] {
