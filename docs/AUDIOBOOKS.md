@@ -45,6 +45,24 @@ chapter markers and the cover (opens in Apple Books; *Export → Open in Books*)
 * The Mac is kept awake (`caffeinate -i`) while a job runs. Jobs survive restarts: a render picks up
   at the paragraph where it stopped.
 
+## Pauses and word timings
+
+* **Sentence pause** (*Advanced*, default 0.6 s). Drama 3 reads long text in ~300-byte chunks, each
+  a separate turn, and mlx-audio joins them with no pause: on the Yosemite takes the silence where a
+  sentence started a new chunk had a median of 0.19 s (25 joins), against 0.68 s between sentences
+  inside a chunk (41). The Studio now pads every join to the sentence pause (a cut at a comma gets
+  40 % of it, a cut between words none); silence already there counts and is never shortened.
+  Same passage and settings, measured at every sentence boundary with the word timings: joins went
+  from median 0.32 s (6 joins, 3 under 0.3 s; Take 10) to 0.59–0.61 s (Take 24), while boundaries
+  inside a chunk stayed at about 0.8 s (9 each). Raise it if breaks still feel short.
+  *Paragraph pause* (default 0.75 s) is the gap between paragraphs.
+* **Word timings.** After each paragraph of a take is narrated, a small forced aligner
+  (Qwen3-ForcedAligner 0.6B 8-bit, 1.3 GB, Apache-2.0, pinned revision) times every word against the
+  audio — about 0.5 s per minute of speech. The Studio highlights the word being spoken and plays from
+  any word you click. Validation: on three takes, all 22 aligned sentence boundaries fell within
+  120 ms of a silence. If alignment fails, the take is still made and highlights by sentence.
+  Takes made before word timings existed: `atts studio align-takes` (reads their stored audio).
+
 ## How the cues are made (and why the text cannot change)
 
 The LLM receives numbered sentences and returns *edits* as JSON (sentence number, cue kind, cue, and
@@ -69,6 +87,7 @@ atts studio sample BOOK --section s05 --paras 0:1 --expr 0,35,60,85 [--direction
                                               # one take per value + results/audiobook-samples/<run>/index.html
 atts studio render BOOK [--from-take T | --expr N --direction TEXT] [--sections s07,s08] [--wait]
 atts studio jobs | status | calibrate [--wait]
+atts studio align-takes [--book BOOK]         # word timings for takes made before they existed
 ```
 
 ## Where things live
@@ -80,6 +99,7 @@ atts studio jobs | status | calibrate [--wait]
 | Cue palette / calibration report | `config/cues.toml` / `results/cues/<run>/` |
 | Sample comparisons | `results/audiobook-samples/<run>/index.html` (older runs in `_archive/`) |
 | Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/academic-tts.toml`) |
+| Word-timing model | `~/.cache/huggingface/hub/models--mlx-community--Qwen3-ForcedAligner-0.6B-8bit` (`studio.aligner_*`) |
 
 ## Troubleshooting
 
