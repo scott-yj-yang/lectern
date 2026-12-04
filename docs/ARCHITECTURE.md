@@ -60,8 +60,9 @@
 * Policy changes apply live (`POST /admin/policy`) and persist in `config/local.toml`
   (`atts idle`, the menu bar).
 * The 96 GB budget means BF16 and 8-bit never co-reside: loading one releases the other.
-* Menu bar control: `academic_tts/menubar.py` (PyObjC/AppKit, ~100 MB, no MLX), its own launchd
-  agent `local.academic-tts.menubar`, talking to the local API with the token. Quitting it (menu or
+* Menu bar control: the SwiftUI app `apps/AcademicTTS` (built by `scripts/build-app.sh`), launched by
+  its own launchd agent `local.academic-tts.menubar`, talking to the local API with the token
+  (`academic_tts/menubar.py`, the earlier PyObjC menu, remains as `atts menubar --python`). Quitting it (menu or
   SIGTERM) exits 0, which `KeepAlive: SuccessfulExit=false` leaves closed; `~/Applications/Academic
   TTS.app` (`academic_tts/macapp.py`: a shell launcher bundle, no Dock icon) kickstarts or
   bootstraps the agent to bring it back.
@@ -76,6 +77,36 @@
   (a symlink would be resolved back to `python3.12` by Activity Monitor), with `.venv/lib`
   linking the interpreter library. `atts install/start/restart/doctor` keep it current.
 
+## Zotero first: interactive and batch lanes
+* The GPU worker takes jobs from two lanes. **Interactive** (bounded FIFO): `/v1/audio/speech`
+  (OpenReader) and `/admin/*`. **Batch** (priority queue: take > render > calibration): all
+  Audiobook Studio work.
+* An interactive job always runs first. A batch job starts only when no interactive request has
+  arrived or finished for `studio.batch_holdoff_s` (60 s), so book work pauses while you read.
+* Preemption: batch narration checks `runtime.preempt_requested()` before every generated frame
+  (~46 ms of audio); when an interactive job is queued it abandons the paragraph (`Preempted`) and the
+  job manager redoes it after the hold-off.
+* Memory handover: before any model load the runtime offers registered *memory-yield hooks* the
+  chance to free memory. The Studio's hook unloads its LM Studio instance (`atts-enricher`) whenever
+  it is loaded, so the LLM (≈ 30 GB) and Drama 3 BF16 (≈ 77 GB) are never resident together; an
+  interrupted enrichment step is redone later. Renders evict Drama 3 for the LLM only after
+  `studio.enrich_holdoff_s` (300 s) of Zotero silence.
+
+## Audiobook Studio (`academic_tts.studio`, `/studio/*`)
+```
+SwiftUI app (menu bar panel + Studio window) ──HTTP /studio/* + SSE──▶ academic-tts service
+  ingest (EPUB lxml / PDF PyMuPDF) → Book (sections, paragraphs; text never changes)
+  jobs: JobManager thread, one job at a time, steps with stable keys (resume after crash)
+    take:      enrich → narrate units → take.m4a + take.json (segments, cue offsets, timings)
+    render:    extract → enrich (4 windows at a time) → per chapter: narrate units → .m4a → .m4b
+    calibrate: probe sentences ± each cue → Whisper + signal metrics → config/cues.toml
+  enrich: LM Studio JSON edits (sentence, kind, cue, phrase) → offsets over the text (verified)
+  synth:  Drama 3 generation per paragraph with history (chapter's first chunk + previous chunk)
+  checks: plausibility + Whisper WER per paragraph (one retry); assemble: ffmpeg AAC −18 LUFS, m4b
+```
+State lives in `~/Library/Application Support/academic-tts/studio/` (books, takes, jobs, enrichment
+cache); finished books in `~/Audiobooks/`. Details and the workflow: [AUDIOBOOKS.md](AUDIOBOOKS.md).
+
 ## Files
 | What | Where |
 |---|---|
@@ -87,6 +118,9 @@
 | Audio cache (2 GB LRU) | `~/Library/Caches/academic-tts/audio/` (0700/0600) |
 | Logs (10 MB × 5 rotation) | `~/Library/Logs/academic-tts/` (0700) |
 | launchd agent | `~/Library/LaunchAgents/local.academic-tts.gateway.plist` |
+| Menu bar app (SwiftUI) | `~/Applications/Academic TTS.app`, agent `local.academic-tts.menubar` |
+| Audiobook Studio data | `~/Library/Application Support/academic-tts/studio/` (0700) |
+| Finished audiobooks | `~/Audiobooks/<Author> – <Title>/` |
 
 ## Privacy
 Logs record voice, character count, timings and a 10-hex-digit hash of the text — never the
