@@ -77,13 +77,13 @@ def valid_cue_words(name: str) -> bool:
 
 def escape_book_text(text: str) -> str:
     """Same length as the input, so cue offsets stay valid: square brackets become
-    parentheses, and angle brackets touching a letter or '|' become ‹ › (a '<' between
+    parentheses, and angle brackets touching a letter, '|' or '/' become ‹ › (a '<' between
     numbers is left for the normalizer, which says 'less than')."""
     out = list(text.replace("[", "(").replace("]", ")"))
     for i, ch in enumerate(out):
         if ch in "<>":
             near = (text[i - 1] if i else " ") + (text[i + 1] if i + 1 < len(text) else " ")
-            if any(c.isalpha() or c == "|" for c in near):
+            if any(c.isalpha() or c in "|/" for c in near):
                 out[i] = "‹" if ch == "<" else "›"
     return "".join(out)
 

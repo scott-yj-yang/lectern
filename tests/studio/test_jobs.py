@@ -313,3 +313,127 @@ def test_zotero_during_llm_load_still_gets_the_memory(tmp_path):
         assert runs == [False] and llm.loads == 2   # the step ran only after a fresh load
     finally:
         m.stop()
+
+
+# ---- final review fixes -------------------------------------------------------------------
+
+def test_narration_runs_without_lm_studio(tmp_path):
+    """C1: a TTS-only job must not need LM Studio to be running."""
+    class DownLLM(FakeLLM):
+        def is_loaded(self):
+            raise LLMError("unreachable", "LM Studio is not reachable")
+
+        def unload(self):
+            raise LLMError("unreachable", "LM Studio is not reachable")
+
+    m = manager(tmp_path, {"render": FakePipeline(n=3, needs="tts")}, llm=DownLLM())
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status in ("done", "paused", "failed"))
+        assert m.job(job.id).status == "done", m.job(job.id).message
+    finally:
+        m.stop()
+
+
+def test_memory_refusal_pauses_for_memory_and_resumes(tmp_path):
+    """C2: Drama 3 not fitting is a pause (reason memory), not a terminal failure."""
+    from academic_tts.runtime import MemoryBudgetExceeded
+
+    log, fail = [], {"on": True}
+
+    class Picky(FakePipeline):
+        def steps(self, ctx):
+            for i in range(3):
+                def run(c, i=i):
+                    if i == 1 and fail["on"]:
+                        raise MemoryBudgetExceeded("drama3-bf16 needs ~77 GB")
+                    log.append(i)
+                yield Step("narrate", f"n:{i}", run, "none")
+
+    m = manager(tmp_path, {"render": Picky()})
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "paused")
+        assert m.job(job.id).pause_reason == "memory" and "77 GB" in m.job(job.id).message
+        fail["on"] = False
+        m.resume(job.id)
+        assert wait_for(lambda: m.job(job.id).status == "done") and log == [0, 1, 2]
+    finally:
+        m.stop()
+
+
+def test_failed_job_can_be_resumed(tmp_path):
+    """C2: an unexpected error fails the job, but Resume continues from the next undone step."""
+    log, fail = [], {"on": True}
+
+    class Flaky(FakePipeline):
+        def steps(self, ctx):
+            for i in range(3):
+                def run(c, i=i):
+                    if i == 2 and fail["on"]:
+                        raise OSError("No space left on device")
+                    log.append(i)
+                yield Step("package", f"p:{i}", run, "none")
+
+    m = manager(tmp_path, {"render": Flaky()})
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "failed")
+        fail["on"] = False
+        m.resume(job.id)
+        assert wait_for(lambda: m.job(job.id).status == "done") and log == [0, 1, 2]
+    finally:
+        m.stop()
+
+
+def test_runtime_shutdown_keeps_render_resumable(tmp_path):
+    """C2: JobCancelled from a stopping runtime must leave the render resumable, not failed."""
+    from academic_tts.runtime import JobCancelled
+
+    class Stopping(FakePipeline):
+        def steps(self, ctx):
+            def run(c):
+                ctx.manager._stop.set()
+                raise JobCancelled("server shutting down")
+            yield Step("narrate", "n:0", run, "none")
+
+    m = manager(tmp_path, {"render": Stopping()})
+    job = m.submit("render", "b_1", {"settings": {}})
+    assert wait_for(lambda: m.job(job.id).status != "running" and m.job(job.id).status != "queued" or m._stop.is_set())
+    m.stop()
+    assert m.job(job.id).status in ("queued",)  # resumes on next start
+
+
+def test_unloads_orphaned_llm_on_start(tmp_path):
+    """Minor (regraded): an atts-enricher left loaded by a crash must not sit next to Drama 3."""
+    llm = FakeLLM()
+    llm.loaded = True
+    m = manager(tmp_path, {"render": FakePipeline()}, llm=llm)
+    try:
+        assert llm.loaded is False
+    finally:
+        m.stop()
+
+
+def test_llm_load_rechecks_zotero_after_the_unload(tmp_path):
+    """Zotero activity that starts while Drama 3 is being evicted postpones the LLM load."""
+    rt, llm = FakeRuntime(), FakeLLM()
+
+    class Busy(FakeRuntime):
+        pass
+
+    def unload(key=None, reason="", *, lane="interactive", priority=0):
+        rt.idle = 0.0          # a Zotero request arrives during the eviction
+        return rt.submit("unload", lambda: [], lane=lane)
+
+    rt.unload = unload
+    m = manager(tmp_path, {"render": FakePipeline(n=1, needs="llm")}, runtime=rt, llm=llm, enrich_holdoff_s=300)
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "waiting")
+        assert llm.loads == 0
+        rt.unload = lambda key=None, reason="", *, lane="interactive", priority=0: rt.submit("u", lambda: [], lane=lane)
+        rt.idle = 1e9
+        assert wait_for(lambda: m.job(job.id).status == "done") and llm.loads == 1
+    finally:
+        m.stop()

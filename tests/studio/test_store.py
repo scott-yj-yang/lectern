@@ -29,3 +29,28 @@ def test_write_json_atomic_and_delete(tmp_path):
     book = store.import_book(make_epub(tmp_path, [("Chapter 1", [LOREM])]))
     store.delete_book(book.id)
     assert store.books() == []
+
+
+def test_concurrent_writes_are_safe(tmp_path):
+    """I3: the job thread, API threads and the GPU worker can save the same state file at once."""
+    import json
+    import threading
+
+    store = Store(tmp_path / "studio")
+    errors = []
+
+    def writer(n):
+        for i in range(100):
+            try:
+                store.write_json("jobs/j1/state.json", {"writer": n, "i": i, "pad": "x" * 2000})
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(n,)) for n in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert json.loads(store.path("jobs/j1/state.json").read_text())["pad"] == "x" * 2000
+    assert not [p for p in store.path("jobs/j1").iterdir() if p.name != "state.json"]

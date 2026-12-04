@@ -60,3 +60,9 @@ def test_normalize_protected_keeps_cues_and_spacing():
     out = normalize_protected(rendered, lambda s: s.upper().strip())
     assert "[with quiet wonder]" in out and "<emphasis>NEARLY ALL DAY</emphasis>" in out
     assert "DAY</emphasis>, [pause] THE DESCENT" in out
+
+
+def test_book_closing_tag_lookalike_is_text():
+    """'</' in book text must never render as a span tag."""
+    rendered = render_tts_text("Use a </x > b here.", [])
+    assert "</" not in rendered

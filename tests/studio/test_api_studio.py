@@ -149,3 +149,30 @@ def test_settings_roundtrip(api):
     s2 = c.patch("/studio/settings", json={"batch_holdoff_s": 90}).json()
     assert s2["batch_holdoff_s"] == 90
     assert c.get("/studio/palette").json()["version"] >= 1
+
+
+def test_studio_refuses_tailnet_requests(api):
+    """I5: the Studio reads local files; it is for this Mac only, not for OpenReader's tailnet token."""
+    c, _ = api
+    r = c.get("/studio/status", headers={"Tailscale-User-Login": "owner@example.com"})
+    assert r.status_code == 403
+
+
+def test_output_dir_must_be_in_home(api):
+    c, _ = api
+    assert c.patch("/studio/settings", json={"output_dir": "/etc/audiobooks"}).status_code == 400
+    assert c.patch("/studio/settings", json={"output_dir": "~/Audiobooks"}).status_code == 200
+
+
+def test_delete_book_removes_its_takes_and_jobs(api):
+    """I6: deleting a book frees its takes, jobs and narrated units."""
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/takes", json={
+        "passage": {"section_id": "s01", "start": 0, "end": 1}, "settings": {"expressiveness": 0}})
+    job = _wait_job(c, r.json()["id"])
+    take_dir = tmp_path / "studio" / "takes" / job["take_id"]
+    assert take_dir.exists()
+    assert c.delete(f"/studio/books/{book['id']}").status_code == 200
+    assert not take_dir.exists() and not (tmp_path / "studio" / "jobs" / job["id"]).exists()
+    assert all(j["book_id"] != book["id"] for j in c.get("/studio/jobs").json()["jobs"])

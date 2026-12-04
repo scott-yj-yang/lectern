@@ -221,3 +221,42 @@ def test_partial_render_keeps_chapter_numbers(studio):
     assert wait_done(manager, job.id, timeout=60).status == "done"
     folder = tmp_path / "Audiobooks" / "A. Writer – Test Book"
     assert [p.name for p in folder.glob("*.m4a")] == ["02 – Rain.m4a"]
+
+
+def test_spaceless_text_keeps_every_character():
+    """Forced cuts in a run without spaces (CJK, URLs) must not drop characters."""
+    text = "字" * 900 + "。"
+    section = Section("s01", 1, "", "CJK", "chapter", True, None, [Paragraph("s01.p001", "text", text)])
+    units = plan_units(section, {}, read_titles=False)
+    assert len(units) > 1 and "".join(u.plain_text for u in units) == text
+
+
+def test_render_uses_its_plan_after_resume(studio):
+    """I1: once extract ran, include flags changed later must not change the render's sections."""
+    from academic_tts.studio.jobs import JobContext, JobRecord
+
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    job = JobRecord(id="j_plan", kind="render", book_id=book.id, payload={"settings": {}, "sections": None})
+    services.store.write_json("jobs/j_plan/plan.json", {"sections": ["s01", "s02"]})
+    b = services.store.book(book.id)
+    b.sections[0].include = False
+    services.store.save_book(b)
+    ctx = JobContext(job, manager, services.store, services.runtime, services.settings, services.llm)
+    _book, sections = RenderPipeline(services)._sections(ctx)
+    assert [s.id for s in sections] == ["s01", "s02"]
+
+
+def test_partial_renders_build_the_whole_book(studio):
+    """I2: rendering chapters separately must not leave a one-chapter .m4b in place of the book."""
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    style = {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""}
+    assert wait_done(manager, services.start_render(book.id, style, ["s01"], None).id, 60).status == "done"
+    assert services.store.book_meta(book.id)["status"] != "done"
+    assert wait_done(manager, services.start_render(book.id, style, ["s02"], None).id, 60).status == "done"
+    m4b = tmp_path / "Audiobooks" / "A. Writer – Test Book" / "A. Writer – Test Book.m4b"
+    info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "json", str(m4b)],
+                                     capture_output=True, text=True).stdout)
+    assert [c["tags"]["title"] for c in info["chapters"]] == ["Chapter 1. Snow.", "Chapter 2. Rain."]
+    assert services.store.book_meta(book.id)["status"] == "done"

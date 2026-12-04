@@ -22,7 +22,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Iterator, Protocol
 
-from ..runtime import Preempted
+from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
 from .llm import LLMError
 
 log = logging.getLogger("academic_tts.studio.jobs")
@@ -158,6 +158,7 @@ class JobManager:
         self._llm_ours = False
         self._llm_interrupted = threading.Event()
         self._llm_lock = threading.Lock()          # held while our LLM is being loaded
+        self._save_lock = threading.Lock()         # job thread, API threads and the GPU worker all save
         self._subscribers: list[queue.Queue] = []
         self._caffeinate: subprocess.Popen | None = None
         self._jobs: dict[str, JobRecord] = {}
@@ -183,6 +184,11 @@ class JobManager:
             self.store.write_json(f"jobs/{job.id}/state.json", job.to_state())
 
     def start(self) -> None:
+        # An atts-enricher instance left behind by a crash must not sit next to Drama 3.
+        try:
+            self.llm.unload()
+        except LLMError:
+            pass
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop, name="studio-jobs", daemon=True)
         self._thread.start()
@@ -236,8 +242,8 @@ class JobManager:
         job = self._jobs[job_id]
         with self._cv:
             job.user_paused = False
-            if job.status == "paused":
-                job.status, job.pause_reason, job.message = "queued", None, None
+            if job.status in ("paused", "failed"):   # a failed job resumes from its next undone step
+                job.status, job.pause_reason, job.message, job.finished_at = "queued", None, None, None
             self._save(job)
             self._cv.notify_all()
         return job
@@ -252,6 +258,12 @@ class JobManager:
                 self._save(job)
                 self._cv.notify_all()
         return job
+
+    def forget(self, job_id: str) -> None:
+        """Drop a finished/cancelled job from the manager (its files are removed by the caller)."""
+        with self._cv:
+            if job_id != self._active:
+                self._jobs.pop(job_id, None)
 
     def subscribe(self) -> queue.Queue:
         q: queue.Queue = queue.Queue(maxsize=200)
@@ -268,7 +280,9 @@ class JobManager:
     # ---- internals -----------------------------------------------------------------
 
     def _save(self, job: JobRecord) -> None:
-        self.store.write_json(f"jobs/{job.id}/state.json", job.to_state())
+        with self._save_lock:
+            state = job.to_state()
+            self.store.write_json(f"jobs/{job.id}/state.json", state)
         summary = job.to_summary()
         for q in list(self._subscribers):
             try:
@@ -361,6 +375,8 @@ class JobManager:
             if not (self._llm_ours and self.llm.is_loaded()):
                 job.current = job.current or "Loading the LLM…"
                 self.runtime.unload(None, "audiobook: making room for the LLM", lane="batch", priority=-1).future.result()
+                if self.runtime.interactive_idle_s() < self._holdoff(job, needs):
+                    return False  # Zotero started while Drama 3 was being evicted: wait again
                 with self._llm_lock:
                     # Ours from the moment the load starts: a Zotero request may arrive while
                     # `lms load` is still running, and the memory-yield hook must then free it.
@@ -374,10 +390,13 @@ class JobManager:
                 if self._llm_interrupted.is_set():   # Zotero asked for the memory during the load
                     self._release_llm()
                     return False
-        else:  # tts: the LLM must be gone before Drama 3 loads
-            if self._llm_ours or self.llm.is_loaded():
-                self.llm.unload()
-                self._llm_ours = False
+        else:  # tts: the LLM must be gone before Drama 3 loads; LM Studio itself is not needed
+            try:
+                if self._llm_ours or self.llm.is_loaded():
+                    self.llm.unload()
+            except LLMError:
+                pass  # LM Studio not running: nothing of ours can be loaded there
+            self._llm_ours = False
             self._llm_interrupted.clear()  # a yield after enrichment finished no longer matters
         return True
 
@@ -470,7 +489,14 @@ class JobManager:
             job.message = str(exc)
             self._event(job, f"Paused: {exc}")
             self._release_llm()
-        except Exception as exc:  # noqa: BLE001 - reported on the job
+        except (MemoryBudgetExceeded, ModelUnavailable) as exc:
+            job.status, job.pause_reason, job.message = "paused", "memory", str(exc)
+            self._event(job, f"Paused: {exc}")
+            self._release_llm()
+        except JobCancelled:
+            self._suspend(job, "stop" if self._stop.is_set() else "user")  # service stopping: resumable
+            self._release_llm()
+        except Exception as exc:  # noqa: BLE001 - reported on the job; Resume continues it
             log.exception("job %s failed", job.id)
             job.status, job.finished_at = "failed", time.time()
             job.message = f"{type(exc).__name__}: {exc}"

@@ -73,7 +73,8 @@ def _sentence_spans(text: str, sentences: list[str]) -> list[tuple[int, int]]:
 
 
 def _word_chunks(text: str, a: int, b: int, max_bytes: int) -> list[tuple[int, int]]:
-    """Split text[a:b] at spaces into pieces of at most max_bytes (a very long sentence)."""
+    """Split text[a:b] at spaces into pieces of at most max_bytes (a very long sentence). A run
+    with no spaces (CJK, URLs) is cut by size; no character is ever dropped."""
     out, start = [], a
     while len(text[start:b].encode()) > max_bytes:
         cut = start
@@ -81,10 +82,15 @@ def _word_chunks(text: str, a: int, b: int, max_bytes: int) -> list[tuple[int, i
             if len(text[start:start + m.start()].encode()) > max_bytes - 40:
                 break
             cut = start + m.start()
-        if cut == start:
-            cut = start + max_bytes // 4
-        out.append((start, cut))
-        start = cut + 1
+        if cut > start:
+            out.append((start, cut))
+            start = cut + 1          # skip the space we cut at
+        else:
+            cut = start + 1
+            while cut < b and len(text[start:cut + 1].encode()) <= max_bytes - 40:
+                cut += 1
+            out.append((start, cut))
+            start = cut              # no separator to skip
     out.append((start, b))
     return out
 
@@ -284,8 +290,33 @@ class StudioServices:
                                                        "from_take": from_take},
                                    book_title=book.title, author=book.author)
 
+    def delete_book(self, book_id: str, wait_s: float = 30.0) -> None:
+        """Cancel the book's jobs and remove the book with its takes, jobs and narrated units
+        (finished audiobooks in the output folder are left alone)."""
+        jobs = [j for j in self.manager.jobs() if j.book_id == book_id]
+        for j in jobs:
+            self.manager.cancel(j.id)
+        deadline = time.monotonic() + wait_s
+        while any(self.manager.job(j.id).status in ("running", "waiting") for j in jobs) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        for j in jobs:
+            self.manager.forget(j.id)
+            shutil.rmtree(self.store.path(f"jobs/{j.id}"), ignore_errors=True)
+        root = self.store.path("takes")
+        for d in list(root.iterdir()) if root.exists() else []:
+            take = self.store.read_json(f"takes/{d.name}/take.json") or {}
+            if take.get("book_id") == book_id:
+                shutil.rmtree(d, ignore_errors=True)
+        self.store.delete_book(book_id)
+
     def start_calibration(self) -> JobRecord:
         return self.manager.submit("calibrate", None, {"settings": {"voice": self.studio.get("default_voice")}})
+
+
+def _chapter_number(book, section_id: str, planned: set[str]) -> int:
+    """A chapter's number among the book's readable sections (plus any explicitly planned)."""
+    order = [s.id for s in book.sections if s.include or s.id in planned]
+    return order.index(section_id) + 1 if section_id in order else len(order) + 1
 
 
 def _safe_name(name: str) -> str:
@@ -485,7 +516,13 @@ class RenderPipeline:
         self.s = services
 
     def _sections(self, ctx: JobContext) -> tuple[object, list[Section]]:
+        """The render's sections: fixed by its plan once Extract ran (include flags changed later,
+        e.g. while it is paused, must not shift chapters under a running render)."""
         book = self.s.store.book(ctx.job.book_id)
+        plan = self.s.store.read_json(f"jobs/{ctx.job.id}/plan.json")
+        if plan and plan.get("sections"):
+            by_id = {s.id: s for s in book.sections}
+            return book, [by_id[sid] for sid in plan["sections"] if sid in by_id]
         wanted = ctx.job.payload.get("sections")
         sections = [s for s in book.sections if (s.id in wanted if wanted else s.include)]
         return book, sections
@@ -564,8 +601,7 @@ class RenderPipeline:
 
             # Package each chapter as soon as it is narrated, so it can be played right away.
             # Numbered by its place among the book's readable sections, so partial renders line up.
-            number = next((i for i, s in enumerate((s for s in book.sections if s.include or s.id == section.id), 1)
-                           if s.id == section.id), n + 1)
+            number = _chapter_number(book, section.id, {x.id for x in sections})
             name = _safe_name(f"{number:02d} – {section.title or section.label or section.id}") + ".m4a"
             path = folder / name
             chapter_files.append((path, section.spoken_title or section.title))
@@ -581,12 +617,26 @@ class RenderPipeline:
             yield Step("package", f"package:{section.id}", package_chapter, "none")
 
         def package_book(c: JobContext):
+            # The .m4b always covers the whole book: every readable chapter that has been rendered
+            # (by this or an earlier render), so re-rendering one chapter never shrinks the book.
             c.set_current("Building the audiobook (.m4b)")
+            current = store.book(book.id)
+            planned = {s.id for s in sections}
+            wanted = [s for s in current.sections if s.include or s.id in planned]
+            files = []
+            for s in wanted:
+                found = sorted(folder.glob(f"{_chapter_number(current, s.id, planned):02d} – *.m4a"),
+                               key=lambda p: p.stat().st_mtime)
+                if found:
+                    files.append((found[-1], s.spoken_title or s.title))
             cover = store.cover(book.id)
-            out = build_m4b(chapter_files, folder / (_safe_name(f"{book.author} – {book.title}") + ".m4b"),
+            out = build_m4b(files, folder / (_safe_name(f"{book.author} – {book.title}") + ".m4b"),
                             title=book.title, author=book.author, cover=cover[0] if cover else None)
             c.job.output = {"folder": str(folder), "m4b": str(out)}
-            store.update_book_meta(book.id, status="done", output=c.job.output)
+            complete = len(files) == len(wanted)
+            store.update_book_meta(book.id, status="done" if complete else "tuning", output=c.job.output)
+            if not complete:
+                c.emit(f"The .m4b has {len(files)} of {len(wanted)} chapters; render the rest to complete it")
             self.s.runtime.submit("studio:asr-unload", lambda: self.s.checker and self.s.checker.unload(),
                                   lane="batch").future.result()
         yield Step("package", "package:m4b", package_book, "none")

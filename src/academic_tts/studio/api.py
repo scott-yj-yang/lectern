@@ -78,7 +78,13 @@ class SettingsBody(BaseModel):
 
 
 def build_router(services: StudioServices, authorize, api_error, started: float) -> APIRouter:
-    router = APIRouter(prefix="/studio", dependencies=[Depends(authorize)])
+    async def this_mac_only(request: Request) -> None:
+        # The Studio reads local files and writes audiobooks; v1 is for this Mac only. Requests
+        # through Tailscale Serve carry an identity header (Serve strips forged ones).
+        if "tailscale-user-login" in request.headers:
+            raise api_error(403, "The Audiobook Studio is available on this Mac only.", type_="permission_error")
+
+    router = APIRouter(prefix="/studio", dependencies=[Depends(authorize), Depends(this_mac_only)])
     store, runtime, settings, llm = services.store, services.runtime, services.settings, services.llm
     llm_cache: dict = {"at": 0.0, "value": {"loaded": False, "reachable": False, "gb": 0.0}}
 
@@ -212,7 +218,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
     @router.delete("/books/{book_id}")
     async def delete_book(book_id: str):
         get_book(book_id)
-        await asyncio.to_thread(store.delete_book, book_id)
+        await asyncio.to_thread(services.delete_book, book_id)
         return {"deleted": book_id}
 
     @router.patch("/books/{book_id}/sections")
@@ -344,6 +350,10 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
     @router.patch("/settings")
     async def patch_settings(body: SettingsBody):
         changes = {k: v for k, v in body.model_dump().items() if v is not None}
+        if "output_dir" in changes:
+            target = Path(changes["output_dir"]).expanduser().resolve()
+            if not target.is_relative_to(Path.home().resolve()):
+                raise api_error(400, "The output folder must be inside your home folder.", param="output_dir")
         if "default_voice" in changes and changes["default_voice"] not in settings.voices:
             raise api_error(400, f"Unknown voice '{changes['default_voice']}'.", param="default_voice")
         settings.studio.update(changes)
