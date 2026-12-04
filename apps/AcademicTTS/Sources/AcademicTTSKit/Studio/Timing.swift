@@ -1,0 +1,171 @@
+import CoreGraphics
+import Foundation
+
+// Word-level playback (round 2): what is being said at a time, what a click on the text asks
+// for, and where that is in the audio. Everything here is pure so it can be tested; the views
+// only call it.
+
+/// What the text shows for one paragraph while its take plays.
+public enum TextHighlight: Equatable, Hashable, Sendable {
+    case none
+    /// No timings: the whole paragraph is tinted (takes made before round 2).
+    case paragraph
+    /// Sentence timings only.
+    case sentence(Int)
+    /// The word being spoken, and its sentence when known.
+    case word(Int, sentence: Int?)
+
+    public var word: Int? {
+        if case .word(let w, _) = self { return w }
+        return nil
+    }
+
+    public var sentence: Int? {
+        switch self {
+        case .sentence(let s): return s
+        case .word(_, let s): return s
+        default: return nil
+        }
+    }
+}
+
+public enum TimingLookup {
+    /// The last timing that has started at `time` (`t0 ≤ time`), nil before the first. A binary
+    /// search: timings are in text order with non-decreasing `t0` (`TextTiming.monotonic`).
+    public static func lastStarted(_ timings: [TextTiming], at time: Double) -> Int? {
+        guard time.isFinite else { return nil }
+        var lo = 0, hi = timings.count  // first index whose t0 is after `time`
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if timings[mid].t0 <= time + 1e-9 { lo = mid + 1 } else { hi = mid }
+        }
+        return lo == 0 ? nil : lo - 1
+    }
+
+    /// The timing whose text starts at or before `offset` (the sentence a word belongs to).
+    public static func containing(offset: Int, in timings: [TextTiming]) -> Int? {
+        var lo = 0, hi = timings.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if timings[mid].start <= offset { lo = mid + 1 } else { hi = mid }
+        }
+        return lo == 0 ? (timings.isEmpty ? nil : 0) : lo - 1
+    }
+}
+
+/// Where the player is in a take's text: the paragraph, and in it the word (with its sentence),
+/// else the sentence, else just the paragraph.
+public struct PlaybackCursor: Equatable, Sendable {
+    public var segment: Int
+    public var highlight: TextHighlight
+
+    public init?(segments: [TakeSegment], time: Double) {
+        guard let i = CueLayout.segmentIndex(at: time, in: segments) else { return nil }
+        let seg = segments[i]
+        segment = i
+        if !seg.words.isEmpty {
+            // Before the first word (the paragraph's lead-in) the first word is shown.
+            let w = TimingLookup.lastStarted(seg.words, at: time) ?? 0
+            highlight = .word(w, sentence: TimingLookup.containing(offset: seg.words[w].start, in: seg.sentences))
+        } else if !seg.sentences.isEmpty {
+            highlight = .sentence(TimingLookup.lastStarted(seg.sentences, at: time) ?? 0)
+        } else {
+            highlight = .paragraph
+        }
+    }
+
+    public func highlight(forSegment index: Int) -> TextHighlight {
+        index == segment ? highlight : .none
+    }
+}
+
+/// What a click on a paragraph's text points at.
+public enum TextTarget: Equatable, Hashable, Sendable {
+    case word(Int)
+    case sentence(Int)
+}
+
+public enum SeekTarget {
+    /// Where playback starts for a click: the word's start, else the sentence's, else the
+    /// paragraph's (also for a target the segment doesn't have).
+    public static func time(for target: TextTarget?, in segment: TakeSegment) -> Double {
+        switch target {
+        case .word(let i)? where segment.words.indices.contains(i): return segment.words[i].t0
+        case .sentence(let i)? where segment.sentences.indices.contains(i): return segment.sentences[i].t0
+        default: return segment.startS
+        }
+    }
+}
+
+/// The laid-out pieces of one paragraph (recorded while it is drawn) and the click lookup.
+public struct TextHitMap: Equatable, Sendable {
+    public struct Box: Equatable, Sendable {
+        public var rect: CGRect
+        public var word: Int?
+        public var sentence: Int?
+        public var line: Int
+
+        public init(rect: CGRect, word: Int?, sentence: Int?, line: Int) {
+            self.rect = rect
+            self.word = word
+            self.sentence = sentence
+            self.line = line
+        }
+    }
+
+    public var boxes: [Box]
+
+    public init(boxes: [Box] = []) {
+        self.boxes = boxes
+    }
+
+    /// The word under `point` (or the nearest one on that line, so the space between words and
+    /// the end of a line count too), else the sentence there; nil off the text.
+    public func target(at point: CGPoint, lineGap: CGFloat = 9) -> TextTarget? {
+        var lines: [Int: CGRect] = [:]
+        for box in boxes { lines[box.line] = lines[box.line].map { $0.union(box.rect) } ?? box.rect }
+        let near = lines.map { line, rect -> (Int, CGFloat) in
+            let dy = point.y < rect.minY ? rect.minY - point.y : (point.y > rect.maxY ? point.y - rect.maxY : 0)
+            return (line, dy)
+        }
+        guard let (line, dy) = near.min(by: { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 < $1.1 }), dy <= lineGap else { return nil }
+        let onLine = boxes.filter { $0.line == line }
+
+        func nearest(_ candidates: [Box]) -> Box? {
+            candidates.min { distance($0.rect, point.x) < distance($1.rect, point.x) }
+        }
+        if let w = nearest(onLine.filter { $0.word != nil })?.word { return .word(w) }
+        if let s = nearest(onLine.filter { $0.sentence != nil })?.sentence { return .sentence(s) }
+        return nil
+    }
+
+    private func distance(_ rect: CGRect, _ x: CGFloat) -> CGFloat {
+        x < rect.minX ? rect.minX - x : (x > rect.maxX ? x - rect.maxX : 0)
+    }
+}
+
+/// Unicode scalar offsets (Python `str` indices, as the service sends them) ↔ `String.Index`.
+public enum ScalarOffsets {
+    /// The index `offset` scalars into `text`, clamped to the text.
+    public static func index(_ offset: Int, in text: String) -> String.Index {
+        let scalars = text.unicodeScalars
+        guard offset > 0 else { return scalars.startIndex }
+        return scalars.index(scalars.startIndex, offsetBy: offset, limitedBy: scalars.endIndex) ?? scalars.endIndex
+    }
+
+    public static func offset(of index: String.Index, in text: String) -> Int {
+        text.unicodeScalars.distance(from: text.unicodeScalars.startIndex, to: index)
+    }
+
+    /// The text between two offsets (empty when they are reversed).
+    public static func substring(_ text: String, _ start: Int, _ end: Int) -> String {
+        let lo = index(start, in: text), hi = index(end, in: text)
+        guard lo < hi else { return "" }
+        return String(String.UnicodeScalarView(text.unicodeScalars[lo..<hi]))
+    }
+}
+
+extension TextTiming {
+    /// The word or sentence itself.
+    public func text(in paragraph: String) -> String { ScalarOffsets.substring(paragraph, start, end) }
+}

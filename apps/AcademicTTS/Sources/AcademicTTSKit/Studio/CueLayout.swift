@@ -218,20 +218,37 @@ public enum CueLayout {
     }
 }
 
-/// Maps a playback position in one take to the same place in another take of the same passage
-/// (same paragraph, same fraction through it); proportional when no paragraph matches.
+/// Maps a playback position in one take to the same place in another take of the same passage:
+/// the same word when both paragraphs have word timings, else the same sentence, else the same
+/// fraction through the paragraph; the same fraction of the duration when no paragraph matches.
 public enum ABMapping {
     public static func time(in target: Take, from source: Take, at t: Double) -> Double {
         if let i = CueLayout.segmentIndex(at: t, in: source.segments) {
             let seg = source.segments[i]
             if let other = target.segments.first(where: { $0.paragraphId == seg.paragraphId }) {
-                let length = seg.endS - seg.startS
-                let fraction = length > 0 ? min(1, max(0, (t - seg.startS) / length)) : 0
-                return other.startS + fraction * (other.endS - other.startS)
+                if let mapped = same(seg.words, other.words, at: t) ?? same(seg.sentences, other.sentences, at: t) {
+                    return mapped
+                }
+                return other.startS + fraction(t, seg.startS, seg.endS) * (other.endS - other.startS)
             }
         }
         guard let a = source.durationS, a > 0, let b = target.durationS else { return 0 }
         return min(b, max(0, t / a * b))
+    }
+
+    /// The same word (or sentence) index, the same fraction through it. Before the first one,
+    /// the same lead-in before it.
+    private static func same(_ from: [TextTiming], _ to: [TextTiming], at t: Double) -> Double? {
+        guard let first = from.first, let toFirst = to.first else { return nil }
+        guard let i = TimingLookup.lastStarted(from, at: t) else {
+            return max(0, toFirst.t0 - (first.t0 - t))
+        }
+        let a = from[i], b = to[min(i, to.count - 1)]
+        return b.t0 + fraction(t, a.t0, a.t1) * (b.t1 - b.t0)
+    }
+
+    private static func fraction(_ t: Double, _ start: Double, _ end: Double) -> Double {
+        end > start ? min(1, max(0, (t - start) / (end - start))) : 0
     }
 }
 
