@@ -1,0 +1,93 @@
+{
+  "started": "2026-12-04 01:33",
+  "voice": "drama3-narrator",
+  "sentences": 25,
+  "A": {
+    "speed": 1.0,
+    "sentences": 25,
+    "startup_s": 3.55,
+    "stalls": 0,
+    "stall_total_s": 0,
+    "max_stall_s": 0,
+    "wall_s": 181.0,
+    "ideal_listening_s": 177.2,
+    "errors": [],
+    "gen_rtf_mean": 0.5862157609738153,
+    "label": "A baseline",
+    "requests": 25,
+    "latency_p50_s": 4.6777046660427,
+    "latency_p95_s": 6.782975308038295,
+    "latency_max_s": 7.655635916860774
+  },
+  "B": {
+    "speed": 1.0,
+    "sentences": 25,
+    "startup_s": 3.36,
+    "stalls": 0,
+    "stall_total_s": 0,
+    "max_stall_s": 0,
+    "wall_s": 180.6,
+    "ideal_listening_s": 177.0,
+    "errors": [],
+    "gen_rtf_mean": 0.5892252506273186,
+    "label": "B during render",
+    "requests": 25,
+    "latency_p50_s": 4.826535542029887,
+    "latency_p95_s": 6.819817207846791,
+    "latency_max_s": 7.566729499958456,
+    "render_states": [
+      [
+        "running",
+        null
+      ],
+      [
+        "waiting",
+        "zotero"
+      ]
+    ],
+    "render_resumed_after_s": 19.2
+  },
+  "render": {
+    "status": "done",
+    "output": {
+      "folder": "/Users/scottyang/Audiobooks/John Muir \u2013 The Yosemite",
+      "m4b": "/Users/scottyang/Audiobooks/John Muir \u2013 The Yosemite/John Muir \u2013 The Yosemite.m4b"
+    },
+    "chapters": [
+      {
+        "section_id": "s07",
+        "title": "Chapter 5. The Trees of the Valley",
+        "status": "done",
+        "progress": 1.0,
+        "duration_s": 525.7,
+        "file": "/Users/scottyang/Audiobooks/John Muir \u2013 The Yosemite/01 \u2013 The Trees of the Valley.m4a"
+      }
+    ],
+    "events": [
+      {
+        "at": 1796375601.817199,
+        "text": "Waited for Zotero to finish"
+      },
+      {
+        "at": 1796375807.098208,
+        "text": "Paused 3 min: you were reading in Zotero"
+      },
+      {
+        "at": 1796376131.309739,
+        "text": "Finished"
+      }
+    ]
+  },
+  "C": {
+    "llm_loaded_before": true,
+    "drama3_loaded_before": [],
+    "first_audio_s": 27.5,
+    "ok": true,
+    "llm_loaded_after": false,
+    "drama3_loaded_after": [
+      "drama3-bf16"
+    ],
+    "memory_pressure": "normal",
+    "take_status": "done"
+  }
+}

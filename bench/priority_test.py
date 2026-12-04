@@ -78,59 +78,65 @@ async def main():
     ap.add_argument("--expr", type=int, default=35)
     ap.add_argument("--take-section", default=None, help="section for the LLM test take (default: --section)")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--only-c", action="store_true", help="rerun only C, keeping A/B from <out>/priority.json")
     a = ap.parse_args()
+    a.out = a.out.resolve()
     s = load_settings()
     b = Recorder(f"http://{s.server['host']}:{s.server['port']}", s.token_file.read_text().strip(), a.out)
     a.out.mkdir(parents=True, exist_ok=True)
     report: dict = {"started": time.strftime("%Y-%m-%d %H:%M"), "voice": VOICE, "sentences": len(CORPUS["reading_sequence"])}
+    if a.only_c:
+        report.update({k: v for k, v in json.loads((a.out / "priority.json").read_text()).items() if k in ("A", "B", "render")})
     old = (await b.client.get("/studio/settings")).json()
     await b.client.patch("/studio/settings", json={"enrich_holdoff_s": 20})   # test only: restored at the end
     try:
         print("warming Drama 3…", flush=True)
         await b.client.post("/admin/warmup", json={"voice": VOICE})
-        report["A"] = await reading(b, "A baseline")
+        if not a.only_c:
+            report["A"] = await reading(b, "A baseline")
 
-        # B: start the render, wait for its narration phase, then read in Zotero again.
-        r = (await b.client.post(f"/studio/books/{a.book}/renders", json={
-            "settings": {"voice": VOICE, "expressiveness": a.expr, "direction": ""}, "sections": [a.section]})).json()
-        render_id = r["id"]
-        print(f"render {render_id} started; waiting for narration…", flush=True)
-        while True:
-            j = await job(b, render_id)
-            if j["phase"] == "narrate" and j["status"] == "running":
-                break
-            if j["status"] in ("failed", "paused", "cancelled"):
-                raise SystemExit(f"render stopped: {j['status']} {j.get('message')}")
-            await asyncio.sleep(2)
-        log: list = []
-        stop = asyncio.Event()
-        watcher = asyncio.create_task(watch(b, render_id, log, stop))
-        report["B"] = await reading(b, "B during render")
-        read_end = time.time()
-        while True:  # the render must resume by itself after the hold-off
-            j = await job(b, render_id)
-            if j["status"] == "running" or j["status"] == "done":
-                break
-            await asyncio.sleep(1)
-        resumed_after = time.time() - read_end
-        stop.set()
-        await watcher
-        report["B"]["render_states"] = sorted({(x["status"], x["reason"]) for x in log}, key=str)
-        report["B"]["render_resumed_after_s"] = round(resumed_after, 1)
-        print(f"render states while reading: {report['B']['render_states']}; resumed {resumed_after:.0f}s after reading",
-              flush=True)
-        while (await job(b, render_id))["status"] not in ("done", "failed", "paused", "cancelled"):
-            await asyncio.sleep(5)
-        final = await job(b, render_id)
-        report["render"] = {"status": final["status"], "output": final["output"], "chapters": final["chapters"],
-                            "events": final["events"]}
-        print(f"render {final['status']}: {final['output']}", flush=True)
+            # B: start the render, wait for its narration phase, then read in Zotero again.
+            r = (await b.client.post(f"/studio/books/{a.book}/renders", json={
+                "settings": {"voice": VOICE, "expressiveness": a.expr, "direction": ""}, "sections": [a.section]})).json()
+            render_id = r["id"]
+            print(f"render {render_id} started; waiting for narration…", flush=True)
+            while True:
+                j = await job(b, render_id)
+                if j["phase"] == "narrate" and j["status"] == "running":
+                    break
+                if j["status"] in ("failed", "paused", "cancelled"):
+                    raise SystemExit(f"render stopped: {j['status']} {j.get('message')}")
+                await asyncio.sleep(2)
+            log: list = []
+            stop = asyncio.Event()
+            watcher = asyncio.create_task(watch(b, render_id, log, stop))
+            report["B"] = await reading(b, "B during render")
+            read_end = time.time()
+            while True:  # the render must resume by itself after the hold-off
+                j = await job(b, render_id)
+                if j["status"] == "running" or j["status"] == "done":
+                    break
+                await asyncio.sleep(1)
+            resumed_after = time.time() - read_end
+            stop.set()
+            await watcher
+            report["B"]["render_states"] = sorted({(x["status"], x["reason"]) for x in log}, key=str)
+            report["B"]["render_resumed_after_s"] = round(resumed_after, 1)
+            print(f"render states while reading: {report['B']['render_states']}; resumed {resumed_after:.0f}s after reading",
+                  flush=True)
+            while (await job(b, render_id))["status"] not in ("done", "failed", "paused", "cancelled"):
+                await asyncio.sleep(5)
+            final = await job(b, render_id)
+            report["render"] = {"status": final["status"], "output": final["output"], "chapters": final["chapters"],
+                                "events": final["events"]}
+            print(f"render {final['status']}: {final['output']}", flush=True)
 
         # C: a take whose enrichment loads the LLM; then one Zotero sentence.
         sec = a.take_section or a.section
         t = (await b.client.post(f"/studio/books/{a.book}/takes", json={
             "passage": {"section_id": sec, "start": 0, "end": 3},
-            "settings": {"voice": VOICE, "expressiveness": 60, "direction": "Priority test (uncached)."}})).json()
+            "settings": {"voice": VOICE, "expressiveness": 60,
+                         "direction": f"Priority test {time.time():.0f}: read with quiet care."}})).json()  # never cached
         print("waiting for the take to load the LLM…", flush=True)
         t0 = time.time()
         while time.time() - t0 < 600:
@@ -159,7 +165,7 @@ async def main():
     A, B, C = report["A"], report["B"], report["C"]
     verdict = (not A["errors"] and not B["errors"] and B["latency_max_s"] < 55
                and B["latency_p95_s"] <= A["latency_p95_s"] + 1.5 and C["ok"] and C["first_audio_s"] < 45
-               and not C["llm_loaded_after"])
+               and C["llm_loaded_before"] and not C["llm_loaded_after"])   # C only counts if the LLM was resident
     md = [f"# Zotero priority test — {report['started']}", "",
           "OpenReader's request pattern (25 sentences, 5 ahead, 2 at once, real-time playback, cache bypassed).", "",
           "| Condition | p50 | p95 | max | stalls | errors |", "|---|---|---|---|---|---|"]
@@ -173,7 +179,7 @@ async def main():
            f"{C['llm_loaded_before']}, after: {C['llm_loaded_after']}; Drama 3 after: {C['drama3_loaded_after']}; "
            f"memory pressure {C['memory_pressure']}).", "",
            f"Pass criteria (0 errors, p95 within 1.5 s of baseline, max < 55 s, LLM cold start < 45 s, LLM evicted): "
-           f"**{'PASS' if verdict else 'FAIL'}**", "", f"Raw: `{(a.out / 'priority.json').relative_to(ROOT)}`"]
+           f"**{'PASS' if verdict else 'FAIL'}**", "", f"Raw: `{a.out.relative_to(ROOT) / 'priority.json'}`"]
     (ROOT / "results" / "PRIORITY.md").write_text("\n".join(md) + "\n")
     print("\n".join(md))
 
