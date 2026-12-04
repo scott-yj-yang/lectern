@@ -69,6 +69,18 @@ public struct StudioStatus: Codable, Sendable, Equatable {
         self.job = job
     }
 
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        service = try c.decode(ServiceInfo.self, forKey: .service)
+        models = try c.decode(ModelsInfo.self, forKey: .models)
+        memory = try c.decode(MemoryInfo.self, forKey: .memory)
+        llm = try c.decode(LLMInfo.self, forKey: .llm)
+        zotero = try c.decode(ZoteroInfo.self, forKey: .zotero)
+        policy = try c.decode(PolicyInfo.self, forKey: .policy)
+        // A job the app can't read must not hide the rest of the status.
+        job = (try? c.decodeIfPresent(JobSummary.self, forKey: .job)) ?? nil
+    }
+
     /// Built from the pre-Studio `/admin/status` (service 0.1): no LLM, no jobs.
     public var isLegacy: Bool { service.version == ServiceInfo.legacyVersion }
 
@@ -133,8 +145,12 @@ public struct MemoryInfo: Codable, Sendable, Equatable {
         self.llmGb = llmGb
     }
 
+    /// Free memory for the bar. psutil's "available" can count part of what MLX holds, so it is
+    /// capped at what Drama 3 and the LLM leave; the segments then never exceed the total.
+    public var freeGb: Double { max(0, min(availableGb, totalGb - drama3Gb - llmGb)) }
+
     /// Memory used by everything that is neither Drama 3 nor the LLM.
-    public var otherGb: Double { max(0, totalGb - availableGb - drama3Gb - llmGb) }
+    public var otherGb: Double { max(0, totalGb - freeGb - drama3Gb - llmGb) }
 }
 
 public struct LLMInfo: Codable, Sendable, Equatable {
@@ -334,7 +350,7 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         createdAt = try c.decodeIfPresent(Double.self, forKey: .createdAt) ?? 0
         startedAt = try c.decodeIfPresent(Double.self, forKey: .startedAt)
         finishedAt = try c.decodeIfPresent(Double.self, forKey: .finishedAt)
-        settings = try c.decodeIfPresent(StyleSettings.self, forKey: .settings)
+        settings = try? c.decodeIfPresent(StyleSettings.self, forKey: .settings)
         takeId = try c.decodeIfPresent(String.self, forKey: .takeId)
         output = try c.decodeIfPresent(OutputInfo.self, forKey: .output)
         chapters = try c.decodeIfPresent([ChapterProgress].self, forKey: .chapters) ?? []
@@ -357,6 +373,16 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
 
     /// The last chapter whose audio is finished (for "Play ch. N").
     public var lastFinishedChapter: ChapterProgress? { chapters.last { $0.status == .done } }
+
+    /// The book's title, or what the job is when it has no book (calibration reports `""`).
+    public var displayTitle: String {
+        if let title = bookTitle, !title.isEmpty { return title }
+        switch kind {
+        case .calibrate: return "Cue calibration"
+        case .take: return "Sample take"
+        default: return "Audiobook"
+        }
+    }
 }
 
 // MARK: - Settings (a take's or render's style)
@@ -374,8 +400,20 @@ public struct StyleSettings: Codable, Sendable, Equatable, Hashable {
         self.advanced = advanced
     }
 
-    public static func defaults(voice: String = "drama3-narrator") -> StyleSettings {
+    /// The service's default voice (`server.default_voice`), used when a job reports `"voice": null`.
+    public static let defaultVoice = "drama3-narrator"
+
+    public static func defaults(voice: String = defaultVoice) -> StyleSettings {
         StyleSettings(voice: voice, expressiveness: 35, direction: "", advanced: AdvancedSettings())
+    }
+
+    /// Lenient: jobs may report partial settings (`{"voice": …}` for calibration, nulls for takes).
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        voice = (try? c.decodeIfPresent(String.self, forKey: .voice)) ?? Self.defaultVoice
+        expressiveness = (try? c.decodeIfPresent(Int.self, forKey: .expressiveness)) ?? 0
+        direction = (try? c.decodeIfPresent(String.self, forKey: .direction)) ?? ""
+        advanced = (try? c.decodeIfPresent(AdvancedSettings.self, forKey: .advanced)) ?? AdvancedSettings()
     }
 
     public var level: ExpressivenessLevel { ExpressivenessLevel(expressiveness: expressiveness) }
@@ -387,10 +425,19 @@ public struct AdvancedSettings: Codable, Sendable, Equatable, Hashable {
     /// nil = every kind the palette allows at this level; otherwise a subset of "line", "point", "span".
     public var allowedKinds: [String]?
 
+    enum CodingKeys: String, CodingKey { case paragraphPauseS, readTitles, allowedKinds }
+
     public init(paragraphPauseS: Double = 0.75, readTitles: Bool = true, allowedKinds: [String]? = nil) {
         self.paragraphPauseS = paragraphPauseS
         self.readTitles = readTitles
         self.allowedKinds = allowedKinds
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        paragraphPauseS = (try? c.decodeIfPresent(Double.self, forKey: .paragraphPauseS)) ?? 0.75
+        readTitles = (try? c.decodeIfPresent(Bool.self, forKey: .readTitles)) ?? true
+        allowedKinds = try? c.decodeIfPresent([String].self, forKey: .allowedKinds)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -573,9 +620,12 @@ public struct Passage: Codable, Sendable, Equatable, Hashable {
     }
 
     /// "Ch. 3 · A Ride on an Avalanche · ¶ 1 · 468 words"
-    public var chipText: String {
+    public var chipText: String { "\(title) · \(rangeText)" }
+
+    /// "¶ 1 · 468 words", "¶ 2–5 · 468 words"
+    public var rangeText: String {
         let paras = end - start <= 1 ? "¶ \(start + 1)" : "¶ \(start + 1)–\(end)"
-        return "\(title) · \(paras) · \(Format.count(words)) words"
+        return "\(paras) · \(Format.count(words)) words"
     }
 }
 
@@ -605,12 +655,15 @@ public struct TakeSegment: Codable, Sendable, Equatable {
     public var endS: Double
     public var text: String
     public var cues: [CueMark]
-    public init(paragraphId: String, startS: Double, endS: Double, text: String, cues: [CueMark]) {
+    /// Sent by the service (not in the plan's example): headings are read too.
+    public var kind: ParagraphKind?
+    public init(paragraphId: String, startS: Double, endS: Double, text: String, cues: [CueMark], kind: ParagraphKind? = nil) {
         self.paragraphId = paragraphId
         self.startS = startS
         self.endS = endS
         self.text = text
         self.cues = cues
+        self.kind = kind
     }
 }
 
@@ -675,7 +728,8 @@ public struct Take: Codable, Sendable, Equatable, Identifiable {
         durationS = try c.decodeIfPresent(Double.self, forKey: .durationS)
         audioUrl = try c.decodeIfPresent(String.self, forKey: .audioUrl)
         segments = try c.decodeIfPresent([TakeSegment].self, forKey: .segments) ?? []
-        checks = try c.decodeIfPresent(TakeChecks.self, forKey: .checks)
+        // Unfinished takes report `"checks": {}`.
+        checks = (try? c.decodeIfPresent(TakeChecks.self, forKey: .checks)) ?? nil
     }
 
     public var isPlayable: Bool { audioUrl != nil && status == "done" }
@@ -742,7 +796,7 @@ public struct Palette: Codable, Sendable, Equatable {
     public var span: [PaletteEntry]
     public var line: PaletteLine
 
-    enum CodingKeys: String, CodingKey { case version, calibrated, point, span, line }
+    enum CodingKeys: String, CodingKey { case version, calibrated, point, span, line, pointLevels, spanLevels }
 
     public init(version: Int, calibrated: Bool, point: [PaletteEntry], span: [PaletteEntry], line: PaletteLine) {
         self.version = version
@@ -756,19 +810,35 @@ public struct Palette: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 0
         calibrated = try c.decodeIfPresent(Bool.self, forKey: .calibrated) ?? false
-        point = try Self.entries(c, .point)
-        span = try Self.entries(c, .span)
+        point = try Self.entries(c, .point, levels: .pointLevels)
+        span = try Self.entries(c, .span, levels: .spanLevels)
         line = try c.decodeIfPresent(PaletteLine.self, forKey: .line) ?? PaletteLine(freeForm: false)
     }
 
-    /// The palette may come as a list (names or objects) or as a `{name: min_level}` map.
-    private static func entries(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) throws -> [PaletteEntry] {
-        if let list = try? c.decodeIfPresent([PaletteEntry].self, forKey: key) { return list }
-        if let map = try? c.decodeIfPresent([String: ExpressivenessLevel].self, forKey: key) {
-            return map.map { PaletteEntry(name: $0.key, minLevel: $0.value) }
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(calibrated, forKey: .calibrated)
+        try c.encode(point, forKey: .point)
+        try c.encode(span, forKey: .span)
+        try c.encode(line, forKey: .line)
+    }
+
+    /// The palette may come as a list (names or objects) or as a `{name: min_level}` map; levels may
+    /// also come separately in `point_levels` / `span_levels` (what the service sends).
+    private static func entries(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys,
+                                levels levelsKey: CodingKeys) throws -> [PaletteEntry] {
+        var entries: [PaletteEntry] = []
+        if let list = try? c.decodeIfPresent([PaletteEntry].self, forKey: key) {
+            entries = list
+        } else if let map = try? c.decodeIfPresent([String: ExpressivenessLevel].self, forKey: key) {
+            entries = map.map { PaletteEntry(name: $0.key, minLevel: $0.value) }
                 .sorted { $0.minLevel == $1.minLevel ? $0.name < $1.name : $0.minLevel < $1.minLevel }
         }
-        return []
+        if let levels = (try? c.decodeIfPresent([String: ExpressivenessLevel].self, forKey: levelsKey)) ?? nil {
+            for i in entries.indices { if let level = levels[entries[i].name] { entries[i].minLevel = level } }
+        }
+        return entries
     }
 
     public func allowed(at level: ExpressivenessLevel) -> AllowedCues {

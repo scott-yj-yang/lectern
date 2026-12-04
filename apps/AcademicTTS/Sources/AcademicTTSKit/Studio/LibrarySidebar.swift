@@ -1,0 +1,145 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Library: books with covers and status badges, a drop target for EPUB/PDF files, and the
+/// service state at the bottom.
+public struct LibrarySidebar: View {
+    @Environment(AppState.self) private var state
+    var importAction: () -> Void
+    @State private var dropTargeted = false
+    @State private var deleting: Book?
+
+    public init(importAction: @escaping () -> Void) {
+        self.importAction = importAction
+    }
+
+    public var body: some View {
+        List(selection: Binding(get: { state.selectedBookID },
+                                set: { id in Task { await state.selectBook(id) } })) {
+            Section("Library") {
+                ForEach(state.books) { book in
+                    BookRow(book: book, cover: state.covers[book.id])
+                        .tag(book.id)
+                        .contextMenu {
+                            Button("Delete “\(book.title)”…", role: .destructive) { deleting = book }
+                        }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                dropZone
+                SidebarStatus()
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 12)
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let books = urls.filter { ["epub", "pdf"].contains($0.pathExtension.lowercased()) }
+            guard !books.isEmpty else { return false }
+            Task { for url in books { await state.importBook(at: url) } }
+            return true
+        } isTargeted: { dropTargeted = $0 }
+        .confirmationDialog("Delete “\(deleting?.title ?? "")” from the Studio?",
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Delete", role: .destructive) {
+                if let book = deleting { Task { await state.deleteBook(book.id) } }
+                deleting = nil
+            }
+        } message: {
+            Text("Its chapters list, takes and render progress are removed from the Studio. The original file is not touched.")
+        }
+    }
+
+    private var dropZone: some View {
+        VStack(spacing: 3) {
+            if state.importing {
+                ProgressView().controlSize(.small)
+                Text("Importing…")
+            } else {
+                Text("Drop an EPUB or PDF here")
+                Button("or ＋ Import", action: importAction).buttonStyle(.link).foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(dropTargeted ? Tint.blue.opacity(0.12) : .clear))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(dropTargeted ? Tint.blue : .secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
+    }
+}
+
+private struct BookRow: View {
+    var book: Book
+    var cover: NSImage?
+
+    var body: some View {
+        HStack(spacing: 9) {
+            BookCover(title: book.title, image: cover, width: 26)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(book.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(2)
+                HStack(spacing: 4) {
+                    Text(book.author).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    if book.status != .unknown && book.status != .new { StatusBadge(status: book.status) }
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+struct StatusBadge: View {
+    var status: BookStatus
+    var body: some View {
+        Text(status.title)
+            .font(.system(size: 10))
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .foregroundStyle(color)
+            .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.2)))
+    }
+    private var color: Color {
+        switch status {
+        case .tuning: return Tint.orange
+        case .rendering: return Tint.blue
+        case .done: return Tint.green
+        default: return .secondary
+        }
+    }
+}
+
+/// "● Drama 3 in memory / LLM: not loaded / Zotero: idle"
+private struct SidebarStatus: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                StatusDot(color: dot, size: 6)
+                Text(first)
+            }
+            if let s = state.status, state.serviceUp {
+                Text(s.isLegacy ? "Studio: needs service 0.2" : (s.llm.loaded ? "LLM: loaded" : "LLM: not loaded")).padding(.leading, 11)
+                Text(s.zotero.active ? "Zotero: reading now" : "Zotero: idle").padding(.leading, 11)
+            }
+        }
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+    }
+
+    private var dot: Color {
+        guard state.serviceUp else { return Tint.red }
+        return state.status?.models.loaded.isEmpty == false ? Tint.green : .gray
+    }
+
+    private var first: String {
+        guard state.serviceUp, let s = state.status else {
+            if case .connecting = state.connection { return "Connecting…" }
+            return "Service not running"
+        }
+        return s.models.loaded.isEmpty ? "Nothing in memory" : "Drama 3 in memory"
+    }
+}

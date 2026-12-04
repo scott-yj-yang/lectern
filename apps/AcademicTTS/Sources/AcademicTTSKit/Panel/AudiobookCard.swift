@@ -39,9 +39,9 @@ private struct JobContent: View {
     var body: some View {
         CardLabel(title: job.kind == .take ? "Sample take" : "Audiobook", detail: startedText)
         HStack(spacing: 10) {
-            BookCover(title: job.bookTitle ?? "", image: job.bookId.flatMap { state.covers[$0] }, width: 34)
+            BookCover(title: job.displayTitle, image: job.bookId.flatMap { state.covers[$0] }, width: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text(job.bookTitle ?? (job.kind == .calibrate ? "Cue calibration" : "Audiobook"))
+                Text(job.displayTitle)
                     .font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text(subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -93,6 +93,7 @@ private struct JobContent: View {
 
     private var subtitle: String {
         var parts: [String] = []
+        if job.kind == .calibrate { return "Testing which cues Drama 3 follows on this Mac" }
         if let author = job.author, !author.isEmpty { parts.append(author) }
         if let s = job.settings {
             parts.append(state.voiceName(s.voice))
@@ -125,7 +126,8 @@ private struct JobContent: View {
             if let done = job.audioDoneS, let total = job.audioTotalS, total > 0 {
                 return "\(Format.duration(done)) of \(Format.duration(total)) narrated"
             }
-            return job.phase.map { "\($0.title)…" } ?? ""
+            if job.status == .queued { return "Waiting for the current job" }
+            return job.current == nil ? (job.phase.map { "\($0.title)…" } ?? "") : ""
         }
     }
 

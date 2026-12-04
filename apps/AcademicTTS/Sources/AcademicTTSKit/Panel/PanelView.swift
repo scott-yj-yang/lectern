@@ -145,6 +145,28 @@ struct ServiceDownCard: View {
                     Text("Connecting to the service…").foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: 60)
+            } else if state.connection.isReachable {
+                // It answers, but its status can't be read (wrong API key, incompatible version…).
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 22, weight: .light))
+                        .foregroundStyle(Tint.orange)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Can't read the service's status").font(.system(size: 13, weight: .semibold))
+                        Text("The service is running but its answer wasn't understood. The details are above; the log may say more.")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                HStack(spacing: 7) {
+                    Button(state.actionNote ?? "Restart Service") { Task { await state.runService(.restart) } }
+                        .buttonStyle(PanelButtonStyle(prominent: true))
+                        .disabled(state.actionNote != nil)
+                    Button("Open Log") { ServiceControl.openLog() }
+                        .buttonStyle(PanelButtonStyle())
+                }
+                .padding(.top, 10)
             } else {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "power.circle")
@@ -178,7 +200,12 @@ struct AlertBanner: View {
     var body: some View {
         HStack(alignment: .top, spacing: 7) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tint.orange)
-            Text(text).font(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true)
+            Text(text)
+                .font(.system(size: 11.5))
+                .lineLimit(4)
+                .truncationMode(.tail)
+                .help(text)
+                .textSelection(.enabled)
             Spacer(minLength: 4)
             Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
                 .buttonStyle(.plain)

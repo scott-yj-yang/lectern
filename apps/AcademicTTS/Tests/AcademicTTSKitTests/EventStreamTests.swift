@@ -42,6 +42,19 @@ struct EventStreamTests {
         #expect(StudioEvent(SSEMessage(event: "status", data: "not json")) == nil)
     }
 
+    @Test func onlyConnectionFailuresMeanNotRunning() {
+        guard case .connection(.unreachable)? = Optional(EventStream.update(for: APIClientError.unreachable("refused"))) else {
+            Issue.record("unreachable should be a connection change"); return
+        }
+        guard case .problem(let text) = EventStream.update(for: APIClientError.unauthorized) else {
+            Issue.record("401 is not 'service not running'"); return
+        }
+        #expect(text.contains("API key"))
+        guard case .problem = EventStream.update(for: APIClientError.decoding("x")) else {
+            Issue.record("bad JSON is not 'service not running'"); return
+        }
+    }
+
     @Test func reconnectBackoffDoublesUpToThirtySeconds() {
         #expect((0..<7).map { EventStream.backoff(attempt: $0) } == [1, 2, 4, 8, 16, 30, 30])
         #expect(EventStream.pollInterval == 4)

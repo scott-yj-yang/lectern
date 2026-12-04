@@ -1,0 +1,253 @@
+{
+    "books": [
+        {
+            "id": "b_4fbb7b78",
+            "title": "The Yosemite",
+            "author": "John Muir",
+            "language": "en",
+            "source": "epub",
+            "added_at": 1796371927.2311401,
+            "has_cover": true,
+            "status": "tuning",
+            "words_included": 60141,
+            "est_audio_s": 23280.4,
+            "sections": [
+                {
+                    "id": "s02",
+                    "index": 2,
+                    "label": "",
+                    "title": "The Project Gutenberg eBook of The Yosemite",
+                    "kind": "front",
+                    "include": false,
+                    "reason": "front matter",
+                    "words": 185,
+                    "est_audio_s": 71.6
+                },
+                {
+                    "id": "s03",
+                    "index": 3,
+                    "label": "Chapter 1",
+                    "title": "The Approach to the Valley",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 10833,
+                    "est_audio_s": 4193.4
+                },
+                {
+                    "id": "s04",
+                    "index": 4,
+                    "label": "Chapter 2",
+                    "title": "Winter Storms and Spring Floods",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 2162,
+                    "est_audio_s": 836.9
+                },
+                {
+                    "id": "s05",
+                    "index": 5,
+                    "label": "Chapter 3",
+                    "title": "Snow-Storms",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 1861,
+                    "est_audio_s": 720.4
+                },
+                {
+                    "id": "s06",
+                    "index": 6,
+                    "label": "Chapter 4",
+                    "title": "Snow Banners",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 3935,
+                    "est_audio_s": 1523.2
+                },
+                {
+                    "id": "s07",
+                    "index": 7,
+                    "label": "Chapter 5",
+                    "title": "The Trees of the Valley",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 1116,
+                    "est_audio_s": 432.0
+                },
+                {
+                    "id": "s08",
+                    "index": 8,
+                    "label": "Chapter 6",
+                    "title": "The Forest Trees in General",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 7670,
+                    "est_audio_s": 2969.0
+                },
+                {
+                    "id": "s09",
+                    "index": 9,
+                    "label": "Chapter 7",
+                    "title": "The Big Trees",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 4936,
+                    "est_audio_s": 1910.7
+                },
+                {
+                    "id": "s10",
+                    "index": 10,
+                    "label": "Chapter 8",
+                    "title": "The Flowers",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 2128,
+                    "est_audio_s": 823.7
+                },
+                {
+                    "id": "s11",
+                    "index": 11,
+                    "label": "Chapter 9",
+                    "title": "The Birds",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 1720,
+                    "est_audio_s": 665.8
+                },
+                {
+                    "id": "s12",
+                    "index": 12,
+                    "label": "Chapter 10",
+                    "title": "The South Dome",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 1522,
+                    "est_audio_s": 589.2
+                },
+                {
+                    "id": "s13",
+                    "index": 13,
+                    "label": "Chapter 11",
+                    "title": "The Ancient Yosemite Glaciers: How the Valley Was Formed",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 5023,
+                    "est_audio_s": 1944.4
+                },
+                {
+                    "id": "s14",
+                    "index": 14,
+                    "label": "Chapter 12",
+                    "title": "How Best to Spend One\u2019s Yosemite Time",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 7033,
+                    "est_audio_s": 2722.5
+                },
+                {
+                    "id": "s15",
+                    "index": 15,
+                    "label": "Chapter 13",
+                    "title": "Early History Of The Valley",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 2756,
+                    "est_audio_s": 1066.8
+                },
+                {
+                    "id": "s16",
+                    "index": 16,
+                    "label": "Chapter 14",
+                    "title": "Lamon",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 632,
+                    "est_audio_s": 244.6
+                },
+                {
+                    "id": "s17",
+                    "index": 17,
+                    "label": "Chapter 15",
+                    "title": "Galen Clark",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 1950,
+                    "est_audio_s": 754.8
+                },
+                {
+                    "id": "s18",
+                    "index": 18,
+                    "label": "Chapter 16",
+                    "title": "Hetch Hetchy Valley",
+                    "kind": "chapter",
+                    "include": true,
+                    "reason": null,
+                    "words": 3055,
+                    "est_audio_s": 1182.6
+                },
+                {
+                    "id": "s19",
+                    "index": 19,
+                    "label": "Appendix A",
+                    "title": "Legislation About the Yosemite",
+                    "kind": "appendix",
+                    "include": true,
+                    "reason": null,
+                    "words": 1809,
+                    "est_audio_s": 700.3
+                },
+                {
+                    "id": "s20",
+                    "index": 20,
+                    "label": "Appendix B",
+                    "title": "Table of Distances",
+                    "kind": "appendix",
+                    "include": false,
+                    "reason": "table",
+                    "words": 17,
+                    "est_audio_s": 6.6
+                },
+                {
+                    "id": "s21",
+                    "index": 21,
+                    "label": "Appendix C",
+                    "title": "Maximum Rates for Transportation",
+                    "kind": "appendix",
+                    "include": false,
+                    "reason": "table",
+                    "words": 224,
+                    "est_audio_s": 86.7
+                },
+                {
+                    "id": "s22",
+                    "index": 22,
+                    "label": "",
+                    "title": "THE FULL PROJECT GUTENBERG\u2122 LICENSE",
+                    "kind": "back",
+                    "include": false,
+                    "reason": "back matter",
+                    "words": 2900,
+                    "est_audio_s": 1122.6
+                }
+            ],
+            "output": {
+                "folder": null,
+                "m4b": null
+            }
+        }
+    ]
+}

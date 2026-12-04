@@ -1,0 +1,43 @@
+{
+    "version": 2,
+    "calibrated": true,
+    "point": [
+        "pause",
+        "long pause",
+        "sighs",
+        "laughs softly",
+        "gasps",
+        "clears throat"
+    ],
+    "span": [
+        "emphasis",
+        "slow",
+        "whisper",
+        "soft"
+    ],
+    "point_levels": {
+        "pause": "monotone",
+        "long pause": "natural",
+        "sighs": "theatrical",
+        "laughs softly": "theatrical",
+        "gasps": "theatrical",
+        "clears throat": "theatrical"
+    },
+    "span_levels": {
+        "emphasis": "natural",
+        "slow": "lively",
+        "whisper": "theatrical",
+        "soft": "lively"
+    },
+    "line": {
+        "free_form": true,
+        "min_level": "natural",
+        "examples": [
+            "with quiet wonder",
+            "with rising excitement",
+            "solemnly",
+            "calm and warm",
+            "tense and urgent"
+        ]
+    }
+}

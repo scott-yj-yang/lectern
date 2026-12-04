@@ -1,0 +1,83 @@
+import AcademicTTSKit
+import AppKit
+import SwiftUI
+
+/// Development aid: `AcademicTTS --snapshot DIR [--demo]` writes PNGs of the menu bar panel and
+/// the three Studio tabs (light and dark) by drawing the app's own views — no screen-recording
+/// permission needed — then quits.
+@MainActor
+enum Snapshot {
+    static var directory: URL? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count else { return nil }
+        return URL(fileURLWithPath: args[i + 1], isDirectory: true)
+    }
+
+    static func run(state: AppState, to dir: URL) async {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? await Task.sleep(for: .seconds(2.5))  // first status / books
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            panel(state: state, to: dir.appendingPathComponent("panel-\(suffix).png"))
+            // The window's sidebar is vibrant and doesn't draw into a bitmap; draw it alone too.
+            host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 560),
+                 to: dir.appendingPathComponent("sidebar-\(suffix).png"))
+            if let book = state.selectedBook {
+                host(InspectorView(book: book).environment(state), size: CGSize(width: 310, height: 760),
+                     to: dir.appendingPathComponent("inspector-\(suffix).png"))
+            }
+            if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("studio") == true && $0.isVisible }) {
+                window.orderFrontRegardless()  // occluded windows don't redraw updates
+                for tab in StudioTab.allCases {
+                    state.tab = tab
+                    try? await Task.sleep(for: .seconds(1.2))
+                    let view = window.contentView?.superview ?? window.contentView
+                    view?.layoutSubtreeIfNeeded()
+                    view?.display()
+                    write(view, to: dir.appendingPathComponent("studio-\(tab.rawValue.lowercased())-\(suffix).png"))
+                }
+                state.tab = .tune
+                if CommandLine.arguments.contains("--demo"), appearance == .aqua {
+                    // The same screen while Take 4 is being generated.
+                    var job = PreviewData.renderJob
+                    job.id = "j_take_demo"
+                    job.kind = .take
+                    job.phase = .enrich
+                    job.progress = 0.15
+                    job.current = "Adding cues (LLM)…"
+                    job.chapters = []
+                    job.createdAt += 10
+                    state.merge(job)
+                    try? await Task.sleep(for: .seconds(1.2))
+                    let view = window.contentView?.superview ?? window.contentView
+                    view?.layoutSubtreeIfNeeded()
+                    view?.display()
+                    write(view, to: dir.appendingPathComponent("studio-tune-generating-light.png"))
+                }
+            }
+        }
+        NSApp.terminate(nil)
+    }
+
+    private static func panel(state: AppState, to url: URL) {
+        host(PanelView().environment(state), to: url)
+    }
+
+    private static func host(_ view: some View, size fixed: CGSize? = nil, to url: URL) {
+        let host = NSHostingView(rootView: view)
+        let size = fixed ?? host.fittingSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.backgroundColor = .windowBackgroundColor
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        write(host, to: url)
+    }
+
+    private static func write(_ view: NSView?, to url: URL) {
+        guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+}

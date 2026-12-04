@@ -1,0 +1,94 @@
+{
+    "jobs": [
+        {
+            "id": "j_20261204_001237_61b9",
+            "kind": "take",
+            "book_id": "b_4fbb7b78",
+            "book_title": "The Yosemite",
+            "author": "John Muir",
+            "status": "running",
+            "pause_reason": null,
+            "message": null,
+            "phase": "enrich",
+            "phases": {
+                "enrich": {
+                    "done": 1,
+                    "total": 1
+                },
+                "narrate": {
+                    "done": 0,
+                    "total": 4
+                },
+                "package": {
+                    "done": 0,
+                    "total": 1
+                }
+            },
+            "progress": 0.1515,
+            "current": "Adding cues (LLM)\u2026",
+            "eta_s": null,
+            "audio_done_s": 0.0,
+            "audio_total_s": 0.0,
+            "created_at": 1796371957.588979,
+            "started_at": 1796371957.5939488,
+            "finished_at": null,
+            "settings": {
+                "voice": null,
+                "expressiveness": 0,
+                "direction": "Calm and unhurried, like a ranger telling a story by the fire. Let the excitement build during the avalanche, then settle.",
+                "advanced": null
+            },
+            "take_id": "t_4fbb7b78_001",
+            "output": {
+                "folder": null,
+                "m4b": null
+            },
+            "chapters": [],
+            "events": []
+        },
+        {
+            "id": "j_20261204_000628_38d4",
+            "kind": "calibrate",
+            "book_id": null,
+            "book_title": "",
+            "author": "",
+            "status": "done",
+            "pause_reason": null,
+            "message": null,
+            "phase": "package",
+            "phases": {
+                "narrate": {
+                    "done": 70,
+                    "total": 70
+                },
+                "package": {
+                    "done": 1,
+                    "total": 1
+                }
+            },
+            "progress": 1.0,
+            "current": "",
+            "eta_s": 0,
+            "audio_done_s": 0.0,
+            "audio_total_s": 0.0,
+            "created_at": 1796371588.031193,
+            "started_at": 1796371588.0456262,
+            "finished_at": 1796371843.909893,
+            "settings": {
+                "voice": "drama3-narrator"
+            },
+            "take_id": null,
+            "output": {
+                "folder": "/Users/scottyang/Developer/tts/results/cues/20261204-0006",
+                "m4b": null
+            },
+            "chapters": [],
+            "events": [
+                {
+                    "at": 1796371843.909895,
+                    "text": "Finished"
+                }
+            ]
+        }
+    ]
+}

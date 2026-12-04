@@ -1,0 +1,130 @@
+import SwiftUI
+
+/// Chapters: what gets read. Include toggles, words, estimated audio, why a row is off; selecting
+/// a row shows its cleaned-up text (approved mockup, screen 2).
+struct ChaptersView: View {
+    @Environment(AppState.self) private var state
+    var book: Book
+
+    var body: some View {
+        @Bindable var state = state
+        HSplitView {
+            VStack(spacing: 0) {
+                Table(book.sections, selection: $state.selectedSectionID) {
+                    TableColumn("") { (s: BookSection) in
+                        Toggle("Include \(s.displayTitle)", isOn: Binding(
+                            get: { s.include },
+                            set: { on in Task { await state.setIncluded(s, on) } }))
+                            .toggleStyle(.checkbox)
+                            .labelsHidden()
+                    }
+                    .width(22)
+                    TableColumn("Section") { (s: BookSection) in
+                        Text(s.displayTitle)
+                            .foregroundStyle(s.include ? .primary : .tertiary)
+                            .lineLimit(1)
+                            .help(s.displayTitle)
+                    }
+                    .width(min: 200, ideal: 290)
+                    TableColumn("Words") { (s: BookSection) in
+                        Text(Format.count(s.words))
+                            .monospacedDigit()
+                            .foregroundStyle(s.include ? .secondary : .tertiary)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .width(64)
+                    TableColumn("Audio") { (s: BookSection) in
+                        Text(s.include ? Format.compact(s.estAudioS) : "—")
+                            .monospacedDigit()
+                            .foregroundStyle(s.include ? .secondary : .tertiary)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .width(64)
+                    TableColumn("") { (s: BookSection) in
+                        if let reason = s.reason {
+                            Text(reason)
+                                .font(.system(size: 10.5))
+                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                .foregroundStyle(.secondary)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(.primary.opacity(0.08)))
+                                .help(help(for: reason))
+                        }
+                    }
+                    .width(min: 84, ideal: 92, max: 110)
+                }
+                Divider()
+                HStack {
+                    Text("\(included.count) of \(book.sections.count) sections · \(Format.count(includedWords)) words")
+                    Spacer()
+                    Text("≈ \(Format.duration(includedAudio)) of audio")
+                }
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+            }
+            .frame(minWidth: 540, idealWidth: 600)
+
+            SectionPreview(book: book, sectionID: state.selectedSectionID)
+                .frame(minWidth: 300, idealWidth: 400)
+        }
+    }
+
+    private var included: [BookSection] { book.sections.filter(\.include) }
+    private var includedWords: Int { included.reduce(0) { $0 + $1.words } }
+    private var includedAudio: Double { included.reduce(0) { $0 + $1.estAudioS } }
+
+    private func help(for reason: String) -> String {
+        switch reason {
+        case "front matter", "back matter": return "Boilerplate is switched off automatically; tick the box to include it anyway."
+        case "table": return "Mostly a table, which reads badly aloud; tick the box to include it anyway."
+        case "too short": return "Very short section; tick the box to include it anyway."
+        default: return reason
+        }
+    }
+}
+
+/// The cleaned-up text of one section, as it will be read.
+struct SectionPreview: View {
+    @Environment(AppState.self) private var state
+    var book: Book
+    var sectionID: String?
+
+    var body: some View {
+        Group {
+            if let sectionID, let text = state.sectionText(bookID: book.id, sectionID: sectionID) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(text.paragraphs) { p in
+                            switch p.kind {
+                            case .heading:
+                                Text(p.text).font(.system(size: 20, weight: .semibold, design: .serif))
+                            case .subheading:
+                                Text(p.text).font(.system(size: 15, weight: .semibold, design: .serif)).padding(.top, 6)
+                            case .text:
+                                Text(p.text).font(.system(size: 14, design: .serif)).lineSpacing(5)
+                            }
+                        }
+                    }
+                    .textSelection(.enabled)
+                    .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else if sectionID != nil {
+                ProgressView("Loading text…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView("Select a section", systemImage: "text.alignleft",
+                                       description: Text("Its cleaned-up text appears here: headers, page numbers and footnote markers removed."))
+            }
+        }
+        .task(id: sectionID) {
+            if let sectionID { await state.loadSection(bookID: book.id, sectionID: sectionID) }
+        }
+    }
+}
+
+#Preview("Chapters") {
+    ChaptersView(book: PreviewData.book)
+        .environment(PreviewData.appState(tab: .chapters))
+        .frame(width: 980, height: 600)
+}

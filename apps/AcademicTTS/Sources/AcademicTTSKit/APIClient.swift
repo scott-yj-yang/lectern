@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
     /// The service did not answer (not running, wrong port, …).
@@ -14,7 +15,7 @@ public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
         case .unreachable: return "The academic-tts service is not running."
         case .unauthorized: return "The service rejected the API key (~/Library/Application Support/academic-tts/api.token)."
         case .http(_, let message): return message
-        case .decoding(let what): return "Unexpected answer from the service (\(what))."
+        case .decoding(let path): return "The service's answer to \(path) wasn't understood (details in Console)."
         }
     }
 }
@@ -124,9 +125,13 @@ public actor APIClient {
         do {
             return try StudioJSON.decode(type, from: data)
         } catch {
-            throw APIClientError.decoding("\(path): \(error)")
+            // The full DecodingError goes to the unified log; the UI gets the route only.
+            Self.log.error("Can't decode \(path, privacy: .public): \(String(describing: error), privacy: .public)")
+            throw APIClientError.decoding(path)
         }
     }
+
+    static let log = Logger(subsystem: "local.academic-tts.app", category: "api")
 
     private func get<T: Decodable>(_ type: T.Type, _ path: String, query: [URLQueryItem] = []) async throws -> T {
         try decode(type, try await perform(request("GET", path, query: query)), path)

@@ -38,7 +38,7 @@ struct MemoryCard: View {
             if m.drama3Gb > 0 { swatch(Tint.blue, "Drama 3 · \(Format.gb(m.drama3Gb))") }
             if m.llmGb > 0 { swatch(Tint.purple, "LLM · \(Format.gb(m.llmGb))") }
             swatch(Tint.otherMemory, "Other · \(Format.gb(m.otherGb))")
-            swatch(.primary.opacity(0.1), "Free · \(Format.gb(m.availableGb))", outlined: true)
+            swatch(.primary.opacity(0.1), "Free · \(Format.gb(m.freeGb))", outlined: true)
         }
         .font(.system(size: 11))
         .foregroundStyle(.secondary)

@@ -95,6 +95,9 @@ public enum ConnectionState: Equatable, Sendable {
 public enum StreamUpdate: Sendable {
     case event(StudioEvent)
     case connection(ConnectionState)
+    /// The service answered, but not usefully (401, unexpected JSON, 5xx): worth showing, but it
+    /// does not mean "not running".
+    case problem(String)
 }
 
 /// Live updates: SSE `GET /studio/events`; when it drops (or the service has no Studio yet), polls
@@ -151,8 +154,15 @@ public struct EventStream: Sendable {
             out.yield(.connection(.polling))
         } catch is CancellationError {
         } catch {
-            out.yield(.connection(.unreachable((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)))
+            out.yield(Self.update(for: error))
         }
+    }
+
+    /// Only a failed connection means the service is not running.
+    static func update(for error: any Error) -> StreamUpdate {
+        let text = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        if case APIClientError.unreachable(let why)? = error as? APIClientError { return .connection(.unreachable(why)) }
+        return .problem(text)
     }
 
     /// Reads the SSE stream until it ends. Returns whether it was connected at all.

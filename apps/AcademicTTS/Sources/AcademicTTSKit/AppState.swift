@@ -59,6 +59,7 @@ public final class AppState {
 
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var loadedStudioData = false
+    @ObservationIgnored private var studioDataTask: Task<Void, Never>?
     @ObservationIgnored private var audioFiles: [String: URL] = [:]
     @ObservationIgnored private let isPreview: Bool
 
@@ -99,13 +100,23 @@ public final class AppState {
         switch update {
         case .connection(let state):
             connection = state
-            if case .unreachable = state { status = nil }
+            if case .unreachable = state {
+                status = nil
+                loadedStudioData = false  // reload books and jobs once it is back
+            }
+        case .problem(let message):
+            if !connection.isReachable { connection = .polling }  // it answered
+            if alert != message { alert = message }
         case .event(.status(let s)):
+            if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { loadedStudioData = false }  // restarted
             status = s
             if let job = s.job { merge(job) }
-            if !s.isLegacy && !loadedStudioData {
-                loadedStudioData = true
-                Task { await loadStudioData() }
+            if !s.isLegacy && !loadedStudioData && studioDataTask == nil {
+                // Retried on every status until it succeeds (the service may still be starting).
+                studioDataTask = Task {
+                    loadedStudioData = await loadStudioData()
+                    studioDataTask = nil
+                }
             }
         case .event(.job(let job)):
             merge(job)
@@ -136,14 +147,16 @@ public final class AppState {
         }
     }
 
-    /// Books, palette, voices, Studio settings and jobs (once the Studio API answers).
-    public func loadStudioData() async {
-        async let booksTask: Void = refreshBooks()
+    /// Books, palette, voices, Studio settings and jobs (once the Studio API answers). Returns
+    /// whether the library loaded.
+    @discardableResult
+    public func loadStudioData() async -> Bool {
+        async let booksTask: Bool = refreshBooks()
         async let paletteTask = try? client.palette()
         async let voicesTask = try? client.voices()
         async let prefsTask = try? client.prefs()
         async let jobsTask = try? client.jobs()
-        await booksTask
+        let loaded = await booksTask
         if let p = await paletteTask { palette = p }
         if let v = await voicesTask { voices = v }
         if let p = await prefsTask {
@@ -154,6 +167,7 @@ public final class AppState {
             }
         }
         for job in await jobsTask ?? [] where jobs[job.id] == nil { jobs[job.id] = job }
+        return loaded
     }
 
     public func refreshStatus() async {
@@ -162,7 +176,7 @@ public final class AppState {
             handle(.event(.status(s)))
             if !connection.isReachable { connection = .polling }
         } catch {
-            handle(.connection(.unreachable(message(error))))
+            report(error)
         }
     }
 
@@ -203,16 +217,29 @@ public final class AppState {
 
     public var nextTakeNumber: Int { (takes(for: selectedBookID).map(\.number).max() ?? 0) + 1 }
 
+    /// The number of the take a job is generating (the service lists it while it runs).
+    public func takeNumber(for job: JobSummary) -> Int {
+        takes(for: job.bookId).first { $0.id == job.takeId }?.number ?? nextTakeNumber
+    }
+
+    /// The take a job is generating, if the service already lists it.
+    public func take(for job: JobSummary) -> Take? {
+        takes(for: job.bookId).first { $0.id == job.takeId }
+    }
+
     // MARK: - Library
 
-    public func refreshBooks() async {
+    @discardableResult
+    public func refreshBooks() async -> Bool {
         do {
             books = try await client.books()
             if selectedBookID == nil || book(id: selectedBookID) == nil { selectedBookID = books.first?.id }
             for b in books where b.hasCover && covers[b.id] == nil { Task { await loadCover(bookID: b.id) } }
             if let id = selectedBookID { await selectBook(id) }
+            return true
         } catch {
             report(error)
+            return false
         }
     }
 
@@ -373,6 +400,15 @@ public final class AppState {
         }
     }
 
+    /// A/B: switch to the partner take at the same place in the text.
+    public func toggleAB() async {
+        guard let current = selectedTake, let partnerID = abPartnerID,
+              let partner = takes(for: current.bookId).first(where: { $0.id == partnerID }) else { return }
+        let position = player.takeID == current.id ? ABMapping.time(in: partner, from: current, at: player.currentTime) : 0
+        await play(take: partner, at: position)
+        abPartnerID = current.id
+    }
+
     public func playChapter(bookID: String, chapter: ChapterProgress) async {
         do {
             let file = try await client.downloadAudio(path: "/studio/books/\(bookID)/chapters/\(chapter.sectionId)/audio")
@@ -457,8 +493,7 @@ public final class AppState {
     func report(_ error: any Error) {
         if error is CancellationError { return }
         if case APIClientError.unreachable(let why)? = error as? APIClientError {
-            connection = .unreachable(why)
-            status = nil
+            handle(.connection(.unreachable(why)))
             return
         }
         alert = message(error)

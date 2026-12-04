@@ -1,0 +1,121 @@
+{
+    "takes": [
+        {
+            "id": "t_4fbb7b78_003",
+            "book_id": "b_4fbb7b78",
+            "number": 3,
+            "created_at": 1796372202.1288052,
+            "status": "running",
+            "favorite": false,
+            "settings": {
+                "voice": null,
+                "expressiveness": 35,
+                "direction": "Calm and unhurried, like a ranger telling a story by the fire. Let the excitement build during the avalanche, then settle.",
+                "advanced": null
+            },
+            "passage": {
+                "section_id": "s05",
+                "start": 4,
+                "end": 6,
+                "title": "Ch. 3 \u00b7 A Ride On An Avalanche",
+                "words": 468
+            },
+            "duration_s": 0.0,
+            "audio_url": "/studio/takes/t_4fbb7b78_003/audio",
+            "segments": [],
+            "checks": {},
+            "job_id": "j_20261204_001642_6502",
+            "message": null
+        },
+        {
+            "id": "t_4fbb7b78_002",
+            "book_id": "b_4fbb7b78",
+            "number": 2,
+            "created_at": 1796372059.257555,
+            "status": "done",
+            "favorite": false,
+            "settings": {
+                "voice": null,
+                "expressiveness": 0,
+                "direction": "Calm and unhurried, like a ranger telling a story by the fire. Let the excitement build during the avalanche, then settle.",
+                "advanced": null
+            },
+            "passage": {
+                "section_id": "s05",
+                "start": 4,
+                "end": 6,
+                "title": "Ch. 3 \u00b7 A Ride On An Avalanche",
+                "words": 468
+            },
+            "duration_s": 198.16,
+            "audio_url": "/studio/takes/t_4fbb7b78_002/audio",
+            "segments": [
+                {
+                    "paragraph_id": "s05.p005",
+                    "kind": "subheading",
+                    "start_s": 0.0,
+                    "end_s": 1.86,
+                    "text": "A Ride On An Avalanche",
+                    "cues": []
+                },
+                {
+                    "paragraph_id": "s05.p006",
+                    "kind": "text",
+                    "start_s": 2.76,
+                    "end_s": 198.16,
+                    "text": "Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them. In all my mountaineering I have enjoyed only one avalanche ride, and the start was so sudden and the end came so soon I had but little time to think of the danger that attends this sort of travel, though at such times one thinks fast. One fine Yosemite morning after a heavy snowfall, being eager to see as many avalanches as possible and wide views of the forest and summit peaks in their new white robes before the sunshine had time to change them, I set out early to climb by a side ca\u00f1on to the top of a commanding ridge a little over three thousand feet above the Valley. On account of the looseness of the snow that blocked the ca\u00f1on I knew the climb would require a long time, some three or four hours as I estimated; but it proved far more difficult than I had anticipated. Most of the way I sank waist deep, almost out of sight in some places. After spending the whole day to within half an hour or so of sundown, I was still several hundred feet below the summit. Then my hopes were reduced to getting up in time to see the sunset. But I was not to get summit views of any sort that day, for deep trampling near the ca\u00f1on head, where the snow was strained, started an avalanche, and I was swished down to the foot of the ca\u00f1on as if by enchantment. The wallowing ascent had taken nearly all day, the descent only about a minute. When the avalanche started I threw myself on my back and spread my arms to try to keep from sinking. Fortunately, though the grade of the ca\u00f1on is very steep, it is not interrupted by precipices large enough to cause outbounding or free plunging. On no part of the rush was I buried. I was only moderately imbedded on the surface or at times a little below it, and covered with a veil of back-streaming dust particles; and as the whole mass beneath and about me joined in the flight there was no friction, though I was tossed here and there and lurched from side to side. When the avalanche swedged and came to rest I found myself on top of the crumpled pile without bruise or scar. This was a fine experience. Hawthorne says somewhere that steam has spiritualized travel; though unspiritual smells, smoke, etc., still attend steam travel. This flight in what might be called a milky way of snow-stars was the most spiritual and exhilarating of all the modes of motion I have ever experienced. Elijah\u2019s flight in a chariot of fire could hardly have been more gloriously exciting.",
+                    "cues": [
+                        {
+                            "kind": "point",
+                            "name": "pause",
+                            "start": 1271,
+                            "end": 1271
+                        },
+                        {
+                            "kind": "point",
+                            "name": "pause",
+                            "start": 2046,
+                            "end": 2046
+                        }
+                    ]
+                }
+            ],
+            "checks": {
+                "fidelity_ok": true,
+                "cues": 2,
+                "cues_per_1000": 4.3,
+                "wer": 0.0292,
+                "dropped_edits": 0,
+                "failed_units": 0
+            },
+            "job_id": "j_20261204_001419_4602"
+        },
+        {
+            "id": "t_4fbb7b78_001",
+            "book_id": "b_4fbb7b78",
+            "number": 1,
+            "created_at": 1796371957.5888488,
+            "status": "cancelled",
+            "favorite": false,
+            "settings": {
+                "voice": null,
+                "expressiveness": 0,
+                "direction": "Calm and unhurried, like a ranger telling a story by the fire. Let the excitement build during the avalanche, then settle.",
+                "advanced": null
+            },
+            "passage": {
+                "section_id": "s05",
+                "start": 4,
+                "end": 6,
+                "title": "Ch. 3 \u00b7 A Ride On An Avalanche",
+                "words": 468
+            },
+            "duration_s": 0.0,
+            "audio_url": "/studio/takes/t_4fbb7b78_001/audio",
+            "segments": [],
+            "checks": {},
+            "job_id": "j_20261204_001237_61b9",
+            "message": "Interrupted by a restart"
+        }
+    ]
+}
