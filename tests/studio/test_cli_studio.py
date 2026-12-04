@@ -1,0 +1,61 @@
+"""`atts studio sample` makes one take per expressiveness value and writes an HTML page
+(enriched text with cue pills, audio players, checks) into results/audiobook-samples/."""
+
+from __future__ import annotations
+
+from academic_tts import cli
+
+TEXT = "Few Yosemite visitors ever see snow avalanches. The descent took only about a minute."
+
+
+def fake_api(calls):
+    takes = {}
+
+    def api(method, path, body=None, timeout=30):
+        calls.append((method, path, body))
+        if method == "POST" and path.endswith("/takes"):
+            n = len(takes) + 1
+            tid = f"t_x_{n:03d}"
+            takes[tid] = {"id": tid, "book_id": "b_x", "number": n, "status": "done", "settings": body["settings"],
+                          "passage": {"section_id": "s05", "start": 0, "end": 1, "title": "Ch. 3 · A Ride", "words": 14},
+                          "duration_s": 6.2, "audio_url": f"/studio/takes/{tid}/audio",
+                          "segments": [{"paragraph_id": "s05.p001", "kind": "text", "start_s": 0, "end_s": 6.2,
+                                        "text": TEXT, "cues": [{"kind": "point", "name": "pause", "start": 48, "end": 48}]}],
+                          "checks": {"fidelity_ok": True, "cues": 1, "cues_per_1000": 71.4, "wer": 0.0}}
+            return 200, {"id": f"j{n}", "take_id": tid, "status": "queued", "phase": "enrich", "progress": 0}
+        if method == "GET" and path.startswith("/studio/jobs/"):
+            return 200, {"id": path.rsplit("/", 1)[1], "status": "done", "phase": "package", "progress": 1.0,
+                         "current": "", "message": None}
+        if method == "GET" and path.endswith("/audio"):
+            return 200, b"\x00\x00\x00\x18ftypM4A fake"
+        if method == "GET" and path.startswith("/studio/takes/"):
+            return 200, takes[path.rsplit("/", 1)[1]]
+        return 404, {"error": {"message": "not found"}}
+    return api
+
+
+def test_sample_report(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, "api", fake_api(calls))
+    monkeypatch.setattr(cli, "SAMPLES_DIR", tmp_path / "samples")
+    monkeypatch.setattr(cli, "POLL_S", 0)
+    old = tmp_path / "samples" / "20260101-0000"
+    old.mkdir(parents=True)
+    rc = cli.main(["studio", "sample", "b_x", "--section", "S05", "--paras", "0:1", "--expr", "0,35,60,85",
+                   "--direction", "Calm."])
+    assert rc == 0
+    posts = [b for m, p, b in calls if m == "POST"]
+    assert [b["settings"]["expressiveness"] for b in posts] == [0, 35, 60, 85]
+    assert posts[0]["passage"] == {"section_id": "s05", "start": 0, "end": 1}
+    runs = [d for d in (tmp_path / "samples").iterdir() if d.name != "_archive"]
+    assert len(runs) == 1 and (tmp_path / "samples" / "_archive" / "20260101-0000").exists()
+    page = (runs[0] / "index.html").read_text()
+    assert page.count("<audio") == 4
+    for value in ("Expressiveness 0", "Expressiveness 35", "Expressiveness 60", "Expressiveness 85"):
+        assert value in page
+    assert "class='cue point'" in page and len(list(runs[0].glob("*.m4a"))) == 4
+
+
+def test_parse_paras():
+    assert cli._parse_paras("0:1") == (0, 1)
+    assert cli._parse_paras("3") == (3, 4)

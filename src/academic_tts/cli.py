@@ -5,6 +5,8 @@
   atts menubar
   atts cache-clear | token [--show | --rotate]
   atts doctor | contract-test [VOICE...] | benchmark [ARGS...]
+  atts studio import PATH | books | sample BOOK --section S --paras A:B --expr 0,35,60,85
+              | render BOOK [--sections s07,s08] [--from-take T] [--wait] | jobs | calibrate [--wait] | status
 """
 
 from __future__ import annotations
@@ -381,6 +383,153 @@ def cmd_benchmark(a) -> int:
     return subprocess.call([sys.executable, str(PROJECT_ROOT / "bench/run_benchmark.py"), *a.args])
 
 
+# ---- studio ------------------------------------------------------------------------
+
+SAMPLES_DIR = PROJECT_ROOT / "results" / "audiobook-samples"
+POLL_S = 2.0
+
+
+def _parse_paras(value: str) -> tuple[int, int]:
+    if ":" in value:
+        a, b = value.split(":", 1)
+        return int(a), int(b)
+    return int(value), int(value) + 1
+
+
+def _err(body) -> str:
+    if isinstance(body, dict):
+        return (body.get("error") or {}).get("message") or str(body)
+    return str(body)[:200]
+
+
+def _wait_job(job_id: str, quiet: bool = False) -> dict:
+    import time
+    last = None
+    while True:
+        code, job = api("GET", f"/studio/jobs/{job_id}", timeout=15)
+        if code != 200:
+            print(f"  job {job_id}: {_err(job)}")
+            return {"status": "failed"}
+        line = f"  {job['status']:8} {job.get('phase', '')} {job.get('progress', 0):.0%} {job.get('current') or ''}"
+        if job.get("pause_reason"):
+            line += f" (paused: {job['pause_reason']}{' – ' + job['message'] if job.get('message') else ''})"
+        if line != last and not quiet:
+            print(line, flush=True)
+            last = line
+        if job["status"] in ("done", "failed", "cancelled") or (job["status"] == "paused" and job.get("pause_reason") != "take"):
+            return job
+        time.sleep(POLL_S)
+
+
+def _archive_runs(root: Path, keep: Path) -> None:
+    for old in root.iterdir() if root.exists() else []:
+        if old.is_dir() and old != keep and old.name != "_archive":
+            (root / "_archive").mkdir(exist_ok=True)
+            shutil.move(str(old), str(root / "_archive" / old.name))
+
+
+def studio_sample(a) -> int:
+    import time
+    from .studio.report import write_sample_report
+
+    start, end = _parse_paras(a.paras)
+    passage = {"section_id": a.section.lower(), "start": start, "end": end}
+    takes = []
+    for expr in [int(x) for x in a.expr.split(",")]:
+        settings = {"voice": a.voice, "expressiveness": expr, "direction": a.direction or ""}
+        code, job = api("POST", f"/studio/books/{a.book}/takes", {"passage": passage, "settings": settings}, timeout=30)
+        if code != 200:
+            print(f"take (expressiveness {expr}) refused: {_err(job)}")
+            return 1
+        print(f"take {job['take_id']} · expressiveness {expr}")
+        final = _wait_job(job["id"])
+        if final["status"] != "done":
+            print(f"  stopped: {final['status']} {final.get('message') or ''}")
+            return 1
+        code, take = api("GET", f"/studio/takes/{job['take_id']}")
+        takes.append(take)
+    out = SAMPLES_DIR / time.strftime("%Y%m%d-%H%M%S")
+    out.mkdir(parents=True, exist_ok=True)
+    audio = {}
+    for t in takes:
+        code, data = api("GET", f"/studio/takes/{t['id']}/audio", timeout=60)
+        name = f"{t['id']}-expr{t['settings']['expressiveness']}.m4a"
+        (out / name).write_bytes(data if isinstance(data, bytes) else b"")
+        audio[t["id"]] = name
+    title = f"Samples · {takes[0]['passage']['title']}" if takes else "Samples"
+    subtitle = (f"Voice {a.voice or 'default'} · direction: {a.direction or '(none)'} · expressiveness "
+                + ", ".join(str(t["settings"]["expressiveness"]) for t in takes)
+                + ". Expressiveness 0 is the plain read (baseline).")
+    page = write_sample_report(out, takes, audio, title, subtitle)
+    _archive_runs(SAMPLES_DIR, out)
+    print(f"report: {page}")
+    return 0
+
+
+def cmd_studio(a) -> int:
+    if a.studio_cmd == "import":
+        code, book = api("POST", "/studio/books", {"path": str(Path(a.path).expanduser().resolve())}, timeout=120)
+        if code != 200:
+            print(f"import failed: {_err(book)}")
+            return 1
+        inc = [s for s in book["sections"] if s["include"]]
+        print(f"{book['id']}  {book['title']} — {book['author']}: {len(inc)} of {len(book['sections'])} sections, "
+              f"{book['words_included']:,} words, ≈ {book['est_audio_s'] / 3600:.1f} h of audio")
+        for s in book["sections"]:
+            mark = "✓" if s["include"] else "·"
+            print(f"  {mark} {s['id']} {(s['label'] + ' · ') if s['label'] else ''}{s['title'][:60]:60} "
+                  f"{s['words']:>6} words {'' if s['include'] else '(' + (s['reason'] or 'off') + ')'}")
+        return 0
+    if a.studio_cmd == "books":
+        code, body = api("GET", "/studio/books")
+        for b in body.get("books", []) if code == 200 else []:
+            print(f"{b['id']}  {b['status']:9} {b['title']} — {b['author']} ({b['words_included']:,} words)")
+        return 0 if code == 200 else 1
+    if a.studio_cmd == "sample":
+        return studio_sample(a)
+    if a.studio_cmd == "render":
+        settings = {"voice": a.voice, "expressiveness": a.expr, "direction": a.direction or ""}
+        body = {"settings": None if a.from_take else settings,
+                "sections": [x.strip().lower() for x in a.sections.split(",")] if a.sections else None,
+                "from_take": a.from_take}
+        code, job = api("POST", f"/studio/books/{a.book}/renders", body)
+        if code != 200:
+            print(f"render refused: {_err(job)}")
+            return 1
+        print(f"render job {job['id']} queued")
+        if a.wait:
+            final = _wait_job(job["id"])
+            print(f"output: {(final.get('output') or {}).get('m4b')}")
+            return 0 if final["status"] == "done" else 1
+        return 0
+    if a.studio_cmd == "jobs":
+        code, body = api("GET", "/studio/jobs")
+        for j in body.get("jobs", []) if code == 200 else []:
+            print(f"{j['id']}  {j['kind']:9} {j['status']:9} {j['phase']:8} {j['progress']:.0%}  {j.get('book_title') or ''}")
+        return 0 if code == 200 else 1
+    if a.studio_cmd == "calibrate":
+        code, job = api("POST", "/studio/calibrate", {})
+        if code != 200:
+            print(f"calibration refused: {_err(job)}")
+            return 1
+        print(f"calibration job {job['id']} queued")
+        if a.wait:
+            final = _wait_job(job["id"])
+            print(f"report: {(final.get('output') or {}).get('folder')}")
+            return 0 if final["status"] == "done" else 1
+        return 0
+    if a.studio_cmd == "status":
+        code, st = api("GET", "/studio/status")
+        if code != 200:
+            print(f"service unreachable: {_err(st)}")
+            return 1
+        print(json.dumps(st, indent=2) if a.json else
+              f"models: {[m['key'] for m in st['models']['loaded']] or 'none'} · LLM loaded: {st['llm']['loaded']} · "
+              f"Zotero active: {st['zotero']['active']} · job: {(st['job'] or {}).get('id', 'none')}")
+        return 0
+    return 1
+
+
 # ---- doctor ----------------------------------------------------------------------
 
 def cmd_doctor(a) -> int:
@@ -420,6 +569,28 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("voices", nargs="*")
     sp = sub.add_parser("benchmark")
     sp.add_argument("args", nargs=argparse.REMAINDER)
+    sp = sub.add_parser("studio", help="Audiobook Studio: import books, make samples, render audiobooks")
+    ss = sp.add_subparsers(dest="studio_cmd", required=True)
+    ss.add_parser("import").add_argument("path")
+    ss.add_parser("books")
+    x = ss.add_parser("sample", help="one take per expressiveness value + an HTML comparison page")
+    x.add_argument("book")
+    x.add_argument("--section", required=True)
+    x.add_argument("--paras", default="0:1", help="paragraph range A:B (end exclusive) within the section")
+    x.add_argument("--expr", default="0,35,60,85")
+    x.add_argument("--voice")
+    x.add_argument("--direction")
+    x = ss.add_parser("render")
+    x.add_argument("book")
+    x.add_argument("--sections", help="comma-separated section ids (default: all included)")
+    x.add_argument("--from-take", dest="from_take")
+    x.add_argument("--expr", type=int, default=35)
+    x.add_argument("--voice")
+    x.add_argument("--direction")
+    x.add_argument("--wait", action="store_true")
+    ss.add_parser("jobs")
+    ss.add_parser("calibrate").add_argument("--wait", action="store_true")
+    ss.add_parser("status").add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     handler = globals()["cmd_" + a.cmd.replace("-", "_")]
     return handler(a)
