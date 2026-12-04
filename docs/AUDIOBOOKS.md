@@ -9,7 +9,11 @@ Built with Fish Audio.
 
 ## The workflow: tune on a sample, then render the book
 
-1. **Import** — drop the file on the Studio's library (or *＋ Import*, or `atts studio import PATH`).
+The Studio opens on **Home**: the book you worked on last (*Continue*: Tune, Render, Show in Finder),
+your library, a drop area for new books, what is running, and whether Drama 3, the LLM and Zotero are
+busy. *Go* menu: ⇧⌘H Home, ⌘1–3 Chapters / Tune / Render.
+
+1. **Import** — drop the file on Home or the sidebar (or *＋ Import*, or `atts studio import PATH`).
    Front/back matter (e.g. the Project Gutenberg header and license), contents pages and table-only
    sections are switched off automatically; check the **Chapters** tab and override any row.
 2. **Tune** — pick a passage (*Choose…* or *Surprise me*), then set:
@@ -21,11 +25,21 @@ Built with Fish Audio.
 
    *Generate* makes a numbered take (about 1½–2 minutes for a paragraph: the LLM adds cues, then
    Drama 3 reads). The enriched text shows each cue where it landed — purple: tone for a sentence,
-   gray: pause, blue underline: emphasis, orange: vocal events — and the sentence being played is
-   highlighted. Compare takes with A/B. Take 0-expressiveness is the plain read, your baseline.
-3. **Render** — *Use Take N for the whole book →*, then *Start*. Phases: Extract → Enrich (LLM, about
-   20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words) → Package. Finished
-   chapters can be played immediately; the rest keeps going in the background.
+   gray: pause, blue underline: emphasis, orange: vocal events. While a take plays, the word being
+   spoken is marked in yellow and its sentence tinted; **click any word to play from there**.
+   Take 0-expressiveness is the plain read, your baseline.
+
+   The **Takes** tab (next to *Style*) is the takes library: takes grouped by chapter and passage,
+   newest first, each with its level, voice, direction, length, time, word errors and cue count.
+   Rename a take, star it, delete it, or show only this passage / favourites. To compare, mark two
+   takes of the same passage **A** and **B** (the A/B button on each row); ⌘B switches between them
+   at the same word.
+3. **Render** — pick the sections (click; ⇧-click a range; ⌘-click one; *All*, *None*, *Chapters
+   Only*, *Invert*, *Not Yet Rendered*; chapters already rendered show their length and play
+   button), pick the style (*From a take*, shown read-only, or *Custom*), check the summary (words,
+   audio length, rough time, output folder, chapters that will be replaced) and *Start*. Phases:
+   Extract → Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k
+   words) → Package. Finished chapters can be played immediately; the rest keeps going in the background.
 
 Output: `~/Audiobooks/<Author> – <Title>/` with one `.m4a` per chapter and a single `.m4b` with
 chapter markers and the cover (opens in Apple Books; *Export → Open in Books*).
