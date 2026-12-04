@@ -30,6 +30,36 @@ public enum StudioJSON {
     }
 }
 
+/// Decodes a JSON array element by element and drops the elements it can't read, so one odd
+/// entry from a newer service never blanks the whole list.
+struct LenientList<Element: Decodable>: Decodable {
+    var items: [Element]
+
+    init(from decoder: any Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        var items: [Element] = []
+        while !c.isAtEnd {
+            if let item = try? c.decode(Element.self) {
+                items.append(item)
+            } else {
+                _ = try c.decode(Skip.self)  // moves past the unreadable element
+            }
+        }
+        self.items = items
+    }
+
+    private struct Skip: Decodable {
+        init(from decoder: any Decoder) throws {}
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// The readable elements of an optional array; `[]` when it is missing, null or not an array.
+    func lenientList<T: Decodable>(_ type: T.Type, forKey key: Key) -> [T] {
+        ((try? decodeIfPresent(LenientList<T>.self, forKey: key)) ?? nil)?.items ?? []
+    }
+}
+
 /// A String-backed enum that decodes unknown raw values to `fallback`.
 public protocol LenientStringEnum: RawRepresentable, Codable, Sendable, Hashable where RawValue == String {
     static var fallback: Self { get }
@@ -420,15 +450,24 @@ public struct StyleSettings: Codable, Sendable, Equatable, Hashable {
 }
 
 public struct AdvancedSettings: Codable, Sendable, Equatable, Hashable {
+    public static let defaultSentencePauseS = 0.6
+    /// The sentence pause the service accepts (seconds).
+    public static let sentencePauseRange: ClosedRange<Double> = 0...2
+
     public var paragraphPauseS: Double
+    /// The pause between sentences where Drama 3's chunks join (existing silence counts toward
+    /// it; never shortened). Round 2; older services ignore it.
+    public var sentencePauseS: Double
     public var readTitles: Bool
     /// nil = every kind the palette allows at this level; otherwise a subset of "line", "point", "span".
     public var allowedKinds: [String]?
 
-    enum CodingKeys: String, CodingKey { case paragraphPauseS, readTitles, allowedKinds }
+    enum CodingKeys: String, CodingKey { case paragraphPauseS, sentencePauseS, readTitles, allowedKinds }
 
-    public init(paragraphPauseS: Double = 0.75, readTitles: Bool = true, allowedKinds: [String]? = nil) {
+    public init(paragraphPauseS: Double = 0.75, sentencePauseS: Double = AdvancedSettings.defaultSentencePauseS,
+                readTitles: Bool = true, allowedKinds: [String]? = nil) {
         self.paragraphPauseS = paragraphPauseS
+        self.sentencePauseS = sentencePauseS
         self.readTitles = readTitles
         self.allowedKinds = allowedKinds
     }
@@ -436,6 +475,7 @@ public struct AdvancedSettings: Codable, Sendable, Equatable, Hashable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         paragraphPauseS = (try? c.decodeIfPresent(Double.self, forKey: .paragraphPauseS)) ?? 0.75
+        sentencePauseS = (try? c.decodeIfPresent(Double.self, forKey: .sentencePauseS)) ?? Self.defaultSentencePauseS
         readTitles = (try? c.decodeIfPresent(Bool.self, forKey: .readTitles)) ?? true
         allowedKinds = try? c.decodeIfPresent([String].self, forKey: .allowedKinds)
     }
@@ -443,6 +483,7 @@ public struct AdvancedSettings: Codable, Sendable, Equatable, Hashable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(paragraphPauseS, forKey: .paragraphPauseS)
+        try c.encode(sentencePauseS, forKey: .sentencePauseS)
         try c.encode(readTitles, forKey: .readTitles)
         try c.encode(allowedKinds, forKey: .allowedKinds)  // explicit null: "all kinds"
     }
@@ -531,6 +572,26 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     public var includedSections: [BookSection] { sections.filter(\.include) }
 }
 
+/// The newest rendered chapter file of a section that still exists (round 2).
+public struct RenderedChapter: Codable, Sendable, Equatable, Hashable {
+    public var file: String
+    public var durationS: Double
+    public var finishedAt: Double
+
+    public init(file: String, durationS: Double, finishedAt: Double) {
+        self.file = file
+        self.durationS = durationS
+        self.finishedAt = finishedAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        file = try c.decode(String.self, forKey: .file)
+        durationS = (try? c.decodeIfPresent(Double.self, forKey: .durationS)) ?? 0
+        finishedAt = (try? c.decodeIfPresent(Double.self, forKey: .finishedAt)) ?? 0
+    }
+}
+
 public struct BookSection: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var id: String
     public var index: Int
@@ -541,9 +602,13 @@ public struct BookSection: Codable, Sendable, Equatable, Identifiable, Hashable 
     public var reason: String?
     public var words: Int
     public var estAudioS: Double
+    /// Its newest chapter file, when one has been rendered and still exists.
+    public var rendered: RenderedChapter?
+
+    enum CodingKeys: String, CodingKey { case id, index, label, title, kind, include, reason, words, estAudioS, rendered }
 
     public init(id: String, index: Int, label: String, title: String, kind: SectionKind, include: Bool,
-                reason: String? = nil, words: Int, estAudioS: Double) {
+                reason: String? = nil, words: Int, estAudioS: Double, rendered: RenderedChapter? = nil) {
         self.id = id
         self.index = index
         self.label = label
@@ -553,6 +618,21 @@ public struct BookSection: Codable, Sendable, Equatable, Identifiable, Hashable 
         self.reason = reason
         self.words = words
         self.estAudioS = estAudioS
+        self.rendered = rendered
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        index = try c.decode(Int.self, forKey: .index)
+        label = try c.decode(String.self, forKey: .label)
+        title = try c.decode(String.self, forKey: .title)
+        kind = try c.decode(SectionKind.self, forKey: .kind)
+        include = try c.decode(Bool.self, forKey: .include)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        words = try c.decode(Int.self, forKey: .words)
+        estAudioS = try c.decode(Double.self, forKey: .estAudioS)
+        rendered = (try? c.decodeIfPresent(RenderedChapter.self, forKey: .rendered)) ?? nil
     }
 
     /// "1 · The Approach to the Valley", "Appendix A · Legislation", "Project Gutenberg header".
@@ -649,6 +729,36 @@ public struct CueMark: Codable, Sendable, Equatable, Hashable {
     }
 }
 
+/// A word or sentence of a take segment and when it is heard. `start`/`end` are Unicode scalar
+/// offsets (Python `str` indices, end exclusive) into the segment's text, like `CueMark`;
+/// `t0`/`t1` are seconds in the take audio, on the same clock as the segment's `startS`/`endS`.
+public struct TextTiming: Codable, Sendable, Equatable, Hashable {
+    public var start: Int
+    public var end: Int
+    public var t0: Double
+    public var t1: Double
+
+    public init(start: Int, end: Int, t0: Double, t1: Double) {
+        self.start = start
+        self.end = end
+        self.t0 = t0
+        self.t1 = t1
+    }
+
+    /// Start times that never go backwards (a stray aligner time is raised to the one before it)
+    /// and `t1 ≥ t0`, so lookups can binary-search on `t0`. Text order is kept.
+    public static func monotonic(_ timings: [TextTiming]) -> [TextTiming] {
+        var out = timings
+        var floor = -Double.infinity
+        for i in out.indices {
+            out[i].t0 = max(out[i].t0, floor)
+            floor = out[i].t0
+            if !(out[i].t1 >= out[i].t0) { out[i].t1 = out[i].t0 }
+        }
+        return out
+    }
+}
+
 public struct TakeSegment: Codable, Sendable, Equatable {
     public var paragraphId: String
     public var startS: Double
@@ -657,13 +767,36 @@ public struct TakeSegment: Codable, Sendable, Equatable {
     public var cues: [CueMark]
     /// Sent by the service (not in the plan's example): headings are read too.
     public var kind: ParagraphKind?
-    public init(paragraphId: String, startS: Double, endS: Double, text: String, cues: [CueMark], kind: ParagraphKind? = nil) {
+    /// Every word of `text` in order, timed by the forced aligner (round 2). Empty for takes that
+    /// have no word timings (made before round 2 and not backfilled, or the aligner failed).
+    public var words: [TextTiming]
+    /// The paragraph's sentences (round 2); empty when unknown.
+    public var sentences: [TextTiming]
+
+    enum CodingKeys: String, CodingKey { case paragraphId, startS, endS, text, cues, kind, words, sentences }
+
+    public init(paragraphId: String, startS: Double, endS: Double, text: String, cues: [CueMark], kind: ParagraphKind? = nil,
+                words: [TextTiming] = [], sentences: [TextTiming] = []) {
         self.paragraphId = paragraphId
         self.startS = startS
         self.endS = endS
         self.text = text
         self.cues = cues
         self.kind = kind
+        self.words = TextTiming.monotonic(words)
+        self.sentences = TextTiming.monotonic(sentences)
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        paragraphId = try c.decode(String.self, forKey: .paragraphId)
+        startS = try c.decode(Double.self, forKey: .startS)
+        endS = try c.decode(Double.self, forKey: .endS)
+        text = try c.decode(String.self, forKey: .text)
+        cues = try c.decodeIfPresent([CueMark].self, forKey: .cues) ?? []
+        kind = try? c.decodeIfPresent(ParagraphKind.self, forKey: .kind)
+        words = TextTiming.monotonic(c.lenientList(TextTiming.self, forKey: .words))
+        sentences = TextTiming.monotonic(c.lenientList(TextTiming.self, forKey: .sentences))
     }
 }
 
@@ -697,10 +830,12 @@ public struct Take: Codable, Sendable, Equatable, Identifiable {
     public var audioUrl: String?
     public var segments: [TakeSegment]
     public var checks: TakeChecks?
+    /// A label you gave the take (round 2); nil = "Take N".
+    public var name: String?
 
     public init(id: String, bookId: String, number: Int, createdAt: Double, status: String, favorite: Bool,
                 settings: StyleSettings, passage: Passage, durationS: Double?, audioUrl: String?,
-                segments: [TakeSegment], checks: TakeChecks?) {
+                segments: [TakeSegment], checks: TakeChecks?, name: String? = nil) {
         self.id = id
         self.bookId = bookId
         self.number = number
@@ -713,6 +848,7 @@ public struct Take: Codable, Sendable, Equatable, Identifiable {
         self.audioUrl = audioUrl
         self.segments = segments
         self.checks = checks
+        self.name = name
     }
 
     public init(from decoder: any Decoder) throws {
@@ -730,9 +866,19 @@ public struct Take: Codable, Sendable, Equatable, Identifiable {
         segments = try c.decodeIfPresent([TakeSegment].self, forKey: .segments) ?? []
         // Unfinished takes report `"checks": {}`.
         checks = (try? c.decodeIfPresent(TakeChecks.self, forKey: .checks)) ?? nil
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? nil
     }
 
     public var isPlayable: Bool { audioUrl != nil && status == "done" }
+
+    /// The name you gave it, else "Take N".
+    public var displayName: String {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "Take \(number)" : trimmed
+    }
+
+    /// Whether you named it (the row then also shows "Take N").
+    public var hasCustomName: Bool { displayName != "Take \(number)" }
 
     /// "Expr 55 · with direction"
     public var summary: String {

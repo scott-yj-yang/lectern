@@ -219,9 +219,25 @@ public actor APIClient {
         try await send(Take.self, "PATCH", "/studio/takes/\(takeID)", json: FavoriteBody(favorite: favorite))
     }
 
+    /// Names a take; nil (or blank) gives it back its "Take N" label. Sends `{"name": … | null}`.
+    public func renameTake(takeID: String, name: String?) async throws -> Take {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await send(Take.self, "PATCH", "/studio/takes/\(takeID)",
+                              json: RenameBody(name: trimmed?.isEmpty == false ? trimmed : nil))
+    }
+
+    /// Removes a take and its audio; returns the deleted id (`{"deleted": "<id>"}`).
+    @discardableResult
+    public func deleteTake(takeID: String) async throws -> String {
+        let data = try await perform(request("DELETE", "/studio/takes/\(takeID)"))
+        return (try? StudioJSON.decode(DeletedTake.self, from: data))?.deleted ?? takeID
+    }
+
     // MARK: Renders and jobs
 
-    public func startRender(bookID: String, settings: StyleSettings, sections: [String]?, fromTake: String?) async throws -> JobSummary {
+    /// `settings: nil` with `fromTake` renders with that take's settings; `sections: nil` renders
+    /// every included section (the app always sends the sections it shows as selected).
+    public func startRender(bookID: String, settings: StyleSettings?, sections: [String]?, fromTake: String?) async throws -> JobSummary {
         try await send(JobSummary.self, "POST", "/studio/books/\(bookID)/renders",
                        json: RenderBody(settings: settings, sections: sections, fromTake: fromTake))
     }
@@ -306,10 +322,20 @@ private struct ImportBody: Encodable { let path: String }
 private struct IncludeBody: Encodable { let include: [String: Bool] }
 private struct TakeBody: Encodable { let passage: Passage; let settings: StyleSettings }
 private struct FavoriteBody: Encodable { let favorite: Bool }
+private struct DeletedTake: Decodable { let deleted: String }
+
+private struct RenameBody: Encodable {
+    let name: String?
+    enum CodingKeys: String, CodingKey { case name }
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)  // explicit null: back to "Take N"
+    }
+}
 private struct PolicyBody: Encodable { let idleUnloadS: Int }
 
 private struct RenderBody: Encodable {
-    let settings: StyleSettings
+    let settings: StyleSettings?
     let sections: [String]?
     let fromTake: String?
 
@@ -317,7 +343,7 @@ private struct RenderBody: Encodable {
 
     func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(settings, forKey: .settings)
+        try c.encode(settings, forKey: .settings)  // null = the take's settings (from_take)
         try c.encode(sections, forKey: .sections)  // null = every included section
         try c.encode(fromTake, forKey: .fromTake)
     }

@@ -290,7 +290,7 @@ struct DecodingTests {
         let s = StyleSettings(voice: "drama3-narrator", expressiveness: 35, direction: "Calm.",
                               advanced: AdvancedSettings(paragraphPauseS: 0.75, readTitles: true, allowedKinds: nil))
         let json = try #require(String(data: StudioJSON.encode(s), encoding: .utf8))
-        #expect(json == #"{"advanced":{"allowed_kinds":null,"paragraph_pause_s":0.75,"read_titles":true},"direction":"Calm.","expressiveness":35,"voice":"drama3-narrator"}"#)
+        #expect(json == #"{"advanced":{"allowed_kinds":null,"paragraph_pause_s":0.75,"read_titles":true,"sentence_pause_s":0.6},"direction":"Calm.","expressiveness":35,"voice":"drama3-narrator"}"#)
         let back = try StudioJSON.decode(StyleSettings.self, from: Data(json.utf8))
         #expect(back == s)
     }

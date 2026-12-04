@@ -1,0 +1,53 @@
+{
+  "id": "t_0007",
+  "book_id": "b_ab12cd34",
+  "number": 7,
+  "name": "Warm, slower",
+  "created_at": 1796454900.0,
+  "status": "done",
+  "favorite": true,
+  "settings": {
+    "voice": "drama3-narrator",
+    "expressiveness": 55,
+    "direction": "Calm and unhurried, like a ranger telling a story by the fire.",
+    "advanced": {"paragraph_pause_s": 0.75, "sentence_pause_s": 0.4, "read_titles": true, "allowed_kinds": null}
+  },
+  "passage": {"section_id": "s05", "start": 4, "end": 6, "title": "Ch. 3 · A Ride on an Avalanche", "words": 37},
+  "duration_s": 21.4,
+  "audio_url": "/studio/takes/t_0007/audio",
+  "segments": [
+    {
+      "paragraph_id": "s05.p004",
+      "kind": "text",
+      "start_s": 0.0,
+      "end_s": 10.3,
+      "text": "The wallowing ascent had taken nearly all day, the descent only about a minute. When the avalanche started I threw myself on my back.",
+      "cues": [{"kind": "point", "name": "pause", "start": 80, "end": 80}],
+      "words": [
+        {"start": 0, "end": 3, "t0": 0.5, "t1": 0.73}, {"start": 4, "end": 13, "t0": 0.76, "t1": 1.46},
+        {"start": 14, "end": 20, "t0": 1.54, "t1": 2.0}, {"start": 21, "end": 24, "t0": 2.05, "t1": 2.29},
+        {"start": 25, "end": 30, "t0": 2.31, "t1": 2.7}, {"start": 31, "end": 37, "t0": 2.75, "t1": 3.21},
+        {"start": 38, "end": 41, "t0": 3.26, "t1": 3.5}, {"start": 42, "end": 46, "t0": 3.52, "t1": 3.83},
+        {"start": 47, "end": 50, "t0": 3.87, "t1": 4.1}, {"start": 51, "end": 58, "t0": 4.13, "t1": 4.67},
+        {"start": 59, "end": 63, "t0": 4.73, "t1": 5.04}, {"start": 64, "end": 69, "t0": 5.08, "t1": 5.47},
+        {"start": 70, "end": 71, "t0": 5.51, "t1": 5.59}, {"start": 72, "end": 79, "t0": 5.6, "t1": 6.14},
+        {"start": 80, "end": 84, "t0": 6.2, "t1": 6.51}, {"start": 85, "end": 88, "t0": 6.55, "t1": 6.78},
+        {"start": 89, "end": 98, "t0": 6.8, "t1": 7.5}, {"start": 99, "end": 106, "t0": 7.58, "t1": 8.13},
+        {"start": 107, "end": 108, "t0": 8.19, "t1": 8.26}, {"start": 109, "end": 114, "t0": 8.27, "t1": 8.66},
+        {"start": 115, "end": 121, "t0": 8.7, "t1": 9.17}, {"start": 122, "end": 124, "t0": 9.22, "t1": 9.38},
+        {"start": 125, "end": 127, "t0": 9.4, "t1": 9.55}, {"start": 128, "end": 133, "t0": 9.57, "t1": 9.96}
+      ],
+      "sentences": [{"start": 0, "end": 79, "t0": 0.5, "t1": 6.14}, {"start": 80, "end": 133, "t0": 6.2, "t1": 9.96}]
+    },
+    {
+      "paragraph_id": "s05.p005",
+      "kind": "text",
+      "start_s": 11.05,
+      "end_s": 21.4,
+      "text": "I was swished down to the foot of the cañon as if by enchantment.",
+      "cues": [],
+      "sentences": [{"start": 0, "end": 65, "t0": 11.55, "t1": 20.83}]
+    }
+  ],
+  "checks": {"fidelity_ok": true, "cues": 1, "cues_per_1000": 27.0, "wer": 0.03, "dropped_edits": 0, "failed_units": 0}
+}
