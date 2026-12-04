@@ -18,3 +18,11 @@ docs/LOCAL-ENDPOINT.md
 
 # Brainstorm companion mockups (local only)
 .superpowers/
+
+# Studio audio outputs stay local (reports are tracked)
+results/studio-smoke/
+results/audiobook-samples/**/*.m4a
+results/audiobook-samples/**/*.mp3
+results/cues/**/*.m4a
+results/cues/**/*.mp3
+results/cues/**/*.flac

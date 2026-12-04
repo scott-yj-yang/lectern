@@ -26,6 +26,20 @@ class FakeEngine(Engine):
     def design(self, text, seed):
         return self.synthesize(text, None)
 
+    unit_calls: list = []
+
+    def synthesize_unit(self, text, voice, *, pinned=None, previous=None, should_stop=lambda: False):
+        from academic_tts.runtime import Preempted
+        from academic_tts.studio.synth import Turn, UnitAudio
+
+        if should_stop():
+            raise Preempted("interactive request waiting")
+        FakeEngine.unit_calls.append({"text": text, "pinned": pinned.text if pinned else None,
+                                      "previous": previous.text if previous else None})
+        audio = self.synthesize(text, voice)
+        turn = Turn(text, np.zeros((10, 4), dtype=np.int32))
+        return UnitAudio(audio=audio, sample_rate=self.sample_rate, first=turn, last=turn, chunks=1)
+
     def synthesize(self, text, voice):
         FakeEngine.calls.append((voice.id if voice else "design", text))
         if text.startswith("SILENT"):
@@ -65,6 +79,7 @@ def settings(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(runtime_mod, "memory_pressure_level", lambda: "normal")
     monkeypatch.setattr(runtime_mod.psutil, "virtual_memory", lambda: type("VM", (), {"available": 10**12, "total": 10**12})())
     FakeEngine.calls = []
+    FakeEngine.unit_calls = []
     return load_settings(cfg)
 
 
