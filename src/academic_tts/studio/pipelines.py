@@ -563,15 +563,18 @@ class RenderPipeline:
                 yield Step("narrate", f"narrate:{section.id}:{unit.key}", narrate, "tts")
 
             # Package each chapter as soon as it is narrated, so it can be played right away.
-            name = _safe_name(f"{n + 1:02d} – {section.title or section.label or section.id}") + ".m4a"
+            # Numbered by its place among the book's readable sections, so partial renders line up.
+            number = next((i for i, s in enumerate((s for s in book.sections if s.include or s.id == section.id), 1)
+                           if s.id == section.id), n + 1)
+            name = _safe_name(f"{number:02d} – {section.title or section.label or section.id}") + ".m4a"
             path = folder / name
             chapter_files.append((path, section.spoken_title or section.title))
 
-            def package_chapter(c: JobContext, section=section, n=n, path=path, units_dir=units_dir):
+            def package_chapter(c: JobContext, section=section, n=n, path=path, units_dir=units_dir, number=number):
                 c.set_current(f"Packaging chapter {n + 1} of {len(sections)}")
                 audio, sr, _spans = assemble_units(plans[section.id], units_dir)
                 duration = encode_m4a(audio, sr, path, title=section.spoken_title or section.title, album=book.title,
-                                      artist=book.author, track=n + 1)
+                                      artist=book.author, track=number)
                 c.job.chapters[n].update({"status": "done", "progress": 1.0, "duration_s": round(duration, 1),
                                           "file": str(path)})
                 c.job.output["folder"] = str(folder)

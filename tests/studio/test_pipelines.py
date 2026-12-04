@@ -212,3 +212,12 @@ def test_calibration_compares_within_each_probe():
     v = calibration_verdicts(data)
     assert v["point:pause"]["pass"] is True              # above the no-cue range on both probes
     assert v["span:fast"]["pass"] is False                # shorter on probe 1 only
+
+
+def test_partial_render_keeps_chapter_numbers(studio):
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    job = services.start_render(book.id, {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""}, ["s02"], None)
+    assert wait_done(manager, job.id, timeout=60).status == "done"
+    folder = tmp_path / "Audiobooks" / "A. Writer – Test Book"
+    assert [p.name for p in folder.glob("*.m4a")] == ["02 – Rain.m4a"]
