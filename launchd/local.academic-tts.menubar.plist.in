@@ -9,6 +9,8 @@
     <key>ProgramArguments</key>
     <array>
         <string>@HOME@/Applications/Academic TTS.app/Contents/MacOS/AcademicTTS</string>
+        <!-- menu bar only at login; opening the app yourself shows the Studio window -->
+        <string>--login</string>
     </array>
     <!-- Needs the logged-in GUI session (it draws in the menu bar). -->
     <key>LimitLoadToSessionType</key>

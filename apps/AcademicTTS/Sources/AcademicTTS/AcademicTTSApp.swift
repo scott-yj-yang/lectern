@@ -4,7 +4,8 @@ import SwiftUI
 
 /// Academic TTS: a menu bar app (LSUIElement) with the rich panel, plus the Audiobook Studio window.
 ///
-/// Launch arguments (development): `--open-studio` opens the Studio at launch; `--demo` shows
+/// Launch arguments: `--login` (used by the launchd agent) starts menu-bar-only; any other launch,
+/// or opening the app again while it runs, shows the Studio window. Development: `--demo` shows
 /// built-in sample data (The Yosemite, 41% narrated) instead of talking to the service;
 /// `--snapshot DIR` writes PNGs of the panel and the Studio tabs, then quits.
 @main
@@ -51,9 +52,8 @@ private struct LaunchActions: ViewModifier {
         content.onAppear {
             guard !done else { return }
             done = true
-            if CommandLine.arguments.contains("--open-studio") {
-                AppActivation.bringToFront()
-                openWindow(id: "studio")
+            if LaunchIntent.opensStudioAtLaunch(arguments: CommandLine.arguments) {
+                StudioRequests.open(reason: "launch")
             }
             if let snapshot = Snapshot.directory {
                 Task {
@@ -63,6 +63,10 @@ private struct LaunchActions: ViewModifier {
                     await Snapshot.run(state: state, to: snapshot)
                 }
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: StudioRequests.openStudio)) { _ in
+            AppActivation.bringToFront()
+            openWindow(id: "studio")
         }
     }
 }
@@ -82,4 +86,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Opening the app while it already runs (it starts at login, menu bar only) shows the Studio.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        StudioRequests.open(reason: "reopen")
+        return false
+    }
 }

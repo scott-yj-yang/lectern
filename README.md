@@ -46,8 +46,10 @@ panel showing whether Drama 3 is in memory and how many GB, Zotero activity, the
 (phase, progress, time left, pause/resume), and the memory bar. From it you can **Load now** /
 **Unload now**, choose **Unload Drama 3 when idle for** 5 min … 2 h / Never, open the **Audiobook
 Studio** window, and (⋯ menu) start, stop or restart the service, copy the API key or open the log.
-If you quit it, open **Academic TTS** again (Spotlight, Launchpad or `~/Applications`); the service
-itself keeps running either way. (`atts menubar --python` brings back the old PyObjC menu instead.)
+Opening **Academic TTS** yourself (Spotlight, Launchpad or `~/Applications`) shows the Audiobook
+Studio window, whether or not the app is already running; at login it starts menu-bar-only. If you
+quit it, opening it brings it back; the service itself keeps running either way.
+(`atts menubar --python` brings back the old PyObjC menu instead.)
 
 **Memory policy:** nothing is loaded at start-up; the first speech request (or *Load now*) loads
 Drama 3 (~15–20 s). After **30 min** without requests it is released (back to ~60 MB), sooner
