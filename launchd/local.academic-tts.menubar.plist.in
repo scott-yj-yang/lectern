@@ -1,32 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Menu bar control for academic-tts. `atts install` / `atts menubar` fill in @PROJECT@ / @HOME@.
-     Listed as "academic-tts-menu" (a real copy of the venv's python stub). -->
+<!-- Menu bar app for academic-tts (SwiftUI, apps/AcademicTTS). `atts install` / `atts menubar`
+     build it (scripts/build-app.sh) and fill in @HOME@. Listed as "AcademicTTS". -->
 <plist version="1.0">
 <dict>
     <key>Label</key>
     <string>local.academic-tts.menubar</string>
     <key>ProgramArguments</key>
     <array>
-        <string>@PROJECT@/.venv/bin/academic-tts-menu</string>
-        <string>-m</string>
-        <string>academic_tts.menubar</string>
+        <string>@HOME@/Applications/Academic TTS.app/Contents/MacOS/AcademicTTS</string>
     </array>
-    <key>WorkingDirectory</key>
-    <string>@PROJECT@</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-        <key>PYTHONUNBUFFERED</key>
-        <string>1</string>
-    </dict>
     <!-- Needs the logged-in GUI session (it draws in the menu bar). -->
     <key>LimitLoadToSessionType</key>
     <string>Aqua</string>
     <key>RunAtLoad</key>
     <true/>
-    <!-- Restart after a crash; "Quit menu bar item" (clean exit) keeps it closed until next login. -->
+    <!-- Restart after a crash; Quit (a clean exit) keeps it closed until next login or until
+         the app is opened again from ~/Applications. -->
     <key>KeepAlive</key>
     <dict>
         <key>SuccessfulExit</key>

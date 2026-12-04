@@ -69,7 +69,9 @@ LAUNCHER = PROJECT_ROOT / ".venv/bin/academic-tts"
 MENU_LAUNCHER = PROJECT_ROOT / ".venv/bin/academic-tts-menu"
 MENU_LABEL = "local.academic-tts.menubar"
 MENU_PLIST = Path.home() / "Library/LaunchAgents" / f"{MENU_LABEL}.plist"
-MENU_TEMPLATE = PROJECT_ROOT / "launchd" / f"{MENU_LABEL}.plist.in"
+MENU_TEMPLATE = PROJECT_ROOT / "launchd" / f"{MENU_LABEL}.plist.in"            # SwiftUI app
+MENU_TEMPLATE_PYTHON = PROJECT_ROOT / "launchd" / f"{MENU_LABEL}-python.plist.in"  # PyObjC fallback
+APP_BINARY = Path.home() / "Applications/Academic TTS.app/Contents/MacOS/AcademicTTS"
 
 
 def ensure_launcher() -> bool:
@@ -137,16 +139,39 @@ def cmd_install(a) -> int:
     return r.returncode
 
 
-def install_menubar() -> None:
-    rendered = MENU_TEMPLATE.read_text().replace("@PROJECT@", str(PROJECT_ROOT)).replace("@HOME@", str(Path.home()))
+def render_menubar_plist(python: bool = False) -> str:
+    template = MENU_TEMPLATE_PYTHON if python else MENU_TEMPLATE
+    return template.read_text().replace("@PROJECT@", str(PROJECT_ROOT)).replace("@HOME@", str(Path.home()))
+
+
+def build_app() -> bool:
+    """Build and install ~/Applications/Academic TTS.app (SwiftUI); False if that is not possible."""
+    if not shutil.which("swift"):
+        print("swift not found: using the Python menu bar instead (install Xcode for the app)")
+        return False
+    r = subprocess.run([str(PROJECT_ROOT / "scripts/build-app.sh")], capture_output=True, text=True)
+    if r.returncode != 0:
+        print("building the menu bar app failed; using the Python menu bar instead:\n" + (r.stderr or r.stdout)[-800:])
+        return False
+    print(f"built {r.stdout.strip().splitlines()[-1]}")
+    return True
+
+
+def install_menubar(python: bool = False) -> None:
+    if not python and not build_app():
+        python = True
+    rendered = render_menubar_plist(python)
     MENU_PLIST.write_text(rendered)
     if launchctl("print", f"{DOMAIN}/{MENU_LABEL}").returncode == 0:
         launchctl("bootout", f"{DOMAIN}/{MENU_LABEL}")
         _wait_unloaded(label=MENU_LABEL)
     r = launchctl("bootstrap", DOMAIN, str(MENU_PLIST))
     print(f"installed {MENU_PLIST}" + ("" if r.returncode == 0 else f"\nbootstrap: {r.stderr.strip()}"))
-    from .macapp import install_app
-    print(f"installed {install_app()}  (open it to bring the menu bar item back after quitting it)")
+    if python:
+        from .macapp import install_app
+        print(f"installed {install_app()}  (open it to bring the menu bar item back after quitting it)")
+    else:
+        print(f"menu bar: {APP_BINARY.parents[2]}  (open it to bring the menu bar item back after quitting it)")
 
 
 def cmd_uninstall(a) -> int:
@@ -323,7 +348,7 @@ def cmd_idle(a) -> int:
 
 def cmd_menubar(a) -> int:
     ensure_launcher()
-    install_menubar()
+    install_menubar(python=getattr(a, "python", False))
     return 0
 
 
@@ -560,7 +585,8 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("idle", help="unload models after N minutes idle: `atts idle 30`, `atts idle 2h`, `atts idle never`")
     sp.add_argument("minutes", nargs="?")
     sp.add_argument("--model")
-    sub.add_parser("menubar", help="(re)start the menu bar control")
+    sub.add_parser("menubar", help="(re)build and (re)start the menu bar app").add_argument(
+        "--python", action="store_true", help="use the PyObjC menu instead of the SwiftUI app")
     sub.add_parser("cache-clear")
     sp = sub.add_parser("token")
     sp.add_argument("--show", action="store_true")
