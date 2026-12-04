@@ -38,7 +38,8 @@ private struct RenderSetup: View {
                     Text(source).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 HStack(alignment: .top, spacing: 28) {
-                    StyleControls(settings: $state.renderDraft, voices: state.voices, palette: state.palette)
+                    StyleControls(settings: $state.renderDraft, voices: state.voices, palette: state.palette,
+                                  advancedExpanded: $state.renderAdvancedExpanded)
                         .frame(width: 320)
                         .onChange(of: state.renderDraft) { _, new in
                             // Edited by hand: no longer exactly the take's settings.

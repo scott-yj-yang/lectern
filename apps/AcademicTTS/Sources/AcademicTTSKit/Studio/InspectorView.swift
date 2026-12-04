@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Tune's right column: Voice, Expressiveness, Direction, Advanced, Generate, Takes,
-/// "Use Take N for the whole book →".
+/// Tune's right column, two tabs: Style (voice, expressiveness, direction, advanced; Generate
+/// pinned at the bottom) and Takes (the library, with "Render the book with …" at the bottom).
 public struct InspectorView: View {
     @Environment(AppState.self) private var state
     var book: Book
@@ -13,29 +13,50 @@ public struct InspectorView: View {
     public var body: some View {
         @Bindable var state = state
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    StyleControls(settings: $state.draft, voices: state.voices, palette: state.palette)
-                    generate
-                    TakesList(book: book)
-                }
-                .padding(14)
+            Picker("Inspector", selection: $state.inspectorTab) {
+                Text("Style").tag(InspectorTab.style)
+                Text(takesTitle).tag(InspectorTab.takes)
             }
-            if let take = useTake {
-                Button { state.useForWholeBook(take) } label: {
-                    Text("Use Take \(take.number) for the whole book →")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .foregroundStyle(Tint.blue)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Tint.blue, lineWidth: 1))
-                        .contentShape(Rectangle())
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+            switch state.inspectorTab {
+            case .style:
+                ScrollView {
+                    StyleControls(settings: $state.draft, voices: state.voices, palette: state.palette,
+                                  advancedExpanded: $state.tuneAdvancedExpanded)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 14)
                 }
-                .buttonStyle(.plain)
-                .help("Render the whole book with Take \(take.number)'s settings")
-                .padding(14)
+                Divider()
+                generate.padding(14)
+            case .takes:
+                TakesLibraryView(book: book)
+                if let take = useTake {
+                    Divider()
+                    Button { state.useForWholeBook(take) } label: {
+                        Text("Render the book with \(take.displayName) →")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .foregroundStyle(Tint.blue)
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Tint.blue, lineWidth: 1))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open Render with \(take.displayName)'s style")
+                    .padding(14)
+                }
             }
         }
+    }
+
+    private var takesTitle: String {
+        let n = state.takes(for: book.id).count
+        return n == 0 ? "Takes" : "Takes (\(n))"
     }
 
     /// The selected take, else the favorite.
@@ -70,6 +91,7 @@ public struct InspectorView: View {
             .disabled(runningJob != nil || state.passages[book.id] == nil || !state.serviceUp)
             .opacity(runningJob == nil && (state.passages[book.id] == nil || !state.serviceUp) ? 0.45 : 1)
             .keyboardShortcut(.return, modifiers: .command)
+            .help("Generate a take of the passage above the text (⌘↩)")
 
             if let job = runningJob {
                 ProgressBar(fraction: job.progress, height: 4)
@@ -110,6 +132,8 @@ struct StyleControls: View {
     var voices: [Voice]
     var palette: Palette?
     var showsAdvanced = true
+    /// Whether "Advanced" is open (kept by the caller, so it stays open while you work).
+    @Binding var advancedExpanded: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -177,7 +201,7 @@ struct StyleControls: View {
     }
 
     private var advanced: some View {
-        DisclosureGroup {
+        DisclosureGroup(isExpanded: $advancedExpanded) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Paragraph pause")
@@ -185,7 +209,18 @@ struct StyleControls: View {
                     Stepper(value: $settings.advanced.paragraphPauseS, in: 0.2...3, step: 0.05) {
                         Text(String(format: "%.2f s", settings.advanced.paragraphPauseS)).monospacedDigit()
                     }
+                    .accessibilityValue(String(format: "%.2f seconds", settings.advanced.paragraphPauseS))
                 }
+                .help("Silence between paragraphs")
+                HStack {
+                    Text("Sentence pause")
+                    Spacer()
+                    Stepper(value: $settings.advanced.sentencePauseS, in: AdvancedSettings.sentencePauseRange, step: 0.05) {
+                        Text(String(format: "%.2f s", settings.advanced.sentencePauseS)).monospacedDigit()
+                    }
+                    .accessibilityValue(String(format: "%.2f seconds", settings.advanced.sentencePauseS))
+                }
+                .help("The pause between sentences where Drama 3's chunks join. Silence already there counts toward it; it is never shortened.")
                 Toggle("Read chapter titles", isOn: $settings.advanced.readTitles)
                 Text("Cue types").foregroundStyle(.secondary).padding(.top, 2)
                 kindToggle("Tone lines", "line", help: "A style for a whole sentence, e.g. “with quiet wonder”")
@@ -195,7 +230,7 @@ struct StyleControls: View {
             .font(.system(size: 12))
             .padding(.top, 6)
         } label: {
-            Text("Advanced: cue types, paragraph pauses, chapter titles").font(.system(size: 12)).foregroundStyle(.secondary)
+            Text("Advanced: pauses, chapter titles, cue types").font(.system(size: 12)).foregroundStyle(.secondary)
         }
     }
 

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Tune: try a short passage, adjust, compare takes (approved mockup, screen 1).
+/// Tune: try a short passage, adjust, compare takes (approved mockup, screen 1). The text shows
+/// a take of the passage chosen above it; the inspector holds the style and the takes library.
 struct TuneView: View {
     @Environment(AppState.self) private var state
     var book: Book
@@ -12,11 +13,11 @@ struct TuneView: View {
             header
             Divider()
             content
-            PlayerBar(take: shownTake)
+            PlayerBar(take: shownTake?.isPlayable == true ? shownTake : nil)
         }
         .inspector(isPresented: .constant(true)) {
             InspectorView(book: book)
-                .inspectorColumnWidth(min: 280, ideal: 310, max: 380)
+                .inspectorColumnWidth(min: 290, ideal: 320, max: 400)
         }
         .sheet(isPresented: $choosing) {
             PassageChooser(book: book) { passage in
@@ -28,15 +29,11 @@ struct TuneView: View {
         }
     }
 
-    /// The selected take, else the newest playable one.
-    private var shownTake: Take? {
-        let takes = state.takes(for: book.id)
-        return takes.first { $0.id == state.selectedTakeID } ?? takes.first(where: \.isPlayable)
-    }
+    private var shownTake: Take? { state.shownTake(bookID: book.id) }
 
     private var header: some View {
         @Bindable var state = state
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Group {
                     if let p = state.passages[book.id] {
@@ -49,6 +46,7 @@ struct TuneView: View {
                 .lineLimit(1)
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.08)))
+                .help("The passage takes are made of")
 
                 Button("Choose…") { choosing = true }
                 Button("Surprise me") { Task { await state.surpriseMe() } }
@@ -63,7 +61,10 @@ struct TuneView: View {
                 .help("With cues: the book's text with the LLM's cues · Plain text: the book only · Changes: exactly what Drama 3 reads")
             }
             .controlSize(.small)
-            if let take = shownTake { CheckBadges(take: take, calibrated: state.palette?.calibrated) }
+            if let take = shownTake {
+                TakeIdentity(take: take)
+                CheckBadges(take: take, calibrated: state.palette?.calibrated)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 14)
@@ -81,16 +82,60 @@ struct TuneView: View {
                 }
             }
         } else {
+            let job = state.activeTakeJob(bookID: book.id)
+            let others = state.takes(for: book.id).count
             ContentUnavailableView {
-                Label(state.activeTakeJob(bookID: book.id) == nil ? "No takes yet" : "Generating a take…",
+                Label(job != nil ? "Generating a take…" : (others == 0 ? "No takes yet" : "No takes of this passage yet"),
                       systemImage: "text.badge.plus")
             } description: {
-                Text(state.activeTakeJob(bookID: book.id) == nil
-                     ? "Choose a passage, set the voice and expressiveness on the right, then Generate. The LLM adds cues; the book's words never change."
-                     : "The LLM is adding cues, then Drama 3 reads. Zotero always goes first, so this pauses while you read there.")
+                Text(job != nil
+                     ? "The LLM is adding cues, then Drama 3 reads. Zotero always goes first, so this pauses while you read there."
+                     : "Set the voice and expressiveness on the right, then Generate. The LLM adds cues; the book's words never change.")
+            } actions: {
+                if job == nil {
+                    Button("Generate Take \(state.nextTakeNumber)") { Task { await state.generateTake() } }
+                        .disabled(state.passages[book.id] == nil || !state.serviceUp)
+                    if others > 0 {
+                        Button("Show All Takes") {
+                            state.inspectorTab = .takes
+                            state.takesFilter = .all
+                        }
+                    }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+/// "A  Warm, slower  Take 4 · Lively 55 · Narrator · 1:11 · Today 9:31 PM ★"
+private struct TakeIdentity: View {
+    @Environment(AppState.self) private var state
+    var take: Take
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let side = state.comparison.side(of: take.id) { ABBadge(side: side, size: 16) }
+            Text(take.displayName).fontWeight(.semibold).lineLimit(1)
+            Text(details).foregroundStyle(.secondary).lineLimit(1)
+            if take.favorite {
+                Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Tint.orange).accessibilityLabel("Favorite")
+            }
+        }
+        .font(.system(size: 12.5))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Showing \(take.displayName), \(details)")
+    }
+
+    private var details: String {
+        var parts: [String] = []
+        if take.hasCustomName { parts.append("Take \(take.number)") }
+        parts.append(take.styleLine)
+        parts.append(state.voiceName(take.settings.voice))
+        if let d = take.durationS { parts.append(Format.clock(d)) }
+        parts.append(Format.when(take.createdAt, now: state.now))
+        if take.status != "done" { parts.append(take.status) }
+        return parts.joined(separator: " · ")
     }
 }
 

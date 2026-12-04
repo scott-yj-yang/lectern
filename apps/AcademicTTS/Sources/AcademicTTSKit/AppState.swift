@@ -13,6 +13,18 @@ public enum TextMode: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+/// The Tune inspector's two tabs.
+public enum InspectorTab: String, CaseIterable, Identifiable, Sendable {
+    case style = "Style", takes = "Takes"
+    public var id: String { rawValue }
+}
+
+/// Which passages the takes library lists.
+public enum TakesFilter: String, CaseIterable, Identifiable, Sendable {
+    case thisPassage = "This passage", all = "All passages"
+    public var id: String { rawValue }
+}
+
 /// Everything the panel and the Studio window show; owned by the App. Live updates come from
 /// `EventStream`; actions call `APIClient` and fold the answers back in.
 @MainActor @Observable
@@ -39,10 +51,14 @@ public final class AppState {
     // Tune
     public var takes: [String: [Take]] = [:]
     public var selectedTakeID: String?
-    /// The take A/B swaps to (the one played before the current one).
-    public var abPartnerID: String?
+    /// The two takes you chose to compare (A and B, same passage).
+    public var comparison = TakeComparison()
+    public var inspectorTab: InspectorTab = .style
+    public var takesFilter: TakesFilter = .thisPassage
+    public var favoritesOnly = false
     public var passages: [String: Passage] = [:]
     public var draft: StyleSettings = .defaults()
+    public var tuneAdvancedExpanded = false
     public var textMode: TextMode = .cues
     public var palette: Palette?
     public var voices: [Voice] = []
@@ -50,6 +66,7 @@ public final class AppState {
     // Render
     public var renderDraft: StyleSettings = .defaults()
     public var renderFromTake: String?
+    public var renderAdvancedExpanded = false
 
     // Jobs and settings
     public var jobs: [String: JobSummary] = [:]
@@ -141,7 +158,7 @@ public final class AppState {
         switch job.kind {
         case .take:
             await loadTakes(bookID: bookID)
-            if job.status == .done, let takeID = job.takeId { selectedTakeID = takeID }
+            if job.status == .done, let take = takes(for: bookID).first(where: { $0.id == job.takeId }) { selectTake(take) }
             if job.status == .failed { alert = job.message ?? "The take failed." }
         case .render:
             await reloadBook(id: bookID)
@@ -203,6 +220,26 @@ public final class AppState {
 
     public var selectedTake: Take? {
         takes(for: selectedBookID).first { $0.id == selectedTakeID }
+    }
+
+    /// The take the Tune text shows: the selected one when it reads the current passage, else
+    /// the newest take of the current passage; nil when that passage has no takes yet.
+    public func shownTake(bookID: String) -> Take? {
+        let all = takes(for: bookID)
+        guard let key = passages[bookID]?.key else {
+            return all.first { $0.id == selectedTakeID } ?? all.first(where: \.isPlayable)
+        }
+        if let selected = all.first(where: { $0.id == selectedTakeID }), selected.passage.key == key { return selected }
+        let ofPassage = all.filter { $0.passage.key == key }
+        return ofPassage.first(where: \.isPlayable) ?? ofPassage.first
+    }
+
+    /// The takes on the A and B sides, when both are listed and playable.
+    public func comparedTakes(bookID: String?) -> (a: Take, b: Take)? {
+        let all = takes(for: bookID)
+        guard let a = all.first(where: { $0.id == comparison.a && $0.isPlayable }),
+              let b = all.first(where: { $0.id == comparison.b && $0.isPlayable }) else { return nil }
+        return (a, b)
     }
 
     public func activeTakeJob(bookID: String?) -> JobSummary? {
@@ -340,11 +377,29 @@ public final class AppState {
 
     public func loadTakes(bookID: String) async {
         do {
-            takes[bookID] = try await client.takes(bookID: bookID).sorted { $0.number > $1.number }
-            if selectedTakeID == nil { selectedTakeID = takes[bookID]?.first { $0.isPlayable }?.id }
+            let list = try await client.takes(bookID: bookID).sorted { $0.number > $1.number }
+            takes[bookID] = list
+            if selectedTakeID == nil { selectedTakeID = list.first { $0.isPlayable }?.id }
+            if bookID == selectedBookID {
+                for id in [comparison.a, comparison.b].compactMap({ $0 }) where !list.contains(where: { $0.id == id }) {
+                    comparison.remove(id)
+                }
+            }
         } catch {
             report(error)
         }
+    }
+
+    /// Takes of every book (Home's recent takes); books already loaded are skipped.
+    public func loadAllTakes() async {
+        guard !isPreview else { return }
+        for book in books where takes[book.id] == nil { await loadTakes(bookID: book.id) }
+    }
+
+    /// Shows a take's text and makes its passage the one the next take reads.
+    public func selectTake(_ take: Take) {
+        selectedTakeID = take.id
+        passages[take.bookId] = take.passage
     }
 
     public func surpriseMe() async {
@@ -366,11 +421,92 @@ public final class AppState {
     }
 
     public func setFavorite(_ take: Take, _ favorite: Bool) async {
+        update(take) { $0.favorite = favorite }  // optimistic
         do {
-            let updated = try await client.setFavorite(takeID: take.id, favorite)
-            if let i = takes[take.bookId]?.firstIndex(where: { $0.id == take.id }) { takes[take.bookId]?[i] = updated }
+            replace(try await client.setFavorite(takeID: take.id, favorite))
+        } catch {
+            update(take) { $0.favorite = take.favorite }
+            report(error)
+        }
+    }
+
+    /// Names a take; empty gives it back its "Take N" label.
+    public func renameTake(_ take: Take, to name: String?) async {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let newName = trimmed?.isEmpty == false ? trimmed : nil
+        update(take) { $0.name = newName }  // optimistic
+        do {
+            replace(try await client.renameTake(takeID: take.id, name: newName))
+        } catch {
+            update(take) { $0.name = take.name }
+            report(error)
+        }
+    }
+
+    /// Removes a take and its audio (after you confirmed).
+    public func deleteTake(_ take: Take) async {
+        do {
+            try await client.deleteTake(takeID: take.id)
         } catch {
             report(error)
+            return
+        }
+        takes[take.bookId]?.removeAll { $0.id == take.id }
+        comparison.remove(take.id)
+        if player.takeID == take.id { player.stop() }
+        if selectedTakeID == take.id { selectedTakeID = nil }
+        if let file = audioFiles.removeValue(forKey: take.id) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    private func update(_ take: Take, _ change: (inout Take) -> Void) {
+        guard let i = takes[take.bookId]?.firstIndex(where: { $0.id == take.id }) else { return }
+        change(&takes[take.bookId]![i])
+    }
+
+    private func replace(_ take: Take) {
+        guard let i = takes[take.bookId]?.firstIndex(where: { $0.id == take.id }) else { return }
+        takes[take.bookId]?[i] = take
+    }
+
+    // MARK: - A/B
+
+    /// Adds a take to the comparison or takes it out (`TakeComparison.toggle`).
+    public func toggleCompare(_ take: Take) {
+        comparison.toggle(take)
+        prefetchComparison()
+    }
+
+    public func setCompare(_ take: Take, as side: ABSide) {
+        comparison.set(take, as: side)
+        prefetchComparison()
+    }
+
+    /// Plays side A or B at the same place in the text as the take playing now (same word when
+    /// both have word timings); keeps playing or paused as it was.
+    public func switchAB(to side: ABSide) async {
+        guard let id = comparison.id(for: side),
+              let target = takes(for: selectedBookID).first(where: { $0.id == id }), target.isPlayable,
+              player.takeID != target.id else { return }
+        let source = player.takeID.flatMap { current in takes(for: target.bookId).first { $0.id == current } }
+        let sameText = source?.passage.key == target.passage.key
+        let position = sameText ? source.map { ABMapping.time(in: target, from: $0, at: player.playbackTime()) } ?? 0 : 0
+        await play(take: target, at: position, autoplay: player.isPlaying || source == nil || !sameText)
+    }
+
+    /// ⌘B: to the other side of the one playing (A when neither is).
+    public func toggleABSide() async {
+        let playing = player.takeID.flatMap { comparison.side(of: $0) }
+        await switchAB(to: playing?.other ?? .a)
+    }
+
+    /// Downloads both compared takes so switching is instant.
+    private func prefetchComparison() {
+        guard !isPreview else { return }
+        for id in [comparison.a, comparison.b].compactMap({ $0 }) where audioFiles[id] == nil {
+            guard let take = takes(for: selectedBookID).first(where: { $0.id == id }), let path = take.audioUrl else { continue }
+            Task {
+                if let file = try? await client.downloadAudio(path: path) { audioFiles[id] = file }
+            }
         }
     }
 
@@ -388,29 +524,23 @@ public final class AppState {
 
     // MARK: - Playback
 
-    public func play(take: Take, at seconds: Double = 0) async {
+    public func play(take: Take, at seconds: Double = 0, autoplay: Bool = true) async {
         guard let path = take.audioUrl else { return }
+        selectTake(take)
+        if isPreview {
+            player.showPreview(take: take, at: seconds, playing: autoplay)
+            return
+        }
         do {
             let file: URL
             if let cached = audioFiles[take.id] { file = cached } else {
                 file = try await client.downloadAudio(path: path)
                 audioFiles[take.id] = file
             }
-            if let current = player.takeID, current != take.id { abPartnerID = current }
-            selectedTakeID = take.id
-            player.load(file: file, item: .take(take.id), title: "Take \(take.number)", startAt: seconds, waveform: true)
+            player.load(file: file, item: .take(take.id), title: take.displayName, startAt: seconds, autoplay: autoplay, waveform: true)
         } catch {
             report(error)
         }
-    }
-
-    /// A/B: switch to the partner take at the same place in the text.
-    public func toggleAB() async {
-        guard let current = selectedTake, let partnerID = abPartnerID,
-              let partner = takes(for: current.bookId).first(where: { $0.id == partnerID }) else { return }
-        let position = player.takeID == current.id ? ABMapping.time(in: partner, from: current, at: player.currentTime) : 0
-        await play(take: partner, at: position)
-        abPartnerID = current.id
     }
 
     public func playChapter(bookID: String, chapter: ChapterProgress) async {

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Play/pause, time, waveform scrubber, rate (1× / 1.25× / 1.5×) and the A/B toggle that swaps
-/// to the other take at the same place in the text.
+/// Play/pause, time, waveform scrubber, rate (1× / 1.25× / 1.5×) and the A/B pair you chose:
+/// "A Warm, slower ⇄ B Take 3" switches takes at the same word (⌘B).
 struct PlayerBar: View {
     @Environment(AppState.self) private var state
     /// The take shown above (played if nothing is loaded yet).
@@ -45,12 +45,7 @@ struct PlayerBar: View {
             .fixedSize()
             .help("Playback speed")
 
-            if let partner = partnerTake {
-                Button("A/B ⇄ Take \(partner.number)") { Task { await state.toggleAB() } }
-                    .help("Switch to Take \(partner.number) at the same place in the text")
-            } else {
-                Button("A/B ⇄") {}.disabled(true).help("Play another take first to compare")
-            }
+            if take != nil || player.takeID != nil { ABControl() }
         }
         .font(.system(size: 11.5))
         .foregroundStyle(.secondary)
@@ -65,15 +60,67 @@ struct PlayerBar: View {
         player.duration > 0 ? min(1, player.currentTime / player.duration) : 0
     }
 
-    private var partnerTake: Take? {
-        guard let id = state.abPartnerID, id != state.selectedTakeID else { return nil }
-        return state.takes(for: state.selectedBookID).first { $0.id == id && $0.isPlayable }
-    }
-
     private var rateLabel: String { rateText(player.rate) }
 
     private func rateText(_ r: Float) -> String {
         r == 1 ? "1×" : (r == 1.5 ? "1.5×" : "1.25×")
+    }
+}
+
+/// The A/B pair in the player: each side plays its take at the same place as the one playing;
+/// ⇄ (⌘B) flips. Without a pair, "Compare…" opens the Takes tab where you choose A and B.
+private struct ABControl: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        if let pair = state.comparedTakes(bookID: state.selectedBookID) {
+            HStack(spacing: 2) {
+                side(.a, pair.a)
+                Button { Task { await state.toggleABSide() } } label: {
+                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 10, weight: .semibold))
+                }
+                .buttonStyle(.borderless)
+                .keyboardShortcut("b", modifiers: .command)
+                .help("Switch between A and B at the same place in the text (⌘B)")
+                .accessibilityLabel("Switch A and B")
+                side(.b, pair.b)
+            }
+            .padding(2)
+            .background(Capsule().fill(.primary.opacity(0.07)))
+        } else {
+            Button {
+                state.inspectorTab = .takes
+            } label: {
+                Label("Compare…", systemImage: "rectangle.on.rectangle")
+            }
+            .help(state.comparison.isEmpty
+                  ? "A/B: mark two takes of the same passage as A and B in Takes"
+                  : "A/B: choose the second take in Takes")
+        }
+    }
+
+    private func side(_ side: ABSide, _ take: Take) -> some View {
+        let active = state.player.takeID == take.id
+        return Button { Task { await state.switchAB(to: side) } } label: {
+            HStack(spacing: 5) {
+                ABBadge(side: side, size: 15)
+                Text(take.displayName)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 96, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(active ? .primary : .secondary)
+            .padding(.leading, 3)
+            .padding(.trailing, 8)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(active ? Color(nsColor: .controlBackgroundColor) : .clear)
+                .shadow(color: .black.opacity(active ? 0.15 : 0), radius: 1, y: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(active ? "\(side.rawValue): \(take.displayName) is playing" : "Play \(side.rawValue) (\(take.displayName)) from the same place")
+        .accessibilityLabel("\(side.rawValue): \(take.displayName)\(active ? ", playing" : "")")
     }
 }
 

@@ -25,8 +25,18 @@ enum Snapshot {
             host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 560),
                  to: dir.appendingPathComponent("sidebar-\(suffix).png"))
             if let book = state.selectedBook {
-                host(InspectorView(book: book).environment(state), size: CGSize(width: 310, height: 760),
+                state.inspectorTab = .style
+                state.tuneAdvancedExpanded = true  // shows the paragraph and sentence pauses
+                host(InspectorView(book: book).environment(state), size: CGSize(width: 320, height: 900),
                      to: dir.appendingPathComponent("inspector-\(suffix).png"))
+                state.tuneAdvancedExpanded = false
+                // The takes library: every passage, grouped, with the A/B pair.
+                state.inspectorTab = .takes
+                state.takesFilter = .all
+                host(InspectorView(book: book).environment(state), size: CGSize(width: 320, height: 780),
+                     to: dir.appendingPathComponent("takes-library-\(suffix).png"))
+                state.inspectorTab = .style
+                state.takesFilter = .thisPassage
             }
             if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("studio") == true && $0.isVisible }) {
                 window.orderFrontRegardless()  // occluded windows don't redraw updates
@@ -91,7 +101,8 @@ enum Snapshot {
     }
 
     private static func host(_ view: some View, size fixed: CGSize? = nil, to url: URL) {
-        let host = NSHostingView(rootView: view)
+        // Opaque: a hosted view draws on a clear background (dark captures looked blank).
+        let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
         let size = fixed ?? host.fittingSize
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.backgroundColor = .windowBackgroundColor

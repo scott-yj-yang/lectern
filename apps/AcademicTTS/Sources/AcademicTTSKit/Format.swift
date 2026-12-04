@@ -74,8 +74,29 @@ public enum Format {
     }
 
     /// Unix time → "9:41 PM" in the user's locale.
-    public static func time(_ epoch: Double) -> String {
-        Date(timeIntervalSince1970: epoch).formatted(date: .omitted, time: .shortened)
+    public static func time(_ epoch: Double, calendar: Calendar = .current, locale: Locale = .current) -> String {
+        Date(timeIntervalSince1970: epoch).formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale,
+                                                                      calendar: calendar, timeZone: calendar.timeZone))
+    }
+
+    /// When something happened, relative to `now`: "Today 08:35", "Yesterday 21:10", "Mon 08:35"
+    /// (this week), "2 Nov 08:35" (this year), "2 Dec 2025" (in the locale's order and clock).
+    public static func when(_ epoch: Double, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let date = Date(timeIntervalSince1970: epoch)
+        let zone = calendar.timeZone
+        let time = Self.time(epoch, calendar: calendar, locale: locale)
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? .max
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: zone)
+        switch days {
+        case 0: return "Today \(time)"
+        case 1: return "Yesterday \(time)"
+        case 2..<7: return "\(date.formatted(style.weekday(.abbreviated))) \(time)"
+        default:
+            if calendar.component(.year, from: date) == calendar.component(.year, from: now) {
+                return "\(date.formatted(style.month(.abbreviated).day())) \(time)"
+            }
+            return date.formatted(style.year().month(.abbreviated).day())
+        }
     }
 }
 

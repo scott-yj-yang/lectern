@@ -314,6 +314,8 @@ public enum PreviewData {
         state.takes[bookID] = takes
         state.selectedTakeID = "t_0004"
         state.passages[bookID] = passage
+        state.comparison.set(takes[2], as: .a)  // Take 4 "Warm, slower"
+        state.comparison.set(takes[3], as: .b)  // Take 3
         state.draft = settings
         state.renderDraft = settings
         state.palette = palette
