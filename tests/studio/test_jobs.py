@@ -260,3 +260,25 @@ def test_step_interrupted_is_redone(tmp_path):
         assert len(calls) == 2
     finally:
         m.stop()
+
+
+def test_llm_interrupt_flag_cleared_before_tts(tmp_path):
+    rt, llm = FakeRuntime(), FakeLLM()
+    seen = []
+
+    class TwoPhase(FakePipeline):
+        def steps(self, ctx):
+            def enrich(c):
+                rt.hooks[0](0.0)            # Zotero takes the memory right after enrichment finished
+            def narrate(c):
+                seen.append(c.should_stop())
+            yield Step("enrich", "enrich:0", enrich, "llm")
+            yield Step("narrate", "narrate:0", narrate, "tts")
+
+    m = manager(tmp_path, {"render": TwoPhase()}, runtime=rt, llm=llm)
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "done")
+        assert seen == [False]
+    finally:
+        m.stop()

@@ -367,6 +367,7 @@ class JobManager:
             if self._llm_ours or self.llm.is_loaded():
                 self.llm.unload()
                 self._llm_ours = False
+            self._llm_interrupted.clear()  # a yield after enrichment finished no longer matters
         return True
 
     def _yield_memory(self, missing_gb: float) -> bool:
