@@ -248,3 +248,16 @@ def test_align_endpoint_backfills_word_timings(api, monkeypatch):
     assert len(services.aligner.calls) == 2
     c.post(f"/studio/takes/{take['id']}/align")          # already aligned: nothing to do
     assert len(services.aligner.calls) == 2
+
+
+def test_chapter_audio_serves_the_rendered_file_the_book_reports(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01"]})
+    assert _wait_job(c, r.json()["id"], timeout=60)["status"] == "done"
+    rendered = {s["id"]: s["rendered"] for s in c.get(f"/studio/books/{book['id']}").json()["sections"]}
+    audio = c.get(f"/studio/books/{book['id']}/chapters/s01/audio")
+    assert audio.status_code == 200 and len(audio.content) == Path(rendered["s01"]["file"]).stat().st_size
+    Path(rendered["s01"]["file"]).unlink()           # file gone (moved to _archive, deleted): both agree
+    assert c.get(f"/studio/books/{book['id']}").json()["sections"][0]["rendered"] is None
+    assert c.get(f"/studio/books/{book['id']}/chapters/s01/audio").status_code == 404

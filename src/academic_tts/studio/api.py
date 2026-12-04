@@ -351,12 +351,10 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
     @router.get("/books/{book_id}/chapters/{section_id}/audio")
     async def chapter_audio(book_id: str, section_id: str):
         get_book(book_id)
-        for job in manager().jobs():
-            if job.kind == "render" and job.book_id == book_id:
-                for ch in job.chapters:
-                    if ch.get("section_id") == section_id and ch.get("file") and Path(ch["file"]).exists():
-                        return FileResponse(ch["file"], media_type="audio/mp4")
-        raise api_error(404, "This chapter has not been rendered yet.")
+        rendered = rendered_chapters(book_id).get(section_id)   # the same file the book's sections report
+        if rendered is None:
+            raise api_error(404, "This chapter has not been rendered yet.")
+        return FileResponse(rendered["file"], media_type="audio/mp4")
 
     @router.get("/jobs")
     async def jobs():
