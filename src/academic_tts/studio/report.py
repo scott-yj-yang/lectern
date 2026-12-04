@@ -73,7 +73,7 @@ def write_sample_report(out_dir: Path, takes: list[dict], audio: dict[str, str],
                        for seg in t["segments"] if seg.get("kind", "text") == "text")
         blocks.append(
             f"<section class='take'><h2>Take {t['number']} · Expressiveness {s.get('expressiveness')}</h2>"
-            f"<div class='meta'>{html.escape(t['passage']['title'])} · voice {html.escape(str(s.get('voice')))} · "
+            f"<div class='meta'>{html.escape(t['passage']['title'])} · voice {html.escape(s.get('voice') or 'default narrator')} · "
             f"{t['duration_s']:.0f} s · direction: {html.escape(s.get('direction') or '(none)')}</div>"
             f"<audio controls preload='none' src='{html.escape(audio[t['id']])}'></audio>"
             f"{_checks_html(t.get('checks') or {})}<div class='text'>{segs}</div></section>")

@@ -57,6 +57,7 @@ def test_sample_report(tmp_path, monkeypatch):
     for value in ("Expressiveness 0", "Expressiveness 35", "Expressiveness 60", "Expressiveness 85"):
         assert value in page
     assert "class='cue point'" in page and len(list(runs[0].glob("*.m4a"))) == 4
+    assert "voice None" not in page and "voice default narrator" in page
 
 
 def test_parse_paras():
