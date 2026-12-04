@@ -20,6 +20,7 @@ enum Snapshot {
             NSApp.appearance = NSAppearance(named: appearance)
             let suffix = appearance == .darkAqua ? "dark" : "light"
             panel(state: state, to: dir.appendingPathComponent("panel-\(suffix).png"))
+            host(menuBarStates, to: dir.appendingPathComponent("menubar-icons-\(suffix).png"))
             // The window's sidebar is vibrant and doesn't draw into a bitmap; draw it alone too.
             host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 560),
                  to: dir.appendingPathComponent("sidebar-\(suffix).png"))
@@ -58,6 +59,21 @@ enum Snapshot {
             }
         }
         NSApp.terminate(nil)
+    }
+
+    /// Every menu bar icon state, tinted the way the menu bar tints template images.
+    private static var menuBarStates: some View {
+        let states: [MenuBarLabelModel] = [
+            .init(symbols: ["waveform"], dimmed: true), .init(symbols: ["hourglass"]),
+            .init(symbols: ["waveform"], text: "72 GB"), .init(symbols: ["sparkles"], text: "12%"),
+            .init(symbols: ["waveform"], text: "41%"), .init(symbols: ["book", "pause.fill"], text: "41%"),
+            .init(symbols: ["pause.circle"], text: "41%"), .init(symbols: ["speaker.slash"]),
+        ]
+        return HStack(spacing: 18) {
+            ForEach(states, id: \.self) { MenuBarLabel(model: $0).foregroundStyle(.primary) }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 24)
     }
 
     private static func panel(state: AppState, to url: URL) {

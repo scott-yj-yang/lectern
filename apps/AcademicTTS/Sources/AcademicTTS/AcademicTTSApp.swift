@@ -79,10 +79,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return AppState(client: APIClient(baseURL: stored ?? APIClient.defaultBaseURL))
     }()
 
+    /// Only one copy runs: a newer one steps aside (see `SecondLaunch`) before it adds a menu bar item.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        guard let other = Self.olderRunningCopy() else { return }
+        switch SecondLaunch.decide(arguments: CommandLine.arguments, olderCopyRunning: true) {
+        case .proceed:
+            return
+        case .exitQuietly:
+            exit(0)
+        case .forwardToRunningCopy:
+            DistributedNotificationCenter.default().postNotificationName(
+                SecondLaunch.openStudioInRunningCopy, object: nil, userInfo: nil, deliverImmediately: true)
+            NSApp.yieldActivation(to: other)
+            other.activate()
+            exit(0)
+        }
+    }
+
+    /// The oldest other running copy of this app (by launch time, then PID); nil when this copy is the
+    /// oldest or has no bundle identifier (`swift run`).
+    static func olderRunningCopy() -> NSRunningApplication? {
+        guard let id = Bundle.main.bundleIdentifier else { return nil }
+        let me = NSRunningApplication.current
+        let mine = (me.launchDate ?? .distantFuture, me.processIdentifier)
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .filter { $0.processIdentifier != me.processIdentifier && !$0.isTerminated }
+            .filter { ($0.launchDate ?? .distantPast, $0.processIdentifier) < mine }
+            .min { ($0.launchDate ?? .distantPast, $0.processIdentifier) < ($1.launchDate ?? .distantPast, $1.processIdentifier) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The bundle sets LSUIElement; `swift run` has no bundle, so do the same here.
         NSApp.setActivationPolicy(.accessory)
         state.start()
+        DistributedNotificationCenter.default().addObserver(forName: SecondLaunch.openStudioInRunningCopy, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { StudioRequests.open(reason: "second launch") }
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--dump-status-item"), i + 1 < CommandLine.arguments.count {
+            let dir = URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { StatusItemDump.write(to: dir); NSApp.terminate(nil) }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

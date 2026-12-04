@@ -15,8 +15,10 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -157,6 +159,49 @@ def build_app() -> bool:
     return True
 
 
+def _running_app_copies(binary: Path) -> list[int]:
+    """PIDs of running copies of the menu bar app, with any arguments (not this process)."""
+    listing = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    exe, pids = str(binary), []
+    for line in listing.splitlines():
+        pid, _, command = line.strip().partition(" ")
+        if pid.isdigit() and (command == exe or command.startswith(exe + " ")):
+            pids.append(int(pid))
+    return [p for p in pids if p != os.getpid()]
+
+
+def _quit_app_copies(binary: Path = APP_BINARY, timeout: float = 5.0) -> int:
+    """Quit copies of the app that launchd doesn't own (opened by hand), so a reinstall replaces
+    them instead of leaving the old binary's menu bar item next to the new one. Returns how many."""
+    pids = _running_app_copies(binary)
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + timeout
+    remaining = list(pids)
+    while remaining and time.monotonic() < deadline:
+        time.sleep(0.1)
+        remaining = [p for p in remaining if _alive(p)]
+    for pid in remaining:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    return len(pids)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def install_menubar(python: bool = False) -> None:
     if not python and not build_app():
         python = True
@@ -165,6 +210,8 @@ def install_menubar(python: bool = False) -> None:
     if launchctl("print", f"{DOMAIN}/{MENU_LABEL}").returncode == 0:
         launchctl("bootout", f"{DOMAIN}/{MENU_LABEL}")
         _wait_unloaded(label=MENU_LABEL)
+    if quit_n := _quit_app_copies():
+        print(f"quit {quit_n} other running cop{'y' if quit_n == 1 else 'ies'} of Academic TTS")
     r = launchctl("bootstrap", DOMAIN, str(MENU_PLIST))
     print(f"installed {MENU_PLIST}" + ("" if r.returncode == 0 else f"\nbootstrap: {r.stderr.strip()}"))
     if python:
@@ -179,6 +226,7 @@ def cmd_uninstall(a) -> int:
         if launchctl("print", f"{DOMAIN}/{label}").returncode == 0:
             launchctl("bootout", f"{DOMAIN}/{label}")
         plist.unlink(missing_ok=True)
+    _quit_app_copies()
     from .macapp import remove_app
     remove_app()
     print("service, menu bar agent and Academic TTS.app removed (models, cache, voices, token and logs were left in place)")

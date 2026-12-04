@@ -29,4 +29,26 @@ struct StudioLaunchTests {
         center.removeObserver(token)
         #expect(received == 1)
     }
+
+    // A second copy would add a second menu bar item (one of them blank when it ran an older build).
+    // The oldest copy keeps running; a newer one steps aside.
+
+    @Test func onlyCopyProceeds() {
+        #expect(SecondLaunch.decide(arguments: ["/x/AcademicTTS", "--login"], olderCopyRunning: false) == .proceed)
+        #expect(SecondLaunch.decide(arguments: ["/x/AcademicTTS"], olderCopyRunning: false) == .proceed)
+    }
+
+    @Test func loginCopyStepsAsideQuietly() {
+        #expect(SecondLaunch.decide(arguments: ["/x/AcademicTTS", "--login"], olderCopyRunning: true) == .exitQuietly)
+    }
+
+    @Test func copyYouOpenAsksTheRunningOneForTheStudio() {
+        #expect(SecondLaunch.decide(arguments: ["/x/AcademicTTS"], olderCopyRunning: true) == .forwardToRunningCopy)
+    }
+
+    @Test func developmentRunsAlwaysProceed() {
+        for flag in ["--snapshot", "--dump-status-item", "--demo"] {
+            #expect(SecondLaunch.decide(arguments: ["/x/AcademicTTS", "--login", flag, "/tmp/s"], olderCopyRunning: true) == .proceed)
+        }
+    }
 }

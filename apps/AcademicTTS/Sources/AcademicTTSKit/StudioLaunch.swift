@@ -24,3 +24,22 @@ public enum StudioRequests {
         center.post(name: openStudio, object: nil)
     }
 }
+
+/// What a launch does when an older copy of the app is already running: each copy would add its
+/// own menu bar item (a blank one when it ran an older build). launchd's login copy steps aside;
+/// a copy you open asks the running one to show the Studio, then quits. Development runs
+/// (`--snapshot`, `--dump-status-item`, `--demo`) always run alongside.
+public enum SecondLaunch: Equatable, Sendable {
+    case proceed
+    case exitQuietly
+    case forwardToRunningCopy
+
+    /// Posted to the running copy (DistributedNotificationCenter) by a copy that steps aside.
+    public static let openStudioInRunningCopy = Notification.Name("local.academic-tts.openStudio.forwarded")
+    static let developmentFlags = ["--snapshot", "--dump-status-item", "--demo"]
+
+    public static func decide(arguments: [String], olderCopyRunning: Bool) -> SecondLaunch {
+        guard olderCopyRunning, !arguments.contains(where: developmentFlags.contains) else { return .proceed }
+        return arguments.contains(LaunchIntent.loginFlag) ? .exitQuietly : .forwardToRunningCopy
+    }
+}
