@@ -42,11 +42,14 @@ class FakeRuntime:
 
 
 class FakeLLM:
+    """Thread-safe like the real one (two `lms unload` calls: one unloads, the other is a no-op)."""
+
     def __init__(self, fail=None):
         self.loaded = False
         self.loads = 0
         self.unloads = 0
         self.fail = fail
+        self._lock = threading.Lock()
 
     def is_loaded(self):
         return self.loaded
@@ -54,15 +57,17 @@ class FakeLLM:
     def load(self):
         if self.fail:
             raise self.fail
-        self.loads += 1
-        self.loaded = True
+        with self._lock:
+            self.loads += 1
+            self.loaded = True
         return 0.0
 
     def unload(self):
-        was = self.loaded
-        self.loaded = False
-        self.unloads += was
-        return was
+        with self._lock:
+            was = self.loaded
+            self.loaded = False
+            self.unloads += was
+            return was
 
 
 class SimulatedCrash(BaseException):
@@ -303,12 +308,16 @@ def test_zotero_during_llm_load_still_gets_the_memory(tmp_path):
         def steps(self, ctx):
             yield Step("enrich", "enrich:0", lambda c: runs.append(c.should_stop()), "llm")
 
-    m = manager(tmp_path, {"render": OneLLMStep()}, runtime=rt, llm=llm)
+    m = manager(tmp_path, {"render": OneLLMStep()}, runtime=rt, llm=llm, enrich_holdoff_s=300)
     try:
         job = m.submit("render", "b_1", {"settings": {}})
         assert loading.wait(2)
+        rt.idle = 0.0                              # the Zotero request that needs the memory just arrived
         assert rt.hooks[0](10.0) is True          # waits for the load, then frees it
         assert llm.loaded is False and llm.unloads == 1
+        assert wait_for(lambda: m.job(job.id).status == "waiting")   # no reload while Zotero is active
+        assert llm.loads == 1
+        rt.idle = 1e9                              # Zotero quiet again
         assert wait_for(lambda: m.job(job.id).status == "done")
         assert runs == [False] and llm.loads == 2   # the step ran only after a fresh load
     finally:
