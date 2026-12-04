@@ -16,6 +16,27 @@ APP_SUPPORT = Path.home() / "Library/Application Support/academic-tts"
 LOG_DIR = Path(os.environ.get("ATTS_LOG_DIR", Path.home() / "Library/Logs/academic-tts"))
 
 
+# Audiobook Studio defaults; config/academic-tts.toml [studio] and local.toml override them.
+STUDIO_DEFAULTS: dict[str, Any] = {
+    "batch_holdoff_s": 60,          # Studio work waits this long after the last Zotero request
+    "enrich_holdoff_s": 300,        # a render evicts Drama 3 for the LLM only after this much Zotero silence
+    "output_dir": "~/Audiobooks",
+    "data_dir": "~/Library/Application Support/academic-tts/studio",
+    "asr_check": True,
+    "asr_wer_threshold": 0.12,
+    "default_voice": "drama3-narrator",
+    "llm_base_url": "http://127.0.0.1:1234",
+    "llm_model": "qwen3.8-27b-mlx",
+    "llm_identifier": "atts-enricher",
+    "llm_context": 16384,
+    "llm_ttl_s": 900,
+    "llm_parallel": 4,
+    "llm_min_free_gb": 32.0,
+    "asr_repo": "mlx-community/whisper-large-v3-turbo-asr-fp16",
+    "asr_revision": "624c19c9af5603fa73b83bce14d4aeea96156d18",
+}
+
+
 def expand_path(value: str | Path) -> Path:
     path = Path(os.path.expanduser(str(value)))
     return path if path.is_absolute() else PROJECT_ROOT / path
@@ -112,6 +133,7 @@ class Settings:
     normalization: dict[str, Any]
     models: dict[str, ModelSpec] = field(default_factory=dict)
     voices: dict[str, VoiceSpec] = field(default_factory=dict)
+    studio: dict[str, Any] = field(default_factory=lambda: dict(STUDIO_DEFAULTS))
 
     @property
     def token_file(self) -> Path:
@@ -165,4 +187,5 @@ def load_settings(config_dir: Path | None = None) -> Settings:
         normalization=main["normalization"],
         models=models,
         voices=voices,
+        studio={**STUDIO_DEFAULTS, **main.get("studio", {})},
     )

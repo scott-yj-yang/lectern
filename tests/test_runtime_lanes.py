@@ -1,0 +1,131 @@
+"""The GPU runtime's two lanes: Zotero (interactive) always goes first; Studio work
+(batch) waits for a quiet period, yields when Zotero asks, and the runtime asks
+registered hooks to free memory before refusing a model load."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+import pytest
+
+from academic_tts import runtime as runtime_mod
+from academic_tts.runtime import Preempted, QueueFull, Runtime
+
+
+@pytest.fixture
+def rt(settings):
+    r = Runtime(settings)
+    r.batch_holdoff_s = 0.0
+    r.start()
+    yield r
+    r.stop(5)
+
+
+def _blocker(rt, lane="interactive"):
+    release = threading.Event()
+    started = threading.Event()
+
+    def fn():
+        started.set()
+        release.wait(5)
+        return "blocker"
+
+    job = rt.submit("blocker", fn, lane=lane)
+    assert started.wait(2)
+    return job, release
+
+
+def test_interactive_runs_before_queued_batch(rt):
+    order = []
+    blocker, release = _blocker(rt)
+    a = rt.submit("A", lambda: order.append("A"), lane="batch")
+    b = rt.submit("B", lambda: order.append("B"))
+    release.set()
+    a.future.result(5)
+    b.future.result(5)
+    assert order == ["B", "A"]
+
+
+def test_batch_waits_for_holdoff(rt):
+    rt.batch_holdoff_s = 0.5
+    rt.submit("zotero", lambda: None).future.result(5)
+    done_at = time.monotonic()
+    started = []
+    rt.submit("book", lambda: started.append(time.monotonic()), lane="batch").future.result(5)
+    assert started[0] - done_at >= 0.45
+
+
+def test_preempt_flag_set_while_batch_runs(rt):
+    def book_unit():
+        while not rt.preempt_requested():
+            time.sleep(0.01)
+        raise Preempted("zotero asked")
+
+    batch = rt.submit("book", book_unit, lane="batch")
+    time.sleep(0.1)
+    t0 = time.monotonic()
+    zotero = rt.submit("zotero", lambda: "audio")
+    with pytest.raises(Preempted):
+        batch.future.result(2)
+    assert time.monotonic() - t0 < 0.3
+    assert zotero.future.result(2) == "audio"
+
+
+def test_batch_priority_order(rt):
+    order = []
+    blocker, release = _blocker(rt)
+    jobs = [rt.submit(f"p{p}", (lambda p=p: order.append(p)), lane="batch", priority=p) for p in (2, 0, 1)]
+    release.set()
+    for job in jobs:
+        job.future.result(5)
+    assert order == [0, 1, 2]
+
+
+def test_memory_yield_hook_called_before_refusing(rt, monkeypatch):
+    available = {"gb": 10.0}
+    monkeypatch.setattr(runtime_mod.psutil, "virtual_memory",
+                        lambda: type("VM", (), {"available": available["gb"] * 1e9, "total": 137e9})())
+    calls = []
+
+    def hook(missing_gb: float) -> bool:
+        calls.append(missing_gb)
+        available["gb"] = 200.0
+        return True
+
+    rt.add_memory_yield_hook(hook)
+    t0 = time.monotonic()
+    assert rt.load("drama3-bf16").future.result(10) == "drama3-bf16"
+    assert len(calls) == 1 and calls[0] > 0
+    assert time.monotonic() - t0 < 5
+
+
+def test_existing_queue_full_still_503(settings):
+    settings.runtime["max_queue"] = 2
+    r = Runtime(settings)
+    r.start()
+    try:
+        blocker, release = _blocker(r)
+        r.submit("q1", lambda: None)
+        r.submit("q2", lambda: None)
+        with pytest.raises(QueueFull):
+            r.submit("q3", lambda: None)
+        for i in range(5):  # the batch lane does not count against the interactive limit
+            r.submit(f"b{i}", lambda: None, lane="batch")
+        release.set()
+    finally:
+        r.stop(5)
+
+
+def test_status_reports_lanes(rt):
+    rt.submit("zotero", lambda: None).future.result(5)
+    st = rt.status()
+    assert st["batch_depth"] == 0
+    assert st["busy_lane"] is None
+    assert 0 <= st["interactive_idle_s"] < 5
+
+
+def test_studio_settings_defaults(settings):
+    assert settings.studio["batch_holdoff_s"] == 60
+    assert settings.studio["enrich_holdoff_s"] == 300
+    assert settings.studio["llm_identifier"] == "atts-enricher"

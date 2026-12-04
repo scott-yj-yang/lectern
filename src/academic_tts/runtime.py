@@ -2,11 +2,20 @@
 
 MLX inference is not meant to run concurrently from several threads, and two
 models generating at once on one GPU would not be faster anyway, so all model
-loads, unloads and syntheses are serialized here behind a bounded queue.
+loads, unloads and syntheses are serialized here.
+
+Two lanes feed the worker. The interactive lane (Zotero/OpenReader and admin
+commands) is a bounded FIFO and always goes first. The batch lane (Audiobook
+Studio) is a priority queue that runs only after `batch_holdoff_s` without
+interactive activity; a running batch job sees `preempt_requested()` turn true
+as soon as an interactive job arrives and is expected to stop (raise Preempted)
+and be re-queued by its owner.
 """
 
 from __future__ import annotations
 
+import heapq
+import itertools
 import logging
 import queue
 import subprocess
@@ -43,6 +52,10 @@ class MemoryBudgetExceeded(Exception):
     pass
 
 
+class Preempted(Exception):
+    """A batch job stopped early because an interactive job is waiting."""
+
+
 @dataclass
 class Job:
     label: str
@@ -51,6 +64,7 @@ class Job:
     deadline: float | None = None
     cancel: threading.Event = field(default_factory=threading.Event)
     enqueued: float = field(default_factory=time.monotonic)
+    lane: str = "interactive"
 
 
 _STOP = object()
@@ -75,6 +89,14 @@ class Runtime:
         self.last_used: dict[str, float] = {}
         self.busy: str | None = None
         self.busy_since: float | None = None
+        self.busy_lane: str | None = None
+        self._batch: list[tuple[int, int, Job]] = []  # heap: (priority, sequence, job)
+        self._seq = itertools.count()
+        self._cv = threading.Condition()
+        self._preempt = threading.Event()
+        self.last_interactive: float | None = None
+        self.batch_holdoff_s = float(getattr(settings, "studio", {}).get("batch_holdoff_s", 60))
+        self._yield_hooks: list[Callable[[float], bool]] = []
         self.stats: Counter = Counter()
         # Start-up preloads not yet done (retried if they fail); a model unloaded on
         # purpose (idle, pressure, by hand) is never brought back automatically.
@@ -91,32 +113,81 @@ class Runtime:
 
     def stop(self, timeout: float = 30) -> None:
         # Fail queued jobs fast, let the running one finish, then exit.
-        while True:
-            try:
-                job = self.queue.get_nowait()
-            except queue.Empty:
-                break
-            if job is not _STOP and not job.future.done():
-                job.future.set_exception(JobCancelled("server shutting down"))
-        self.queue.put(_STOP)
+        with self._cv:
+            pending = []
+            while True:
+                try:
+                    pending.append(self.queue.get_nowait())
+                except queue.Empty:
+                    break
+            pending += [job for _, _, job in self._batch]
+            self._batch.clear()
+            for job in pending:
+                if job is not _STOP and not job.future.done():
+                    job.future.set_exception(JobCancelled("server shutting down"))
+            self.queue.put_nowait(_STOP)
+            self._preempt.set()
+            self._cv.notify_all()
         self._thread.join(timeout)
 
     @property
     def alive(self) -> bool:
         return self._thread.is_alive()
 
-    def submit(self, label: str, fn: Callable[[], Any], deadline: float | None = None) -> Job:
-        job = Job(label=label, fn=fn, deadline=deadline)
-        try:
-            self.queue.put_nowait(job)
-        except queue.Full:
-            self.stats["rejected_queue_full"] += 1
-            raise QueueFull(f"GPU queue is full ({self.queue.maxsize} jobs)")
+    def submit(self, label: str, fn: Callable[[], Any], deadline: float | None = None, *,
+               lane: str = "interactive", priority: int = 0) -> Job:
+        """Queue a job. Interactive jobs (bounded FIFO) always run first; batch jobs
+        (unbounded, lowest `priority` first, FIFO within a priority) wait for the hold-off."""
+        if lane not in ("interactive", "batch"):
+            raise ValueError(f"unknown lane {lane!r}")
+        job = Job(label=label, fn=fn, deadline=deadline, lane=lane)
+        with self._cv:
+            if lane == "interactive":
+                try:
+                    self.queue.put_nowait(job)
+                except queue.Full:
+                    self.stats["rejected_queue_full"] += 1
+                    raise QueueFull(f"GPU queue is full ({self.queue.maxsize} jobs)")
+                self.last_interactive = time.monotonic()
+                if self.busy_lane == "batch":
+                    self._preempt.set()
+            else:
+                heapq.heappush(self._batch, (priority, next(self._seq), job))
+            self._cv.notify_all()
         return job
+
+    def preempt_requested(self) -> bool:
+        """True while an interactive job waits behind a running batch job."""
+        return self._preempt.is_set()
+
+    def interactive_idle_s(self) -> float:
+        """Seconds since the last interactive job arrived or finished (inf if never)."""
+        last = self.last_interactive
+        return float("inf") if last is None else time.monotonic() - last
+
+    def add_memory_yield_hook(self, hook: Callable[[float], bool]) -> None:
+        """hook(missing_gb) -> released anything? Called before a model load is refused
+        for lack of memory (the Studio unloads its LLM here when Zotero needs Drama 3)."""
+        self._yield_hooks.append(hook)
+
+    def _next_job(self) -> Job:
+        with self._cv:
+            while True:
+                try:
+                    return self.queue.get_nowait()
+                except queue.Empty:
+                    pass
+                timeout = 1.0
+                if self._batch:
+                    wait = self.batch_holdoff_s - self.interactive_idle_s()
+                    if wait <= 0:
+                        return heapq.heappop(self._batch)[2]
+                    timeout = min(timeout, wait)
+                self._cv.wait(timeout)
 
     def _run(self) -> None:
         while True:
-            job = self.queue.get()
+            job = self._next_job()
             if job is _STOP:
                 return
             if job.cancel.is_set():
@@ -129,18 +200,30 @@ class Runtime:
                 continue
             if not job.future.set_running_or_notify_cancel():
                 continue
-            self.busy, self.busy_since = job.label, time.monotonic()
+            with self._cv:
+                self.busy, self.busy_since, self.busy_lane = job.label, time.monotonic(), job.lane
+                if job.lane == "batch":
+                    # Only an interactive job queued from now on should stop this one.
+                    self._preempt.clear()
+                    if not self.queue.empty():
+                        self._preempt.set()
             try:
                 job.future.set_result(job.fn())
             except BaseException as exc:  # noqa: BLE001 - surfaced through the future
-                if isinstance(exc, (ModelUnavailable, MemoryBudgetExceeded, ValueError)):
+                if isinstance(exc, Preempted):
+                    self.stats["batch_preempted"] += 1
+                elif isinstance(exc, (ModelUnavailable, MemoryBudgetExceeded, ValueError)):
                     log.warning("job %s refused: %s", job.label, exc)
+                    self.stats["job_errors"] += 1
                 else:
                     log.exception("job %s failed", job.label)
-                self.stats["job_errors"] += 1
+                    self.stats["job_errors"] += 1
                 job.future.set_exception(exc)
             finally:
-                self.busy, self.busy_since = None, None
+                with self._cv:
+                    if job.lane == "interactive":
+                        self.last_interactive = time.monotonic()
+                    self.busy, self.busy_since, self.busy_lane = None, None, None
 
     # ---- model management (worker thread only) -------------------------------
 
@@ -170,6 +253,14 @@ class Runtime:
                 f"{key} needs ~{spec.est_memory_gb:.0f} GB; budget is {budget:.0f} GB"
             )
         need = spec.est_memory_gb + float(self.settings.runtime["min_free_system_gb"])
+        now_available = psutil.virtual_memory().available / 1e9
+        if now_available < need and self._yield_hooks:
+            for hook in list(self._yield_hooks):
+                try:
+                    if hook(need - now_available):
+                        log.info("a memory-yield hook released memory for %s", key)
+                except Exception:
+                    log.exception("memory-yield hook failed")
         while self._available_after_release(need) < need and victims:
             self._unload(victims.pop(0), f"making room for {key}")
         available = self._available_after_release(need)
@@ -267,7 +358,7 @@ class Runtime:
         - a model idle longer than its idle_unload_s (unless pinned or 0 = never);
         - any model idle 10 min under macOS memory pressure "warn", 1 min under "critical".
         Never while a job runs or waits. Also retries start-up preloads that failed."""
-        if self.busy is not None or not self.queue.empty():
+        if self.busy is not None or not self.queue.empty() or self._batch:
             return
         now = time.monotonic()
         pressure = memory_pressure_level() if self.settings.runtime.get("release_under_pressure", True) else "normal"
@@ -303,6 +394,10 @@ class Runtime:
             "busy_for_s": round(time.monotonic() - self.busy_since, 1) if self.busy_since else None,
             "queue_depth": self.queue.qsize(),
             "queue_max": self.queue.maxsize,
+            "busy_lane": self.busy_lane,
+            "batch_depth": len(self._batch),
+            "interactive_idle_s": (None if self.last_interactive is None else round(self.interactive_idle_s(), 1)),
+            "batch_holdoff_s": self.batch_holdoff_s,
             "loaded_models": {
                 k: {
                     "load_seconds": round(e.load_seconds, 1),

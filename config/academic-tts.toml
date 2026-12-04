@@ -58,3 +58,18 @@ abbreviations = true        # e.g., i.e., Fig., Eq., et al., vs.
 citations = false           # strip (Author et al., 2020)-style citations; OpenReader already strips [..]
 pronunciations = true
 pronunciation_file = "config/pronunciations.toml"
+
+[studio]
+# Audiobook Studio (docs/AUDIOBOOKS.md). Zotero/OpenReader always goes first: Studio work
+# waits until no speech request has arrived for batch_holdoff_s, and a render only swaps
+# Drama 3 out for the LLM after enrich_holdoff_s of Zotero silence.
+batch_holdoff_s = 60
+enrich_holdoff_s = 300
+output_dir = "~/Audiobooks"
+asr_check = true            # Whisper transcript vs. text for every narrated paragraph
+asr_wer_threshold = 0.12    # regenerate a paragraph once above this word error rate
+llm_model = "qwen3.8-27b-mlx"   # LM Studio model key
+llm_identifier = "atts-enricher" # the only LM Studio instance the Studio loads or unloads
+llm_context = 16384
+llm_ttl_s = 900             # LM Studio frees an orphaned instance after this long
+llm_parallel = 4            # enrichment windows in flight at once
