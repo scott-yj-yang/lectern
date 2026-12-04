@@ -30,3 +30,5 @@ results/cues/**/*.json
 
 # Agent worktrees (local only)
 .claude/worktrees/
+results/audiobook-samples/_archive/
+results/cues/_archive/
