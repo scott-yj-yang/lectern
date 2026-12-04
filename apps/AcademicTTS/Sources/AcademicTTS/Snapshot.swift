@@ -2,9 +2,9 @@ import AcademicTTSKit
 import AppKit
 import SwiftUI
 
-/// Development aid: `AcademicTTS --snapshot DIR [--demo]` writes PNGs of the menu bar panel and
-/// the three Studio tabs (light and dark) by drawing the app's own views — no screen-recording
-/// permission needed — then quits.
+/// Development aid: `AcademicTTS --snapshot DIR [--demo]` writes PNGs of the menu bar panel, the
+/// sidebar, the inspector and takes library, and the Studio screens (light and dark) by drawing
+/// the app's own views — no screen-recording permission needed — then quits.
 @MainActor
 enum Snapshot {
     static var directory: URL? {
@@ -40,27 +40,41 @@ enum Snapshot {
             }
             if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("studio") == true && $0.isVisible }) {
                 window.orderFrontRegardless()  // occluded windows don't redraw updates
-                for tab in StudioTab.allCases {
-                    state.tab = tab
+                func shot(_ name: String) async {
                     try? await Task.sleep(for: .seconds(1.2))
                     let view = window.contentView?.superview ?? window.contentView
                     view?.layoutSubtreeIfNeeded()
                     view?.display()
-                    write(view, to: dir.appendingPathComponent("studio-\(tab.rawValue.lowercased())-\(suffix).png"))
+                    write(view, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
                 }
+                let demo = CommandLine.arguments.contains("--demo")
+                state.tab = .chapters
+                await shot("studio-chapters")
                 state.tab = .tune
-                if CommandLine.arguments.contains("--demo"), let take = state.selectedTake {
+                await shot("studio-tune")
+                if demo, let take = state.selectedTake {
                     // Mid-playback: the player's time is faked, the word under it is highlighted.
                     state.player.showPreview(take: take, at: 33.0, playing: true)
-                    try? await Task.sleep(for: .seconds(1.2))
-                    let view = window.contentView?.superview ?? window.contentView
-                    view?.layoutSubtreeIfNeeded()
-                    view?.display()
-                    write(view, to: dir.appendingPathComponent("studio-tune-playing-\(suffix).png"))
+                    await shot("studio-tune-playing")
                     state.player.stop()
                 }
-                if CommandLine.arguments.contains("--demo"), appearance == .aqua {
-                    // The same screen while Take 4 is being generated.
+                state.tab = .render
+                state.renderPage = .automatic
+                await shot("studio-render-progress")
+                // The setup page: sections, style from a take, summary.
+                state.renderPage = .setup
+                state.renderStyle = .fromTake
+                await shot("studio-render")
+                if demo, appearance == .aqua {
+                    state.renderStyle = .custom
+                    state.renderAdvancedExpanded = true
+                    await shot("studio-render-custom")
+                    state.renderAdvancedExpanded = false
+                }
+                state.renderPage = .automatic
+                state.tab = .tune
+                if demo, appearance == .aqua {
+                    // The Tune tab while Take 7 is being generated.
                     var job = PreviewData.renderJob
                     job.id = "j_take_demo"
                     job.kind = .take
@@ -70,11 +84,7 @@ enum Snapshot {
                     job.chapters = []
                     job.createdAt += 10
                     state.merge(job)
-                    try? await Task.sleep(for: .seconds(1.2))
-                    let view = window.contentView?.superview ?? window.contentView
-                    view?.layoutSubtreeIfNeeded()
-                    view?.display()
-                    write(view, to: dir.appendingPathComponent("studio-tune-generating-light.png"))
+                    await shot("studio-tune-generating")
                 }
             }
         }

@@ -1,0 +1,137 @@
+import Foundation
+
+// The Render page (round 2): which sections to render and what Start will do. Pure, so it can
+// be tested; `RenderView` shows it.
+
+/// How a row was clicked.
+public enum ClickKind: Sendable {
+    /// A plain click toggles the row.
+    case plain
+    /// ⌘-click toggles the row too (the Finder habit).
+    case command
+    /// ⇧-click gives the rows from the last clicked one to this one the last clicked row's state
+    /// (select a range, or clear one).
+    case shift
+}
+
+/// The sections chosen for a render, in the book's order.
+public struct SectionSelection: Equatable, Sendable {
+    public let order: [String]
+    public private(set) var selected: Set<String>
+    /// The last row clicked (where a ⇧-click range starts).
+    public private(set) var anchor: String?
+
+    public init(order: [String], selected: some Sequence<String> = [String]()) {
+        self.order = order
+        self.selected = Set(selected).intersection(order)
+    }
+
+    /// Included sections not rendered yet. When everything included is rendered, nothing:
+    /// re-rendering takes hours, so you choose what to redo.
+    public static func defaults(for book: Book) -> SectionSelection {
+        var selection = SectionSelection(order: book.sections.map(\.id))
+        selection.selectNotRendered(in: book)
+        return selection
+    }
+
+    public var ordered: [String] { order.filter(selected.contains) }
+    public var count: Int { selected.count }
+    public func contains(_ id: String) -> Bool { selected.contains(id) }
+
+    public mutating func click(_ id: String, _ kind: ClickKind) {
+        guard order.contains(id) else { return }
+        switch kind {
+        case .plain, .command: toggle(id)
+        case .shift: extend(to: id)
+        }
+    }
+
+    public mutating func toggle(_ id: String) {
+        guard order.contains(id) else { return }
+        if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+        anchor = id
+    }
+
+    /// The rows from the anchor to `id` take the anchor's state; without an anchor it toggles.
+    public mutating func extend(to id: String) {
+        guard let anchor, let from = order.firstIndex(of: anchor), let to = order.firstIndex(of: id) else {
+            toggle(id)
+            return
+        }
+        let range = order[min(from, to)...max(from, to)]
+        if selected.contains(anchor) { selected.formUnion(range) } else { selected.subtract(range) }
+    }
+
+    public mutating func selectAll() { selected = Set(order) }
+    public mutating func selectNone() { selected = [] }
+    public mutating func invert() { selected = Set(order).subtracting(selected) }
+
+    /// "Chapters only": the sections the Chapters tab includes.
+    public mutating func selectIncluded(in book: Book) {
+        selected = Set(book.sections.filter(\.include).map(\.id)).intersection(order)
+    }
+
+    /// Included sections without a rendered chapter file.
+    public mutating func selectNotRendered(in book: Book) {
+        selected = Set(book.sections.filter { $0.include && $0.rendered == nil }.map(\.id)).intersection(order)
+    }
+
+    /// The same choices for a book whose sections changed.
+    public func adapted(to order: [String]) -> SectionSelection {
+        var copy = SectionSelection(order: order, selected: selected)
+        copy.anchor = anchor.flatMap { order.contains($0) ? $0 : nil }
+        return copy
+    }
+}
+
+/// What Start will do: the selected sections, their words and audio, a rough time, and the
+/// chapters whose files will be replaced.
+public struct RenderPlan: Equatable, Sendable {
+    public static let wordsPerMinute = 155.0
+
+    public var sections: [BookSection]
+    public var settings: StyleSettings
+    /// The level allows cues, so the LLM runs first.
+    public var enrich: Bool
+
+    public init(book: Book, selection: SectionSelection, settings: StyleSettings, enrich: Bool) {
+        let chosen = Set(selection.ordered)
+        sections = book.sections.filter { chosen.contains($0.id) }
+        self.settings = settings
+        self.enrich = enrich
+    }
+
+    public var isEmpty: Bool { sections.isEmpty }
+    public var words: Int { sections.reduce(0) { $0 + $1.words } }
+    public var audioS: Double { sections.reduce(0) { $0 + $1.estimatedAudioS } }
+    public var narrateS: Double { audioS * RenderEstimate.realTimeFactor }
+    public var enrichS: Double { enrich ? Double(words) / RenderEstimate.enrichWordsPerMinute * 60 : 0 }
+    public var renderS: Double { narrateS + enrichS }
+    /// Selected sections that already have a chapter file (it is replaced).
+    public var replaced: [BookSection] { sections.filter { $0.rendered != nil } }
+
+    /// Takes a render can use: playable ones, favorites first, then newest first.
+    public static func takeChoices(_ takes: [Take]) -> [Take] {
+        takes.filter(\.isPlayable).sorted { a, b in
+            a.favorite != b.favorite ? a.favorite : (a.createdAt, a.number) > (b.createdAt, b.number)
+        }
+    }
+}
+
+extension BookSection {
+    /// The number column on Render: "1" for Chapter 1, "A" for Appendix A, "IV" for Part IV,
+    /// "—" for unnumbered sections.
+    public var number: String {
+        let words = label.split(separator: " ")
+        guard words.count >= 2, let last = words.last else { return "—" }
+        let token = String(last).trimmingCharacters(in: .punctuationCharacters)
+        let roman = !token.isEmpty && token.allSatisfy { "IVXLCDM".contains($0) }
+        if Int(token) != nil || (token.count == 1 && token.first?.isLetter == true) || roman { return token }
+        return "—"
+    }
+
+    /// Estimated audio (the service's estimate, else 155 words a minute).
+    public var estimatedAudioS: Double {
+        estAudioS > 0 ? estAudioS : Double(words) / RenderPlan.wordsPerMinute * 60
+    }
+}

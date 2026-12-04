@@ -19,6 +19,21 @@ public enum InspectorTab: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+/// Render's style source: a take's settings, or your own.
+public enum RenderStyleChoice: String, CaseIterable, Identifiable, Sendable {
+    case fromTake = "From a take", custom = "Custom"
+    public var id: String { rawValue }
+}
+
+/// What the Render tab shows: the running render's progress (automatic), or the setup page.
+public enum RenderPage: Sendable {
+    /// Progress while a render runs, the setup page otherwise.
+    case automatic
+    case setup
+    /// The latest render's progress or report, even when it finished.
+    case progress
+}
+
 /// Which passages the takes library lists.
 public enum TakesFilter: String, CaseIterable, Identifiable, Sendable {
     case thisPassage = "This passage", all = "All passages"
@@ -66,7 +81,11 @@ public final class AppState {
     // Render
     public var renderDraft: StyleSettings = .defaults()
     public var renderFromTake: String?
+    public var renderStyle: RenderStyleChoice = .custom
     public var renderAdvancedExpanded = false
+    /// Per book: the sections chosen on Render (defaults until you change them).
+    public var renderSelections: [String: SectionSelection] = [:]
+    public var renderPage: RenderPage = .automatic
 
     // Jobs and settings
     public var jobs: [String: JobSummary] = [:]
@@ -162,6 +181,7 @@ public final class AppState {
             if job.status == .failed { alert = job.message ?? "The take failed." }
         case .render:
             await reloadBook(id: bookID)
+            renderSelections[bookID] = nil  // fresh defaults: what is still not rendered
             if job.status == .failed { alert = job.message ?? "The render failed." }
         default:
             break
@@ -515,10 +535,12 @@ public final class AppState {
         draft = take.settings
     }
 
-    /// "Use Take N for the whole book →"
+    /// "Render the book with …": Render's style from this take (its settings also prefill Custom).
     public func useForWholeBook(_ take: Take) {
         renderDraft = take.settings
         renderFromTake = take.id
+        renderStyle = .fromTake
+        renderPage = .setup
         tab = .render
     }
 
@@ -544,9 +566,13 @@ public final class AppState {
     }
 
     public func playChapter(bookID: String, chapter: ChapterProgress) async {
+        await playChapter(bookID: bookID, sectionID: chapter.sectionId, title: chapter.title)
+    }
+
+    public func playChapter(bookID: String, sectionID: String, title: String) async {
         do {
-            let file = try await client.downloadAudio(path: "/studio/books/\(bookID)/chapters/\(chapter.sectionId)/audio")
-            player.load(file: file, item: .chapter(bookID: bookID, sectionID: chapter.sectionId), title: chapter.title)
+            let file = try await client.downloadAudio(path: "/studio/books/\(bookID)/chapters/\(sectionID)/audio")
+            player.load(file: file, item: .chapter(bookID: bookID, sectionID: sectionID), title: title)
         } catch {
             report(error)
         }
@@ -554,10 +580,48 @@ public final class AppState {
 
     // MARK: - Jobs
 
-    public func startRender() async {
-        guard let bookID = selectedBookID else { return }
+    // MARK: - Render
+
+    /// The sections chosen on Render for a book.
+    public func renderSelection(for book: Book) -> SectionSelection {
+        let order = book.sections.map(\.id)
+        guard let chosen = renderSelections[book.id] else { return .defaults(for: book) }
+        return chosen.order == order ? chosen : chosen.adapted(to: order)
+    }
+
+    public func changeRenderSelection(for book: Book, _ change: (inout SectionSelection) -> Void) {
+        var selection = renderSelection(for: book)
+        change(&selection)
+        renderSelections[book.id] = selection
+    }
+
+    /// The take Render's "From a take" uses: the one you chose, else the first choice (favorites
+    /// first, then newest).
+    public func renderTake(bookID: String) -> Take? {
+        let choices = RenderPlan.takeChoices(takes(for: bookID))
+        return choices.first { $0.id == renderFromTake } ?? choices.first
+    }
+
+    /// The style a render would use (nil: "From a take" without a take).
+    public func renderSettings(bookID: String) -> StyleSettings? {
+        renderStyle == .fromTake ? renderTake(bookID: bookID)?.settings : renderDraft
+    }
+
+    /// Starts (or queues) a render of the chosen sections, sending them explicitly.
+    public func startRender(book: Book) async {
+        let sections = renderSelection(for: book).ordered
+        guard !sections.isEmpty else { return }
         do {
-            merge(try await client.startRender(bookID: bookID, settings: renderDraft, sections: nil, fromTake: renderFromTake))
+            let job: JobSummary
+            switch renderStyle {
+            case .fromTake:
+                guard let take = renderTake(bookID: book.id) else { return }
+                job = try await client.startRender(bookID: book.id, settings: nil, sections: sections, fromTake: take.id)
+            case .custom:
+                job = try await client.startRender(bookID: book.id, settings: renderDraft, sections: sections, fromTake: nil)
+            }
+            merge(job)
+            renderPage = .automatic
         } catch {
             report(error)
         }

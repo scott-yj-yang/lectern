@@ -37,6 +37,13 @@ public enum Format {
         return m == 0 ? "\(h) h" : "\(h) h \(m) m"
     }
 
+    /// A rendered chapter's length: 522 → "8.7 min"; an hour or more like `duration` ("1 h 11 min").
+    public static func minutes(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "0 min" }
+        if seconds >= 3_600 { return duration(seconds) }
+        return String(format: "%.1f min", seconds / 60)
+    }
+
     /// 0.41 → "41%" (floored, so 100% only when finished).
     public static func percent(_ fraction: Double) -> String {
         guard fraction.isFinite else { return "0%" }

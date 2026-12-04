@@ -318,6 +318,7 @@ public enum PreviewData {
         state.comparison.set(takes[3], as: .b)  // Take 3
         state.draft = settings
         state.renderDraft = settings
+        state.renderFromTake = "t_0004"
         state.palette = palette
         state.voices = voices
         state.prefs = prefs
