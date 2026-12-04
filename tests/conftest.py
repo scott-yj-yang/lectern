@@ -28,17 +28,20 @@ class FakeEngine(Engine):
 
     unit_calls: list = []
 
-    def synthesize_unit(self, text, voice, *, pinned=None, previous=None, should_stop=lambda: False):
+    def synthesize_unit(self, text, voice, *, pinned=None, previous=None, should_stop=lambda: False,
+                        sentence_pause_s=0.0):
         from academic_tts.runtime import Preempted
         from academic_tts.studio.synth import Turn, UnitAudio
 
         if should_stop():
             raise Preempted("interactive request waiting")
         FakeEngine.unit_calls.append({"text": text, "pinned": pinned.text if pinned else None,
-                                      "previous": previous.text if previous else None})
+                                      "previous": previous.text if previous else None,
+                                      "sentence_pause_s": sentence_pause_s})
         audio = self.synthesize(text, voice)
         turn = Turn(text, np.zeros((10, 4), dtype=np.int32))
-        return UnitAudio(audio=audio, sample_rate=self.sample_rate, first=turn, last=turn, chunks=1)
+        return UnitAudio(audio=audio, sample_rate=self.sample_rate, first=turn, last=turn, chunks=1,
+                         chunk_starts=[0.0])
 
     def synthesize(self, text, voice):
         FakeEngine.calls.append((voice.id if voice else "design", text))

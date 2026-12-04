@@ -138,9 +138,10 @@ class Drama3Engine(Engine):
         return _concat(results)
 
 
-    def synthesize_unit(self, text: str, voice: VoiceSpec, *, pinned=None, previous=None, should_stop=lambda: False):
-        """One book unit with cross-paragraph history; raises runtime.Preempted when
-        should_stop() turns true (see academic_tts.studio.synth)."""
+    def synthesize_unit(self, text: str, voice: VoiceSpec, *, pinned=None, previous=None, should_stop=lambda: False,
+                        sentence_pause_s: float = 0.0):
+        """One book unit with cross-paragraph history and sentence pauses where chunks join;
+        raises runtime.Preempted when should_stop() turns true (see academic_tts.studio.synth)."""
         from .studio.synth import generate_unit
 
         if voice.ref_audio is None or not voice.ref_text:
@@ -149,7 +150,8 @@ class Drama3Engine(Engine):
         max_frames = kw.pop("max_tokens", None)
         kw.pop("repetition_penalty", None)
         return generate_unit(self.model, text, self._reference(voice.ref_audio), voice.ref_text, pinned=pinned,
-                             previous=previous, should_stop=should_stop, max_frames=max_frames, **kw)
+                             previous=previous, should_stop=should_stop, max_frames=max_frames,
+                             sentence_pause_s=sentence_pause_s, **kw)
 
     def design(self, text: str, seed: int) -> np.ndarray:
         """Speech with no reference: Drama 3 picks a voice itself (a different one per

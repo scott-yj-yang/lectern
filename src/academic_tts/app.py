@@ -450,6 +450,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
 def _build_studio(settings: Settings, runtime: Runtime, overrides: dict):
     """The Audiobook Studio services (docs/AUDIOBOOKS.md); tests inject fakes via overrides."""
     from .config import PROJECT_ROOT
+    from .studio.align import Aligner
     from .studio.checks import Checker
     from .studio.jobs import JobManager
     from .studio.llm import LMStudio
@@ -461,7 +462,11 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict):
     runtime.batch_holdoff_s = float(settings.studio.get("batch_holdoff_s", 60))
     llm = overrides.get("llm") or LMStudio.from_settings(settings.studio)
     checker = overrides.get("checker") or Checker(settings.studio["asr_repo"], settings.studio["asr_revision"])
+    aligner = overrides["aligner"] if "aligner" in overrides else (
+        Aligner(settings.studio["aligner_repo"], settings.studio["aligner_revision"])
+        if settings.studio.get("align_words", True) else None)
     services = StudioServices(store=store, runtime=runtime, settings=settings, llm=llm, checker=checker,
+                              aligner=aligner,
                               results_dir=overrides.get("results_dir", PROJECT_ROOT / "results"),
                               palette_path=overrides.get("palette_path", PROJECT_ROOT / "config" / "cues.toml"))
     services.manager = JobManager(store, runtime, settings, llm,

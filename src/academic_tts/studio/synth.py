@@ -8,6 +8,11 @@ narration on the batch lane:
   chunk ("pinned") and the previous chunk of the *same call* as history. Here the caller
   passes the chapter's pinned turn and the previous unit's last turn, so voice and
   prosody carry from paragraph to paragraph exactly as they do inside one text.
+* **Sentence pauses at chunk joins**: each ~300-byte chunk is a separate turn and mlx-audio
+  joins their audio with no pause, so a sentence that starts a chunk followed the previous
+  one with median 0.19 s of silence (n = 25), against 0.68 s between sentences inside a
+  chunk (n = 41; measured 2026-12-04 on the Yosemite takes). `join_chunks` pads each join
+  to the pause its text calls for; existing silence counts and is never shortened.
 
 This mirrors `mlx_audio.tts.models.fish_drama3.drama3.Model.generate` (mlx-audio 0.6.9);
 re-verify it whenever that pinned version changes.
@@ -16,8 +21,9 @@ re-verify it whenever that pinned version changes.
 from __future__ import annotations
 
 import argparse
+import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -53,6 +59,71 @@ class UnitAudio:
     first: Turn | None
     last: Turn | None
     chunks: int
+    chunk_starts: list[float] = field(default_factory=list)   # seconds into `audio`
+
+
+# ---- sentence pauses where chunks join ---------------------------------------------------
+
+FRAME_S = 0.01
+SILENCE_BELOW_PEAK_DB = 35.0      # same silence as the measurement above (10 ms frames, peak - 35 dB)
+CLAUSE_PAUSE_FRACTION = 0.4       # a chunk cut at a comma/colon/semicolon (a very long sentence)
+_SENTENCE_END = frozenset(".!?\u2026\u3002\uff01\uff1f")
+_CLAUSE_END = frozenset(",:;\u2014\u2013\uff0c\uff1a\uff1b\u3001")
+_TRAILING_MARKUP = re.compile(r"(?:\s|\[[^\[\]]*\]|</?[A-Za-z][\w-]*\b[^>]*>|<\|[^|>]*\|>|[\"'\u201d\u2019\u00bb)\]])+$")
+
+
+def join_target_s(chunk_text: str, sentence_pause_s: float) -> float:
+    """The silence wanted after a chunk: a sentence pause after a sentence end, a shorter one
+    after a clause mark, none after a cut at a space (cues, tags and closing quotes ignored)."""
+    body = _TRAILING_MARKUP.sub("", chunk_text)
+    if not body:
+        return 0.0
+    if body[-1] in _SENTENCE_END:
+        return float(sentence_pause_s)
+    if body[-1] in _CLAUSE_END:
+        return CLAUSE_PAUSE_FRACTION * float(sentence_pause_s)
+    return 0.0
+
+
+def _frame_db(audio: np.ndarray, frame: int) -> np.ndarray:
+    n = len(audio) // frame
+    if n == 0:
+        return np.zeros(0)
+    return 20 * np.log10(np.sqrt(np.mean(audio[: n * frame].reshape(n, frame) ** 2, axis=1)) + 1e-10)
+
+
+def _edge_silence(audio: np.ndarray, frame: int, threshold_db: float, *, tail: bool) -> int:
+    """Samples of silence at the start (or end) of audio, in whole frames."""
+    db = _frame_db(audio[::-1] if tail else audio, frame)
+    loud = np.nonzero(db >= threshold_db)[0]
+    return int((loud[0] if loud.size else len(db)) * frame)
+
+
+def join_chunks(pieces: list[np.ndarray], chunk_texts: list[str], sr: int,
+                sentence_pause_s: float) -> tuple[np.ndarray, list[float]]:
+    """Concatenate chunk audio, padding each join with silence up to the pause the previous
+    chunk's text calls for. Returns the audio and the start time of each chunk."""
+    frame = max(1, int(sr * FRAME_S))
+    levels = [float(db.max()) for db in (_frame_db(p, frame) for p in pieces) if db.size]
+    threshold = (max(levels) if levels else 0.0) - SILENCE_BELOW_PEAK_DB
+    out: list[np.ndarray] = []
+    starts: list[float] = []
+    t = 0
+    for i, piece in enumerate(pieces):
+        if i > 0:
+            target = join_target_s(chunk_texts[i - 1], sentence_pause_s)
+            if target > 0:
+                existing = (_edge_silence(pieces[i - 1], frame, threshold, tail=True)
+                            + _edge_silence(piece, frame, threshold, tail=False))
+                pad = int(round(target * sr)) - existing
+                if pad > 0:
+                    out.append(np.zeros(pad, dtype=np.float32))
+                    t += pad
+        starts.append(t / sr)
+        out.append(np.asarray(piece, dtype=np.float32))
+        t += len(piece)
+    audio = np.concatenate(out) if out else np.zeros(0, dtype=np.float32)
+    return audio, starts
 
 
 def _clear_cache() -> None:
@@ -61,7 +132,8 @@ def _clear_cache() -> None:
 
 def generate_unit(model, text: str, ref_samples: np.ndarray, ref_text: str, *, pinned: Turn | None,
                   previous: Turn | None, should_stop: Callable[[], bool], max_frames: int | None = None,
-                  temperature: float | None = None, top_p: float | None = None, top_k: int | None = None) -> UnitAudio:
+                  temperature: float | None = None, top_p: float | None = None, top_k: int | None = None,
+                  sentence_pause_s: float = 0.0) -> UnitAudio:
     from mlx_audio.tts.models.fish_drama3 import drama3 as d3
     from mlx_audio.tts.models.fish_drama3.chunking import split_text, validate_text
 
@@ -111,10 +183,10 @@ def generate_unit(model, text: str, ref_samples: np.ndarray, ref_text: str, *, p
             _clear_cache()
     finally:
         _clear_cache()
-    audio = np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.float32)
     sample_rate = int(getattr(model, "sample_rate", 44100))
+    audio, starts = join_chunks(pieces, chunks[: len(pieces)], sample_rate, sentence_pause_s)
     return UnitAudio(audio=audio, sample_rate=sample_rate, first=first,
-                     last=latest if latest is not previous else None, chunks=len(chunks))
+                     last=latest if latest is not previous else None, chunks=len(chunks), chunk_starts=starts)
 
 
 def _smoke() -> None:  # pragma: no cover - needs the real model (~77 GB)

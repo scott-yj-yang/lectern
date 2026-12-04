@@ -16,15 +16,19 @@ import json
 import logging
 import re
 import shutil
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
+from concurrent.futures import CancelledError
+
 from .. import audio as audiolib
 from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
+from .align import sentence_times
 from .assemble import concat, encode_m4a, build_m4b, read_flac, silence, write_flac
 from .checks import word_error_rate
 from .cues import Cue, Palette, escape_book_text, load_palette, normalize_protected, render_tts_text
@@ -57,6 +61,7 @@ class Unit:
     gap_after_s: float
     part: int = 0
     cues: list[Cue] = field(default_factory=list)
+    char_start: int = 0    # where plain_text starts in the paragraph's text
 
     @property
     def file_stem(self) -> str:
@@ -138,7 +143,7 @@ def plan_units(section: Section, cues: dict[str, list[Cue]], *, read_titles: boo
             part = _part_cues(pc, a, b)
             last = i == len(pieces) - 1
             units.append(Unit(f"{p.id}#{i}", p.id, "text", render_tts_text(p.text[a:b], part), p.text[a:b],
-                              paragraph_pause_s if last else GAP_PART, i, part))
+                              paragraph_pause_s if last else GAP_PART, i, part, char_start=a))
     if units:
         units[-1].gap_after_s = GAP_CHAPTER_END
     return units
@@ -154,9 +159,11 @@ class StudioServices:
     llm: object
     checker: object
     manager: object = None
+    aligner: object = None
     palette_path: Path = PROJECT_ROOT / "config" / "cues.toml"
     results_dir: Path = PROJECT_ROOT / "results"
     _palette: Palette | None = None
+    _take_lock: threading.Lock = field(default_factory=threading.Lock)
 
     @property
     def studio(self) -> dict:
@@ -170,6 +177,12 @@ class StudioServices:
     def reload_palette(self) -> Palette:
         self._palette = None
         return self.palette()
+
+    def unload_checkers(self) -> None:
+        """Free Whisper and the aligner (about 2.6 GB) once a take or render is packaged."""
+        for model in (self.checker, self.aligner):
+            if model is not None:
+                model.unload()
 
     def enricher(self) -> Enricher:
         return Enricher(self.llm, self.palette(), self.store.enrich_cache_dir())
@@ -227,6 +240,7 @@ class StudioServices:
         if not 0 <= start < end <= len(section.paragraphs):
             raise ValueError("passage paragraph range is out of bounds")
         self.voice(settings.get("voice"))
+        settings = self.with_pauses(settings)
         paras = section.paragraphs[start:end]
         meta = self.store.book_meta(book_id)
         number = int(meta.get("takes", 0)) + 1
@@ -234,8 +248,8 @@ class StudioServices:
                                     status=meta.get("status") if meta.get("status") in ("rendering", "done") else "tuning")
         take_id = f"t_{book_id[2:]}_{number:03d}"
         passage = self.passage(book_id, section.id, start, end)
-        take = {"id": take_id, "book_id": book_id, "number": number, "created_at": time.time(), "status": "queued",
-                "favorite": False, "settings": settings, "passage": passage, "duration_s": 0.0,
+        take = {"id": take_id, "book_id": book_id, "number": number, "name": None, "created_at": time.time(),
+                "status": "queued", "favorite": False, "settings": settings, "passage": passage, "duration_s": 0.0,
                 "audio_url": f"/studio/takes/{take_id}/audio", "segments": [], "checks": {}, "job_id": None}
         job = self.manager.submit("take", book_id, {"passage": passage, "settings": settings}, take_id=take_id,
                                   book_title=book.title, author=book.author)
@@ -243,10 +257,19 @@ class StudioServices:
         self.store.write_json(f"takes/{take_id}/take.json", take)
         return take, job
 
+    def with_pauses(self, settings: dict | None) -> dict:
+        """Settings with the sentence pause made explicit (the take records what it used)."""
+        settings = dict(settings or {})
+        advanced = dict(settings.get("advanced") or {})
+        advanced.setdefault("sentence_pause_s", float(self.studio.get("sentence_pause_s", 0.6)))
+        settings["advanced"] = advanced
+        return settings
+
     def take(self, take_id: str) -> dict:
         take = self.store.read_json(f"takes/{take_id}/take.json")
         if take is None:
             raise KeyError(take_id)
+        take.setdefault("name", None)
         if take.get("status") != "done" and take.get("job_id"):
             try:
                 job = self.manager.job(take["job_id"])
@@ -266,11 +289,78 @@ class StudioServices:
         return sorted(out, key=lambda t: t["number"], reverse=True)
 
     def set_favorite(self, take_id: str, favorite: bool) -> dict:
-        take = self.store.read_json(f"takes/{take_id}/take.json")
-        if take is None:
-            raise KeyError(take_id)
-        take["favorite"] = bool(favorite)
-        self.store.write_json(f"takes/{take_id}/take.json", take)
+        return self.update_take(take_id, favorite=favorite)
+
+    def update_take(self, take_id: str, **fields) -> dict:
+        """favorite: bool; name: str (trimmed; empty or None clears it)."""
+        with self._take_lock:
+            take = self.store.read_json(f"takes/{take_id}/take.json")
+            if take is None:
+                raise KeyError(take_id)
+            if "favorite" in fields:
+                take["favorite"] = bool(fields["favorite"])
+            if "name" in fields:
+                take["name"] = (fields["name"] or "").strip() or None
+            self.store.write_json(f"takes/{take_id}/take.json", take)
+        return self.take(take_id)
+
+    def delete_take(self, take_id: str) -> None:
+        """Remove a finished take (its audio, units and job record); refused while it is being made."""
+        take = self.take(take_id)
+        job = None
+        if take.get("job_id"):
+            try:
+                job = self.manager.job(take["job_id"])
+            except KeyError:
+                job = None
+        if job is not None and job.status not in ("done", "failed", "cancelled"):
+            raise ValueError("This take is still being made: cancel it first.")
+        if job is not None:
+            self.manager.forget(job.id)
+            shutil.rmtree(self.store.path(f"jobs/{job.id}"), ignore_errors=True)
+        shutil.rmtree(self.store.path(f"takes/{take_id}"), ignore_errors=True)
+
+    def align_take(self, take_id: str) -> dict:
+        """Word timings for a finished take's units that have none (takes made before word
+        timing existed, or whose alignment failed); then rebuild its segments."""
+        take = self.take(take_id)
+        if take.get("status") != "done":
+            raise ValueError("This take isn't finished yet.")
+        if self.aligner is None:
+            raise ValueError("Word timing is turned off (studio.align_words).")
+        book = self.store.book(take["book_id"])
+        passage = take["passage"]
+        section = book.section(passage["section_id"])
+        paras = section.paragraphs[passage["start"]:passage["end"]]
+        tdir = self.store.take_dir(take_id)
+        saved = self.store.read_json(tdir.relative_to(self.store.root) / "cues.json", default={"cues": {}}) or {"cues": {}}
+        cues = {pid: [Cue.from_json(x) for x in v] for pid, v in saved.get("cues", {}).items()}
+        advanced = take.get("settings", {}).get("advanced") or {}
+        units = plan_units(section, cues, read_titles=False,
+                           paragraph_pause_s=float(advanced.get("paragraph_pause_s", 0.75)), paragraphs=paras)
+        units_dir = tdir / "units"
+        metas = []
+        try:
+            for u in units:
+                rel = units_dir.relative_to(self.store.root) / f"{u.file_stem}.json"
+                meta = self.store.read_json(rel) or {}
+                if meta.get("word_times") is None and u.plain_text.strip():
+                    audio, sr = read_flac(units_dir / f"{u.file_stem}.flac")
+                    words = self.runtime.submit(
+                        f"studio:align:{u.key}",
+                        lambda audio=audio, sr=sr, text=u.plain_text: self.aligner.align(audio, sr, text, book.language),
+                        lane="batch", priority=2).future.result()
+                    meta["word_times"] = [[w["start"], w["end"], w["t0"], w["t1"]] for w in words]
+                    self.store.write_json(rel, meta)
+                metas.append(meta)
+        finally:
+            self.runtime.submit("studio:align-unload", self.aligner.unload, lane="batch", priority=2)
+        _audio, _sr, spans = assemble_units(units, units_dir)
+        segments = take_segments(paras, units, spans, metas, cues)
+        with self._take_lock:
+            current = self.store.read_json(f"takes/{take_id}/take.json") or {}
+            current["segments"] = segments
+            self.store.write_json(f"takes/{take_id}/take.json", current)
         return self.take(take_id)
 
     # renders ---------------------------------------------------------------------------
@@ -280,7 +370,7 @@ class StudioServices:
         book = self.store.book(book_id)
         if from_take:
             settings = {**self.take(from_take)["settings"], **(settings or {})}
-        settings = settings or {"voice": None, "expressiveness": 35, "direction": ""}
+        settings = self.with_pauses(settings or {"voice": None, "expressiveness": 35, "direction": ""})
         self.voice(settings.get("voice"))
         if sections:
             for sid in sections:
@@ -333,8 +423,10 @@ def _normalizer(settings):
 
 
 def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], index: int, units_dir: Path,
-                 voice_id: str | None, priority: int) -> dict:
-    """Synthesize units[index] on the batch lane (with history), check it, store it."""
+                 voice_id: str | None, priority: int, *, sentence_pause_s: float = 0.0, align: bool = False,
+                 language: str | None = None) -> dict:
+    """Synthesize units[index] on the batch lane (with history and sentence pauses), check it,
+    time its words when `align` (never fails the unit), store it."""
     unit = units[index]
     voice = services.voice(voice_id)
     runtime = services.runtime
@@ -358,13 +450,14 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
         def synth():
             engine = runtime.engine(voice.model)
             return engine.synthesize_unit(text, voice, pinned=pinned, previous=previous,
-                                          should_stop=runtime.preempt_requested)
+                                          should_stop=runtime.preempt_requested, sentence_pause_s=sentence_pause_s)
 
         t0 = time.monotonic()
         result = runtime.submit(f"studio:{unit.key}", synth, lane="batch", priority=priority).future.result()
         gen_s = time.monotonic() - t0
         sr = result.sample_rate
-        trimmed = audiolib.trim_silence(result.audio, sr, 20, 60)
+        lead, end = audiolib.trim_bounds(result.audio, sr, 20, 60)
+        trimmed = result.audio[lead:end]
         problem = audiolib.plausibility(trimmed, sr, unit.plain_text)
         wer = None
         if asr and problem is None:
@@ -375,11 +468,22 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
         ok = problem is None and (wer is None or wer <= threshold)
         score = (0 if ok else 1, 1 if problem else 0, wer if wer is not None else 0.0)
         if best is None or score < best[0]:
-            best = (score, trimmed, sr, result, wer, problem, ok, gen_s)
+            best = (score, trimmed, sr, result, wer, problem, ok, gen_s, lead / sr)
         if ok:
             break
         log.warning("unit %s attempt %d failed checks: %s", unit.key, attempts, problem or f"WER {wer}")
-    _score, trimmed, sr, result, wer, problem, ok, gen_s = best
+    _score, trimmed, sr, result, wer, problem, ok, gen_s, lead_s = best
+    word_times = None
+    if align and services.aligner is not None and unit.plain_text.strip():
+        pcm = trimmed
+        try:
+            words = runtime.submit(f"studio:align:{unit.key}", lambda: services.aligner.align(pcm, sr, unit.plain_text, language),
+                                   lane="batch", priority=priority).future.result()
+            word_times = [[w["start"], w["end"], w["t0"], w["t1"]] for w in words]
+        except CancelledError:
+            raise
+        except Exception as exc:  # word timings are a nicety: the unit stands without them
+            log.warning("unit %s: no word timings (%s)", unit.key, exc)
     stem = unit.file_stem
     write_flac(units_dir / f"{stem}.flac", trimmed, sr)
     if result.last is not None:
@@ -388,7 +492,10 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
         result.first.to_npz(units_dir / f"{stem}.first.npz")
     meta = {"key": unit.key, "paragraph_id": unit.paragraph_id, "kind": unit.kind, "duration_s": round(len(trimmed) / sr, 3),
             "sample_rate": sr, "attempts": attempts, "wer": wer, "problem": problem, "ok": ok,
-            "gen_s": round(gen_s, 2), "words": len(unit.plain_text.split()), "cues": [c.name for c in unit.cues]}
+            "gen_s": round(gen_s, 2), "words": len(unit.plain_text.split()), "cues": [c.name for c in unit.cues],
+            "sentence_pause_s": sentence_pause_s,
+            "chunk_starts": [round(max(0.0, t - lead_s), 3) for t in (getattr(result, "chunk_starts", None) or [0.0])],
+            "word_times": word_times}
     services.store.write_json(units_dir.relative_to(services.store.root) / f"{stem}.json", meta)
     stats = ctx.job.stats
     stats["narrate_s"] = stats.get("narrate_s", 0.0) + gen_s
@@ -421,6 +528,34 @@ def fidelity_ok(text: str, cues: list[Cue]) -> bool:
 
 
 # ---- take ----------------------------------------------------------------------------------
+
+def take_segments(paras: list[Paragraph], units: list[Unit], spans: list[tuple[float, float]], metas: list[dict],
+                  cues: dict[str, list[Cue]]) -> list[dict]:
+    """One segment per paragraph: its time span in the take, its cues, and the timings the app
+    highlights with — words (character offsets in the paragraph, seconds in the take) and
+    sentences (from the words; spread by length inside each unit when a unit has none)."""
+    parts: dict[str, list] = {}
+    for u, (a, b), meta in zip(units, spans, metas):
+        parts.setdefault(u.paragraph_id, []).append((u, a, b, meta or {}))
+    segments = []
+    for pid, group in parts.items():
+        para = next(p for p in paras if p.id == pid)
+        words = []
+        for u, a, b, meta in group:
+            for s, e, t0, t1 in meta.get("word_times") or []:
+                words.append({"start": u.char_start + s, "end": u.char_start + e,
+                              "t0": round(min(a + t0, b), 3), "t1": round(min(a + t1, b), 3)})
+        if para.kind == "text" and para.sentences:
+            sentence_spans = _sentence_spans(para.text, para.sentences)
+        else:
+            sentence_spans = [(0, len(para.text))]
+        ranges = [(u.char_start, u.char_start + len(u.plain_text), a, b) for u, a, b, _ in group]
+        segments.append({"paragraph_id": pid, "kind": para.kind, "start_s": round(group[0][1], 3),
+                         "end_s": round(group[-1][2], 3), "text": para.text,
+                         "cues": [x.to_json() for x in cues.get(pid, [])], "words": words,
+                         "sentences": sentence_times(sentence_spans, words, ranges)})
+    return segments
+
 
 class TakePipeline:
     def __init__(self, services: StudioServices):
@@ -460,7 +595,10 @@ class TakePipeline:
         yield Step("enrich", "enrich", enrich, "llm" if enricher.pending(windows, settings) else "none")
         saved = store.read_json(tdir.relative_to(store.root) / "cues.json", default={"cues": {}})
         cues = {pid: [Cue.from_json(x) for x in v] for pid, v in saved["cues"].items()}
-        pause = float((settings.get("advanced") or {}).get("paragraph_pause_s", 0.75))
+        advanced = settings.get("advanced") or {}
+        pause = float(advanced.get("paragraph_pause_s", 0.75))
+        sentence_pause = float(advanced.get("sentence_pause_s", self.s.studio.get("sentence_pause_s", 0.6)))
+        align = bool(self.s.studio.get("align_words", True))
         units = plan_units(section, cues, read_titles=False, paragraph_pause_s=pause, paragraphs=paras)
         units_dir = tdir / "units"
         for i, unit in enumerate(units):
@@ -468,7 +606,8 @@ class TakePipeline:
                 if i == 0:
                     self._set_take(job.take_id, status="narrating")
                 c.set_current(f"Narrating {i + 1} of {len(units)}")
-                narrate_unit(self.s, c, units, i, units_dir, settings.get("voice"), priority=0)
+                narrate_unit(self.s, c, units, i, units_dir, settings.get("voice"), priority=0,
+                             sentence_pause_s=sentence_pause, align=align, language=book.language)
                 c.set_progress("narrate", i + 1, len(units))
             yield Step("narrate", f"narrate:{unit.key}", narrate, "tts")
 
@@ -478,14 +617,7 @@ class TakePipeline:
             duration = encode_m4a(audio, sr, tdir / "take.m4a", title=f"Take {job.take_id[-3:]}", album=book.title,
                                   artist=book.author)
             metas = [store.read_json(units_dir.relative_to(store.root) / f"{u.file_stem}.json") or {} for u in units]
-            segments = []
-            for u, (a, b) in zip(units, spans):
-                para = next(p for p in paras if p.id == u.paragraph_id)
-                if segments and segments[-1]["paragraph_id"] == u.paragraph_id:
-                    segments[-1]["end_s"] = round(b, 3)
-                    continue
-                segments.append({"paragraph_id": para.id, "kind": para.kind, "start_s": round(a, 3), "end_s": round(b, 3),
-                                 "text": para.text, "cues": [x.to_json() for x in cues.get(para.id, [])]})
+            segments = take_segments(paras, units, spans, metas, cues)
             text_paras = [p for p in paras if p.kind == "text"]
             words = sum(p.words for p in text_paras)
             checked = [(m["wer"], m["words"]) for m in metas if m.get("wer") is not None]
@@ -497,8 +629,7 @@ class TakePipeline:
                       "failed_units": sum(1 for m in metas if m and not m.get("ok", True))}
             self._set_take(job.take_id, status="done", duration_s=round(duration, 2), segments=segments, checks=checks)
             c.job.audio_done_s = duration
-            self.s.runtime.submit("studio:asr-unload", lambda: self.s.checker and self.s.checker.unload(),
-                                  lane="batch").future.result()
+            self.s.runtime.submit("studio:asr-unload", self.s.unload_checkers, lane="batch").future.result()
 
         yield Step("package", "package", package, "none")
 
@@ -579,6 +710,7 @@ class RenderPipeline:
         saved = store.read_json(rel / "cues.json", default={"cues": {}})
         cues = {pid: [Cue.from_json(x) for x in v] for pid, v in saved["cues"].items()}
         pause = float(advanced.get("paragraph_pause_s", 0.75))
+        sentence_pause = float(advanced.get("sentence_pause_s", self.s.studio.get("sentence_pause_s", 0.6)))
         plans = {s.id: plan_units(s, cues, read_titles=advanced.get("read_titles", True), paragraph_pause_s=pause)
                  for s in sections}
         folder = self.s.output_folder(book.author, book.title)
@@ -590,7 +722,8 @@ class RenderPipeline:
                 def narrate(c: JobContext, section=section, units=units, i=i, units_dir=units_dir, n=n):
                     c.set_current(f"Ch. {section.label.replace('Chapter ', '') + ' · ' if section.label else ''}"
                                   f"{section.title}")
-                    meta = narrate_unit(self.s, c, units, i, units_dir, settings.get("voice"), priority=1)
+                    meta = narrate_unit(self.s, c, units, i, units_dir, settings.get("voice"), priority=1,
+                                        sentence_pause_s=sentence_pause)
                     chapter = c.job.chapters[n]
                     chapter["status"] = "running"
                     chapter["progress"] = round((i + 1) / len(units), 3)
@@ -637,7 +770,7 @@ class RenderPipeline:
             store.update_book_meta(book.id, status="done" if complete else "tuning", output=c.job.output)
             if not complete:
                 c.emit(f"The .m4b has {len(files)} of {len(wanted)} chapters; render the rest to complete it")
-            self.s.runtime.submit("studio:asr-unload", lambda: self.s.checker and self.s.checker.unload(),
+            self.s.runtime.submit("studio:asr-unload", self.s.unload_checkers,
                                   lane="batch").future.result()
         yield Step("package", "package:m4b", package_book, "none")
 

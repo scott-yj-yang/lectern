@@ -593,6 +593,8 @@ def cmd_studio(a) -> int:
             print(f"report: {(final.get('output') or {}).get('folder')}")
             return 0 if final["status"] == "done" else 1
         return 0
+    if a.studio_cmd == "align-takes":
+        return studio_align_takes(a)
     if a.studio_cmd == "status":
         code, st = api("GET", "/studio/status")
         if code != 200:
@@ -603,6 +605,38 @@ def cmd_studio(a) -> int:
               f"Zotero active: {st['zotero']['active']} · job: {(st['job'] or {}).get('id', 'none')}")
         return 0
     return 1
+
+
+def takes_missing_words(takes: list[dict]) -> list[dict]:
+    """Finished takes with a segment that has no word timings (made before they existed)."""
+    return [t for t in takes if t.get("status") == "done" and t.get("segments")
+            and any(not seg.get("words") for seg in t["segments"])]
+
+
+def studio_align_takes(a) -> int:
+    """Word timings for existing takes, one at a time on the service's batch lane."""
+    code, body = api("GET", "/studio/books")
+    if code != 200:
+        print(f"service unreachable: {_err(body)}")
+        return 1
+    books = [b for b in body["books"] if not a.book or b["id"] == a.book]
+    todo = []
+    for b in books:
+        code, takes = api("GET", f"/studio/books/{b['id']}/takes")
+        todo += takes_missing_words(takes.get("takes", [])) if code == 200 else []
+    if not todo:
+        print("every finished take has word timings")
+        return 0
+    failed = 0
+    for n, take in enumerate(todo, 1):
+        t0 = time.monotonic()
+        code, out = api("POST", f"/studio/takes/{take['id']}/align", {}, timeout=900)
+        ok = code == 200
+        failed += not ok
+        words = sum(len(seg.get("words") or []) for seg in out.get("segments", [])) if ok else 0
+        print(f"[{n}/{len(todo)}] {take['id']} {take['passage'].get('title', '')}: "
+              + (f"{words} words timed ({time.monotonic() - t0:.1f} s)" if ok else f"failed: {_err(out)}"))
+    return 1 if failed else 0
 
 
 # ---- doctor ----------------------------------------------------------------------
@@ -667,6 +701,8 @@ def main(argv: list[str] | None = None) -> int:
     ss.add_parser("jobs")
     ss.add_parser("calibrate").add_argument("--wait", action="store_true")
     ss.add_parser("status").add_argument("--json", action="store_true")
+    ss.add_parser("align-takes", help="add word timings to takes made before they existed").add_argument(
+        "--book", help="only this book's takes")
     a = p.parse_args(argv)
     handler = globals()["cmd_" + a.cmd.replace("-", "_")]
     return handler(a)

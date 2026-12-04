@@ -25,21 +25,27 @@ def ffmpeg_path() -> str:
     return path
 
 
-def trim_silence(audio: np.ndarray, sr: int, lead_pad_ms: float, tail_pad_ms: float) -> np.ndarray:
-    """Cut leading/trailing silence down to small pads. OpenReader inserts its
-    own (user-set) pauses between sentences, so model silence would stack."""
+def trim_bounds(audio: np.ndarray, sr: int, lead_pad_ms: float, tail_pad_ms: float) -> tuple[int, int]:
+    """The [start, end) sample range `trim_silence` keeps."""
     frame = max(1, int(sr * 0.01))
     n = len(audio) // frame
     if n < 3:
-        return audio
+        return 0, len(audio)
     energy = np.sqrt(np.mean(audio[: n * frame].reshape(n, frame) ** 2, axis=1))
     db = 20 * np.log10(energy + 1e-10)
     threshold = max(float(db.max()) - 45.0, -60.0)
     voiced = np.nonzero(db > threshold)[0]
     if voiced.size == 0:
-        return audio
+        return 0, len(audio)
     start = max(0, voiced[0] * frame - int(sr * lead_pad_ms / 1000))
     end = min(len(audio), (voiced[-1] + 1) * frame + int(sr * tail_pad_ms / 1000))
+    return int(start), int(end)
+
+
+def trim_silence(audio: np.ndarray, sr: int, lead_pad_ms: float, tail_pad_ms: float) -> np.ndarray:
+    """Cut leading/trailing silence down to small pads. OpenReader inserts its
+    own (user-set) pauses between sentences, so model silence would stack."""
+    start, end = trim_bounds(audio, sr, lead_pad_ms, tail_pad_ms)
     return audio[start:end]
 
 

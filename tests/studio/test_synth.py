@@ -91,3 +91,72 @@ def test_turn_npz_roundtrip(tmp_path):
     turn.to_npz(tmp_path / "t.npz")
     back = Turn.from_npz(tmp_path / "t.npz")
     assert back.text == turn.text and np.array_equal(back.codes, turn.codes)
+
+
+# ---- sentence pauses where chunks join -------------------------------------------------------
+
+from academic_tts.studio.synth import join_chunks, join_target_s  # noqa: E402
+
+
+def test_join_target_follows_how_the_chunk_ends():
+    assert join_target_s("It was a fine experience.", 0.6) == 0.6
+    assert join_target_s('He shouted "go!"', 0.6) == 0.6
+    assert join_target_s("only about a minute. [pause]", 0.6) == 0.6
+    assert join_target_s("<emphasis>a minute.</emphasis>", 0.6) == 0.6
+    assert join_target_s("<|speaker:0|> Who knows?", 0.6) == 0.6
+    assert join_target_s("the ascent had taken nearly all day,", 0.6) == pytest.approx(0.24)
+    assert join_target_s("first this; then that;", 0.6) == pytest.approx(0.24)
+    assert join_target_s("a sentence too long for one chunk was cut at", 0.6) == 0.0
+
+
+def _tone(sr: int, seconds: float) -> np.ndarray:
+    t = np.arange(int(sr * seconds)) / sr
+    return (0.3 * np.sin(2 * np.pi * 180 * t)).astype(np.float32)
+
+
+def _gap_between_tones(audio: np.ndarray, sr: int) -> float:
+    quiet = np.abs(audio) < 1e-4
+    voiced = np.nonzero(~quiet)[0]
+    inner = quiet[voiced[0]:voiced[-1]]
+    best = run = 0
+    for q in inner:
+        run = run + 1 if q else 0
+        best = max(best, run)
+    return best / sr
+
+
+def test_join_pads_to_the_target_counting_existing_silence():
+    sr = 8000
+    a = np.concatenate([_tone(sr, 1.0), np.zeros(int(0.10 * sr), np.float32)])
+    b = np.concatenate([np.zeros(int(0.15 * sr), np.float32), _tone(sr, 1.0)])
+    audio, starts = join_chunks([a, b], ["One.", "Two."], sr, 0.6)
+    assert _gap_between_tones(audio, sr) == pytest.approx(0.6, abs=0.02)
+    assert starts[0] == 0.0 and starts[1] == pytest.approx((len(audio) - len(b)) / sr, abs=1e-6)
+
+
+def test_join_never_shortens_a_longer_silence():
+    sr = 8000
+    a = np.concatenate([_tone(sr, 1.0), np.zeros(int(0.9 * sr), np.float32)])
+    b = _tone(sr, 1.0)
+    audio, _ = join_chunks([a, b], ["One.", "Two."], sr, 0.6)
+    assert len(audio) == len(a) + len(b)
+
+
+def test_word_cut_join_gets_no_pause_and_zero_turns_padding_off():
+    sr = 8000
+    a, b = _tone(sr, 1.0), _tone(sr, 1.0)
+    assert len(join_chunks([a, b], ["cut at", "the space"], sr, 0.6)[0]) == 2 * len(a)
+    assert len(join_chunks([a, b], ["One.", "Two."], sr, 0.0)[0]) == 2 * len(a)
+
+
+def test_generate_unit_pads_sentence_joins_and_reports_chunk_starts():
+    model = FakeModel()
+    plain = generate_unit(model, LONG, np.zeros(10, np.float32), "ref", pinned=None, previous=None,
+                          should_stop=lambda: False)
+    model = FakeModel()
+    padded = generate_unit(model, LONG, np.zeros(10, np.float32), "ref", pinned=None, previous=None,
+                           should_stop=lambda: False, sentence_pause_s=0.5)
+    joins = len(model.targets) - 1
+    assert joins >= 1
+    assert len(padded.chunk_starts) == len(model.targets) and padded.chunk_starts[0] == 0.0
+    assert len(padded.audio) == len(plain.audio) + joins * int(round(0.5 * padded.sample_rate))

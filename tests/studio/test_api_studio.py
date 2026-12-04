@@ -25,7 +25,8 @@ def api(settings, tmp_path):
 
     settings.studio.update({"batch_holdoff_s": 0, "enrich_holdoff_s": 0, "asr_check": False,
                             "output_dir": str(tmp_path / "Audiobooks"), "data_dir": str(tmp_path / "studio")})
-    app = create_app(settings, studio_overrides={"llm": FakeLLM(), "checker": FakeChecker(), "keep_awake": False,
+    app = create_app(settings, studio_overrides={"llm": FakeLLM(), "checker": FakeChecker(), "aligner": None,
+                                                 "keep_awake": False,
                                                  "results_dir": tmp_path / "results",
                                                  "palette_path": Path(__file__).parent / "fixtures" / "cues.toml"})
     with TestClient(app) as c:
@@ -176,3 +177,74 @@ def test_delete_book_removes_its_takes_and_jobs(api):
     assert c.delete(f"/studio/books/{book['id']}").status_code == 200
     assert not take_dir.exists() and not (tmp_path / "studio" / "jobs" / job["id"]).exists()
     assert all(j["book_id"] != book["id"] for j in c.get("/studio/jobs").json()["jobs"])
+
+
+# ---- takes library, rendered chapters, word timings backfill ---------------------------------
+
+def _make_take(c, tmp_path, settings=None):
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/takes", json={
+        "passage": {"section_id": "s01", "start": 0, "end": 2},
+        "settings": settings or {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""}})
+    job = _wait_job(c, r.json()["id"])
+    assert job["status"] == "done"
+    return book, c.get(f"/studio/takes/{job['take_id']}").json()
+
+
+def test_takes_can_be_named_and_unnamed(api):
+    c, tmp_path = api
+    _book, take = _make_take(c, tmp_path)
+    assert take["name"] is None
+    r = c.patch(f"/studio/takes/{take['id']}", json={"name": "  Calm, slow  "})
+    assert r.status_code == 200 and r.json()["name"] == "Calm, slow" and r.json()["favorite"] is False
+    assert c.patch(f"/studio/takes/{take['id']}", json={"favorite": True}).json()["name"] == "Calm, slow"
+    assert c.patch(f"/studio/takes/{take['id']}", json={"name": None}).json()["name"] is None
+    assert c.patch(f"/studio/takes/{take['id']}", json={"name": "x" * 121}).status_code == 400
+    assert c.patch("/studio/takes/t_nope_001", json={"name": "a"}).status_code == 404
+
+
+def test_takes_can_be_deleted(api):
+    c, tmp_path = api
+    book, take = _make_take(c, tmp_path)
+    r = c.delete(f"/studio/takes/{take['id']}")
+    assert r.status_code == 200 and r.json() == {"deleted": take["id"]}
+    assert c.get(f"/studio/takes/{take['id']}").status_code == 404
+    assert c.get(f"/studio/books/{book['id']}/takes").json()["takes"] == []
+    assert c.delete(f"/studio/takes/{take['id']}").status_code == 404
+
+
+def test_new_takes_record_their_sentence_pause(api):
+    c, tmp_path = api
+    _book, take = _make_take(c, tmp_path)
+    assert take["settings"]["advanced"]["sentence_pause_s"] == 0.6
+    assert {"words", "sentences"} <= set(take["segments"][0])
+
+
+def test_sections_report_rendered_chapters(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    assert all(s["rendered"] is None for s in book["sections"])
+    r = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s02"]})
+    assert _wait_job(c, r.json()["id"], timeout=60)["status"] == "done"
+    sections = {s["id"]: s for s in c.get(f"/studio/books/{book['id']}").json()["sections"]}
+    assert sections["s01"]["rendered"] is None
+    rendered = sections["s02"]["rendered"]
+    assert rendered["file"].endswith(".m4a") and rendered["duration_s"] > 0 and rendered["finished_at"] > 0
+
+
+def test_align_endpoint_backfills_word_timings(api, monkeypatch):
+    from .test_pipelines import FakeAligner
+
+    c, tmp_path = api
+    _book, take = _make_take(c, tmp_path)
+    services = c.app.state.studio
+    services.aligner = None
+    assert take["segments"][0]["words"] == []
+    services.aligner = FakeAligner()
+    r = c.post(f"/studio/takes/{take['id']}/align")
+    assert r.status_code == 200, r.text
+    seg = r.json()["segments"][0]
+    assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == seg["text"].split()
+    assert len(services.aligner.calls) == 2
+    c.post(f"/studio/takes/{take['id']}/align")          # already aligned: nothing to do
+    assert len(services.aligner.calls) == 2

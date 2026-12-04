@@ -63,3 +63,13 @@ def test_sample_report(tmp_path, monkeypatch):
 def test_parse_paras():
     assert cli._parse_paras("0:1") == (0, 1)
     assert cli._parse_paras("3") == (3, 4)
+
+
+def test_align_takes_picks_finished_takes_without_words():
+    from academic_tts.cli import takes_missing_words
+
+    takes = [{"id": "a", "status": "done", "segments": [{"words": []}]},
+             {"id": "b", "status": "done", "segments": [{"words": [{"start": 0}]}]},
+             {"id": "c", "status": "running", "segments": []},
+             {"id": "d", "status": "done", "segments": [{"words": [{"start": 0}]}, {}]}]
+    assert [t["id"] for t in takes_missing_words(takes)] == ["a", "d"]

@@ -66,6 +66,29 @@ class FakeChecker:
         pass
 
 
+class FakeAligner:
+    """Spreads the text's words evenly over the unit audio (what the real aligner returns, roughly)."""
+
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+        self.calls = []
+        self.unloaded = 0
+
+    def align(self, audio, sr, text, language=None):
+        from academic_tts.studio.align import map_alignment, word_spans
+
+        self.calls.append(text)
+        if self.fail:
+            raise RuntimeError("aligner exploded")
+        spans = word_spans(text)
+        step = len(audio) / sr / max(1, len(spans))
+        return map_alignment(text, [(w, i * step, (i + 0.9) * step) for i, (_, _, w) in enumerate(spans)],
+                             duration_s=len(audio) / sr)
+
+    def unload(self):
+        self.unloaded += 1
+
+
 @pytest.fixture
 def studio(settings, tmp_path):
     settings.studio.update({"batch_holdoff_s": 0, "enrich_holdoff_s": 0, "asr_check": False,
@@ -260,3 +283,83 @@ def test_partial_renders_build_the_whole_book(studio):
                                      capture_output=True, text=True).stdout)
     assert [c["tags"]["title"] for c in info["chapters"]] == ["Chapter 1. Snow.", "Chapter 2. Rain."]
     assert services.store.book_meta(book.id)["status"] == "done"
+
+
+# ---- word and sentence timings, sentence pauses ----------------------------------------------
+
+def _take(studio, settings=None, end=2):
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": end},
+                                     settings or {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""})
+    job = wait_done(manager, job.id)
+    assert job.status == "done", job.message
+    return services.take(take["id"])
+
+
+def test_take_segments_carry_word_and_sentence_timings(studio):
+    services = studio[0]
+    services.aligner = FakeAligner()
+    data = _take(studio)
+    for seg in data["segments"]:
+        words, text = seg["words"], seg["text"]
+        assert [text[w["start"]:w["end"]] for w in words] == text.split()
+        assert all(seg["start_s"] <= w["t0"] <= w["t1"] <= seg["end_s"] + 1e-6 for w in words)
+        assert all(a["t0"] <= b["t0"] for a, b in zip(words, words[1:]))
+        sentences = seg["sentences"]
+        assert len(sentences) == 2 and sentences[0]["start"] == 0 and sentences[-1]["end"] == len(text)
+        assert sentences[0]["t0"] == words[0]["t0"] and sentences[-1]["t1"] == words[-1]["t1"]
+    assert services.aligner.unloaded >= 1      # unloaded with Whisper when the take is packaged
+
+
+def test_take_without_aligner_still_has_sentence_timings(studio):
+    services = studio[0]
+    services.aligner = None
+    data = _take(studio)
+    seg = data["segments"][0]
+    assert seg["words"] == []
+    assert [(s["start"], s["end"]) for s in seg["sentences"]] == [(0, P1.index(" In all")), (P1.index("In all"), len(P1))]
+    assert seg["sentences"][0]["t0"] == seg["start_s"] and seg["sentences"][-1]["t1"] <= seg["end_s"] + 1e-6
+
+
+def test_aligner_failure_never_fails_the_take(studio):
+    services = studio[0]
+    services.aligner = FakeAligner(fail=True)
+    data = _take(studio)
+    assert data["status"] == "done"
+    assert all(seg["words"] == [] and seg["sentences"] for seg in data["segments"])
+
+
+def test_sentence_pause_reaches_the_engine(studio):
+    FakeEngine.unit_calls.clear()
+    _take(studio, end=1)
+    assert FakeEngine.unit_calls[-1]["sentence_pause_s"] == 0.6           # default
+    FakeEngine.unit_calls.clear()
+    _take(studio, {"voice": "drama3-narrator", "expressiveness": 0, "direction": "",
+                   "advanced": {"sentence_pause_s": 0.9}}, end=1)
+    assert FakeEngine.unit_calls[-1]["sentence_pause_s"] == 0.9
+
+
+def test_unit_parts_know_where_they_start_in_the_paragraph():
+    sentence = "The glacier moved slowly down the long valley, carving the granite walls as it went. "
+    text = (sentence * 40).strip()
+    section = Section("s01", 1, "Chapter 1", "Ice", "chapter", True, None, [Paragraph("s01.p001", "text", text)])
+    units = plan_units(section, {}, read_titles=False)
+    assert len(units) > 1
+    for u in units:
+        assert text[u.char_start:u.char_start + len(u.plain_text)] == u.plain_text
+
+
+def test_long_paragraph_words_map_onto_the_whole_paragraph(studio):
+    services, manager, tmp_path = studio
+    services.aligner = FakeAligner()
+    long_text = " ".join([P1] * 8)
+    path = make_epub(tmp_path, [("Chapter 1<br/>Snow", [long_text])])
+    book = services.store.import_book(path)
+    take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 1},
+                                     {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""})
+    assert wait_done(manager, job.id).status == "done"
+    seg = services.take(take["id"])["segments"][0]
+    assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == seg["text"].split()
+    assert all(a["t0"] <= b["t0"] for a, b in zip(seg["words"], seg["words"][1:]))
+    assert len(seg["sentences"]) == 16

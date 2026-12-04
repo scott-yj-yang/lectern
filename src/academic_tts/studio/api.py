@@ -50,9 +50,11 @@ class TakeBody(BaseModel):
     settings: StyleBody
 
 
-class FavoriteBody(BaseModel):
+class TakePatchBody(BaseModel):
+    """Either or both: `favorite`, and `name` (null clears it)."""
     model_config = ConfigDict(extra="forbid")
-    favorite: bool
+    favorite: bool | None = None
+    name: str | None = Field(default=None, max_length=120)
 
 
 class RenderBody(BaseModel):
@@ -101,9 +103,24 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             llm_cache["at"] = time.monotonic()
         return llm_cache["value"]
 
+    def rendered_chapters(book_id: str) -> dict[str, dict]:
+        """section_id -> the newest rendered chapter file that still exists."""
+        out: dict[str, dict] = {}
+        for job in manager().jobs():                       # newest first
+            if job.kind != "render" or job.book_id != book_id:
+                continue
+            for ch in job.chapters:
+                path = ch.get("file")
+                if ch.get("section_id") in out or ch.get("status") != "done" or not path or not Path(path).exists():
+                    continue
+                out[ch["section_id"]] = {"file": path, "duration_s": ch.get("duration_s"),
+                                         "finished_at": job.finished_at or Path(path).stat().st_mtime}
+        return out
+
     def book_json(book) -> dict:
         meta = store.book_meta(book.id)
-        sections = [s.to_json(with_text=False) for s in book.sections]
+        rendered = rendered_chapters(book.id)
+        sections = [{**s.to_json(with_text=False), "rendered": rendered.get(s.id)} for s in book.sections]
         words = book.words_included
         return {"id": book.id, "title": book.title, "author": book.author, "language": book.language,
                 "source": book.source, "added_at": meta.get("added_at", 0.0), "has_cover": store.cover(book.id) is not None,
@@ -282,11 +299,34 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             raise api_error(404, f"No take '{take_id}'.", param="take_id")
 
     @router.patch("/takes/{take_id}")
-    async def favorite(take_id: str, body: FavoriteBody):
+    async def update_take(take_id: str, body: TakePatchBody):
+        fields = {k: getattr(body, k) for k in body.model_fields_set}
+        if fields.get("favorite", False) is None:
+            raise api_error(400, "favorite must be true or false.", param="favorite")
         try:
-            return services.set_favorite(take_id, body.favorite)
+            return services.update_take(take_id, **fields)
         except KeyError:
             raise api_error(404, f"No take '{take_id}'.", param="take_id")
+
+    @router.delete("/takes/{take_id}")
+    async def delete_take(take_id: str):
+        try:
+            await asyncio.to_thread(services.delete_take, take_id)
+        except KeyError:
+            raise api_error(404, f"No take '{take_id}'.", param="take_id")
+        except ValueError as exc:
+            raise api_error(409, str(exc))
+        return {"deleted": take_id}
+
+    @router.post("/takes/{take_id}/align")
+    async def align_take(take_id: str):
+        """Word timings for a take made before they existed (reads its stored units)."""
+        try:
+            return await asyncio.to_thread(services.align_take, take_id)
+        except KeyError:
+            raise api_error(404, f"No take '{take_id}'.", param="take_id")
+        except ValueError as exc:
+            raise api_error(409, str(exc))
 
     @router.get("/takes/{take_id}/audio")
     async def take_audio(take_id: str):
