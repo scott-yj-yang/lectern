@@ -15,3 +15,6 @@ voices/**
 results/*/audio/
 .DS_Store
 docs/LOCAL-ENDPOINT.md
+
+# Brainstorm companion mockups (local only)
+.superpowers/
