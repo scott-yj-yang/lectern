@@ -46,7 +46,7 @@ struct TuneView: View {
                 .lineLimit(1)
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.08)))
-                .help("The passage takes are made of")
+                .help(state.passages[book.id].map { "\($0.chipText): the passage the next take reads" } ?? "Choose a passage to make takes of")
 
                 Button("Choose…") { choosing = true }
                 Button("Surprise me") { Task { await state.surpriseMe() } }

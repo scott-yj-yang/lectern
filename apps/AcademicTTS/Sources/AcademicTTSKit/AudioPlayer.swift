@@ -39,10 +39,14 @@ public final class AudioPlayer {
 
     /// Set by `showPreview` (previews and `--snapshot`): a position without audio.
     @ObservationIgnored private var isPreview = false
+    /// Where a seek is going until AVPlayer has got there (its clock still reports the old time
+    /// for a moment, which would flash the previous word).
+    @ObservationIgnored private var seekTarget: Double?
 
     /// The exact position from AVPlayer's clock (not the 10 Hz `currentTime`), for the word
     /// highlight, which polls it at 30 Hz while playing. Not observed: read it from a timeline.
     public func playbackTime() -> Double {
+        if let seekTarget { return seekTarget }
         guard !isPreview, player.currentItem != nil else { return currentTime }
         let t = player.currentTime().seconds
         return t.isFinite ? t : currentTime
@@ -67,6 +71,7 @@ public final class AudioPlayer {
                      waveform wantsWaveform: Bool = false) {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         isPreview = false
+        seekTarget = nil
         let playerItem = AVPlayerItem(url: file)
         player.replaceCurrentItem(with: playerItem)
         self.item = item
@@ -109,12 +114,23 @@ public final class AudioPlayer {
     public func seek(to seconds: Double) {
         let t = max(0, duration > 0 ? min(seconds, duration) : seconds)
         currentTime = t
-        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        guard player.currentItem != nil, !isPreview else { return }
+        seekTarget = t
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                if self?.seekTarget == t { self?.seekTarget = nil }
+            }
+        }
+        Task { [weak self] in  // never trust the clock less than this long (an item that fails to load)
+            try? await Task.sleep(for: .seconds(2))
+            if self?.seekTarget == t { self?.seekTarget = nil }
+        }
     }
 
     public func stop() {
         pause()
         isPreview = false
+        seekTarget = nil
         player.replaceCurrentItem(with: nil)
         item = nil
         title = ""
@@ -125,7 +141,7 @@ public final class AudioPlayer {
 
     private func tick(_ seconds: Double) {
         guard seconds.isFinite, player.currentItem != nil else { return }
-        currentTime = seconds
+        if seekTarget == nil { currentTime = seconds }  // mid-seek the clock still reads the old time
         isPlaying = player.rate != 0
     }
 

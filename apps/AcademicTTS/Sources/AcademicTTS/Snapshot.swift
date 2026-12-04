@@ -54,6 +54,16 @@ enum Snapshot {
                 let demo = CommandLine.arguments.contains("--demo")
                 state.goHome()  // where the Studio opens
                 await shot("studio-home")
+                if demo, appearance == .aqua {
+                    // A first launch: no books yet.
+                    let (books, takes, jobs, status) = (state.books, state.takes, state.jobs, state.status)
+                    state.books = []
+                    state.takes = [:]
+                    state.jobs = [:]
+                    state.status = PreviewData.idleStatus
+                    await shot("studio-home-empty")
+                    (state.books, state.takes, state.jobs, state.status) = (books, takes, jobs, status)
+                }
                 state.showsHome = false
                 state.tab = .chapters
                 await shot("studio-chapters")

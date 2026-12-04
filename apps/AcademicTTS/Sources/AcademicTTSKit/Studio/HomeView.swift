@@ -13,19 +13,19 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 ServiceStrip()
-                if let book = recentBook {
-                    ContinueCard(book: book)
+                if state.books.isEmpty {
+                    FirstImport(importAction: importAction)
                 } else {
-                    WelcomeCard(importAction: importAction)
-                }
-                HStack(alignment: .top, spacing: 22) {
-                    LibraryGrid()
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                    VStack(alignment: .leading, spacing: 18) {
-                        ImportDropZone(importAction: importAction)
-                        ActivityPanel()
+                    if let book = recentBook { ContinueCard(book: book) }
+                    HStack(alignment: .top, spacing: 22) {
+                        LibraryGrid()
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        VStack(alignment: .leading, spacing: 18) {
+                            ImportDropZone(importAction: importAction)
+                            ActivityPanel()
+                        }
+                        .frame(width: 290)
                     }
-                    .frame(width: 290)
                 }
             }
             .padding(.horizontal, 26)
@@ -235,23 +235,46 @@ private struct ContinueCard: View {
     }
 }
 
-/// No books yet.
-private struct WelcomeCard: View {
+/// No books yet: import is the one thing to do, and how the Studio works.
+private struct FirstImport: View {
     var importAction: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Turn a book into an audiobook").font(.system(size: 20, weight: .semibold))
-            Text("Import an EPUB or PDF. The Studio finds the chapters; you tune the voice on a short passage, compare takes, then render the chapters you want.")
-                .font(.system(size: 13)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Choose a Book…", action: importAction)
-                .buttonStyle(.borderedProminent)
-                .padding(.top, 4)
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Turn a book into an audiobook").font(.system(size: 22, weight: .semibold))
+                Text("Everything stays on this Mac. Zotero keeps priority the whole time.")
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+            ImportDropZone(importAction: importAction, large: true)
+            HStack(alignment: .top, spacing: 14) {
+                step(1, "Import", "doc.badge.plus",
+                     "The Studio finds the chapters and leaves out front matter, tables and the license. You can change any of it on Chapters.")
+                step(2, "Tune", "slider.horizontal.3",
+                     "Try a voice and an expressiveness on a short passage. Name takes, star the good ones, compare two with A/B while the words light up.")
+                step(3, "Render", "waveform",
+                     "Choose the chapters and the style. Each chapter becomes an .m4a and the book an .m4b with chapter marks.")
+            }
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+    }
+
+    private func step(_ n: Int, _ title: String, _ icon: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                Text("\(n)")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(Tint.blue))
+                Label(title, systemImage: icon).font(.system(size: 13, weight: .semibold))
+            }
+            Text(text).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -359,21 +382,31 @@ private struct BookCard: View {
 private struct ImportDropZone: View {
     @Environment(AppState.self) private var state
     var importAction: () -> Void
+    /// The first-launch version: the page's main action.
+    var large = false
     @State private var targeted = false
 
     var body: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: large ? 10 : 7) {
             if state.importing {
-                ProgressView().controlSize(.small)
-                Text("Importing…").font(.system(size: 12)).foregroundStyle(.secondary)
+                ProgressView().controlSize(large ? .regular : .small)
+                Text("Importing… finding the chapters").font(.system(size: 12)).foregroundStyle(.secondary)
             } else {
-                Image(systemName: "arrow.down.doc").font(.system(size: 22, weight: .light)).foregroundStyle(.secondary)
-                Text("Drop an EPUB or PDF here").font(.system(size: 12.5, weight: .medium))
-                Button("Choose File…", action: importAction).controlSize(.small)
+                Image(systemName: "arrow.down.doc").font(.system(size: large ? 34 : 22, weight: .light)).foregroundStyle(.secondary)
+                Text("Drop an EPUB or PDF here")
+                    .font(.system(size: large ? 15 : 12.5, weight: .medium))
+                if large {
+                    Button("Choose a Book…", action: importAction)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .help("Choose an EPUB or PDF (⌘O)")
+                } else {
+                    Button("Choose File…", action: importAction).controlSize(.small)
+                }
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
+        .padding(.vertical, large ? 44 : 18)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(targeted ? Tint.blue.opacity(0.12) : .clear))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .strokeBorder(targeted ? Tint.blue : .secondary.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))

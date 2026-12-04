@@ -43,7 +43,8 @@ public struct StudioWindow: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: importWithPanel) { Label("Import", systemImage: "plus") }
-                    .help("Import an EPUB or PDF")
+                    .keyboardShortcut("o", modifiers: .command)
+                    .help("Import an EPUB or PDF (⌘O)")
                 ExportMenu(book: showsBook ? state.selectedBook : nil)
             }
         }
