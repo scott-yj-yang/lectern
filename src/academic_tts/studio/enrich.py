@@ -109,7 +109,7 @@ def edit_cap(words: int, level: str) -> int:
 
 def build_request(window: Window, settings: dict, palette: Palette) -> tuple[str, str, dict, int]:
     level, allowed = _allowed(settings, palette)
-    cap = edit_cap(window.words, level)
+    cap = edit_cap(window.words, level) if int(settings.get("expressiveness", 35)) > 0 else 0
     kinds = (["line"] if allowed["line"] else []) + allowed["point"] + allowed["span"]
     help_lines = []
     if allowed["line"]:
@@ -243,6 +243,8 @@ class Enricher:
         kinds = (["line"] if allowed["line"] else []) + allowed["point"] + allowed["span"]
         if not kinds:
             return []
+        if int(settings.get("expressiveness", 35)) <= 0:
+            return []  # 0 = the plain read: no cues, no LLM
         return [w for w in windows if edit_cap(w.words, level) > 0
                 and not (self.cache_dir / f"{self._key(w, settings)}.json").exists()]
 

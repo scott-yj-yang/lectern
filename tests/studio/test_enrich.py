@@ -182,3 +182,13 @@ def test_pending_lists_only_windows_needing_the_llm(tmp_path):
     enricher.enrich_windows(windows, SETTINGS)
     assert enricher.pending(windows, SETTINGS) == []
     assert enricher.pending(windows, {"expressiveness": 0, "direction": ""}) == []   # monotone: cap 0
+
+
+def test_expressiveness_zero_is_the_plain_baseline(tmp_path):
+    """0 = no cues at all (the flat read to compare against); 1-15 = monotone with rare pauses."""
+    long = [Paragraph(f"s01.p{i:03d}", "text", P1 + " " + P2) for i in range(1, 9)]
+    window = make_windows(long)[0]
+    assert build_request(window, {"expressiveness": 0}, PALETTE)[3] == 0
+    assert build_request(window, {"expressiveness": 10}, PALETTE)[3] > 0
+    llm = FakeLLM([])
+    assert Enricher(llm, PALETTE, tmp_path).pending(make_windows(long), {"expressiveness": 0}) == []
