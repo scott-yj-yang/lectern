@@ -95,3 +95,25 @@ same voice), then measures:
 
 Results: `results/cues/` (report + clips). Cues that are never spoken aloud and have a measurable effect
 are written to `config/cues.toml`, the palette the enrichment prompt is allowed to use.
+
+## Results on this Mac (calibration run 2026-12-04, `results/cues/20261204-0006/`)
+
+70 clips (BF16 narrator): each cue on two probe sentences × 2 takes, against 3 takes per probe without
+cues. A measured effect must exceed the no-cue range **on every probe**; n is small (2 vs 3), so treat
+these as "consistent direction", not as precise effect sizes.
+
+| Cue | Verdict | Evidence |
+|---|---|---|
+| `[pause]` | pass | longest silence 0.21–0.31 s vs 0.05–0.06 s (probe with no natural break); 0.69–0.74 vs 0.51–0.59 s |
+| `[long pause]` | pass | 0.40–0.41 s vs 0.05–0.06 s; 0.75 vs 0.51–0.59 s (longer than `[pause]`) |
+| `<slow>` | pass | duration 5.14–5.15 vs 4.02–4.18 s; 7.11–7.18 vs 5.73–6.40 s |
+| `<fast>` | **fail** | shorter on one probe only (3.78–3.80 vs 4.02–4.18 s; 5.97–6.06 vs 5.73–6.40 s) |
+| `<whisper>` | pass | level in the span −36…−39 dB vs −20…−23 dB |
+| `<soft>` | pass | −25…−31 dB vs −20…−23 dB |
+| `<emphasis>` | pass | never read aloud; effect not measurable from the signal |
+| line styles (5 tried) | pass | never read aloud; effect judged by ear |
+| `[sighs]`, `[laughs softly]`, `[gasps]`, `[clears throat]` | pass | never read aloud; effect judged by ear |
+
+No cue was read aloud in any take (Whisper transcripts in `report.html`). The first analysis pooled
+the two probes and wrongly failed `[pause]`, `[long pause]` and `<slow>`; the per-probe comparison is
+what the palette uses.
