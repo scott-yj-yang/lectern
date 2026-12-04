@@ -39,16 +39,19 @@ def test_sample_report(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "api", fake_api(calls))
     monkeypatch.setattr(cli, "SAMPLES_DIR", tmp_path / "samples")
     monkeypatch.setattr(cli, "POLL_S", 0)
-    old = tmp_path / "samples" / "20260101-0000"
+    old = tmp_path / "samples" / "20260101-000000-s05-p0-1"      # same passage: superseded
+    other = tmp_path / "samples" / "20260101-000000-s03-p2-3"    # another passage: stays
     old.mkdir(parents=True)
+    other.mkdir(parents=True)
     rc = cli.main(["studio", "sample", "b_x", "--section", "S05", "--paras", "0:1", "--expr", "0,35,60,85",
                    "--direction", "Calm."])
     assert rc == 0
     posts = [b for m, p, b in calls if m == "POST"]
     assert [b["settings"]["expressiveness"] for b in posts] == [0, 35, 60, 85]
     assert posts[0]["passage"] == {"section_id": "s05", "start": 0, "end": 1}
-    runs = [d for d in (tmp_path / "samples").iterdir() if d.name != "_archive"]
-    assert len(runs) == 1 and (tmp_path / "samples" / "_archive" / "20260101-0000").exists()
+    runs = [d for d in (tmp_path / "samples").iterdir() if d.name not in ("_archive", other.name)]
+    assert len(runs) == 1 and runs[0].name.endswith("-s05-p0-1")
+    assert (tmp_path / "samples" / "_archive" / old.name).exists() and other.exists()
     page = (runs[0] / "index.html").read_text()
     assert page.count("<audio") == 4
     for value in ("Expressiveness 0", "Expressiveness 35", "Expressiveness 60", "Expressiveness 85"):

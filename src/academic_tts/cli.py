@@ -421,9 +421,10 @@ def _wait_job(job_id: str, quiet: bool = False) -> dict:
         time.sleep(POLL_S)
 
 
-def _archive_runs(root: Path, keep: Path) -> None:
+def _archive_runs(root: Path, keep: Path, suffix: str = "") -> None:
+    """Move earlier runs of the same kind (same passage suffix) into root/_archive."""
     for old in root.iterdir() if root.exists() else []:
-        if old.is_dir() and old != keep and old.name != "_archive":
+        if old.is_dir() and old != keep and old.name != "_archive" and old.name.endswith(suffix):
             (root / "_archive").mkdir(exist_ok=True)
             shutil.move(str(old), str(root / "_archive" / old.name))
 
@@ -448,7 +449,8 @@ def studio_sample(a) -> int:
             return 1
         code, take = api("GET", f"/studio/takes/{job['take_id']}")
         takes.append(take)
-    out = SAMPLES_DIR / time.strftime("%Y%m%d-%H%M%S")
+    suffix = f"-{passage['section_id']}-p{start}-{end}"
+    out = SAMPLES_DIR / (time.strftime("%Y%m%d-%H%M%S") + suffix)
     out.mkdir(parents=True, exist_ok=True)
     audio = {}
     for t in takes:
@@ -461,7 +463,7 @@ def studio_sample(a) -> int:
                 + ", ".join(str(t["settings"]["expressiveness"]) for t in takes)
                 + ". Expressiveness 0 is the plain read (baseline).")
     page = write_sample_report(out, takes, audio, title, subtitle)
-    _archive_runs(SAMPLES_DIR, out)
+    _archive_runs(SAMPLES_DIR, out, suffix)
     print(f"report: {page}")
     return 0
 
