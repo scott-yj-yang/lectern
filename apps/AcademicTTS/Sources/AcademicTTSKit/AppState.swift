@@ -269,10 +269,12 @@ public final class AppState {
             .max { $0.createdAt < $1.createdAt }
     }
 
-    /// The book's running render, else its most recent one.
+    /// The book's running render (one under way before one queued behind it), else its most
+    /// recent one.
     public func renderJob(bookID: String?) -> JobSummary? {
         let renders = jobs.values.filter { $0.kind == .render && $0.bookId == bookID }
-        return renders.filter { $0.status.isActive }.max { $0.createdAt < $1.createdAt }
+        func underWay(_ j: JobSummary) -> Int { j.status == .queued ? 0 : 1 }
+        return renders.filter { $0.status.isActive }.max { (underWay($0), $0.createdAt) < (underWay($1), $1.createdAt) }
             ?? renders.max { $0.createdAt < $1.createdAt }
     }
 

@@ -98,7 +98,8 @@ private struct LastRenderBanner: View {
         let chapters = job.chapters.isEmpty ? "" : " · \(job.chapters.count) chapter\(job.chapters.count == 1 ? "" : "s")"
         switch job.status {
         case .running:
-            return "Rendering \(job.current ?? "")\(job.current == nil ? "" : " · ")\(Format.percent(job.progress)) · \(Format.eta(job.etaS))"
+            return (["Rendering \(job.current ?? job.displayTitle)", Format.percent(job.progress), Format.eta(job.etaS)])
+                .filter { !$0.isEmpty }.joined(separator: " · ")
         case .queued: return "A render is queued\(chapters). A new one starts after it."
         case .waiting, .paused: return "Render \(Format.percent(job.progress)) · \(PauseText.describe(job))"
         case .done: return "Last render finished\(job.finishedAt.map { " " + Format.time($0) } ?? "")\(chapters)"
