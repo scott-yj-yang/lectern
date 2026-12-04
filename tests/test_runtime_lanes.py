@@ -129,3 +129,12 @@ def test_studio_settings_defaults(settings):
     assert settings.studio["batch_holdoff_s"] == 60
     assert settings.studio["enrich_holdoff_s"] == 300
     assert settings.studio["llm_identifier"] == "atts-enricher"
+
+
+def test_yield_hook_offered_on_every_model_load(rt):
+    """The Studio's LLM must never stay resident next to Drama 3, even when macOS still
+    reports enough free memory (the LLM ~29.5 GB + Drama 3 ~77 GB would push it into swap)."""
+    calls = []
+    rt.add_memory_yield_hook(lambda missing_gb: calls.append(missing_gb) or False)
+    assert rt.load("drama3-bf16").future.result(10) == "drama3-bf16"
+    assert len(calls) == 1 and calls[0] <= 0   # plenty of memory in the fixture: offered anyway

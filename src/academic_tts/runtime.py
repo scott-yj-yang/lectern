@@ -253,8 +253,10 @@ class Runtime:
                 f"{key} needs ~{spec.est_memory_gb:.0f} GB; budget is {budget:.0f} GB"
             )
         need = spec.est_memory_gb + float(self.settings.runtime["min_free_system_gb"])
+        # Offered on every load, not only when memory is short: the Studio's LLM must never
+        # stay resident next to Drama 3 even if macOS still reports enough free memory.
         now_available = psutil.virtual_memory().available / 1e9
-        if now_available < need and self._yield_hooks:
+        if self._yield_hooks:
             for hook in list(self._yield_hooks):
                 try:
                     if hook(need - now_available):
