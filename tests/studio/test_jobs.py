@@ -238,3 +238,25 @@ def test_pause_resume_cancel(tmp_path):
         assert wait_for(lambda: m.job(other.id).status == "cancelled")
     finally:
         m.stop()
+
+
+def test_step_interrupted_is_redone(tmp_path):
+    from academic_tts.studio.jobs import StepInterrupted
+
+    calls = []
+
+    class Flaky(FakePipeline):
+        def steps(self, ctx):
+            def run(c):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise StepInterrupted("partial")
+            yield Step("enrich", "enrich:0", run, "none")
+
+    m = manager(tmp_path, {"render": Flaky()})
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "done")
+        assert len(calls) == 2
+    finally:
+        m.stop()

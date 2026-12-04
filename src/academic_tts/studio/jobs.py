@@ -32,6 +32,10 @@ PHASE_WEIGHT = {"extract": 0.01, "enrich": 0.15, "narrate": 0.80, "package": 0.0
 TERMINAL = ("done", "failed", "cancelled")
 
 
+class StepInterrupted(Exception):
+    """A step stopped early (should_stop) with partial work; redo it later, never mark it done."""
+
+
 @dataclass
 class Step:
     phase: str
@@ -429,8 +433,8 @@ class JobManager:
                     try:
                         step.run(ctx)
                         break
-                    except Preempted:
-                        continue  # Zotero asked for the GPU: wait for the hold-off, then redo this step
+                    except (Preempted, StepInterrupted):
+                        continue  # Zotero, a sample or a pause interrupted it: re-check, then redo this step
                     except LLMError:
                         if self._llm_interrupted.is_set():
                             self._llm_interrupted.clear()

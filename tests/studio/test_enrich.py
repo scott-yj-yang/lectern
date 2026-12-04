@@ -170,3 +170,13 @@ def test_text_never_changes():
         for p in window.paragraphs:
             rendered = render_tts_text(p.text, result.cues.get(p.id, []))
             assert _STRIP.sub("", rendered) == escape_book_text(p.text)
+
+
+def test_pending_lists_only_windows_needing_the_llm(tmp_path):
+    llm = FakeLLM([{"sentence": 1, "kind": "line", "cue": "with quiet wonder", "phrase": ""}])
+    enricher = Enricher(llm, PALETTE, tmp_path)
+    windows = make_windows(paras())
+    assert enricher.pending(windows, SETTINGS) == windows
+    enricher.enrich_windows(windows, SETTINGS)
+    assert enricher.pending(windows, SETTINGS) == []
+    assert enricher.pending(windows, {"expressiveness": 0, "direction": ""}) == []   # monotone: cap 0

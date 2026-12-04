@@ -237,6 +237,15 @@ class Enricher:
                     "model": getattr(self.llm, "model_key", "")}
         return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
+    def pending(self, windows: list[Window], settings: dict) -> list[Window]:
+        """Windows that would need an LLM call (not cached, and the level allows cues)."""
+        level, allowed = _allowed(settings, self.palette)
+        kinds = (["line"] if allowed["line"] else []) + allowed["point"] + allowed["span"]
+        if not kinds:
+            return []
+        return [w for w in windows if edit_cap(w.words, level) > 0
+                and not (self.cache_dir / f"{self._key(w, settings)}.json").exists()]
+
     def _one(self, window: Window, settings: dict) -> dict[str, list[Cue]]:
         key = self._key(window, settings)
         path = self.cache_dir / f"{key}.json"

@@ -1,0 +1,194 @@
+"""Pipelines end to end with the fake engine: a take (sample) and a render (book) run
+through the real runtime's batch lane and the job manager."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+
+import pytest
+from conftest import FakeEngine
+
+from academic_tts.runtime import Runtime
+from academic_tts.studio.cues import Cue
+from academic_tts.studio.jobs import JobManager
+from academic_tts.studio.pipelines import (CalibratePipeline, RenderPipeline, StudioServices, TakePipeline,
+                                           calibration_verdicts, plan_units)
+from academic_tts.studio.store import Store
+from academic_tts.studio.textmodel import Paragraph, Section
+
+from .conftest import make_epub
+
+P1 = ("Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them. "
+      "In all my mountaineering I have enjoyed only one avalanche ride.")
+P2 = "The wallowing ascent had taken nearly all day, the descent only about a minute. This was a fine experience."
+
+
+class FakeLLM:
+    model_key = "fake"
+
+    def __init__(self):
+        self.loaded = False
+
+    def is_loaded(self):
+        return self.loaded
+
+    def load(self):
+        self.loaded = True
+        return 0.0
+
+    def unload(self):
+        was, self.loaded = self.loaded, False
+        return was
+
+    def reachable(self):
+        return True
+
+    def chat_json(self, system, user, schema, **kw):
+        return {"edits": [{"sentence": 1, "kind": "line", "cue": "with quiet wonder", "phrase": ""},
+                          {"sentence": 3, "kind": "pause", "cue": "pause", "phrase": "the descent only"}]}, {}
+
+
+class FakeChecker:
+    def __init__(self, answers=None):
+        self.answers = list(answers or [])
+        self.calls = 0
+
+    def transcribe(self, audio, sr):
+        self.calls += 1
+        return self.answers.pop(0) if self.answers else ""
+
+    def unload(self):
+        pass
+
+
+@pytest.fixture
+def studio(settings, tmp_path):
+    settings.studio.update({"batch_holdoff_s": 0, "enrich_holdoff_s": 0, "asr_check": False,
+                            "output_dir": str(tmp_path / "Audiobooks")})
+    rt = Runtime(settings)
+    rt.batch_holdoff_s = 0
+    rt.start()
+    store = Store(tmp_path / "studio")
+    llm = FakeLLM()
+    services = StudioServices(store=store, runtime=rt, settings=settings, llm=llm, checker=FakeChecker())
+    manager = JobManager(store, rt, settings, llm, {"take": TakePipeline(services), "render": RenderPipeline(services),
+                                                    "calibrate": CalibratePipeline(services)}, keep_awake=False)
+    services.manager = manager
+    manager.start()
+    yield services, manager, tmp_path
+    manager.stop()
+    rt.stop(5)
+
+
+def wait_done(manager, job_id, timeout=30):
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        job = manager.job(job_id)
+        if job.status in ("done", "failed", "paused", "cancelled"):
+            return job
+        time.sleep(0.02)
+    raise AssertionError(f"job still {manager.job(job_id).status}")
+
+
+def book_with(tmp_path, store):
+    path = make_epub(tmp_path, [("Chapter 1<br/>Snow", [P1, P2]), ("Chapter 2<br/>Rain", [P2, P1])])
+    return store.import_book(path)
+
+
+def test_take_pipeline_produces_take_json(studio):
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 2},
+                                     {"voice": "drama3-narrator", "expressiveness": 85, "direction": "Calm."})
+    job = wait_done(manager, job.id)  # theatrical: cap = round(50 words * 35/1000) = 2 edits
+    assert job.status == "done", job.message
+    data = services.take(take["id"])
+    assert set(data) >= {"id", "book_id", "number", "status", "settings", "passage", "duration_s", "audio_url",
+                         "segments", "checks", "favorite"}
+    assert data["status"] == "done" and data["number"] == 1
+    seg = data["segments"]
+    assert [s["paragraph_id"] for s in seg] == ["s01.p001", "s01.p002"]
+    assert seg[0]["start_s"] == 0.0 and seg[1]["start_s"] > seg[0]["end_s"] > 0
+    assert abs(seg[-1]["end_s"] - data["duration_s"]) < 0.5
+    assert {"kind": "line", "name": "with quiet wonder", "start": 0, "end": 0} in seg[0]["cues"]
+    assert data["checks"]["fidelity_ok"] is True and data["checks"]["cues"] == 2
+    assert (services.store.take_dir(take["id"]) / "take.m4a").exists()
+    assert "[with quiet wonder]" in FakeEngine.unit_calls[0]["text"]
+
+
+def test_history_passed_between_units(studio):
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    _, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 2},
+                                  {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""})
+    assert wait_done(manager, job.id).status == "done"
+    calls = FakeEngine.unit_calls
+    assert len(calls) == 2 and calls[0]["previous"] is None
+    assert calls[1]["previous"] == calls[0]["text"] and calls[1]["pinned"] == calls[0]["text"]
+
+
+def test_render_pipeline_outputs_m4b(studio):
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    job = services.start_render(book.id, {"voice": "drama3-narrator", "expressiveness": 35, "direction": ""}, None, None)
+    job = wait_done(manager, job.id, timeout=60)
+    assert job.status == "done", job.message
+    folder = tmp_path / "Audiobooks" / "A. Writer – Test Book"
+    assert sorted(p.name for p in folder.glob("*.m4a")) == ["01 – Snow.m4a", "02 – Rain.m4a"]
+    m4b = folder / "A. Writer – Test Book.m4b"
+    info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "json", str(m4b)],
+                                     capture_output=True, text=True).stdout)
+    assert [c["tags"]["title"] for c in info["chapters"]] == ["Chapter 1. Snow.", "Chapter 2. Rain."]
+    assert job.output["m4b"] == str(m4b)
+    assert [c["status"] for c in job.chapters] == ["done", "done"]
+    assert services.store.book_meta(book.id)["status"] == "done"
+    titles = [c["text"] for c in FakeEngine.unit_calls if c["text"].startswith("Chapter")]
+    assert titles == ["Chapter 1. Snow.", "Chapter 2. Rain."]
+
+
+def test_asr_failure_regenerates_once(studio):
+    services, manager, tmp_path = studio
+    services.settings.studio["asr_check"] = True
+    services.checker.answers = ["completely different words here", P1]
+    book = book_with(tmp_path, services.store)
+    take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 1},
+                                     {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""})
+    assert wait_done(manager, job.id).status == "done"
+    meta = json.loads(next((services.store.take_dir(take["id"]) / "units").glob("*.json")).read_text())
+    assert meta["attempts"] == 2 and meta["wer"] == 0.0
+    assert services.checker.calls == 2
+
+
+def test_long_paragraph_splits_into_units():
+    sentence = "The glacier moved slowly down the long valley, carving the granite walls as it went. "
+    text = (sentence * 160).strip()
+    section = Section("s01", 1, "Chapter 1", "Ice", "chapter", True, None, [Paragraph("s01.p001", "text", text)])
+    at = text.index("carving", 3000)
+    units = plan_units(section, {"s01.p001": [Cue("point", "pause", at, at)]}, read_titles=False)
+    assert len(units) >= 10
+    assert all(len(u.tts_text.encode()) <= 1200 for u in units)
+    assert " ".join(u.plain_text for u in units) == text
+    assert sum(u.tts_text.count("[pause]") for u in units) == 1
+    assert units[-1].gap_after_s == 2.5 and units[0].gap_after_s < 0.75
+
+
+def test_calibration_pass_rule():
+    base = [{"cue": None, "spoken": False, "wer": 0.0, "max_gap_s": g, "duration_s": d, "rms_db": -20.0}
+            for g, d in ((0.20, 5.0), (0.25, 5.2), (0.22, 5.1))]
+
+    def rows(cue, **m):
+        return [{"cue": cue, "spoken": False, "wer": 0.0, "max_gap_s": 0.2, "duration_s": 5.1, "rms_db": -20.0, **m}
+                for _ in range(2)]
+
+    data = (base + rows("point:pause", max_gap_s=0.6) + rows("point:long pause", max_gap_s=0.24)
+            + rows("point:sighs", spoken=True) + rows("span:whisper", rms_db=-30.0) + rows("line:solemnly")
+            + rows("span:slow", wer=0.3, duration_s=6.0))
+    verdicts = calibration_verdicts(data)
+    assert verdicts["point:pause"]["pass"] and verdicts["point:pause"]["effect"] == "measured"
+    assert not verdicts["point:long pause"]["pass"]           # no effect beyond baseline
+    assert not verdicts["point:sighs"]["pass"]                # read aloud
+    assert verdicts["span:whisper"]["pass"]
+    assert verdicts["line:solemnly"]["pass"] and verdicts["line:solemnly"]["effect"] == "unmeasured"
+    assert not verdicts["span:slow"]["pass"]                  # WER too high
