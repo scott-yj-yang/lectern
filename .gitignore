@@ -27,3 +27,6 @@ results/cues/**/*.m4a
 results/cues/**/*.mp3
 results/cues/**/*.flac
 results/cues/**/*.json
+
+# Agent worktrees (local only)
+.claude/worktrees/
