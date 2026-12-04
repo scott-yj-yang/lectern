@@ -2,11 +2,16 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The "Audiobook Studio" window: Library sidebar; Chapters | Tune | Render along the top.
+/// The "Audiobook Studio" window: sidebar (Home, then the library); Home, or a book's
+/// Chapters | Tune | Render. It opens on Home.
 public struct StudioWindow: View {
     @Environment(AppState.self) private var state
+    private let opensOnHome: Bool
 
-    public init() {}
+    /// `opensOnHome: false` keeps the state's book view (previews).
+    public init(opensOnHome: Bool = true) {
+        self.opensOnHome = opensOnHome
+    }
 
     public var body: some View {
         @Bindable var state = state
@@ -22,26 +27,31 @@ public struct StudioWindow: View {
                     }
                 }
         }
-        .navigationTitle(state.selectedBook?.title ?? "Audiobook Studio")
+        .navigationTitle(showsBook ? (state.selectedBook?.title ?? "Audiobook Studio") : "Audiobook Studio")
         .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                Picker("Step", selection: $state.tab) {
-                    ForEach(StudioTab.allCases) { Text($0.rawValue).tag($0) }
+                if showsBook {
+                    Picker("Step", selection: $state.tab) {
+                        ForEach(StudioTab.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    .help("Chapters ⌘1 · Tune ⌘2 · Render ⌘3 · Home ⇧⌘H")
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(state.selectedBook == nil)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 Button(action: importWithPanel) { Label("Import", systemImage: "plus") }
                     .help("Import an EPUB or PDF")
-                ExportMenu(book: state.selectedBook)
+                ExportMenu(book: showsBook ? state.selectedBook : nil)
             }
         }
         .frame(minWidth: 1000, minHeight: 600)
-        .onAppear { AppActivation.bringToFront() }
+        .onAppear {
+            AppActivation.bringToFront()
+            if opensOnHome { state.goHome() }
+        }
         .onDisappear {
             Task {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -53,8 +63,13 @@ public struct StudioWindow: View {
         }
     }
 
+    /// A book's tabs are showing (not Home).
+    private var showsBook: Bool { !state.showsHome && state.selectedBook != nil }
+
     @ViewBuilder private var detail: some View {
-        if let book = state.selectedBook {
+        if state.showsHome {
+            HomeView(importAction: importWithPanel)
+        } else if let book = state.selectedBook {
             switch state.tab {
             case .chapters: ChaptersView(book: book)
             case .tune: TuneView(book: book)
@@ -84,7 +99,9 @@ public struct StudioWindow: View {
     }
 
     private var subtitle: String {
-        guard let book = state.selectedBook else { return "" }
+        guard showsBook, let book = state.selectedBook else {
+            return state.books.isEmpty ? "" : "\(state.books.count) book\(state.books.count == 1 ? "" : "s")"
+        }
         let sections = book.sections.isEmpty ? "" : " · \(book.sections.count) sections in book"
         return book.author + sections
     }
@@ -102,20 +119,26 @@ public struct StudioWindow: View {
     }
 }
 
-#Preview("Studio · Tune") {
+#Preview("Studio · Home") {
     StudioWindow()
+        .environment(PreviewData.appState())
+        .frame(width: 1240, height: 720)
+}
+
+#Preview("Studio · Tune") {
+    StudioWindow(opensOnHome: false)
         .environment(PreviewData.appState(tab: .tune))
         .frame(width: 1240, height: 720)
 }
 
 #Preview("Studio · Chapters") {
-    StudioWindow()
+    StudioWindow(opensOnHome: false)
         .environment(PreviewData.appState(tab: .chapters))
         .frame(width: 1240, height: 720)
 }
 
 #Preview("Studio · Render") {
-    StudioWindow()
+    StudioWindow(opensOnHome: false)
         .environment(PreviewData.appState(tab: .render))
         .frame(width: 1240, height: 720)
 }

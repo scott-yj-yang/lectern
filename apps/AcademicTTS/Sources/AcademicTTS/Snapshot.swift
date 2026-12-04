@@ -21,9 +21,13 @@ enum Snapshot {
             let suffix = appearance == .darkAqua ? "dark" : "light"
             panel(state: state, to: dir.appendingPathComponent("panel-\(suffix).png"))
             host(menuBarStates, to: dir.appendingPathComponent("menubar-icons-\(suffix).png"))
-            // The window's sidebar is vibrant and doesn't draw into a bitmap; draw it alone too.
+            // The window's sidebar is vibrant and doesn't draw into a bitmap; draw it alone too
+            // (on Home, where the Studio opens).
+            let showedHome = state.showsHome
+            state.goHome()
             host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 560),
                  to: dir.appendingPathComponent("sidebar-\(suffix).png"))
+            state.showsHome = showedHome
             if let book = state.selectedBook {
                 state.inspectorTab = .style
                 state.tuneAdvancedExpanded = true  // shows the paragraph and sentence pauses
@@ -48,6 +52,9 @@ enum Snapshot {
                     write(view, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
                 }
                 let demo = CommandLine.arguments.contains("--demo")
+                state.goHome()  // where the Studio opens
+                await shot("studio-home")
+                state.showsHome = false
                 state.tab = .chapters
                 await shot("studio-chapters")
                 state.tab = .tune

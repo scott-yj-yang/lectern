@@ -57,6 +57,8 @@ public final class AppState {
     // Library
     public var books: [Book] = []
     public var selectedBookID: String?
+    /// Home is showing (the Studio opens on it); otherwise the selected book's tab.
+    public var showsHome = true
     public var tab: StudioTab = .chapters
     public var importing = false
     public var covers: [String: NSImage] = [:]
@@ -304,6 +306,28 @@ public final class AppState {
         }
     }
 
+    public func goHome() { showsHome = true }
+
+    /// Opens a book on a tab (Home, the sidebar, the Go menu); nil keeps the current tab.
+    public func open(bookID: String, tab: StudioTab? = nil) async {
+        showsHome = false
+        if let tab { self.tab = tab }
+        await selectBook(bookID)
+    }
+
+    /// The Go menu's ⌘1–3: that tab of the book open now (from Home: the one used last).
+    public func open(tab: StudioTab) {
+        guard let id = showsHome ? (HomeModel.recentBook(books: books, takes: takes, jobs: Array(jobs.values))?.id ?? selectedBookID)
+                                 : selectedBookID else { return }
+        Task { await open(bookID: id, tab: tab) }
+    }
+
+    /// Home's take rows: the take's book on Tune, the take shown.
+    public func open(take: Take) async {
+        await open(bookID: take.bookId, tab: .tune)
+        if let fresh = takes(for: take.bookId).first(where: { $0.id == take.id }) { selectTake(fresh) } else { selectTake(take) }
+    }
+
     public func selectBook(_ id: String?) async {
         selectedBookID = id
         guard let id else { return }
@@ -350,8 +374,7 @@ public final class AppState {
             let book = try await client.importBook(path: url.path)
             replace(book)
             if book.hasCover { await loadCover(bookID: book.id) }
-            tab = .chapters
-            await selectBook(book.id)
+            await open(bookID: book.id, tab: .chapters)
         } catch {
             report(error)
         }
@@ -362,7 +385,11 @@ public final class AppState {
             try await client.deleteBook(id: id)
             books.removeAll { $0.id == id }
             takes[id] = nil
-            if selectedBookID == id { selectedBookID = books.first?.id }
+            renderSelections[id] = nil
+            if selectedBookID == id {
+                selectedBookID = books.first?.id
+                showsHome = true
+            }
         } catch {
             report(error)
         }
@@ -399,8 +426,8 @@ public final class AppState {
         do {
             let list = try await client.takes(bookID: bookID).sorted { $0.number > $1.number }
             takes[bookID] = list
-            if selectedTakeID == nil { selectedTakeID = list.first { $0.isPlayable }?.id }
             if bookID == selectedBookID {
+                if selectedTakeID == nil { selectedTakeID = list.first { $0.isPlayable }?.id }
                 for id in [comparison.a, comparison.b].compactMap({ $0 }) where !list.contains(where: { $0.id == id }) {
                     comparison.remove(id)
                 }

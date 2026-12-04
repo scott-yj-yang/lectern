@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Chapters: what gets read. Include toggles, words, estimated audio, why a row is off; selecting
-/// a row shows its cleaned-up text (approved mockup, screen 2).
+/// a row shows its cleaned-up text (approved mockup, screen 2). The table fills the height and the
+/// first readable chapter is selected, so the preview is never blank.
 struct ChaptersView: View {
     @Environment(AppState.self) private var state
     var book: Book
@@ -52,6 +53,7 @@ struct ChaptersView: View {
                     }
                     .width(min: 84, ideal: 92, max: 110)
                 }
+                .frame(maxHeight: .infinity)
                 Divider()
                 HStack {
                     Text("\(included.count) of \(book.sections.count) sections · \(Format.count(includedWords)) words")
@@ -63,10 +65,20 @@ struct ChaptersView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
             }
-            .frame(minWidth: 540, idealWidth: 600)
+            .frame(minWidth: 540, idealWidth: 600, maxHeight: .infinity)
 
             SectionPreview(book: book, sectionID: state.selectedSectionID)
-                .frame(minWidth: 300, idealWidth: 400)
+                .frame(minWidth: 300, idealWidth: 400, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: book.id) { selectFirstReadable() }
+        .onChange(of: book.sections.map(\.id)) { selectFirstReadable() }
+    }
+
+    /// Keeps a section of this book selected (another book's, or none, picks the first chapter).
+    private func selectFirstReadable() {
+        if !book.sections.contains(where: { $0.id == state.selectedSectionID }) {
+            state.selectedSectionID = book.firstReadableSection?.id
         }
     }
 

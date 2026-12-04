@@ -1,8 +1,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Library: books with covers and status badges, a drop target for EPUB/PDF files, and the
-/// service state at the bottom.
+/// What the sidebar selects.
+enum SidebarItem: Hashable {
+    case home
+    case book(String)
+}
+
+/// Home, then the library: books with covers and status badges, a drop target for EPUB/PDF
+/// files, and the service state at the bottom.
 public struct LibrarySidebar: View {
     @Environment(AppState.self) private var state
     var importAction: () -> Void
@@ -14,12 +20,14 @@ public struct LibrarySidebar: View {
     }
 
     public var body: some View {
-        List(selection: Binding(get: { state.selectedBookID },
-                                set: { id in Task { await state.selectBook(id) } })) {
+        List(selection: selection) {
+            Label("Home", systemImage: "house")
+                .tag(SidebarItem.home)
+                .accessibilityHint("Your books, what to continue and recent activity")
             Section("Library") {
                 ForEach(state.books) { book in
                     BookRow(book: book, cover: state.covers[book.id])
-                        .tag(book.id)
+                        .tag(SidebarItem.book(book.id))
                         .contextMenu {
                             Button("Delete “\(book.title)”…", role: .destructive) { deleting = book }
                         }
@@ -50,6 +58,18 @@ public struct LibrarySidebar: View {
         } message: {
             Text("Its chapters list, takes and render progress are removed from the Studio. The original file is not touched.")
         }
+    }
+
+    /// Home, or the selected book (which keeps the tab you were on).
+    private var selection: Binding<SidebarItem?> {
+        Binding(get: { state.showsHome ? .home : state.selectedBookID.map(SidebarItem.book) },
+                set: { item in
+                    switch item {
+                    case .home?: state.goHome()
+                    case .book(let id)?: Task { await state.open(bookID: id) }
+                    case nil: break
+                    }
+                })
     }
 
     private var dropZone: some View {

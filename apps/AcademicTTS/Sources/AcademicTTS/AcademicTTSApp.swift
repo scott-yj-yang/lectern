@@ -34,6 +34,7 @@ struct AcademicTTSApp: App {
         .defaultSize(width: 1240, height: 740)
         .defaultLaunchBehavior(.suppressed)
         .windowToolbarStyle(.unified)
+        .commands { StudioCommands(state: delegate.state) }
 
         Settings {
             SettingsView()

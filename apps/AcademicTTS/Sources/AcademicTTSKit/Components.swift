@@ -88,7 +88,8 @@ public struct BookCover: View {
             if let image {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
             } else {
-                LinearGradient(colors: [Color(hex: 0x2F5D4A), Color(hex: 0x1B3A2E)], startPoint: .top, endPoint: .bottom)
+                let cloth = Self.cloth(for: title)
+                LinearGradient(colors: [Color(hex: cloth.0), Color(hex: cloth.1)], startPoint: .top, endPoint: .bottom)
                     .overlay {
                         Text(title.uppercased())
                             .font(.custom("Georgia", size: max(5, width * 0.19)).weight(.semibold))
@@ -104,6 +105,19 @@ public struct BookCover: View {
         .clipShape(RoundedRectangle(cornerRadius: width > 30 ? 3 : 2, style: .continuous))
         .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
         .accessibilityHidden(true)
+    }
+}
+
+extension BookCover {
+    /// Cloth colors for generated covers (green like the mockups' Yosemite, then navy, maroon,
+    /// brown, slate), picked by a stable hash of the title so a book keeps its color.
+    static let cloths: [(UInt32, UInt32)] = [
+        (0x2C4A6E, 0x182C45), (0x6E2C33, 0x45181D), (0x5C4A2A, 0x3A2E18), (0x3D4E5C, 0x24303A), (0x2F5D4A, 0x1B3A2E),
+    ]
+
+    static func cloth(for title: String) -> (UInt32, UInt32) {
+        let hash = title.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fff_ffff }
+        return cloths[hash % cloths.count]
     }
 }
 
