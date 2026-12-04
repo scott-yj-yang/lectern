@@ -99,3 +99,10 @@ def test_missing_model_key():
     with pytest.raises(LLMError) as err:
         client.load()
     assert err.value.reason == "missing_model"
+
+
+def test_unload_still_runs_when_status_check_times_out():
+    """LM Studio can be slow to answer while it generates; the unload must not be skipped."""
+    client, runs, loaded = make(loaded=["atts-enricher"], fail=True)
+    assert client.unload() is True
+    assert runs[-1][1:] == ["unload", "atts-enricher"]

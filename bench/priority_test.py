@@ -64,8 +64,8 @@ async def reading(b: Recorder, label: str) -> dict:
     b.latencies, b.errors = [], []
     seq = await b.sequence(VOICE, speed=1.0)
     lat = list(b.latencies)
-    out = {"label": label, "requests": len(lat) + len(b.errors), "errors": b.errors, "latency_p50_s": pct(lat, 50),
-           "latency_p95_s": pct(lat, 95), "latency_max_s": max(lat) if lat else None, **seq}
+    out = {**seq, "label": label, "requests": len(lat) + len(b.errors), "errors": list(b.errors),
+           "latency_p50_s": pct(lat, 50), "latency_p95_s": pct(lat, 95), "latency_max_s": max(lat) if lat else None}
     print(f"{label}: p50 {out['latency_p50_s']:.2f}s p95 {out['latency_p95_s']:.2f}s max {out['latency_max_s']:.2f}s "
           f"stalls {seq['stalls']} ({seq['stall_total_s']}s) errors {len(b.errors)}", flush=True)
     return out

@@ -282,3 +282,34 @@ def test_llm_interrupt_flag_cleared_before_tts(tmp_path):
         assert seen == [False]
     finally:
         m.stop()
+
+
+def test_zotero_during_llm_load_still_gets_the_memory(tmp_path):
+    """2026-12-04 priority test C: a Zotero request arrived while `lms load` was still running; the
+    hook saw no LLM of ours, Drama 3 loaded next to the LLM, first audio took 55 s."""
+    rt = FakeRuntime()
+    loading = threading.Event()
+
+    class SlowLLM(FakeLLM):
+        def load(self):
+            loading.set()
+            time.sleep(0.4)
+            return super().load()
+
+    llm = SlowLLM()
+    runs = []
+
+    class OneLLMStep(FakePipeline):
+        def steps(self, ctx):
+            yield Step("enrich", "enrich:0", lambda c: runs.append(c.should_stop()), "llm")
+
+    m = manager(tmp_path, {"render": OneLLMStep()}, runtime=rt, llm=llm)
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert loading.wait(2)
+        assert rt.hooks[0](10.0) is True          # waits for the load, then frees it
+        assert llm.loaded is False and llm.unloads == 1
+        assert wait_for(lambda: m.job(job.id).status == "done")
+        assert runs == [False] and llm.loads == 2   # the step ran only after a fresh load
+    finally:
+        m.stop()

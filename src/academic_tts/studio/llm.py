@@ -113,12 +113,12 @@ class LMStudio:
             if not self.is_loaded():
                 return False
         except LLMError:
-            return False
+            pass  # status endpoint busy or down: still try to unload our instance
         try:
-            self.run([str(self.lms_path), "unload", self.identifier], capture_output=True, text=True, timeout=120)
+            r = self.run([str(self.lms_path), "unload", self.identifier], capture_output=True, text=True, timeout=120)
         except (OSError, subprocess.SubprocessError):
             return False
-        return True
+        return getattr(r, "returncode", 0) == 0
 
     def chat_json(self, system: str, user: str, schema: dict, *, max_tokens: int = 1500, temperature: float = 0.3,
                   timeout: float = 600) -> tuple[dict, dict]:

@@ -157,6 +157,7 @@ class JobManager:
         self._active: str | None = None
         self._llm_ours = False
         self._llm_interrupted = threading.Event()
+        self._llm_lock = threading.Lock()          # held while our LLM is being loaded
         self._subscribers: list[queue.Queue] = []
         self._caffeinate: subprocess.Popen | None = None
         self._jobs: dict[str, JobRecord] = {}
@@ -360,9 +361,19 @@ class JobManager:
             if not (self._llm_ours and self.llm.is_loaded()):
                 job.current = job.current or "Loading the LLM…"
                 self.runtime.unload(None, "audiobook: making room for the LLM", lane="batch", priority=-1).future.result()
-                self.llm.load()
-                self._llm_ours = True
-                self._llm_interrupted.clear()
+                with self._llm_lock:
+                    # Ours from the moment the load starts: a Zotero request may arrive while
+                    # `lms load` is still running, and the memory-yield hook must then free it.
+                    self._llm_interrupted.clear()
+                    self._llm_ours = True
+                    try:
+                        self.llm.load()
+                    except BaseException:
+                        self._llm_ours = False
+                        raise
+                if self._llm_interrupted.is_set():   # Zotero asked for the memory during the load
+                    self._release_llm()
+                    return False
         else:  # tts: the LLM must be gone before Drama 3 loads
             if self._llm_ours or self.llm.is_loaded():
                 self.llm.unload()
@@ -375,12 +386,13 @@ class JobManager:
         if not self._llm_ours:
             return False
         self._llm_interrupted.set()
-        released = self.llm.unload()
-        self._llm_ours = False
+        with self._llm_lock:  # if our LLM is still loading, wait for the load, then free it
+            self.llm.unload()     # (the job thread may already have freed it: both are fine)
+            self._llm_ours = False
         job = self._jobs.get(self._active or "")
         if job is not None:
             self._event(job, "Zotero needed the memory: the LLM was unloaded; enrichment continues later")
-        return bool(released)
+        return True
 
     def _set_awake(self, on: bool) -> None:
         if not self.keep_awake:
