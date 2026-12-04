@@ -1,0 +1,370 @@
+"""/studio/* — the HTTP API of the Audiobook Studio (contract: docs/superpowers/plans/
+2026-12-03-audiobook-studio.md, "API contract"). Same Bearer token as OpenReader."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from .ingest import IngestError
+from .pipelines import StudioServices
+
+VERSION = "0.2.0"
+SETTINGS_KEYS = ("batch_holdoff_s", "enrich_holdoff_s", "output_dir", "asr_check", "llm_model", "default_voice")
+
+
+class ImportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str
+
+
+class SectionsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    include: dict[str, bool]
+
+
+class PassageBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    section_id: str
+    start: int = Field(ge=0)
+    end: int = Field(ge=1)
+
+
+class StyleBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    voice: str | None = None
+    expressiveness: int = Field(default=35, ge=0, le=100)
+    direction: str = Field(default="", max_length=2000)
+    advanced: dict | None = None
+
+
+class TakeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    passage: PassageBody
+    settings: StyleBody
+
+
+class FavoriteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    favorite: bool
+
+
+class RenderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    settings: StyleBody | None = None
+    sections: list[str] | None = None
+    from_take: str | None = None
+
+
+class PolicyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    idle_unload_s: float = Field(ge=0)
+
+
+class SettingsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    batch_holdoff_s: float | None = Field(default=None, ge=0, le=3600)
+    enrich_holdoff_s: float | None = Field(default=None, ge=0, le=7200)
+    output_dir: str | None = None
+    asr_check: bool | None = None
+    llm_model: str | None = None
+    default_voice: str | None = None
+
+
+def build_router(services: StudioServices, authorize, api_error, started: float) -> APIRouter:
+    router = APIRouter(prefix="/studio", dependencies=[Depends(authorize)])
+    store, runtime, settings, llm = services.store, services.runtime, services.settings, services.llm
+    llm_cache: dict = {"at": 0.0, "value": {"loaded": False, "reachable": False, "gb": 0.0}}
+
+    def manager():
+        return services.manager
+
+    # ---- helpers -----------------------------------------------------------------------
+
+    def llm_state() -> dict:
+        if time.monotonic() - llm_cache["at"] > 4:
+            reachable = llm.reachable()
+            loaded = reachable and llm.is_loaded()
+            llm_cache["value"] = {"loaded": loaded, "reachable": reachable, "gb": 29.5 if loaded else 0.0}
+            llm_cache["at"] = time.monotonic()
+        return llm_cache["value"]
+
+    def book_json(book) -> dict:
+        meta = store.book_meta(book.id)
+        sections = [s.to_json(with_text=False) for s in book.sections]
+        words = book.words_included
+        return {"id": book.id, "title": book.title, "author": book.author, "language": book.language,
+                "source": book.source, "added_at": meta.get("added_at", 0.0), "has_cover": store.cover(book.id) is not None,
+                "status": meta.get("status", "new"), "words_included": words,
+                "est_audio_s": round(words / 155 * 60, 1), "sections": sections,
+                "output": meta.get("output") or {"folder": None, "m4b": None}}
+
+    def get_book(book_id: str):
+        try:
+            return store.book(book_id)
+        except KeyError:
+            raise api_error(404, f"No book '{book_id}'.", param="book_id")
+
+    def get_job(job_id: str):
+        try:
+            return manager().job(job_id)
+        except KeyError:
+            raise api_error(404, f"No job '{job_id}'.", param="job_id")
+
+    def status_payload() -> dict:
+        st = runtime.status()
+        loaded = [{"key": k, "resident_gb": v["resident_gb"], "idle_s": v["idle_s"], "unloads_in_s": v["unloads_in_s"],
+                   "pinned": v["pinned"]} for k, v in st["loaded_models"].items()]
+        policy = (st.get("policy") or {}).get("drama3-bf16") or next(iter((st.get("policy") or {}).values()), {})
+        llm_now = llm_state()
+        idle = runtime.interactive_idle_s()
+        mem = st["memory"]
+        active = manager().active()
+        return {
+            "service": {"up": True, "uptime_s": round(time.time() - started), "version": VERSION},
+            "models": {"loaded": loaded, "busy": st["busy"]},
+            "memory": {"total_gb": mem["system_total_gb"], "available_gb": mem["system_available_gb"],
+                       "pressure": mem["pressure"], "drama3_gb": round(sum(m["resident_gb"] for m in loaded), 1),
+                       "llm_gb": llm_now["gb"]},
+            "llm": {"model": llm.model_key, "identifier": getattr(llm, "identifier", "atts-enricher"),
+                    "loaded": llm_now["loaded"], "reachable": llm_now["reachable"]},
+            "zotero": {"active": st["queue_depth"] > 0 or (st.get("busy_lane") == "interactive")
+                       or idle < float(settings.studio.get("batch_holdoff_s", 60)),
+                       "last_request_s_ago": None if idle == float("inf") else round(idle, 1),
+                       "queued": st["queue_depth"]},
+            "policy": {"idle_unload_s": policy.get("idle_unload_s"), "pinned": policy.get("pinned", False)},
+            "job": active.to_summary() if active is not None and active.status not in ("done", "failed", "cancelled") else None,
+        }
+
+    def studio_settings() -> dict:
+        return {k: settings.studio.get(k) for k in SETTINGS_KEYS}
+
+    # ---- status and events -------------------------------------------------------------
+
+    @router.get("/status")
+    async def status():
+        return await asyncio.to_thread(status_payload)
+
+    @router.get("/events")
+    async def events(request: Request, limit: int | None = None):
+        q = manager().subscribe()
+
+        async def stream():
+            sent, last_status, last_ping = 0, None, time.monotonic()
+            next_status = 0.0
+            try:
+                while limit is None or sent < limit:
+                    if await request.is_disconnected():
+                        break
+                    now = time.monotonic()
+                    if now >= next_status:
+                        payload = json.dumps(await asyncio.to_thread(status_payload))
+                        next_status = now + 2.0
+                        if payload != last_status:
+                            last_status = payload
+                            sent += 1
+                            yield f"event: status\ndata: {payload}\n\n"
+                            continue
+                    while not q.empty() and (limit is None or sent < limit):
+                        sent += 1
+                        yield f"event: job\ndata: {json.dumps(q.get_nowait())}\n\n"
+                    if now - last_ping > 15:
+                        last_ping = now
+                        yield ": ping\n\n"
+                    await asyncio.sleep(0.25)
+            finally:
+                manager().unsubscribe(q)
+
+        return StreamingResponse(stream(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    # ---- books -------------------------------------------------------------------------
+
+    @router.get("/books")
+    async def books():
+        return {"books": [book_json(b) for b in await asyncio.to_thread(store.books)]}
+
+    @router.post("/books")
+    async def import_book(body: ImportBody):
+        path = Path(body.path).expanduser()
+        if not path.is_absolute():
+            raise api_error(400, "Give the absolute path of an EPUB or PDF file.", param="path")
+        if not path.exists():
+            raise api_error(400, f"No such file: {path}", param="path")
+        if path.suffix.lower() not in (".epub", ".pdf"):
+            raise api_error(400, "Only EPUB and PDF files can be imported.", param="path")
+        try:
+            book = await asyncio.to_thread(store.import_book, path)
+        except IngestError as exc:
+            raise api_error(422, str(exc), param="path")
+        return book_json(book)
+
+    @router.get("/books/{book_id}")
+    async def book(book_id: str):
+        return book_json(get_book(book_id))
+
+    @router.delete("/books/{book_id}")
+    async def delete_book(book_id: str):
+        get_book(book_id)
+        await asyncio.to_thread(store.delete_book, book_id)
+        return {"deleted": book_id}
+
+    @router.patch("/books/{book_id}/sections")
+    async def set_sections(book_id: str, body: SectionsBody):
+        b = get_book(book_id)
+        ids = {s.id for s in b.sections}
+        unknown = sorted(set(body.include) - ids)
+        if unknown:
+            raise api_error(400, f"Unknown sections: {', '.join(unknown)}", param="include")
+        for s in b.sections:
+            if s.id in body.include:
+                s.include = bool(body.include[s.id])
+                s.reason = None if s.include else (s.reason or "excluded by you")
+        store.save_book(b)
+        return book_json(b)
+
+    @router.get("/books/{book_id}/sections/{section_id}")
+    async def section_text(book_id: str, section_id: str):
+        try:
+            s = get_book(book_id).section(section_id)
+        except KeyError:
+            raise api_error(404, f"No section '{section_id}'.", param="section_id")
+        return {"id": s.id, "label": s.label, "title": s.title, "paragraphs": [p.to_json() for p in s.paragraphs]}
+
+    @router.get("/books/{book_id}/passages")
+    async def passages(book_id: str, mode: str = "suggest"):
+        get_book(book_id)
+        return {"passages": await asyncio.to_thread(services.suggest_passages, book_id, mode)}
+
+    @router.get("/books/{book_id}/cover")
+    async def cover(book_id: str):
+        get_book(book_id)
+        found = store.cover(book_id)
+        if found is None:
+            raise api_error(404, "This book has no cover image.")
+        data, mime = found
+        return Response(data, media_type=mime, headers={"Cache-Control": "max-age=3600"})
+
+    # ---- takes ------------------------------------------------------------------------
+
+    @router.post("/books/{book_id}/takes")
+    async def create_take(book_id: str, body: TakeBody):
+        get_book(book_id)
+        try:
+            _take, job = await asyncio.to_thread(services.create_take, book_id, body.passage.model_dump(),
+                                                 body.settings.model_dump())
+        except (KeyError, ValueError) as exc:
+            raise api_error(400, str(exc).strip("'"), param="passage")
+        return job.to_summary()
+
+    @router.get("/books/{book_id}/takes")
+    async def list_takes(book_id: str):
+        get_book(book_id)
+        return {"takes": await asyncio.to_thread(services.takes, book_id)}
+
+    @router.get("/takes/{take_id}")
+    async def take(take_id: str):
+        try:
+            return services.take(take_id)
+        except KeyError:
+            raise api_error(404, f"No take '{take_id}'.", param="take_id")
+
+    @router.patch("/takes/{take_id}")
+    async def favorite(take_id: str, body: FavoriteBody):
+        try:
+            return services.set_favorite(take_id, body.favorite)
+        except KeyError:
+            raise api_error(404, f"No take '{take_id}'.", param="take_id")
+
+    @router.get("/takes/{take_id}/audio")
+    async def take_audio(take_id: str):
+        path = store.path(f"takes/{take_id}/take.m4a")
+        if not path.exists():
+            raise api_error(404, "This take has no audio yet.")
+        return FileResponse(path, media_type="audio/mp4")
+
+    # ---- renders and jobs -------------------------------------------------------------
+
+    @router.post("/books/{book_id}/renders")
+    async def render(book_id: str, body: RenderBody):
+        get_book(book_id)
+        try:
+            job = await asyncio.to_thread(services.start_render, book_id,
+                                          body.settings.model_dump() if body.settings else None, body.sections,
+                                          body.from_take)
+        except (KeyError, ValueError) as exc:
+            raise api_error(400, str(exc).strip("'"))
+        return job.to_summary()
+
+    @router.get("/books/{book_id}/chapters/{section_id}/audio")
+    async def chapter_audio(book_id: str, section_id: str):
+        get_book(book_id)
+        for job in manager().jobs():
+            if job.kind == "render" and job.book_id == book_id:
+                for ch in job.chapters:
+                    if ch.get("section_id") == section_id and ch.get("file") and Path(ch["file"]).exists():
+                        return FileResponse(ch["file"], media_type="audio/mp4")
+        raise api_error(404, "This chapter has not been rendered yet.")
+
+    @router.get("/jobs")
+    async def jobs():
+        return {"jobs": [j.to_summary() for j in manager().jobs()]}
+
+    @router.get("/jobs/{job_id}")
+    async def job(job_id: str):
+        return get_job(job_id).to_summary()
+
+    @router.post("/jobs/{job_id}/{action}")
+    async def job_action(job_id: str, action: str):
+        get_job(job_id)
+        if action not in ("pause", "resume", "cancel"):
+            raise api_error(400, "Action must be pause, resume or cancel.", param="action")
+        return getattr(manager(), action)(job_id).to_summary()
+
+    @router.post("/calibrate")
+    async def calibrate():
+        return services.start_calibration().to_summary()
+
+    # ---- palette, settings, policy ----------------------------------------------------
+
+    @router.get("/palette")
+    async def palette():
+        return services.palette().to_json()
+
+    @router.get("/settings")
+    async def get_settings():
+        return studio_settings()
+
+    @router.patch("/settings")
+    async def patch_settings(body: SettingsBody):
+        changes = {k: v for k, v in body.model_dump().items() if v is not None}
+        if "default_voice" in changes and changes["default_voice"] not in settings.voices:
+            raise api_error(400, f"Unknown voice '{changes['default_voice']}'.", param="default_voice")
+        settings.studio.update(changes)
+        if "batch_holdoff_s" in changes:
+            runtime.batch_holdoff_s = float(changes["batch_holdoff_s"])
+        if "llm_model" in changes:
+            llm.model_key = changes["llm_model"]
+        saved = store.read_json("settings.json", default={}) or {}
+        saved.update(changes)
+        store.write_json("settings.json", saved)
+        return studio_settings()
+
+    @router.post("/policy")
+    async def policy(body: PolicyBody):
+        from ..cli import persist_policy
+
+        keys = list(settings.models)
+        await asyncio.to_thread(persist_policy, keys, settings.config_dir / "local.toml",
+                                idle_unload_s=int(body.idle_unload_s), pinned=False, preload=False)
+        result = [runtime.set_policy(k, body.idle_unload_s, False) for k in keys]
+        runtime.idle_sweep()
+        return {"policy": result}
+
+    return router

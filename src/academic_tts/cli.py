@@ -258,25 +258,25 @@ def cmd_load(a) -> int:
     return 0 if code == 200 else 1
 
 
-def local_model_overrides() -> dict[str, dict]:
+def local_model_overrides(path: Path | None = None) -> dict[str, dict]:
     import tomllib
-    path = PROJECT_ROOT / "config/local.toml"
+    path = path or PROJECT_ROOT / "config/local.toml"
     if not path.exists():
         return {}
     return {k: dict(v) for k, v in tomllib.loads(path.read_text()).get("models", {}).items()}
 
 
-def persist_policy(keys, **fields) -> None:
+def persist_policy(keys, path: Path | None = None, **fields) -> None:
     """Save residency choices in config/local.toml (git-ignored) so they survive restarts."""
-    overrides = local_model_overrides()
+    overrides = local_model_overrides(path)
     for key in keys:
         overrides.setdefault(key, {}).update(fields)
-    _write_local_models(overrides)
+    _write_local_models(overrides, path)
 
 
-def _write_local_models(overrides: dict[str, dict]) -> None:
+def _write_local_models(overrides: dict[str, dict], path: Path | None = None) -> None:
     """Rewrite the [models.*] tables of config/local.toml, keeping everything else."""
-    path = PROJECT_ROOT / "config/local.toml"
+    path = path or PROJECT_ROOT / "config/local.toml"
     keep, skipping = [], False
     for line in (path.read_text().splitlines() if path.exists() else []):
         if line.strip().startswith("["):

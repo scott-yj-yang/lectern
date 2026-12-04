@@ -134,6 +134,7 @@ class Settings:
     models: dict[str, ModelSpec] = field(default_factory=dict)
     voices: dict[str, VoiceSpec] = field(default_factory=dict)
     studio: dict[str, Any] = field(default_factory=lambda: dict(STUDIO_DEFAULTS))
+    config_dir: Path = CONFIG_DIR
 
     @property
     def token_file(self) -> Path:
@@ -188,4 +189,5 @@ def load_settings(config_dir: Path | None = None) -> Settings:
         models=models,
         voices=voices,
         studio={**STUDIO_DEFAULTS, **main.get("studio", {})},
+        config_dir=cdir,
     )

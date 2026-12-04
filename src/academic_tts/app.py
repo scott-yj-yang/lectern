@@ -77,9 +77,11 @@ class AdminRequest(BaseModel):
     model: str | None = None
 
 
-def create_app(settings: Settings | None = None, runtime: Runtime | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, runtime: Runtime | None = None, *,
+               studio_overrides: dict | None = None) -> FastAPI:
     settings = settings or load_settings()
     runtime = runtime or Runtime(settings)
+    studio = _build_studio(settings, runtime, studio_overrides or {})
     cache = AudioCache(settings.cache_dir, int(float(settings.cache["max_size_gb"]) * 1e9), bool(settings.cache["enabled"]))
     inflight: dict[str, asyncio.Future] = {}
     voice_fingerprints: dict[str, str] = {}
@@ -131,6 +133,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         runtime.start()
+        studio.manager.start()
         for key, spec in settings.models.items():
             if spec.preload and model_installed(key):
                 runtime.load(key)
@@ -143,11 +146,12 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         finally:
             task.cancel()
             dog.cancel()
+            await asyncio.to_thread(studio.manager.stop, 10)
             await asyncio.to_thread(runtime.stop, 30)
             log.info("academic-tts stopped")
 
-    app = FastAPI(title="academic-tts", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None)
-    app.state.settings, app.state.runtime, app.state.cache = settings, runtime, cache
+    app = FastAPI(title="academic-tts", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.settings, app.state.runtime, app.state.cache, app.state.studio = settings, runtime, cache, studio
 
     @app.exception_handler(APIError)
     async def api_error(_: Request, exc: APIError):
@@ -437,4 +441,31 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     async def cache_clear():
         return {"removed": await asyncio.to_thread(cache.clear)}
 
+    from .studio.api import build_router
+
+    app.include_router(build_router(studio, authorize, APIError, started))
     return app
+
+
+def _build_studio(settings: Settings, runtime: Runtime, overrides: dict):
+    """The Audiobook Studio services (docs/AUDIOBOOKS.md); tests inject fakes via overrides."""
+    from .config import PROJECT_ROOT
+    from .studio.checks import Checker
+    from .studio.jobs import JobManager
+    from .studio.llm import LMStudio
+    from .studio.pipelines import CalibratePipeline, RenderPipeline, StudioServices, TakePipeline
+    from .studio.store import Store
+
+    store = Store(expand_path(settings.studio["data_dir"]))
+    settings.studio.update(store.read_json("settings.json", default={}) or {})  # choices made in the app
+    runtime.batch_holdoff_s = float(settings.studio.get("batch_holdoff_s", 60))
+    llm = overrides.get("llm") or LMStudio.from_settings(settings.studio)
+    checker = overrides.get("checker") or Checker(settings.studio["asr_repo"], settings.studio["asr_revision"])
+    services = StudioServices(store=store, runtime=runtime, settings=settings, llm=llm, checker=checker,
+                              results_dir=overrides.get("results_dir", PROJECT_ROOT / "results"),
+                              palette_path=overrides.get("palette_path", PROJECT_ROOT / "config" / "cues.toml"))
+    services.manager = JobManager(store, runtime, settings, llm,
+                                  {"take": TakePipeline(services), "render": RenderPipeline(services),
+                                   "calibrate": CalibratePipeline(services)},
+                                  keep_awake=overrides.get("keep_awake", True))
+    return services

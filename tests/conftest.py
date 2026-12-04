@@ -72,6 +72,7 @@ def settings(tmp_path: Path, monkeypatch):
     local = (
         f'[auth]\ntoken_file = "{tmp_path / "token"}"\nallowed_tailscale_logins = ["owner@example.com"]\n'
         f'[cache]\ndir = "{tmp_path / "cache"}"\n'
+        f'[studio]\ndata_dir = "{tmp_path / "studio"}"\noutput_dir = "{tmp_path / "Audiobooks"}"\n'
     )
     (cfg / "local.toml").write_text(local)
     monkeypatch.setattr(runtime_mod, "make_engine", lambda spec, path: FakeEngine(spec, path))

@@ -178,6 +178,40 @@ class StudioServices:
         name = _safe_name(f"{author} – {title}")
         return expand_path(self.studio.get("output_dir", "~/Audiobooks")) / name
 
+    # passages ------------------------------------------------------------------------
+
+    def passage(self, book_id: str, section_id: str, start: int, end: int) -> dict:
+        section = self.store.book(book_id).section(section_id)
+        paras = section.paragraphs[start:end]
+        sub = next((p.text for p in reversed(section.paragraphs[:start + 1]) if p.kind != "text"), None)
+        head = section.label.replace("Chapter ", "Ch. ") if section.label else section.title
+        title = f"{head} · {sub or section.title}" if section.label else head
+        return {"section_id": section.id, "start": start, "end": end, "title": title,
+                "words": sum(p.words for p in paras if p.kind == "text")}
+
+    def suggest_passages(self, book_id: str, mode: str = "suggest", count: int = 5) -> list[dict]:
+        """Paragraphs that make good samples: 120-450 words; 'suggest' favours lively prose
+        (dialogue, exclamations, questions), 'random' picks any."""
+        import random
+
+        book = self.store.book(book_id)
+        candidates = []
+        for section in book.sections:
+            if not section.include:
+                continue
+            for i, p in enumerate(section.paragraphs):
+                if p.kind == "text" and 120 <= p.words <= 450:
+                    score = p.text.count("!") * 3 + p.text.count("?") * 2 + p.text.count("“") + p.text.count('"')
+                    candidates.append((score, section.id, i))
+        if not candidates:
+            candidates = [(0, s.id, i) for s in book.sections if s.include
+                          for i, p in enumerate(s.paragraphs) if p.kind == "text"][:50]
+        if mode == "random":
+            picks = random.sample(candidates, min(count, len(candidates)))
+        else:
+            picks = sorted(candidates, key=lambda c: -c[0])[:count]
+        return [self.passage(book_id, sid, i, i + 1) for _score, sid, i in picks]
+
     # takes -----------------------------------------------------------------------------
 
     def create_take(self, book_id: str, passage: dict, settings: dict) -> tuple[dict, JobRecord]:
@@ -193,10 +227,7 @@ class StudioServices:
         self.store.update_book_meta(book_id, takes=number,
                                     status=meta.get("status") if meta.get("status") in ("rendering", "done") else "tuning")
         take_id = f"t_{book_id[2:]}_{number:03d}"
-        sub = next((p.text for p in reversed(section.paragraphs[:start + 1]) if p.kind != "text"), None)
-        title = f"{section.label or section.title}" + (f" · {sub}" if sub else f" · {section.title}" if section.label else "")
-        passage = {"section_id": section.id, "start": start, "end": end, "title": title,
-                   "words": sum(p.words for p in paras if p.kind == "text")}
+        passage = self.passage(book_id, section.id, start, end)
         take = {"id": take_id, "book_id": book_id, "number": number, "created_at": time.time(), "status": "queued",
                 "favorite": False, "settings": settings, "passage": passage, "duration_s": 0.0,
                 "audio_url": f"/studio/takes/{take_id}/audio", "segments": [], "checks": {}, "job_id": None}
@@ -513,6 +544,8 @@ class RenderPipeline:
         pause = float(advanced.get("paragraph_pause_s", 0.75))
         plans = {s.id: plan_units(s, cues, read_titles=advanced.get("read_titles", True), paragraph_pause_s=pause)
                  for s in sections}
+        folder = self.s.output_folder(book.author, book.title)
+        chapter_files: list[tuple[Path, str]] = []
         for n, section in enumerate(sections):
             units = plans[section.id]
             units_dir = jdir / "units" / section.id
@@ -522,26 +555,25 @@ class RenderPipeline:
                                   f"{section.title}")
                     meta = narrate_unit(self.s, c, units, i, units_dir, settings.get("voice"), priority=1)
                     chapter = c.job.chapters[n]
-                    chapter["status"] = "running" if i < len(units) - 1 else "done"
+                    chapter["status"] = "running"
                     chapter["progress"] = round((i + 1) / len(units), 3)
                     c.job.audio_done_s += meta["duration_s"] + units[i].gap_after_s
                     done_words = c.job.stats.get("narrate_words", 0)
                     c.set_eta(max(0, total_words - done_words) * _seconds_per_word(c.job))
                 yield Step("narrate", f"narrate:{section.id}:{unit.key}", narrate, "tts")
 
-        folder = self.s.output_folder(book.author, book.title)
-        chapter_files: list[tuple[Path, str]] = []
-        for n, section in enumerate(sections, 1):
-            name = _safe_name(f"{n:02d} – {section.title or section.label or section.id}") + ".m4a"
+            # Package each chapter as soon as it is narrated, so it can be played right away.
+            name = _safe_name(f"{n + 1:02d} – {section.title or section.label or section.id}") + ".m4a"
             path = folder / name
             chapter_files.append((path, section.spoken_title or section.title))
 
-            def package_chapter(c: JobContext, section=section, n=n, path=path):
-                c.set_current(f"Packaging chapter {n} of {len(sections)}")
-                audio, sr, _spans = assemble_units(plans[section.id], jdir / "units" / section.id)
+            def package_chapter(c: JobContext, section=section, n=n, path=path, units_dir=units_dir):
+                c.set_current(f"Packaging chapter {n + 1} of {len(sections)}")
+                audio, sr, _spans = assemble_units(plans[section.id], units_dir)
                 duration = encode_m4a(audio, sr, path, title=section.spoken_title or section.title, album=book.title,
-                                      artist=book.author, track=n)
-                c.job.chapters[n - 1].update({"status": "done", "progress": 1.0, "duration_s": round(duration, 1)})
+                                      artist=book.author, track=n + 1)
+                c.job.chapters[n].update({"status": "done", "progress": 1.0, "duration_s": round(duration, 1),
+                                          "file": str(path)})
                 c.job.output["folder"] = str(folder)
             yield Step("package", f"package:{section.id}", package_chapter, "none")
 
