@@ -39,6 +39,16 @@ enum Snapshot {
                     write(view, to: dir.appendingPathComponent("studio-\(tab.rawValue.lowercased())-\(suffix).png"))
                 }
                 state.tab = .tune
+                if CommandLine.arguments.contains("--demo"), let take = state.selectedTake {
+                    // Mid-playback: the player's time is faked, the word under it is highlighted.
+                    state.player.showPreview(take: take, at: 33.0, playing: true)
+                    try? await Task.sleep(for: .seconds(1.2))
+                    let view = window.contentView?.superview ?? window.contentView
+                    view?.layoutSubtreeIfNeeded()
+                    view?.display()
+                    write(view, to: dir.appendingPathComponent("studio-tune-playing-\(suffix).png"))
+                    state.player.stop()
+                }
                 if CommandLine.arguments.contains("--demo"), appearance == .aqua {
                     // The same screen while Take 4 is being generated.
                     var job = PreviewData.renderJob

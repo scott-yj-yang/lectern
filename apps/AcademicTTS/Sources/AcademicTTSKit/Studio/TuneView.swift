@@ -72,8 +72,7 @@ struct TuneView: View {
 
     @ViewBuilder private var content: some View {
         if let take = shownTake, !take.segments.isEmpty {
-            EnrichedTextView(take: take, mode: state.textMode, playingIndex: playingIndex(take)) { i in
-                let start = take.segments[i].startS
+            EnrichedTextView(take: take, mode: state.textMode, player: state.player) { start in
                 if state.player.takeID == take.id {
                     state.player.seek(to: start)
                     state.player.play()
@@ -92,11 +91,6 @@ struct TuneView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private func playingIndex(_ take: Take) -> Int? {
-        guard state.player.takeID == take.id else { return nil }
-        return CueLayout.segmentIndex(at: state.player.currentTime, in: take.segments)
     }
 }
 

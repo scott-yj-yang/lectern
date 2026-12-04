@@ -61,6 +61,18 @@ public enum SpanCueKey: AttributedStringKey {
     public static let name = "AcademicTTS.span"
 }
 
+/// Book text of a timed word (value: its index in the segment's `words`).
+public enum WordIndexKey: AttributedStringKey {
+    public typealias Value = Int
+    public static let name = "AcademicTTS.word"
+}
+
+/// Book text of a timed sentence (value: its index in the segment's `sentences`).
+public enum SentenceIndexKey: AttributedStringKey {
+    public typealias Value = Int
+    public static let name = "AcademicTTS.sentence"
+}
+
 private typealias UI = AttributeScopes.SwiftUIAttributes
 
 /// Builds the Tune screen's text from a take's segments: the unchanged book text with cue pills
@@ -95,15 +107,29 @@ public enum CueLayout {
         let textFont = segment.kind == .heading || segment.kind == .subheading
             ? Font.system(size: 17, weight: .semibold, design: .serif) : bodyFont
 
+        // Which word / sentence each scalar belongs to (nil maps: the take has no timings).
+        let wordAt = Self.indexMap(segment.words, count: n)
+        let sentenceAt = Self.indexMap(segment.sentences, count: n)
+
+        /// Book text [from, to), one piece per word / gap so each word can be highlighted.
         func book(_ from: Int, _ to: Int, span: String?) {
             guard to > from else { return }
-            var piece = AttributedString(String(String.UnicodeScalarView(scalars[from..<to])))
-            piece[UI.FontAttribute.self] = textFont
-            if let span, mode == .cues {
-                piece[SpanCueKey.self] = span
-                piece[UI.UnderlineStyleAttribute.self] = Text.LineStyle(pattern: .solid, color: Tint.blue)
+            var i = from
+            while i < to {
+                let w = wordAt?[i], s = sentenceAt?[i]
+                var j = i + 1
+                while j < to, wordAt?[j] == w, sentenceAt?[j] == s { j += 1 }
+                var piece = AttributedString(String(String.UnicodeScalarView(scalars[i..<j])))
+                piece[UI.FontAttribute.self] = textFont
+                if let w { piece[WordIndexKey.self] = w }
+                if let s { piece[SentenceIndexKey.self] = s }
+                if let span, mode == .cues {
+                    piece[SpanCueKey.self] = span
+                    piece[UI.UnderlineStyleAttribute.self] = Text.LineStyle(pattern: .solid, color: Tint.blue)
+                }
+                out.append(piece)
+                i = j
             }
-            out.append(piece)
         }
 
         func endsWithSpace() -> Bool { out.characters.last.map { $0.isWhitespace } ?? true }
@@ -185,6 +211,19 @@ public enum CueLayout {
         out[SegmentKey.self] = index
         if highlighted { out[NowPlayingKey.self] = true }
         return out
+    }
+
+    /// For each scalar offset, the timing (word or sentence) that covers it; ranges are clamped to
+    /// the text and a later timing never overwrites an earlier one. nil when there are no timings.
+    static func indexMap(_ timings: [TextTiming], count n: Int) -> [Int?]? {
+        guard !timings.isEmpty, n > 0 else { return nil }
+        var map = [Int?](repeating: nil, count: n)
+        for (k, t) in timings.enumerated() {
+            let lo = max(0, t.start), hi = min(n, t.end)
+            guard lo < hi else { continue }
+            for o in lo..<hi where map[o] == nil { map[o] = k }
+        }
+        return map
     }
 
     private static func inserted(_ s: String, font: Font) -> AttributedString {

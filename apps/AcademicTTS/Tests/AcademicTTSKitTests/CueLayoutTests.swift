@@ -139,14 +139,54 @@ struct CueLayoutTests {
         #expect(CueStyle.span.tint == Tint.blue)
     }
 
-    @Test func abSwitchKeepsTheSamePlaceInTheText() {
-        let a = PreviewData.takes[0]  // Take 3
-        let b = PreviewData.takes[1]  // Take 2, a little slower
+    @Test func abSwitchKeepsTheSamePlaceInTheText() throws {
+        let a = try decodeFixture(Take.self, "take")  // no word timings: same fraction of the paragraph
+        var b = a
+        b.id = "t_slower"
+        b.segments = a.segments.map {
+            TakeSegment(paragraphId: $0.paragraphId, startS: $0.startS * 1.045, endS: $0.endS * 1.045, text: $0.text, cues: $0.cues)
+        }
         let seg = a.segments[1]
         let t = seg.startS + (seg.endS - seg.startS) / 2
         let mapped = ABMapping.time(in: b, from: a, at: t)
         let other = b.segments[1]
         #expect(abs(mapped - (other.startS + (other.endS - other.startS) / 2)) < 0.001)
+    }
+
+    /// Round 2: every word (and sentence) of the book text is its own piece, so the renderer can
+    /// highlight it and a click can find it; the book text and the pills don't move.
+    @Test func wordsAndSentencesAreMarkedOnTheBookText() throws {
+        let seg = try decodeFixture(Take.self, "take_timed").segments[0]
+        for mode in TextMode.allCases {
+            let a = CueLayout.attributed(segment: seg, index: 0, mode: mode, highlighted: false)
+            var words: [Int: String] = [:]
+            var sentences: [Int: String] = [:]
+            for run in a.runs where run[InsertedTextKey.self] != true {
+                let piece = String(a[run.range].characters)
+                if let w = run[WordIndexKey.self] { words[w, default: ""] += piece }
+                if let s = run[SentenceIndexKey.self] { sentences[s, default: ""] += piece }
+            }
+            #expect(words.count == seg.words.count, "mode \(mode)")
+            for (i, w) in seg.words.enumerated() { #expect(words[i] == w.text(in: seg.text), "word \(i), mode \(mode)") }
+            #expect(sentences[0] == seg.sentences[0].text(in: seg.text))
+            #expect(sentences[1] == seg.sentences[1].text(in: seg.text))
+            #expect(CueLayout.bookText(of: a) == seg.text, "mode \(mode)")
+        }
+        let cued = CueLayout.attributed(segment: seg, index: 0, mode: .cues, highlighted: false)
+        let found = bookTextBeforePills(cued)
+        #expect(found.map(\.0.offset) == [80])
+        #expect(found.first?.1 == scalarPrefix(seg.text, 80))
+    }
+
+    @Test func outOfRangeTimingsAreClampedNotFatal() {
+        let seg = TakeSegment(paragraphId: "p", startS: 0, endS: 1, text: "Short text.", cues: [],
+                              words: [TextTiming(start: 0, end: 5, t0: 0, t1: 0.3), TextTiming(start: 6, end: 40, t0: 0.4, t1: 0.9),
+                                      TextTiming(start: 9, end: 3, t0: 0.95, t1: 1)])
+        let a = CueLayout.attributed(segment: seg, index: 0, mode: .plain, highlighted: false)
+        #expect(CueLayout.bookText(of: a) == "Short text.")
+        let marked = a.runs.compactMap { run in run[WordIndexKey.self].map { ($0, String(a[run.range].characters)) } }
+        #expect(marked.map(\.0) == [0, 1])
+        #expect(marked.map(\.1) == ["Short", "text."])
     }
 
     @Test func renderEstimateUsesThePlanConstants() {

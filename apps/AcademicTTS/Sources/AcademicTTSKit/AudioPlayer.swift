@@ -37,9 +37,36 @@ public final class AudioPlayer {
         return nil
     }
 
+    /// Set by `showPreview` (previews and `--snapshot`): a position without audio.
+    @ObservationIgnored private var isPreview = false
+
+    /// The exact position from AVPlayer's clock (not the 10 Hz `currentTime`), for the word
+    /// highlight, which polls it at 30 Hz while playing. Not observed: read it from a timeline.
+    public func playbackTime() -> Double {
+        guard !isPreview, player.currentItem != nil else { return currentTime }
+        let t = player.currentTime().seconds
+        return t.isFinite ? t : currentTime
+    }
+
+    /// Previews and snapshots: pretend a take is loaded at `time` without loading audio.
+    public func showPreview(take: Take, at time: Double, playing: Bool) {
+        player.replaceCurrentItem(with: nil)
+        isPreview = true
+        item = .take(take.id)
+        title = take.displayName
+        duration = take.durationS ?? 0
+        currentTime = time
+        isPlaying = playing
+        waveform = (0..<96).map { i in
+            let x = Double(i)
+            return Float(0.35 + 0.45 * abs(sin(x * 0.37) * cos(x * 0.11)) + 0.15 * abs(sin(x * 1.7)))
+        }
+    }
+
     public func load(file: URL, item: Item, title: String, startAt: Double = 0, autoplay: Bool = true,
                      waveform wantsWaveform: Bool = false) {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        isPreview = false
         let playerItem = AVPlayerItem(url: file)
         player.replaceCurrentItem(with: playerItem)
         self.item = item
@@ -87,6 +114,7 @@ public final class AudioPlayer {
 
     public func stop() {
         pause()
+        isPreview = false
         player.replaceCurrentItem(with: nil)
         item = nil
         title = ""

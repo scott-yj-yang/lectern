@@ -57,6 +57,10 @@ public final class AppState {
 
     public let player = AudioPlayer()
 
+    /// Demo and snapshots: the time relative dates are shown against ("Today 9:37 PM").
+    public var fixedNow: Date?
+    public var now: Date { fixedNow ?? Date() }
+
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var loadedStudioData = false
     @ObservationIgnored private var studioDataTask: Task<Void, Never>?
@@ -324,7 +328,7 @@ public final class AppState {
     }
 
     public func loadSection(bookID: String, sectionID: String) async {
-        guard sectionText(bookID: bookID, sectionID: sectionID) == nil else { return }
+        guard !isPreview, sectionText(bookID: bookID, sectionID: sectionID) == nil else { return }
         do {
             sectionTexts["\(bookID)/\(sectionID)"] = try await client.section(bookID: bookID, sectionID: sectionID)
         } catch {
@@ -491,7 +495,7 @@ public final class AppState {
     // MARK: - Errors
 
     func report(_ error: any Error) {
-        if error is CancellationError { return }
+        if error is CancellationError || isPreview { return }  // previews have no service
         if case APIClientError.unreachable(let why)? = error as? APIClientError {
             handle(.connection(.unreachable(why)))
             return
