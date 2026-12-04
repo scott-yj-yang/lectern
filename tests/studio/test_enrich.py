@@ -192,3 +192,13 @@ def test_expressiveness_zero_is_the_plain_baseline(tmp_path):
     assert build_request(window, {"expressiveness": 10}, PALETTE)[3] > 0
     llm = FakeLLM([])
     assert Enricher(llm, PALETTE, tmp_path).pending(make_windows(long), {"expressiveness": 0}) == []
+
+
+def test_expressiveness_zero_ignores_a_stale_cache(tmp_path):
+    """A window cached before the 0 = plain-read rule must not bring cues back."""
+    llm = FakeLLM([{"sentence": 1, "kind": "pause", "cue": "pause", "phrase": "and fewer still"}])
+    enricher = Enricher(llm, PALETTE, tmp_path)
+    window = make_windows(paras())[0]
+    stale = {"cues": {"s05.p002": [{"kind": "point", "name": "pause", "start": 40, "end": 40}]}, "requested": 1, "dropped": []}
+    (tmp_path / f"{enricher._key(window, {'expressiveness': 0})}.json").write_text(__import__("json").dumps(stale))
+    assert enricher.enrich(paras(), {"expressiveness": 0}) == {"s05.p002": [], "s05.p003": []}

@@ -249,6 +249,9 @@ class Enricher:
                 and not (self.cache_dir / f"{self._key(w, settings)}.json").exists()]
 
     def _one(self, window: Window, settings: dict) -> dict[str, list[Cue]]:
+        if int(settings.get("expressiveness", 35)) <= 0:
+            self.stats["skipped"] += 1
+            return {p.id: [] for p in window.paragraphs}  # the plain read, whatever is cached
         key = self._key(window, settings)
         path = self.cache_dir / f"{key}.json"
         if path.exists():

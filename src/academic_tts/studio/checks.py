@@ -31,6 +31,14 @@ def word_error_rate(reference: str, hypothesis: str) -> float:
     return round(prev[-1] / len(ref), 4)
 
 
+def transcript_from_segments(segments: list[dict], duration_s: float, margin_s: float = 0.25) -> str:
+    """Join Whisper segments, dropping any that start at or after the end of the clip: Whisper
+    invents text on the zero padding of its last 30 s window (observed 2026-12-04: segments at
+    69.2-97.8 s for a 69.4 s clip turned a correct narration into WER 0.30)."""
+    keep = [s["text"].strip() for s in segments if float(s.get("start", 0.0)) < duration_s - margin_s]
+    return " ".join(t for t in keep if t)
+
+
 class Checker:
     """Whisper large-v3-turbo from the pinned local snapshot. Must run on the GPU worker
     (submit it as a batch job); loads lazily, about 1.6 GB."""
@@ -55,7 +63,11 @@ class Checker:
         if sr != 16000:
             g = gcd(16000, sr)
             audio = resample_poly(np.asarray(audio, dtype=np.float32), 16000 // g, sr // g).astype(np.float32)
-        return model.generate(audio, language="en").text.strip()
+        result = model.generate(audio, language="en", condition_on_previous_text=False)
+        segments = getattr(result, "segments", None)
+        if not segments:
+            return result.text.strip()
+        return transcript_from_segments(segments, len(audio) / 16000)
 
     def unload(self) -> None:
         if self.model is not None:
