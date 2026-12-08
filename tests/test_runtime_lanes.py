@@ -9,8 +9,8 @@ import time
 
 import pytest
 
-from academic_tts import runtime as runtime_mod
-from academic_tts.runtime import Preempted, QueueFull, Runtime
+from lectern import runtime as runtime_mod
+from lectern.runtime import Preempted, QueueFull, Runtime
 
 
 @pytest.fixture

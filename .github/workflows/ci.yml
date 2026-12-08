@@ -37,4 +37,4 @@ jobs:
       - name: Toolchain
         run: swift --version
       - name: swift test
-        run: swift test --package-path apps/AcademicTTS
+        run: swift test --package-path apps/Lectern

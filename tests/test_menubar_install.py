@@ -1,21 +1,21 @@
-"""The menu bar launch agent starts the SwiftUI app; `atts menubar --python` keeps the
+"""The menu bar launch agent starts the SwiftUI app; `lectern menubar --python` keeps the
 old PyObjC menu as a fallback."""
 
 from __future__ import annotations
 
-from academic_tts import cli
+from lectern import cli
 
 
 def test_app_template_launches_swiftui_binary():
     text = cli.render_menubar_plist(python=False)
-    assert "Academic TTS.app/Contents/MacOS/AcademicTTS" in text
-    assert "academic_tts.menubar" not in text and "@HOME@" not in text and "@PROJECT@" not in text
+    assert "Lectern.app/Contents/MacOS/Lectern" in text
+    assert "lectern.menubar" not in text and "@HOME@" not in text and "@PROJECT@" not in text
     assert "<key>SuccessfulExit</key>" in text   # quitting keeps it closed until next login
 
 
 def test_python_template_is_the_fallback():
     text = cli.render_menubar_plist(python=True)
-    assert "academic_tts.menubar" in text and "AcademicTTS.app" not in text
+    assert "lectern.menubar" in text and "Lectern.app" not in text
 
 
 def test_login_launch_is_marked():
@@ -26,7 +26,7 @@ def test_login_launch_is_marked():
 
 def test_running_copies_match_the_app_binary_only(monkeypatch, tmp_path):
     """Reinstalling quits copies of the app that launchd doesn't own (opened by hand); nothing else."""
-    exe = tmp_path / "Academic TTS.app/Contents/MacOS/AcademicTTS"
+    exe = tmp_path / "Lectern.app/Contents/MacOS/Lectern"
     listing = "\n".join([
         f"  101 {exe} --login",
         f"  102 {exe}",
@@ -43,7 +43,7 @@ def test_running_copies_match_the_app_binary_only(monkeypatch, tmp_path):
 
 
 def test_quit_app_copies_terminates_then_waits(monkeypatch, tmp_path):
-    exe = tmp_path / "AcademicTTS"
+    exe = tmp_path / "Lectern"
     alive = {101, 102}
     sent = []
 

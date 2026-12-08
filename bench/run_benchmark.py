@@ -27,7 +27,7 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from academic_tts.config import load_settings  # noqa: E402
+from lectern.config import load_settings  # noqa: E402
 
 CORPUS = json.loads((ROOT / "bench/passages/academic.json").read_text())
 WARM_CATEGORIES = ["short", "long_complex", "neuro_terms", "ml_terms", "math", "numbers", "abbreviations", "paragraphs"]
@@ -67,7 +67,7 @@ class Bench:
         t0 = time.perf_counter()
         headers = {"X-ATTS-No-Cache": "1"} if bypass else {}
         try:
-            r = await self.client.post("/v1/audio/speech", json={"model": "academic-tts", "voice": voice, "input": text, "response_format": "mp3"}, headers=headers)
+            r = await self.client.post("/v1/audio/speech", json={"model": "lectern", "voice": voice, "input": text, "response_format": "mp3"}, headers=headers)
         except httpx.HTTPError as e:
             return {"ok": False, "error": repr(e), "latency_s": time.perf_counter() - t0}
         latency = time.perf_counter() - t0

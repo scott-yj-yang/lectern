@@ -14,7 +14,7 @@ authority:
 
 The vocabulary is **open**: cues are ordinary text, not special tokens ("There is no fixed tag list …
 any short descriptor is accepted" — vLLM recipe). Nothing here guarantees that a given wording works
-on our 8-bit/BF16 MLX build; `atts studio calibrate` measures that (see *Calibration* below), and only
+on our 8-bit/BF16 MLX build; `lectern studio calibrate` measures that (see *Calibration* below), and only
 cues that pass go into the enrichment palette (`config/cues.toml`).
 
 ## The five forms
@@ -84,7 +84,7 @@ token, codebook heads capped at 30) come from SGLang-Omni; the report's own eval
 
 ## Calibration (what actually works here)
 
-`atts studio calibrate` synthesizes probe sentences with each candidate cue and without it (same text,
+`lectern studio calibrate` synthesizes probe sentences with each candidate cue and without it (same text,
 same voice), then measures:
 
 * **Spoken-cue check** — Whisper (large-v3-turbo) transcript must not contain the cue's words and must

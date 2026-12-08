@@ -1,39 +1,39 @@
 # Troubleshooting
 
-Start with `atts doctor` — it checks dependencies, the GPU, weights, memory, disk, the
+Start with `lectern doctor` — it checks dependencies, the GPU, weights, memory, disk, the
 service, the API (including an OpenReader-shaped request) and Tailscale.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| OpenReader: "Cannot reach …" | service down, or Tailscale off on the client | `atts status`; on the client `curl https://<mac-studio>.<tailnet>.ts.net/health` |
-| OpenReader: "the server rejected the API key (401)" | token missing/rotated | `atts token --show`, paste into OpenReader's API key |
-| 403 "This tailnet identity is not allowed" | request came through Serve from a login not in `config/local.toml` | add the login to `allowed_tailscale_logins`, `atts restart` |
+| OpenReader: "Cannot reach …" | service down, or Tailscale off on the client | `lectern status`; on the client `curl https://<mac-studio>.<tailnet>.ts.net/health` |
+| OpenReader: "the server rejected the API key (401)" | token missing/rotated | `lectern token --show`, paste into OpenReader's API key |
+| 403 "This tailnet identity is not allowed" | request came through Serve from a login not in `config/local.toml` | add the login to `allowed_tailscale_logins`, `lectern restart` |
 | "Unknown voice 'x'. Available voices: […]" | typo in OpenReader's Voices field, or the voice's model is not installed | use an id from the list |
-| First sentence after a break takes 15–30 s | Drama 3 was released after the idle timeout (or never loaded since start-up) and is loading | press *Load now* in the menu bar before reading, or lengthen the timeout (`atts idle 2h`) |
-| Menu bar icon missing | it was quit (menu or Activity Monitor) | open **Academic TTS** (Spotlight / `~/Applications`), or `atts menubar`; errors in `~/Library/Logs/academic-tts/menubar.err.log` |
+| First sentence after a break takes 15–30 s | Drama 3 was released after the idle timeout (or never loaded since start-up) and is loading | press *Load now* in the menu bar before reading, or lengthen the timeout (`lectern idle 2h`) |
+| Menu bar icon missing | it was quit (menu or Activity Monitor) | open **Lectern** (Spotlight / `~/Applications`), or `lectern menubar`; errors in `~/Library/Logs/lectern/menubar.err.log` |
 | Nothing works after the Mac rebooted | FileVault: nothing starts until you log in | log in once (planned reboots: `sudo fdesetup authrestart`) |
-| 503 "insufficient_memory" | macOS reports less free memory than the model needs + 4 GB | close large apps, or `atts unload`; check `atts status` |
+| 503 "insufficient_memory" | macOS reports less free memory than the model needs + 4 GB | close large apps, or `lectern unload`; check `lectern status` |
 | 503 "queue_full" | >16 requests waiting (several devices prefetching at once) | transient; OpenReader retries |
 | Playback pauses between sentences above ~1.7× | Drama 3 BF16 generates at RTF ≈ 0.58 | use `drama3-narrator-int8` (≈ 1.9–2×) or listen slower |
-| A sentence sounds wrong and *Retry* plays the same audio | the server cache returns the stored clip | `atts cache-clear` (or send `X-ATTS-No-Cache: 1`) |
+| A sentence sounds wrong and *Retry* plays the same audio | the server cache returns the stored clip | `lectern cache-clear` (or send `X-ATTS-No-Cache: 1`) |
 | A technical term is mispronounced | model's reading | add it to `config/pronunciations.toml` (normalization is on), or use OpenReader *Replacements* |
-| Service keeps restarting | crash loop; launchd throttles restarts to every 15 s | `atts logs`, `~/Library/Logs/academic-tts/launchd.err.log` |
+| Service keeps restarting | crash loop; launchd throttles restarts to every 15 s | `lectern logs`, `~/Library/Logs/lectern/launchd.err.log` |
 | Port 8000 already in use | another local server | change `server.port` in `config/local.toml` and the Serve target |
 
 ## Logs
-* `atts logs -f` — the gateway log (one line per request: voice, characters, a hash of the
+* `lectern logs -f` — the gateway log (one line per request: voice, characters, a hash of the
   text, generation time, audio duration, RTF; never the text itself).
-* `~/Library/Logs/academic-tts/launchd.err.log` — warnings and crashes.
+* `~/Library/Logs/lectern/launchd.err.log` — warnings and crashes.
 
 ## Checking a single request
 ```bash
-TOKEN=$(atts token --show)
+TOKEN=$(lectern token --show)
 curl -s -o /tmp/t.mp3 -D - -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"model":"academic-tts","voice":"drama3-narrator","input":"Proprioception was impaired."}' \
+  -d '{"model":"lectern","voice":"drama3-narrator","input":"Proprioception was impaired."}' \
   http://127.0.0.1:8000/v1/audio/speech | grep -i '^x-atts'
 ```
 Headers report the cache state, generation seconds and audio seconds.
 
 ## Offline operation
 The service sets `HF_HUB_OFFLINE=1`; weights are resolved from the local cache by pinned
-revision. If `atts doctor` reports a model as missing, re-run `scripts/install.sh` while online.
+revision. If `lectern doctor` reports a model as missing, re-run `scripts/install.sh` while online.

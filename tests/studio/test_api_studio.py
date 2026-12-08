@@ -21,7 +21,7 @@ P2 = "The wallowing ascent had taken nearly all day, the descent only about a mi
 def api(settings, tmp_path):
     from fastapi.testclient import TestClient
 
-    from academic_tts.app import create_app
+    from lectern.app import create_app
 
     settings.studio.update({"batch_holdoff_s": 0, "enrich_holdoff_s": 0, "asr_check": False,
                             "output_dir": str(tmp_path / "Audiobooks"), "data_dir": str(tmp_path / "studio")})
@@ -334,7 +334,7 @@ def test_sections_say_what_is_queued_rendered_and_needs_attention(api, monkeypat
     assert r["job_id"] == job["id"] and r["failed_units"] == 0 and r["issues"] == [] and r["settings"]["voice"]
     assert r["from_take"] is None
 
-    from academic_tts.studio import pipelines
+    from lectern.studio import pipelines
 
     def broken(*a, **k):
         raise RuntimeError("disk full")

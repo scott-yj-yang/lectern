@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from academic_tts.config import PROJECT_ROOT
-from academic_tts.studio.cues import (Cue, cue_positions_valid, load_palette, normalize_protected, render_tts_text,
+from lectern.config import PROJECT_ROOT
+from lectern.studio.cues import (Cue, cue_positions_valid, load_palette, normalize_protected, render_tts_text,
                                       valid_cue_words)
 
 TEXT = "It fell quickly. The wallowing ascent had taken nearly all day, the descent only about a minute."

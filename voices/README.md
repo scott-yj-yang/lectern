@@ -23,7 +23,7 @@ generated at 44.1 kHz; all twelve transcribed exactly (Whisper WER 0); three wer
 2009 (male, ~127 Hz) and 2005 (male, ~159 Hz). In separate sentence requests their pitch stays
 within 4–9% of the reference. The other candidates stay in `drama3-candidates/` (git-ignored).
 To make more: `.venv/bin/python bench/design_voices.py --seeds 12 --first-seed 3000`, listen,
-then add a `[voices.…]` block like the existing ones and `atts restart`.
+then add a `[voices.…]` block like the existing ones and `lectern restart`.
 
 ## Using your own voice
 The Fish Audio Community License (§IV(b)) forbids imitating an identifiable person without
@@ -39,6 +39,6 @@ consent; your own voice is fine.
    ref_audio = "voices/me.wav"
    ref_text_file = "voices/me.txt"
    ```
-4. `atts restart`. The new id appears in OpenReader's voice list (or add it to the manual list).
+4. `lectern restart`. The new id appears in OpenReader's voice list (or add it to the manual list).
 
 Audio files here are git-ignored and kept private (directory 0700, files 0600).

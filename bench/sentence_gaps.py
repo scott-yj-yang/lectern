@@ -8,16 +8,16 @@ Used to check the sentence pause at Drama 3 chunk joins (docs/AUDIOBOOKS.md, "Pa
 import json, statistics, sys
 from pathlib import Path
 import numpy as np
-from academic_tts.config import load_settings
-from academic_tts.studio.align import word_spans
-from academic_tts.studio.assemble import read_flac
-from academic_tts.studio.cues import Cue, normalize_protected
-from academic_tts.studio.pipelines import plan_units, _normalizer, _sentence_spans, _MARKERS
-from academic_tts.studio.store import Store
+from lectern.config import load_settings
+from lectern.studio.align import word_spans
+from lectern.studio.assemble import read_flac
+from lectern.studio.cues import Cue, normalize_protected
+from lectern.studio.pipelines import plan_units, _normalizer, _sentence_spans, _MARKERS
+from lectern.studio.store import Store
 from mlx_audio.tts.models.fish_drama3.chunking import split_text
 
 S = load_settings()
-st = Store(Path.home() / "Library/Application Support/academic-tts/studio")
+st = Store(Path.home() / "Library/Application Support/lectern/studio")
 
 def longest_quiet(audio, sr, t0, t1, thr):
     a, b = max(0, int((t0 - 0.3) * sr)), min(len(audio), int((t1 + 0.3) * sr))

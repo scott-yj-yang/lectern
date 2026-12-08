@@ -9,8 +9,8 @@ import subprocess
 
 import numpy as np
 
-from academic_tts.audio import ffmpeg_path
-from academic_tts.studio.assemble import build_m4b, concat, encode_m4a, read_flac, silence, write_flac
+from lectern.audio import ffmpeg_path
+from lectern.studio.assemble import build_m4b, concat, encode_m4a, read_flac, silence, write_flac
 
 SR = 44100
 

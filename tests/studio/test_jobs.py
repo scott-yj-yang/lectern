@@ -10,9 +10,9 @@ from concurrent.futures import Future
 
 import pytest
 
-from academic_tts.studio.jobs import JobManager, Step
-from academic_tts.studio.llm import LLMError
-from academic_tts.studio.store import Store
+from lectern.studio.jobs import JobManager, Step
+from lectern.studio.llm import LLMError
+from lectern.studio.store import Store
 
 
 class FakeRuntime:
@@ -246,7 +246,7 @@ def test_pause_resume_cancel(tmp_path):
 
 
 def test_step_interrupted_is_redone(tmp_path):
-    from academic_tts.studio.jobs import StepInterrupted
+    from lectern.studio.jobs import StepInterrupted
 
     calls = []
 
@@ -346,7 +346,7 @@ def test_narration_runs_without_lm_studio(tmp_path):
 
 def test_memory_refusal_pauses_for_memory_and_resumes(tmp_path):
     """C2: Drama 3 not fitting is a pause (reason memory), not a terminal failure."""
-    from academic_tts.runtime import MemoryBudgetExceeded
+    from lectern.runtime import MemoryBudgetExceeded
 
     log, fail = [], {"on": True}
 
@@ -397,7 +397,7 @@ def test_failed_job_can_be_resumed(tmp_path):
 
 def test_runtime_shutdown_keeps_render_resumable(tmp_path):
     """C2: JobCancelled from a stopping runtime must leave the render resumable, not failed."""
-    from academic_tts.runtime import JobCancelled
+    from lectern.runtime import JobCancelled
 
     class Stopping(FakePipeline):
         def steps(self, ctx):

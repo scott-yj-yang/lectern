@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from academic_tts.studio.sentences import split_sentences
+from lectern.studio.sentences import split_sentences
 
 CASES = [
     ("Mr. Smith went to Washington. He arrived on Monday.", ["Mr. Smith went to Washington.", "He arrived on Monday."]),
