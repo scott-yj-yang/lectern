@@ -232,6 +232,26 @@ def test_sections_report_rendered_chapters(api):
     assert rendered["file"].endswith(".m4a") and rendered["duration_s"] > 0 and rendered["finished_at"] > 0
 
 
+def test_a_rendered_chapter_whose_file_is_gone_needs_attention(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01", "s02"]})
+    assert _wait_job(c, r.json()["id"], timeout=60)["status"] == "done"
+    sections = {s["id"]: s for s in c.get(f"/studio/books/{book['id']}").json()["sections"]}
+    gone = Path(sections["s02"]["rendered"]["file"])
+    gone.unlink()
+    sections = {s["id"]: s for s in c.get(f"/studio/books/{book['id']}").json()["sections"]}
+    assert sections["s01"]["render_state"] is None and sections["s01"]["rendered"] is not None
+    assert sections["s02"]["rendered"] is None
+    st = sections["s02"]["render_state"]
+    assert st["state"] == "missing" and st["position"] is None and gone.name in st["message"]
+    # Rendering it again clears it.
+    r = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s02"]})
+    assert _wait_job(c, r.json()["id"], timeout=60)["status"] == "done"
+    s02 = next(s for s in c.get(f"/studio/books/{book['id']}").json()["sections"] if s["id"] == "s02")
+    assert s02["render_state"] is None and s02["rendered"] is not None
+
+
 def test_align_endpoint_backfills_word_timings(api, monkeypatch):
     from .test_pipelines import FakeAligner
 

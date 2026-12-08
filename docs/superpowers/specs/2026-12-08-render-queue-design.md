@@ -36,11 +36,15 @@ After a chapter is packaged: `units`, `failed_units`, `wer` (word-weighted, null
 ### Book sections (`book.sections[]`)
 * `rendered` (exists) gains `job_id`, `failed_units`, `wer`, `issues`, `settings` (the style it was
   rendered with: voice, expressiveness, direction, advanced) and `from_take` (take id or null).
-* `render_state`: `null` or `{"state": "rendering"|"queued"|"paused"|"failed", "job_id": str,
+* `render_state`: `null` or `{"state": "rendering"|"queued"|"paused"|"failed"|"missing", "job_id": str,
   "progress": 0..1, "position": int|null, "message": str|null}` — the newest unfinished render
   that includes the section (`rendering` = being narrated now; `queued` = waiting in the queue or
   later in the running job; `position` = the job's place in the queue, 1 = running/next;
-  `failed` = its last render failed before this chapter was finished).
+  `failed` = its last render failed before this chapter was finished; `missing` = the newest
+  rendered file of the chapter is gone and no older one exists — `rendered` is then `null` and
+  `message` names the file). The app shows `missing` as "File missing" (needs attention) unless
+  the section is excluded. Renders paused by the user are not scheduled: their `est_start_at` /
+  `est_finish_at` are `null` and the queue's `est_finish_at` leaves them out.
 * Book gains `updated_at` (newest of: added, a take, a job created/finished).
 
 ### Jobs (`job` summaries)

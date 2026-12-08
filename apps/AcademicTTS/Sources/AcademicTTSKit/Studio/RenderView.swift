@@ -345,7 +345,7 @@ private struct RenderProgress: View {
         var parts: [String] = []
         if let s = job.settings {
             parts.append(state.voiceName(s.voice))
-            parts.append("Expressive \(s.expressiveness)")
+            parts.append(ChapterStateText.style(s))
             if !s.direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("your direction") }
         }
         if let started = job.startedAt { parts.append("started \(Format.time(started))") }

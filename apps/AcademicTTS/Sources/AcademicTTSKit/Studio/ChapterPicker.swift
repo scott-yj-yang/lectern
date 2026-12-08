@@ -459,7 +459,7 @@ private struct ChapterStateCell: View {
         case .queued: return "clock"
         case .paused: return "pause.circle.fill"
         case .failed: return "exclamationmark.octagon.fill"
-        case .renderedWithIssues: return "exclamationmark.triangle.fill"
+        case .renderedWithIssues, .fileMissing: return "exclamationmark.triangle.fill"
         case .rendered: return "checkmark.circle.fill"
         case .notRendered: return "circle"
         case .excluded: return "minus.circle"
@@ -471,7 +471,7 @@ private struct ChapterStateCell: View {
         case .rendering, .queued: return Tint.blue
         case .paused, .notRendered, .excluded: return .secondary
         case .failed: return Tint.red
-        case .renderedWithIssues: return Tint.orange
+        case .renderedWithIssues, .fileMissing: return Tint.orange
         case .rendered: return Tint.green
         }
     }
@@ -507,6 +507,13 @@ public struct ChapterIssuesView: View {
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
                 Text("Select it and render it again.")
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            case .fileMissing(let message):
+                Text("It was rendered, but its chapter file was deleted or moved:")
+                    .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                Text(message ?? "The chapter file is gone.")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Tint.orange).fixedSize(horizontal: false, vertical: true)
+                Text("Put the file back in the book's folder, or select the chapter and render it again.")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             default:
                 if let r = section.rendered {

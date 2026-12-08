@@ -15,6 +15,8 @@ public enum ChapterState: Equatable, Sendable {
     case paused(progress: Double)
     /// Its last render failed before this chapter was finished.
     case failed(message: String?)
+    /// It was rendered, but the chapter file is gone (deleted or moved).
+    case fileMissing(message: String?)
     /// Rendered, but paragraphs failed the speech check after the retry.
     case renderedWithIssues(failed: Int)
     case rendered
@@ -28,17 +30,21 @@ public enum ChapterState: Equatable, Sendable {
         case .queued?: self = .queued(position: section.renderState?.position); return
         case .paused?: self = .paused(progress: section.renderState?.progress ?? 0); return
         case .failed?: self = .failed(message: section.renderState?.message); return
-        case .unknown?, nil: break
+        case .missing?, .unknown?, nil: break
         }
         if !section.include { self = .excluded; return }
+        if section.renderState?.state == .missing, section.rendered == nil {
+            self = .fileMissing(message: section.renderState?.message); return
+        }
         guard let rendered = section.rendered else { self = .notRendered; return }
         self = rendered.failedUnits > 0 ? .renderedWithIssues(failed: rendered.failedUnits) : .rendered
     }
 
-    /// The last render failed, or paragraphs failed the speech check. (Not rendered yet is "to do".)
+    /// The last render failed, paragraphs failed the speech check, or the file is gone.
+    /// (Not rendered yet is "to do".)
     public var needsAttention: Bool {
         switch self {
-        case .failed, .renderedWithIssues: return true
+        case .failed, .renderedWithIssues, .fileMissing: return true
         default: return false
         }
     }
@@ -63,6 +69,7 @@ public enum ChapterState: Equatable, Sendable {
         case .queued: return "Queued"
         case .paused: return "Paused"
         case .failed: return "Last render failed"
+        case .fileMissing: return "File missing"
         case .renderedWithIssues(let n): return "\(n) paragraph\(n == 1 ? "" : "s") failed"
         case .rendered: return "Rendered"
         case .notRendered: return "Not rendered"
@@ -90,6 +97,8 @@ public enum ChapterStateText {
         switch ChapterState(section) {
         case .failed(let message):
             return message ?? "The render stopped before this chapter was finished"
+        case .fileMissing(let message):
+            return message ?? "The chapter file is gone"
         case .paused(let p):
             let mine = section.renderState?.message
             return [p > 0 ? "at \(Format.percent(p))" : nil, mine].compactMap { $0 }.joined(separator: " · ").nilIfEmpty

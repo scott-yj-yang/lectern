@@ -452,7 +452,8 @@ class StudioServices:
     def section_states(self, book_id: str) -> tuple[dict, dict]:
         """Per section: `rendered` (the newest rendered chapter file that still exists, with what
         its checks found) and `render_state` (queued / rendering / paused in an unfinished render,
-        or failed when its last render failed before finishing it)."""
+        or failed when its last render failed before finishing it, or missing when the newest
+        rendered file of a chapter is gone)."""
         jobs = [j for j in self.manager.jobs() if j.kind == "render" and j.book_id == book_id]   # newest first
         rendered: dict[str, dict] = {}
         for job in jobs:
@@ -485,6 +486,16 @@ class StudioServices:
                     continue
                 states[sid] = {"state": "failed", "job_id": job.id, "progress": float(chapters.get(sid, {}).get("progress", 0)),
                                "position": None, "message": job.message}
+        newest_done: set[str] = set()
+        for job in jobs:                       # newest first: only a chapter's latest file counts
+            for ch in job.chapters:
+                sid, path = ch.get("section_id"), ch.get("file")
+                if ch.get("status") != "done" or not path or sid in newest_done:
+                    continue
+                newest_done.add(sid)
+                if sid not in rendered and sid not in states:
+                    states[sid] = {"state": "missing", "job_id": job.id, "progress": 1.0, "position": None,
+                                   "message": f"The chapter file is gone: {Path(path).name}"}
         return rendered, states
 
     def _stored_checks(self, job_id: str, section_id: str) -> dict:

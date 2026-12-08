@@ -74,6 +74,24 @@ struct ChapterStatesTests {
         #expect(ChapterState(excludedButQueued) == .queued(position: 2))
     }
 
+    /// A rendered chapter whose file was deleted or moved needs attention; it can be rendered again.
+    @Test func aChapterWhoseFileIsGoneNeedsAttention() {
+        let gone = Self.section("s20", "Chapter 9", "The South Dome",
+                                state: SectionRenderState(state: .missing, jobId: "j0", progress: 1,
+                                                          message: "The chapter file is gone: 09 - The South Dome.m4a"))
+        let state = ChapterState(gone)
+        #expect(state == .fileMissing(message: "The chapter file is gone: 09 - The South Dome.m4a"))
+        #expect(state.needsAttention && !state.isLocked && !state.isInProgress)
+        #expect(state.title == "File missing")
+        #expect(ChapterStateText.detail(gone) == "The chapter file is gone: 09 - The South Dome.m4a")
+        #expect(ChapterFilter.attention.includes(gone) && ChapterFilter.toDo.includes(gone))
+        #expect(!ChapterFilter.rendered.includes(gone))
+        // Excluded on the Chapters tab: the file being gone doesn't matter.
+        var excluded = gone
+        excluded.include = false
+        #expect(ChapterState(excluded) == .excluded)
+    }
+
     @Test func titlesSayWhatIsGoingOn() {
         #expect(ChapterState.rendering(progress: 0.22).title == "Rendering 22%")
         #expect(ChapterState.queued(position: 1).title == "Queued · this render")

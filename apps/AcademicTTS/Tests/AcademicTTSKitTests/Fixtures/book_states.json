@@ -50,7 +50,11 @@
      "words": 3065, "est_audio_s": 1186.0, "rendered": null,
      "render_state": {"state": "migrating", "job_id": "j_x"}},
     {"id": "s19", "index": 19, "label": "Appendix A", "title": "Legislation", "kind": "appendix", "include": true,
-     "words": 1823, "est_audio_s": 706.0, "render_state": "garbage"}
+     "words": 1823, "est_audio_s": 706.0, "render_state": "garbage"},
+    {"id": "s20", "index": 20, "label": "Chapter 17", "title": "The South Dome", "kind": "chapter", "include": true,
+     "words": 2210, "est_audio_s": 855.0, "rendered": null,
+     "render_state": {"state": "missing", "job_id": "j_20261203_1630_ab12", "progress": 1.0, "position": null,
+                      "message": "The chapter file is gone: 17 - The South Dome.m4a"}}
   ],
   "output": {"folder": "/Users/scottyang/Audiobooks/John Muir – The Yosemite", "m4b": null}
 }

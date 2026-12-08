@@ -142,6 +142,9 @@ struct RenderQueueContractTests {
         #expect(try section("s18").renderState?.state == .unknown)  // a state this app doesn't know
         #expect(try section("s19").renderState == nil)  // unreadable: ignored
         #expect(try section("s19").title == "Legislation")
+        let missing = try #require(try section("s20").renderState)
+        #expect(missing.state == .missing && missing.position == nil && missing.progress == 1)
+        #expect(missing.message == "The chapter file is gone: 17 - The South Dome.m4a")
     }
 
     @Test func renderedChaptersReportIssuesAndStyle() throws {

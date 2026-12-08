@@ -712,6 +712,8 @@ public enum SectionRenderKind: String, LenientStringEnum, CaseIterable {
     case paused
     /// Its last render failed before this chapter was finished.
     case failed
+    /// It was rendered, but its newest chapter file is gone (deleted or moved).
+    case missing
     case unknown
     public static var fallback: SectionRenderKind { .unknown }
 }
