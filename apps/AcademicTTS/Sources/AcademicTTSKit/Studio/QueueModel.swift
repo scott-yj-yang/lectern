@@ -231,10 +231,18 @@ public enum QueueText {
                                  locale: Locale = .current) -> String? {
         guard let queue, !queue.jobs.isEmpty else { return nil }
         if queue.held { return "Queue paused · \(queue.jobs.count) waiting" }
-        let more = queue.jobs.count - 1
+        // Renders you paused wait for you, not in line.
+        let paused = queue.jobs.filter { $0.job.isPausedByUser }.count
+        let more = max(0, queue.jobs.count - paused - 1)
         let finish = queue.estFinishAt.map { Format.clockTime($0, now: now, calendar: calendar, locale: locale) }
-        if more == 0 { return finish.map { "Nothing after it · done ≈ \($0)" } }
-        return "Then \(more) more" + (finish.map { " · all done ≈ \($0)" } ?? "")
+        if more == 0 {
+            let head = paused > 0 ? "\(paused) paused after it" : "Nothing after it"
+            return finish.map { "\(head) · done ≈ \($0)" } ?? (paused > 0 ? head : nil)
+        }
+        var parts = ["Then \(more) more"]
+        if paused > 0 { parts.append("\(paused) paused") }
+        if let finish { parts.append("all done ≈ \(finish)") }
+        return parts.joined(separator: " · ")
     }
 
     /// The Rendering page's subtitle: "3 renders · queue finishes ≈ Tue 9:40 PM".

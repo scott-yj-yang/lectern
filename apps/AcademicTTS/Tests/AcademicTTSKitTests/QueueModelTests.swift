@@ -232,6 +232,13 @@ struct QueueModelTests {
         #expect(line(Self.queue([Self.job("run", status: .queued, reason: .held), Self.job("a")], held: true)) == "Queue paused · 2 waiting")
         #expect(line(RenderQueue()) == nil)
         #expect(line(nil) == nil)
+        // Renders you paused wait for you, not in line.
+        let paused = Self.queue([Self.job("run", status: .running), Self.job("a"), Self.job("p", status: .paused, reason: .user)],
+                                finish: Self.now + 3_600)
+        #expect(line(paused) == "Then 1 more · 1 paused · all done ≈ 11:00")
+        let onlyPaused = Self.queue([Self.job("run", status: .running), Self.job("p", status: .paused, reason: .user)],
+                                    finish: Self.now + 3_600)
+        #expect(line(onlyPaused) == "1 paused after it · done ≈ 11:00")
     }
 
     @Test func queueSummaryForThePage() {
