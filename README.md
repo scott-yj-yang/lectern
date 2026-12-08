@@ -67,9 +67,9 @@ passage — ⌘B switches between them at the same word.
 </td>
 <td width="50%" valign="top">
 
-**Watch it from the menu bar.** The panel shows the job's phase and time left, whether Drama 3
-is in memory, Zotero activity and memory pressure; load or unload the model, pause the render,
-or open the Studio.
+**Watch it from the menu bar.** The panel shows the render's phase, GPU load and time left, what
+is queued after it and when the queue is done, whether Drama 3 is in memory, Zotero activity and
+memory pressure; pause the render, play the last finished chapter, or open the Studio.
 
 </td>
 </tr>
@@ -79,11 +79,31 @@ or open the Studio.
 </tr>
 </table>
 
-**Render the book.** Choose chapters (click, ⇧-click a range, *Not Yet Rendered*…), use a take's
-style or a custom one, and see what Start will do before it does it. Chapters can be played as soon
-as they're packaged; the rest continues in the background, survives restarts, and pauses for Zotero.
+**Pick the chapters.** Every section shows its state — rendered (with the style and when),
+rendering, queued, paused, *2 paragraphs failed*, *last render failed*, *file missing* — and the
+filter chips count them: **To Do**, **Needs Attention**, **Rendered**, **In Progress**. Select with
+click, ⇧-click, a range like `3-7, 10`, or one click on *To Do* / *Needs Attention*; the ⓘ next to a
+chapter that needs attention says which paragraphs failed and why. Before you add it, the summary
+says which rendered chapters it replaces and when it would start and finish in the queue.
 
-<p align="center"><img src="docs/images/render.png" width="860" alt="Render: section picker with rendered badges, the style from a take, and the summary"></p>
+<p align="center"><img src="docs/images/render.png" width="860" alt="Render: the chapter picker with each chapter's state, filter chips, the style from a take, and where the render lands in the queue"></p>
+
+**Queue books and watch them render.** Renders run one after another. The **Rendering** page shows
+the one running now — phase, chapters done and in progress, audio narrated, speed against real
+time, time left and the finish time — next to the GPU (live, with a 10-minute history), memory and
+which models are loaded. Below it, **Up Next** lists the queue with each render's start and finish
+time: drag to reorder, run one next, pause one, or pause the whole queue (the running paragraph
+finishes first). **History** keeps what finished, failed or was cancelled, with its report.
+Renders survive restarts and step aside for Zotero.
+
+<p align="center"><img src="docs/images/rendering.png" width="860" alt="The Rendering page: the render running now with its chapters, speed and finish time; GPU and memory; the queue with start and finish times; history"></p>
+
+**Manage the library.** One table of every book with its status (*In queue #2*, *Rendering 41%*,
+*Needs attention*, *Partly rendered*, *Done*…), chapters rendered, audio length and last activity.
+Search, filter and sort; select several books to add them to the render queue in one go, open the
+folder or the `.m4b` in Books, or delete.
+
+<p align="center"><img src="docs/images/library.png" width="860" alt="The Library: every book with its status, chapters rendered, audio length and last activity"></p>
 
 Under the hood: cue calibration measured on this Mac (which cues Drama 3 actually honors), a
 Whisper check of every paragraph (regenerated once above 12 % word errors), word timings from a
@@ -155,7 +175,7 @@ atts start | stop | restart       the service (launchd)
 atts studio import PATH           add a book (EPUB or PDF)
 atts studio sample BOOK …         takes at several expressiveness levels + an HTML comparison
 atts studio render BOOK …         render chapters (also from the Studio)
-atts studio jobs | status         what's running
+atts studio jobs | status         what's running and what's queued
 atts studio align-takes           word timings for takes made before they existed
 atts logs [-f] | doctor | contract-test | token [--show | --rotate]
 ```

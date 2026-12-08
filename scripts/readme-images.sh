@@ -22,6 +22,8 @@ frame() {
 }
 
 frame $src/studio-home-light.png         $out/home.png    2055:1375:425:105 1600
+frame $src/studio-rendering-light.png    $out/rendering.png 2055:2255:425:105 1600
+frame $src/studio-library-light.png      $out/library.png 2055:1375:425:105 1600
 frame $src/studio-tune-playing-light.png $out/tune.png    2055:1375:425:105 1600
 frame $src/studio-render-light.png       $out/render.png  2055:1375:425:105 1600
 frame $src/takes-library-light.png       $out/takes.png   none 420

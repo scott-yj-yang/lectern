@@ -76,12 +76,17 @@ queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy` ·
 | `…/APIClient.swift`, `EventStream.swift` | HTTP client (token from `~/Library/Application Support/academic-tts/api.token`), SSE |
 | `…/AppState.swift` | the observable app state: status, books, jobs, takes, selection, player |
 | `…/AudioPlayer.swift` | playback (word highlighting polls it at ~30 Hz while playing) |
+| `…/GPUMonitor.swift` | GPU utilization from IOKit (`IOAccelerator` → `PerformanceStatistics`), sampled every 2 s, 10-minute history |
 | `…/Panel/` | menu bar panel cards and the menu bar icon (`MenuBarIcon` draws a template image) |
-| `…/Studio/` | Home, Chapters, Tune (enriched text, timing, player), takes library, Render (picker, plan), settings, commands |
+| `…/Studio/` | Home, Rendering (queue + status), Library, Chapters, Tune (enriched text, timing, player), takes library, Render (chapter picker, plan), settings, commands |
+| `…/Studio/RenderingView.swift`, `QueueModel.swift` | the Rendering page: now rendering, System (GPU, memory, models), Up Next (reorder, hold), History; queue order, start/finish times, speed |
+| `…/Studio/ChapterPicker.swift`, `ChapterStates.swift` | the Render page's chapter picker: per-chapter state, filters and counts, search, groups, ranges, keyboard; why a chapter needs attention |
+| `…/Studio/LibraryView.swift`, `LibraryModel.swift`, `BookActions.swift` | the Library table (status, search, filter, sort, multi-select), Add to Render Queue, the book menu shared by Home, sidebar and Library |
 | `…/PreviewData.swift` | demo data for `--demo`, previews and snapshots |
 
 Pure logic sits in small types next to the views (e.g. `Timing.swift`, `RenderPlan.swift`,
-`TakesLibrary.swift`, `HomeModel.swift`) so it can be tested without UI.
+`TakesLibrary.swift`, `HomeModel.swift`, `ChapterStates.swift`, `QueueModel.swift`, `LibraryModel.swift`)
+so it can be tested without UI.
 
 ## State on the Mac (not in git)
 
