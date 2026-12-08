@@ -366,7 +366,6 @@ private struct BookCard: View {
     @Environment(AppState.self) private var state
     var book: Book
     @State private var hovering = false
-    @State private var deleting = false
 
     var body: some View {
         Button { Task { await state.open(bookID: book.id, tab: book.suggestedTab) } } label: {
@@ -403,22 +402,7 @@ private struct BookCard: View {
         .help("Open on \(book.suggestedTab.rawValue)")
         .accessibilityLabel(accessibilityText)
         .accessibilityHint("Opens the book on \(book.suggestedTab.rawValue)")
-        .contextMenu {
-            ForEach(StudioTab.allCases) { tab in
-                Button("Open on \(tab.rawValue)") { Task { await state.open(bookID: book.id, tab: tab) } }
-            }
-            if let folder = book.output.m4b ?? book.output.folder {
-                Divider()
-                Button("Show in Finder") { Finder.reveal(URL(fileURLWithPath: (folder as NSString).expandingTildeInPath)) }
-            }
-            Divider()
-            Button("Delete “\(book.title)”…", role: .destructive) { deleting = true }
-        }
-        .confirmationDialog("Delete “\(book.title)” from the Studio?", isPresented: $deleting) {
-            Button("Delete", role: .destructive) { Task { await state.deleteBook(book.id) } }
-        } message: {
-            Text("Its chapters list, takes and render progress are removed from the Studio. The original file and finished audiobooks are not touched.")
-        }
+        .contextMenu { BookActionsMenu(bookIDs: [book.id]) }
     }
 
     private var accessibilityText: String {

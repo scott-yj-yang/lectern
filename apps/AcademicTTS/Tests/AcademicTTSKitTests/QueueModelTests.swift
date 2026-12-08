@@ -185,6 +185,11 @@ struct QueueModelTests {
         #expect(text == "Starts after 2 renders, ≈ 12:00; finishes ≈ 12:17")
     }
 
+    @Test func rendersPausedByYouAreNotAhead() {
+        let q = Self.queue([Self.job("run", status: .running), Self.job("p", status: .paused, reason: .user)], finish: Self.now + 600)
+        #expect(QueuePlacement.estimate(queue: q, words: 0, extraS: 0, now: Self.now).ahead == 1)
+    }
+
     @Test func emptyQueueStartsNow() {
         let p = QueuePlacement.estimate(queue: RenderQueue(), words: 4_000, extraS: 0, now: Self.now)
         #expect(p.ahead == 0)

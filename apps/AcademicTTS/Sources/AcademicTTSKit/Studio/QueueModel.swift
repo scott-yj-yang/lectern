@@ -196,9 +196,10 @@ public struct QueuePlacement: Equatable, Sendable {
     /// Seconds of narration a word takes before the service has measured it.
     public static let defaultSecondsPerWord = RenderEstimate.secondsPerWord * RenderEstimate.realTimeFactor
 
-    /// `extraS`: time on top of narration (the LLM adding cues).
+    /// `extraS`: time on top of narration (the LLM adding cues). Renders paused by you don't run
+    /// until you resume them, so they are not ahead of it.
     public static func estimate(queue: RenderQueue?, words: Int, extraS: Double, now: Double) -> QueuePlacement {
-        let jobs = queue?.jobs ?? []
+        let jobs = (queue?.jobs ?? []).filter { !$0.job.isPausedByUser }
         let spw = queue?.secondsPerWord.flatMap { $0 > 0 ? $0 : nil } ?? defaultSecondsPerWord
         var start = now
         if !jobs.isEmpty {

@@ -27,7 +27,7 @@ public struct StudioWindow: View {
                     }
                 }
         }
-        .navigationTitle(showsBook ? (state.selectedBook?.title ?? "Audiobook Studio") : "Audiobook Studio")
+        .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -49,9 +49,23 @@ public struct StudioWindow: View {
             }
         }
         .frame(minWidth: 1000, minHeight: 600)
+        .sheet(isPresented: Binding(get: { state.queueSheetBookIDs != nil }, set: { if !$0 { state.queueSheetBookIDs = nil } })) {
+            AddToQueueSheet(bookIDs: state.queueSheetBookIDs ?? []).environment(state)
+        }
+        .confirmationDialog(DeleteText.title(deletingBooks), isPresented: Binding(
+            get: { state.deletingBookIDs != nil }, set: { if !$0 { state.deletingBookIDs = nil } })) {
+            Button(deletingBooks.count == 1 ? "Delete" : "Delete \(deletingBooks.count) Books", role: .destructive) {
+                let ids = deletingBooks.map(\.id)
+                state.deletingBookIDs = nil
+                Task { await state.deleteBooks(ids) }
+            }
+            Button("Cancel", role: .cancel) { state.deletingBookIDs = nil }
+        } message: {
+            Text(DeleteText.message(deletingBooks, jobs: Array(state.jobs.values)))
+        }
         .onAppear {
             AppActivation.bringToFront()
-            if opensOnHome { state.goHome() }
+            if opensOnHome { state.openLandingPage() }
         }
         .onDisappear {
             Task {
@@ -64,12 +78,27 @@ public struct StudioWindow: View {
         }
     }
 
-    /// A book's tabs are showing (not Home).
-    private var showsBook: Bool { !state.showsHome && state.selectedBook != nil }
+    /// A book's tabs are showing (not Home, Rendering or Library).
+    private var showsBook: Bool { state.page == .book && state.selectedBook != nil }
+
+    private var deletingBooks: [Book] { (state.deletingBookIDs ?? []).compactMap { state.book(id: $0) } }
+
+    private var title: String {
+        switch state.page {
+        case .home: return "Audiobook Studio"
+        case .rendering: return "Rendering"
+        case .library: return "Library"
+        case .book: return state.selectedBook?.title ?? "Audiobook Studio"
+        }
+    }
 
     @ViewBuilder private var detail: some View {
-        if state.showsHome {
+        if state.page == .home {
             HomeView(importAction: importWithPanel)
+        } else if state.page == .rendering {
+            RenderingView()
+        } else if state.page == .library {
+            LibraryView(importAction: importWithPanel)
         } else if let book = state.selectedBook {
             switch state.tab {
             case .chapters: ChaptersView(book: book)
@@ -100,6 +129,7 @@ public struct StudioWindow: View {
     }
 
     private var subtitle: String {
+        if state.page == .rendering || state.page == .library { return "" }  // the page's own header says it
         guard showsBook, let book = state.selectedBook else {
             return state.books.isEmpty ? "" : "\(state.books.count) book\(state.books.count == 1 ? "" : "s")"
         }
@@ -124,6 +154,18 @@ public struct StudioWindow: View {
     StudioWindow()
         .environment(PreviewData.appState())
         .frame(width: 1240, height: 720)
+}
+
+#Preview("Studio · Rendering") {
+    let state = PreviewData.appState()
+    state.page = .rendering
+    return StudioWindow(opensOnHome: false).environment(state).frame(width: 1240, height: 900)
+}
+
+#Preview("Studio · Library") {
+    let state = PreviewData.appState()
+    state.page = .library
+    return StudioWindow(opensOnHome: false).environment(state).frame(width: 1240, height: 720)
 }
 
 #Preview("Studio · Tune") {

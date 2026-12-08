@@ -25,7 +25,7 @@ enum Snapshot {
             // (on Home, where the Studio opens).
             let showedHome = state.showsHome
             state.goHome()
-            host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 560),
+            host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 720),
                  to: dir.appendingPathComponent("sidebar-\(suffix).png"))
             state.showsHome = showedHome
             if let book = state.selectedBook {
@@ -52,8 +52,25 @@ enum Snapshot {
                     write(view, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
                 }
                 let demo = CommandLine.arguments.contains("--demo")
-                state.goHome()  // where the Studio opens
+                state.goHome()
                 await shot("studio-home")
+                // Rendering: where the Studio opens while a render runs; tall enough for the
+                // queue and the history.
+                let size = window.frame.size
+                window.setContentSize(NSSize(width: 1240, height: 1180))
+                state.goRendering()
+                await shot("studio-rendering")
+                window.setContentSize(NSSize(width: 1240, height: 740))
+                state.goLibrary()
+                state.librarySelection = [PreviewData.bookID, PreviewData.secondBook.id]
+                await shot("studio-library")
+                state.librarySelection = []
+                // Add to Render Queue for three books: one with a starred take, two without (custom).
+                let picks = ["The Yosemite", "A Thousand-Mile Walk to the Gulf", "Steep Trails"]
+                let ids = picks.compactMap { title in state.books.first { $0.title == title }?.id }
+                host(AddToQueueSheet(bookIDs: ids).environment(state), size: CGSize(width: 640, height: 820),
+                     to: dir.appendingPathComponent("library-add-to-queue-\(suffix).png"))
+                window.setContentSize(size)
                 if demo, appearance == .aqua {
                     // A first launch: no books yet.
                     let (books, takes, jobs, status) = (state.books, state.takes, state.jobs, state.status)

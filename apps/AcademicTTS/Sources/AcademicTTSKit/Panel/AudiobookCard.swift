@@ -152,7 +152,8 @@ enum PauseText {
         case .zotero?:
             return job.status == .waiting ? "Waiting for a quiet minute in Zotero" : "Paused: you're reading in Zotero"
         case .take?: return "Paused for a sample take"
-        case .user?: return "Paused"
+        case .user?: return "Paused by you"
+        case .held?: return "Queue paused: stopped after its paragraph"
         case .llmUnavailable?: return job.message ?? "Paused: the LLM (LM Studio) isn't available"
         case .memory?: return job.message ?? "Paused: not enough free memory for the LLM"
         default: return job.message ?? (job.status == .waiting ? "Waiting" : "Paused")
