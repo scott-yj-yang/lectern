@@ -14,8 +14,8 @@ from conftest import FakeEngine
 from academic_tts.runtime import Runtime
 from academic_tts.studio.cues import Cue
 from academic_tts.studio.jobs import JobManager
-from academic_tts.studio.pipelines import (CalibratePipeline, RenderPipeline, StudioServices, TakePipeline,
-                                           calibration_verdicts, plan_units)
+from academic_tts.studio.pipelines import (AlignPipeline, CalibratePipeline, RenderPipeline, StudioServices,
+                                           TakePipeline, calibration_verdicts, plan_units)
 from academic_tts.studio.store import Store
 from academic_tts.studio.textmodel import Paragraph, Section
 
@@ -101,7 +101,8 @@ def studio(settings, tmp_path):
     services = StudioServices(store=store, runtime=rt, settings=settings, llm=llm, checker=FakeChecker(),
                               palette_path=FIXTURES / "cues.toml")
     manager = JobManager(store, rt, settings, llm, {"take": TakePipeline(services), "render": RenderPipeline(services),
-                                                    "calibrate": CalibratePipeline(services)}, keep_awake=False)
+                                                    "calibrate": CalibratePipeline(services),
+                                                    "align": AlignPipeline(services)}, keep_awake=False)
     services.manager = manager
     manager.start()
     yield services, manager, tmp_path

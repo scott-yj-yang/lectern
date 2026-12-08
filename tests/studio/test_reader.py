@@ -140,3 +140,127 @@ def test_renders_time_words_when_align_renders_is_on(studio):
         assert sentences[0]["t0"] == words[0]["t0"] and sentences[-1]["t1"] == words[-1]["t1"]
     p1 = r["segments"][1]["sentences"]
     assert p1[0]["t1"] <= p1[1]["t0"]
+
+
+# ---- POST align: word timings for a rendered chapter -------------------------------------------
+
+class GatedAligner(FakeAligner):
+    """Holds every alignment until the test opens the gate."""
+
+    def __init__(self):
+        super().__init__()
+        self.gate = threading.Event()
+
+    def align(self, audio, sr, text, language=None):
+        assert self.gate.wait(20)
+        return super().align(audio, sr, text, language)
+
+
+def test_an_align_job_times_a_rendered_chapter(studio):
+    services, manager, _ = studio
+    book, render = _render(studio)
+    assert services.reading(book.id, "s01")["timing"] == "paragraphs"
+    services.aligner = FakeAligner()
+    job = services.align_chapter(book.id, "s01")
+    assert job.kind == "align" and job.payload == {"section_id": "s01", "render_job_id": render.id}
+    job = wait_done(manager, job.id)
+    assert job.status == "done", job.message
+    assert job.done == ["align:s01:s01.title", "align:s01:s01.p001#0", "align:s01:s01.p002#0", "align:s01:unload"]
+    assert len(services.aligner.calls) == 3 and services.aligner.unloaded == 1
+    units_dir = services.store.root / "jobs" / render.id / "units" / "s01"
+    for path in units_dir.glob("*.json"):
+        assert json.loads(path.read_text())["word_times"]
+        assert os.stat(path).st_mode & 0o777 == 0o600
+    r = services.reading(book.id, "s01")
+    assert r["timing"] == "words" and r["aligning"] is False
+    assert all(seg["words"] for seg in r["segments"])
+    again = wait_done(manager, services.align_chapter(book.id, "s01").id)    # nothing left to time
+    assert again.status == "done" and again.id != job.id and len(services.aligner.calls) == 3
+
+
+def test_asking_again_while_a_chapter_is_aligning_returns_the_same_job(studio):
+    services, manager, _ = studio
+    book, _render_job = _render(studio)
+    services.aligner = GatedAligner()
+    job = services.align_chapter(book.id, "s01")
+    assert services.align_chapter(book.id, "s01").id == job.id
+    assert services.reading(book.id, "s01")["aligning"] is True
+    services.aligner.gate.set()
+    assert wait_done(manager, job.id).status == "done"
+    assert services.reading(book.id, "s01")["aligning"] is False
+
+
+def test_align_requests_that_cannot_run(studio):
+    from academic_tts.studio.pipelines import NotRendered
+
+    services = studio[0]
+    book, _render_job = _render(studio)
+    services.aligner = FakeAligner()
+    with pytest.raises(NotRendered, match="not been rendered"):
+        services.align_chapter(book.id, "s02")
+    with pytest.raises(KeyError):
+        services.align_chapter(book.id, "s99")
+    services.aligner = None
+    with pytest.raises(ValueError, match="turned off"):
+        services.align_chapter(book.id, "s01")
+
+
+def test_aligner_failures_leave_paragraphs_untimed_but_finish_the_job(studio):
+    services, manager, _ = studio
+    book, render = _render(studio)
+    services.aligner = FakeAligner(fail=True)
+    job = wait_done(manager, services.align_chapter(book.id, "s01").id)
+    assert job.status == "done"
+    assert any("could not be timed" in e["text"] for e in job.events)
+    assert all(m["word_times"] is None for m in _metas(services, render).values())
+    assert services.reading(book.id, "s01")["timing"] == "paragraphs"
+    services.aligner = FakeAligner()                                  # asking again retries them
+    assert wait_done(manager, services.align_chapter(book.id, "s01").id).status == "done"
+    assert services.reading(book.id, "s01")["timing"] == "words"
+
+
+def test_align_jobs_go_before_renders_and_ignore_a_held_queue(studio):
+    from academic_tts.studio.jobs import JobRecord
+
+    services, manager, _ = studio
+    take, align, render = (JobRecord(id=k, kind=k, book_id=None, payload={}) for k in ("take", "align", "render"))
+    assert take.priority < align.priority < render.priority
+    book, _render_job = _render(studio)
+    services.aligner = FakeAligner()
+    manager.hold()
+    queued = services.start_render(book.id, STYLE, ["s02"], None)
+    job = wait_done(manager, services.align_chapter(book.id, "s01").id)
+    assert job.status == "done" and manager.job(queued.id).status == "queued"
+    assert job.id not in [j.id for j in manager.queue_order()]
+    manager.release()
+    assert wait_done(manager, queued.id, 60).status == "done"
+
+
+def test_an_align_job_interrupted_by_a_restart_resumes_by_itself(studio):
+    from academic_tts.studio.jobs import JobManager, JobRecord
+
+    services, manager, _ = studio
+    record = JobRecord(id="j_align", kind="align", book_id="b_x", payload={"section_id": "s01", "render_job_id": "j_r"},
+                       status="running")
+    services.store.write_json("jobs/j_align/state.json", record.to_state())
+    again = JobManager(services.store, services.runtime, services.settings, services.llm, manager.pipelines,
+                       keep_awake=False)
+    assert again.job("j_align").status == "queued"
+
+
+def test_a_render_paused_for_an_align_job_says_so(studio):
+    from academic_tts.studio.jobs import JobManager, JobRecord
+
+    services, manager, _ = studio
+    idle = JobManager(services.store, services.runtime, services.settings, services.llm, manager.pipelines,
+                      keep_awake=False)               # not started: nothing runs the jobs
+    render = JobRecord(id="j_render", kind="render", book_id="b_x", payload={}, status="running")
+    idle._jobs[render.id] = render
+    idle._jobs["j_align"] = JobRecord(id="j_align", kind="align", book_id="b_x", payload={})
+    assert idle._interrupt_reason(render) == "take"
+    idle._suspend(render, "take")
+    assert (render.status, render.pause_reason) == ("paused", "take")
+    assert render.events[-1]["text"] == "Paused while a chapter is timed for the reader"
+    services.manager = idle                         # the chapter picker says the same
+    assert services._render_state(render, {}, 1)["message"] == "Paused while a chapter is timed for the reader"
+    services.manager = manager

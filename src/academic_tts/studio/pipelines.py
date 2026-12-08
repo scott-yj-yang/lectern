@@ -28,6 +28,7 @@ from concurrent.futures import CancelledError
 from .. import audio as audiolib
 from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
+from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
 from .align import sentence_times
 from .assemble import concat, encode_m4a, build_m4b, flac_samples, read_flac, silence, write_flac
 from .checks import compare, speech_failed, word_error_rate
@@ -52,6 +53,10 @@ ENRICH_WORDS_PER_S = 60.0       # ~3,600 words/min with 4 parallel windows (meas
 ENRICH_OVERHEAD_S = 60.0        # loading the LLM, then Drama 3 again
 CALIBRATE_EST_S = 900.0
 _MARKERS = re.compile(r"\[[^\[\]]+\] |</?[a-z][a-z \-]*>")
+
+
+class NotRendered(Exception):
+    """The chapter has no rendered file (yet, or any more)."""
 
 
 # ---- units ------------------------------------------------------------------------------
@@ -534,7 +539,10 @@ class StudioServices:
                 return {**state, "state": "rendering", "message": msg}
             return {**state, "state": "queued", "message": "Up next in this render"}
         if job.status == "paused":
-            reasons = {"user": "Paused", "take": "Paused while a sample is made", "held": "Queue paused"}
+            first = self.manager.active()
+            reasons = {"user": "Paused", "held": "Queue paused",
+                       "take": "Paused while a chapter is timed for the reader" if first is not None and first.kind == "align"
+                       else "Paused while a sample is made"}
             return {**state, "state": "paused", "message": reasons.get(job.pause_reason or "", job.message or "Paused")}
         held = job.pause_reason == "held" or self.manager.held
         return {**state, "state": "queued", "message": "Queue paused" if held else None}
@@ -556,6 +564,23 @@ class StudioServices:
                     and job.payload.get("render_job_id") == render_job_id):
                 return job
         return None
+
+    def align_chapter(self, book_id: str, section_id: str) -> JobRecord:
+        """Queue word timings for the newest rendered file of a chapter (an `align` job), or
+        return the one already queued or running for it. KeyError: no such book or section;
+        NotRendered; ValueError: word timing is turned off."""
+        book = self.store.book(book_id)
+        book.section(section_id)
+        rendered = self.section_states(book_id)[0].get(section_id)
+        if rendered is None:
+            raise NotRendered("This chapter has not been rendered yet.")
+        if self.aligner is None:
+            raise ValueError("Word timing is turned off (studio.align_words).")
+        existing = self.chapter_aligning(book_id, section_id, rendered["job_id"])
+        if existing is not None:
+            return existing
+        return self.manager.submit("align", book_id, {"section_id": section_id, "render_job_id": rendered["job_id"]},
+                                   book_title=book.title, author=book.author)
 
     def reading(self, book_id: str, section_id: str) -> dict:
         """What the reader needs to play a chapter from any sentence: the newest rendered file of
@@ -1051,6 +1076,76 @@ class RenderPipeline:
             self.s.runtime.submit("studio:asr-unload", self.s.unload_checkers,
                                   lane="batch").future.result()
         yield Step("package", "package:m4b", package_book, "none")
+
+
+# ---- word timings for a rendered chapter (the reader) ---------------------------------------
+
+_RUNTIME_CONTROL = (CancelledError, Preempted, JobCancelled, MemoryBudgetExceeded, ModelUnavailable)
+
+
+class AlignPipeline:
+    """Word timings for a rendered chapter, so the reader can follow the narration word by word
+    and play from any sentence. Runs the aligner (batch lane) over the chapter's stored units of
+    the render the job was asked for, unit by unit (steps `align:{sid}:{unit key}`), and writes
+    `word_times` into each unit's meta (atomic, 0600). A unit that already has them is skipped,
+    so a resumed or repeated job only does what is left. A unit the aligner fails on stays
+    untimed and the job still finishes (the next request retries it); the aligner is unloaded
+    at the end (`align:{sid}:unload`)."""
+
+    def __init__(self, services: StudioServices):
+        self.s = services
+
+    def _target(self, ctx: JobContext) -> tuple[object, Section, list[Unit], Path]:
+        job = ctx.job
+        book = self.s.store.book(job.book_id)
+        section = book.section(job.payload["section_id"])
+        render = self.s.manager.job(job.payload["render_job_id"])
+        units, _cues, units_dir = self.s.render_plan(render, section)
+        return book, section, [u for u in units if u.plain_text.strip()], units_dir
+
+    def phases(self, ctx: JobContext) -> dict[str, int]:
+        return {"align": len(self._target(ctx)[2])}
+
+    def steps(self, ctx: JobContext):
+        job, store, runtime = ctx.job, self.s.store, self.s.runtime
+        book, section, units, units_dir = self._target(ctx)
+        rel = units_dir.relative_to(store.root)
+
+        for i, unit in enumerate(units):
+            def align(c: JobContext, unit=unit, i=i):
+                aligner = self.s.aligner
+                if aligner is None:
+                    raise ValueError("Word timing is turned off (studio.align_words).")
+                meta_rel = rel / f"{unit.file_stem}.json"
+                meta = store.read_json(meta_rel)
+                if meta is None:
+                    raise ValueError(f"The narrated unit {unit.key} is missing; render the chapter again.")
+                if meta.get("word_times") is not None:
+                    return
+                c.set_current(f"Timing words for the reader · {i + 1} of {len(units)}")
+                audio, sr = read_flac(units_dir / f"{unit.file_stem}.flac")
+                try:
+                    words = runtime.submit(f"studio:align:{unit.key}",
+                                           lambda: aligner.align(audio, sr, unit.plain_text, book.language),
+                                           lane="batch", priority=1).future.result()
+                except _RUNTIME_CONTROL:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - one untimed paragraph must not stop the chapter
+                    log.warning("align job %s: unit %s not timed (%s)", job.id, unit.key, type(exc).__name__)
+                    c.job.stats["align_failed"] = int(c.job.stats.get("align_failed", 0)) + 1
+                    return
+                meta = store.read_json(meta_rel) or meta
+                meta["word_times"] = [[w["start"], w["end"], w["t0"], w["t1"]] for w in words]
+                store.write_json(meta_rel, meta)
+            yield Step("align", f"align:{section.id}:{unit.key}", align, "tts")
+
+        def finish(c: JobContext):
+            if self.s.aligner is not None:
+                runtime.submit("studio:align-unload", self.s.aligner.unload, lane="batch", priority=1).future.result()
+            failed = int(c.job.stats.get("align_failed", 0))
+            if failed:
+                c.emit(f"{failed} of {len(units)} paragraphs could not be timed; opening the chapter again retries them")
+        yield Step("align", f"align:{section.id}:unload", finish, "none")
 
 
 # ---- calibration -----------------------------------------------------------------------
