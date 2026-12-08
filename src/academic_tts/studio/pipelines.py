@@ -29,11 +29,11 @@ from .. import audio as audiolib
 from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
 from .align import sentence_times
-from .assemble import concat, encode_m4a, build_m4b, read_flac, silence, write_flac
+from .assemble import concat, encode_m4a, build_m4b, flac_samples, read_flac, silence, write_flac
 from .checks import compare, speech_failed, word_error_rate
 from .cues import Cue, Palette, escape_book_text, load_palette, normalize_protected, render_tts_text
 from .enrich import Enricher, cue_density, make_windows
-from .jobs import JobContext, JobRecord, Step, StepInterrupted
+from .jobs import TERMINAL, JobContext, JobRecord, Step, StepInterrupted
 from .synth import Turn
 from .textmodel import WORDS_PER_MINUTE, Paragraph, Section
 
@@ -152,6 +152,19 @@ def plan_units(section: Section, cues: dict[str, list[Cue]], *, read_titles: boo
     if units:
         units[-1].gap_after_s = GAP_CHAPTER_END
     return units
+
+
+def render_units(section: Section, cues: dict[str, list[Cue]], settings: dict | None) -> list[Unit]:
+    """The units a render narrates for a chapter with its settings. The reader and the chapter
+    align job plan them again the same way to find the render's stored unit files."""
+    advanced = (settings or {}).get("advanced") or {}
+    return plan_units(section, cues, read_titles=advanced.get("read_titles", True),
+                      paragraph_pause_s=float(advanced.get("paragraph_pause_s", 0.75)))
+
+
+def saved_cues(store, rel: str | Path) -> dict[str, list[Cue]]:
+    saved = store.read_json(rel, default={"cues": {}}) or {"cues": {}}
+    return {pid: [Cue.from_json(x) for x in v] for pid, v in (saved.get("cues") or {}).items()}
 
 
 # ---- services ---------------------------------------------------------------------------
@@ -526,6 +539,51 @@ class StudioServices:
         held = job.pause_reason == "held" or self.manager.held
         return {**state, "state": "queued", "message": "Queue paused" if held else None}
 
+    # the reader ------------------------------------------------------------------------
+
+    def render_plan(self, job: JobRecord, section: Section) -> tuple[list[Unit], dict[str, list[Cue]], Path]:
+        """A rendered chapter's units (planned again with that render's cues and settings, so
+        they name its stored unit files), its cues, and the folder of those files."""
+        cues = saved_cues(self.store, f"jobs/{job.id}/cues.json")
+        units = render_units(section, cues, job.payload.get("settings"))
+        return units, cues, self.store.path(f"jobs/{job.id}/units/{section.id}")
+
+    def chapter_aligning(self, book_id: str, section_id: str, render_job_id: str) -> JobRecord | None:
+        """The unfinished align job for this rendered chapter, if one is queued or running."""
+        for job in self.manager.jobs():
+            if (job.kind == "align" and job.book_id == book_id and job.status not in TERMINAL
+                    and job.payload.get("section_id") == section_id
+                    and job.payload.get("render_job_id") == render_job_id):
+                return job
+        return None
+
+    def reading(self, book_id: str, section_id: str) -> dict:
+        """What the reader needs to play a chapter from any sentence: the newest rendered file of
+        the chapter and its text as segments (one per paragraph, the title first when the render
+        read it) timed on that file. `timing` is "words" once every text unit has word timings,
+        else "paragraphs" (each sentence then spans its paragraph). KeyError: no such section;
+        ValueError: the render's narrated units are gone."""
+        section = self.store.book(book_id).section(section_id)
+        rendered = self.section_states(book_id)[0].get(section_id)
+        if rendered is None:
+            return {"section_id": section_id, "rendered": False, "audio": None, "timing": "paragraphs",
+                    "aligning": False, "segments": []}
+        job = self.manager.job(rendered["job_id"])
+        units, cues, units_dir = self.render_plan(job, section)
+        metas = [self.store.read_json(units_dir.relative_to(self.store.root) / f"{u.file_stem}.json") for u in units]
+        missing = [u.key for u, m in zip(units, metas) if m is None or not (units_dir / f"{u.file_stem}.flac").exists()]
+        if missing or not units:
+            log.warning("reading %s/%s: %d of %d units missing in %s", book_id, section_id, len(missing), len(units),
+                        job.id)
+            raise ValueError("This chapter's narrated paragraphs are missing; render it again to read along.")
+        spans = unit_spans(units, units_dir)
+        segments, timing = reading_segments(section, units, spans, metas, cues)
+        return {"section_id": section_id, "rendered": True,
+                "audio": {"file": rendered["file"], "url": f"/studio/books/{book_id}/chapters/{section_id}/audio",
+                          "duration_s": round(spans[-1][1], 3), "job_id": job.id},
+                "timing": timing, "aligning": self.chapter_aligning(book_id, section_id, job.id) is not None,
+                "segments": segments}
+
     def book_updated_at(self, book_id: str) -> float:
         meta = self.store.book_meta(book_id)
         times = [float(meta.get("added_at", 0.0))]
@@ -665,6 +723,24 @@ def _seconds_per_word(job: JobRecord) -> float:
     return job.stats["narrate_s"] / words if words >= 50 else SECONDS_PER_WORD_GUESS
 
 
+def unit_spans(units: list[Unit], units_dir: Path) -> list[tuple[float, float]]:
+    """Each unit's (start, end) in the audio `assemble_units` makes of them (a chapter's .m4a),
+    from the FLAC headers without decoding: the same sums, so the same numbers."""
+    spans, t = [], 0.0
+    for i, u in enumerate(units):
+        path = units_dir / f"{u.file_stem}.flac"
+        info = flac_samples(path)
+        if info is None:
+            audio, sr = read_flac(path)
+            info = (len(audio), sr)
+        samples, sr = info
+        spans.append((t, t + samples / sr))
+        t += samples / sr
+        if i < len(units) - 1:
+            t += len(silence(u.gap_after_s, sr)) / sr
+    return spans
+
+
 def assemble_units(units: list[Unit], units_dir: Path, *, trailing_gap: bool = False) -> tuple[np.ndarray, int, list]:
     """Concatenate stored units with their gaps; returns audio, sr, per-unit (start, end)."""
     pieces, spans, t, sr = [], [], 0.0, 44100
@@ -726,6 +802,25 @@ def take_segments(paras: list[Paragraph], units: list[Unit], spans: list[tuple[f
                          "cues": [x.to_json() for x in cues.get(pid, [])], "words": words,
                          "sentences": sentence_times(sentence_spans, words, ranges)})
     return segments
+
+
+def reading_segments(section: Section, units: list[Unit], spans: list[tuple[float, float]], metas: list[dict],
+                     cues: dict[str, list[Cue]]) -> tuple[list[dict], str]:
+    """A rendered chapter's segments (a take's segment shape; the title unit, when there is one,
+    is the segment `sNN.title` of kind "heading" whose text is the spoken title) and its timing:
+    "words" when every text unit has been aligned, else "paragraphs". A sentence without timed
+    words gets its paragraph's span: estimating inside a paragraph from character counts can be
+    seconds off, and the reader should then play from the paragraph's start."""
+    paras = list(section.paragraphs)
+    if any(u.kind == "title" for u in units):
+        paras.insert(0, Paragraph(f"{section.id}.title", "heading", section.spoken_title))
+    segments = take_segments(paras, units, spans, metas, cues)
+    for seg in segments:
+        for s in seg["sentences"]:
+            if not any(s["start"] <= w["start"] < s["end"] for w in seg["words"]):
+                s["t0"], s["t1"] = seg["start_s"], seg["end_s"]
+    aligned = all((m or {}).get("word_times") is not None for u, m in zip(units, metas) if u.kind == "text")
+    return segments, "words" if aligned else "paragraphs"
 
 
 class TakePipeline:
@@ -878,12 +973,11 @@ class RenderPipeline:
                 c.set_eta((len(batches) - bi - 1) * per_batch + total_words * SECONDS_PER_WORD_GUESS)
             yield Step("enrich", f"enrich:{bi}", enrich, "llm" if enricher.pending(batch, settings) else "none")
 
-        saved = store.read_json(rel / "cues.json", default={"cues": {}})
-        cues = {pid: [Cue.from_json(x) for x in v] for pid, v in saved["cues"].items()}
-        pause = float(advanced.get("paragraph_pause_s", 0.75))
+        cues = saved_cues(store, rel / "cues.json")
         sentence_pause = float(advanced.get("sentence_pause_s", self.s.studio.get("sentence_pause_s", 0.6)))
-        plans = {s.id: plan_units(s, cues, read_titles=advanced.get("read_titles", True), paragraph_pause_s=pause)
-                 for s in sections}
+        # Word timings as it goes, for the reader (off by default until measured: bench/align_cost.py).
+        align = bool(self.s.studio.get("align_renders", False))
+        plans = {s.id: render_units(s, cues, settings) for s in sections}
         folder = self.s.output_folder(book.author, book.title)
         chapter_files: list[tuple[Path, str]] = []
 
@@ -922,7 +1016,7 @@ class RenderPipeline:
                     c.set_current(f"Ch. {section.label.replace('Chapter ', '') + ' · ' if section.label else ''}"
                                   f"{section.title}")
                     meta = narrate_unit(self.s, c, units, i, units_dir, settings.get("voice"), priority=1,
-                                        sentence_pause_s=sentence_pause)
+                                        sentence_pause_s=sentence_pause, align=align, language=book.language)
                     chapter = c.job.chapters[n]
                     chapter["status"] = "running"
                     chapter["progress"] = round((i + 1) / len(units), 3)

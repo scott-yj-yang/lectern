@@ -50,6 +50,19 @@ def read_flac(path: Path) -> tuple[np.ndarray, int]:
     return np.frombuffer(out, dtype="<f4").copy(), sr
 
 
+def flac_samples(path: Path) -> tuple[int, int] | None:
+    """(samples, sample rate) from a FLAC file's STREAMINFO block without decoding it, or None
+    when the header doesn't say (ffmpeg fills in the total once it finishes a seekable file)."""
+    with open(path, "rb") as fh:
+        head = fh.read(42)
+    if len(head) < 42 or head[:4] != b"fLaC" or head[4] & 0x7F != 0:
+        return None
+    info = head[8:42]
+    sr = (info[10] << 12) | (info[11] << 4) | (info[12] >> 4)
+    total = ((info[13] & 0x0F) << 32) | int.from_bytes(info[14:18], "big")
+    return (total, sr) if total and sr else None
+
+
 def silence(seconds: float, sr: int) -> np.ndarray:
     return np.zeros(int(sr * max(0.0, seconds)), dtype=np.float32)
 
