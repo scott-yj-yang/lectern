@@ -1,0 +1,22 @@
+{
+  "book": "book.json given",
+  "sections": 21,
+  "paragraphs": 471,
+  "words": 63652,
+  "sentences": 1973,
+  "book_json_bytes": 395883,
+  "response_bytes_total": 416353,
+  "repeat": 5,
+  "all_sections_sequential_ms": {
+    "median": 36.4,
+    "max": 40.5
+  },
+  "all_sections_4_parallel_ms": {
+    "median": 33.7,
+    "max": 47.5
+  },
+  "one_section_ms": {
+    "median": 1.64,
+    "max": 3.43
+  }
+}
