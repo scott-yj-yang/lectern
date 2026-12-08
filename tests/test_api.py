@@ -16,7 +16,9 @@ def test_health_needs_no_token(client):
 def test_models_openai_shape(client):
     r = client.get("/v1/models")
     assert r.status_code == 200
-    assert [m["id"] for m in r.json()["data"]] == ["lectern"]
+    data = r.json()["data"]
+    assert data[0]["id"] == "lectern"                    # then the pre-rename id: tests/test_legacy.py
+    assert all(m["object"] == "model" and m["owned_by"] == "lectern" for m in data)
 
 
 def test_voices_shape_parsed_by_openreader(client):

@@ -10,10 +10,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import legacy
+
+
+def env(name: str, default: Any = None) -> Any:
+    """LECTERN_<name> from the environment; the name from before the rename (ATTS_<name>) still works."""
+    return os.environ.get("LECTERN_" + name) or os.environ.get(legacy.ENV_PREFIX + name) or default
+
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CONFIG_DIR = Path(os.environ.get("LECTERN_CONFIG_DIR", PROJECT_ROOT / "config"))
+CONFIG_DIR = Path(env("CONFIG_DIR", PROJECT_ROOT / "config"))
 APP_SUPPORT = Path.home() / "Library/Application Support/lectern"
-LOG_DIR = Path(os.environ.get("LECTERN_LOG_DIR", Path.home() / "Library/Logs/lectern"))
+LOG_DIR = Path(env("LOG_DIR", Path.home() / "Library/Logs/lectern"))
 
 
 # Audiobook Studio defaults; config/lectern.toml [studio] and local.toml override them.

@@ -20,6 +20,7 @@ dev = ["pytest>=8.0"]
 
 [project.scripts]
 lectern = "lectern.cli:main"
+atts = "lectern.cli:main"   # the command's name before the rename, kept as an alias (lectern-rename: keep)
 
 [build-system]
 requires = ["hatchling"]

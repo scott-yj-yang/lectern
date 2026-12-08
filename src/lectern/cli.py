@@ -356,7 +356,7 @@ def _write_local_models(overrides: dict[str, dict], path: Path | None = None) ->
     for line in (path.read_text().splitlines() if path.exists() else []):
         if line.strip().startswith("["):
             skipping = line.strip().startswith("[models.")
-        if not skipping and not line.startswith("# Managed by `lectern"):
+        if not skipping and not line.startswith("# Managed by `"):   # also the line written before the rename
             keep.append(line)
     while keep and not keep[-1].strip():
         keep.pop()
