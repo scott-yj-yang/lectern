@@ -91,6 +91,8 @@ queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy` ·
 | `…/Studio/LibraryView.swift`, `LibraryModel.swift`, `BookActions.swift` | the Library table (status, search, filter, sort, multi-select), Add to Render Queue, the book menu shared by Home, sidebar and Library |
 | `…/Studio/Reader*.swift` | the Read page: `ReaderModel` (pure: what plays, what's highlighted, follow, next chapter, remembered place), `ReaderTextView` (timed text), `ReaderOriginalView` + `ReaderPage`/`ReaderPageScript` (EPUB pages in a WKWebView, `lectern-book://`, offline), `ReaderPlayerBar` |
 | `…/Studio/Timing.swift`, `EnrichedTextView.swift`, `CueLayout.swift` | timed text shared by Tune and Read: `TimedText`, `TimedParagraph` + `TimedTextStyle`, `PlaybackCursor`, `TextHitMap`, `TextFollow` |
+| `…/Studio/ChapterText.swift` | a chapter as the Read page sets it (`ChapterTextColumn`: header, timed paragraphs, sentence selection by click and drag), shared by Read and the passage picker |
+| `…/Studio/PassagePicker.swift`, `PassageSelection.swift`, `BookSearch.swift` | Tune's passage picker (chapters or search on the left, the chapter on the right, Use Passage); whole-sentence selection, selection → `Passage`; search over the whole book in the app |
 | `…/PreviewData.swift`, `PreviewData+Reader.swift` | demo data for `--demo`, previews and snapshots |
 
 Pure logic sits in small types next to the views (e.g. `Timing.swift`, `RenderPlan.swift`,
@@ -121,7 +123,7 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 | `voices/` | synthetic reference voices (personal recordings are git-ignored) |
 | `launchd/` | LaunchAgent templates; `scripts/install.sh`, `build-app.sh`, `uninstall.sh`, `readme-images.sh`, `fetch-openreader.sh` |
 | `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
-| `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, … |
+| `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, … |
 | `results/` | measured results (BENCHMARKS, PRIORITY, cue calibration, samples, app screenshots in `results/app/`) |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
 | `docs/` | user and design docs; `docs/superpowers/specs|plans/` hold each round's design and plan |

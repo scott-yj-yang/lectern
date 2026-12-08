@@ -55,6 +55,8 @@ book work waits until you've stopped reading.
 Theatrical) and a direction in plain English (*"Calm and unhurried, like a ranger telling a story
 by the fire"*). The LLM inserts cues as verified edits — the book's words never change — and Drama 3
 reads it. While a take plays, the spoken word is highlighted; click any word to play from there.
+Choose the passage in the chapter itself — search the whole book, then drag across the sentences you
+want, from one sentence to a few paragraphs — and the take reads exactly those.
 
 <p align="center"><img src="docs/images/tune.png" width="860" alt="Tune: the enriched passage with cue chips, the spoken word highlighted, and the style inspector"></p>
 
@@ -109,7 +111,8 @@ folder or the `.m4b` in Books, or delete.
 
 **Read along.** Read the book in the app — the extracted text in a calm serif column, or the
 EPUB's original pages — and click any sentence of a rendered chapter to hear the audiobook from
-there, with the sentence and word highlighted and the page following the voice.
+there, with the sentence and word highlighted and the page following the voice. Select a few
+sentences and *Tune This Passage* takes them straight to Tune.
 
 <p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the contents with rendered chapters marked, the chapter text with the sentence and word being read highlighted, and the chapter's player"></p>
 
