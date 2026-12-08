@@ -837,14 +837,68 @@ public enum ParagraphKind: String, LenientStringEnum, CaseIterable {
     public static var fallback: ParagraphKind { .text }
 }
 
+/// A piece of a paragraph's text: Unicode scalar offsets [start, end) (Python `str` indices), sent
+/// as `[start, end]`.
+public struct TextSpan: Codable, Sendable, Equatable, Hashable {
+    public var start: Int
+    public var end: Int
+
+    public init(start: Int, end: Int) {
+        self.start = start
+        self.end = end
+    }
+
+    public init(from decoder: any Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        start = try c.decode(Int.self)
+        end = try c.decode(Int.self)
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.unkeyedContainer()
+        try c.encode(start)
+        try c.encode(end)
+    }
+}
+
 public struct SectionParagraph: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var kind: ParagraphKind
     public var text: String
-    public init(id: String, kind: ParagraphKind, text: String) {
+    /// Its sentences (passage picker round): what a passage's sentence bounds index, the same
+    /// spans a take's or a chapter's segments time. A heading is one sentence; from a service that
+    /// doesn't send them, every paragraph is.
+    public var sentences: [TextSpan]
+
+    enum CodingKeys: String, CodingKey { case id, kind, text, sentences }
+
+    public init(id: String, kind: ParagraphKind, text: String, sentences: [TextSpan]? = nil) {
         self.id = id
         self.kind = kind
         self.text = text
+        self.sentences = sentences ?? Self.whole(text)
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decodeIfPresent(ParagraphKind.self, forKey: .kind) ?? .text
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        let n = text.unicodeScalars.count
+        let list = c.lenientList(TextSpan.self, forKey: .sentences).filter { 0 <= $0.start && $0.start < $0.end && $0.end <= n }
+        sentences = list.isEmpty ? Self.whole(text) : list
+    }
+
+    /// One sentence covering the text (none for an empty paragraph).
+    static func whole(_ text: String) -> [TextSpan] {
+        let n = text.unicodeScalars.count
+        return n > 0 ? [TextSpan(start: 0, end: n)] : []
+    }
+
+    /// The text of sentence `i` ("" outside the paragraph).
+    public func sentenceText(_ i: Int) -> String {
+        guard sentences.indices.contains(i) else { return "" }
+        return ScalarOffsets.substring(text, sentences[i].start, sentences[i].end)
     }
 }
 
@@ -866,23 +920,62 @@ public struct Passage: Codable, Sendable, Equatable, Hashable {
     /// Paragraph indices, end exclusive.
     public var start: Int
     public var end: Int
+    /// The first paragraph's sentence the passage starts at (0: the paragraph's start) and the last
+    /// paragraph's sentence it stops before (nil: the paragraph's end) — passage picker round.
+    /// Indices into the section text's `sentences`; old passages have neither (whole paragraphs).
+    public var startSentence: Int
+    public var endSentence: Int?
     public var title: String
     public var words: Int
-    public init(sectionId: String, start: Int, end: Int, title: String, words: Int) {
+
+    enum CodingKeys: String, CodingKey { case sectionId, start, end, startSentence, endSentence, title, words }
+
+    public init(sectionId: String, start: Int, end: Int, startSentence: Int = 0, endSentence: Int? = nil, title: String,
+                words: Int) {
         self.sectionId = sectionId
         self.start = start
         self.end = end
+        self.startSentence = startSentence
+        self.endSentence = endSentence
         self.title = title
         self.words = words
     }
 
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sectionId = try c.decode(String.self, forKey: .sectionId)
+        start = try c.decode(Int.self, forKey: .start)
+        end = try c.decode(Int.self, forKey: .end)
+        startSentence = max(0, ((try? c.decodeIfPresent(Int.self, forKey: .startSentence)) ?? nil) ?? 0)
+        endSentence = (try? c.decodeIfPresent(Int.self, forKey: .endSentence)) ?? nil
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        words = try c.decodeIfPresent(Int.self, forKey: .words) ?? 0
+    }
+
+    /// Whole paragraphs (no sentence bounds).
+    public var isWholeParagraphs: Bool { startSentence == 0 && endSentence == nil }
+
     /// "Ch. 3 · A Ride on an Avalanche · ¶ 1 · 468 words"
     public var chipText: String { "\(title) · \(rangeText)" }
 
-    /// "¶ 1 · 468 words", "¶ 2–5 · 468 words"
+    /// "¶ 1 · 468 words", "¶ 2–5 · 468 words" (whole paragraphs); "¶ 3 · sentences 2–3 · 41 words"
+    /// inside one paragraph; "¶ 3.2–5.1 · 212 words" across paragraphs, where "3.2" is paragraph 3
+    /// from its sentence 2 and "5.1" paragraph 5 up to its sentence 1 (a whole end has no ".n").
     public var rangeText: String {
-        let paras = end - start <= 1 ? "¶ \(start + 1)" : "¶ \(start + 1)–\(end)"
-        return "\(paras) · \(Format.count(words)) words"
+        let count = "\(Format.count(words)) words"
+        let first = start + 1, last = max(first, end)
+        if isWholeParagraphs {
+            return "\(first == last ? "¶ \(first)" : "¶ \(first)–\(last)") · \(count)"
+        }
+        if first == last {
+            guard let endSentence else { return "¶ \(first) · from sentence \(startSentence + 1) · \(count)" }
+            let sentences = endSentence - startSentence <= 1 ? "sentence \(startSentence + 1)"
+                                                            : "sentences \(startSentence + 1)–\(endSentence)"
+            return "¶ \(first) · \(sentences) · \(count)"
+        }
+        let from = startSentence > 0 ? "\(first).\(startSentence + 1)" : "\(first)"
+        let to = endSentence.map { "\(last).\($0)" } ?? "\(last)"
+        return "¶ \(from)–\(to) · \(count)"
     }
 }
 

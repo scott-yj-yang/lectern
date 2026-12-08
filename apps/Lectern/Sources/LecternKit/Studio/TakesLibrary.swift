@@ -3,15 +3,20 @@ import Foundation
 // The takes library (round 2): takes grouped by the passage they read, filters, the text of a
 // row, and the explicit A/B pair. Pure, so it can be tested; `TakesLibraryView` shows it.
 
-/// A passage's identity: its section and paragraph range (titles and word counts can change).
+/// A passage's identity: its section, paragraph range and sentence bounds (titles and word counts
+/// can change).
 public struct PassageKey: Hashable, Sendable {
     public var sectionId: String
     public var start: Int
     public var end: Int
+    public var startSentence: Int = 0
+    public var endSentence: Int?
 }
 
 extension Passage {
-    public var key: PassageKey { PassageKey(sectionId: sectionId, start: start, end: end) }
+    public var key: PassageKey {
+        PassageKey(sectionId: sectionId, start: start, end: end, startSentence: startSentence, endSentence: endSentence)
+    }
 }
 
 /// Which takes the library lists.
