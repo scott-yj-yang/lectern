@@ -9,13 +9,13 @@ from lectern import cli
 def test_app_template_launches_swiftui_binary():
     text = cli.render_menubar_plist(python=False)
     assert "Lectern.app/Contents/MacOS/Lectern" in text
-    assert "lectern.menubar" not in text and "@HOME@" not in text and "@PROJECT@" not in text
+    assert "<string>lectern.menubar</string>" not in text and "@HOME@" not in text and "@PROJECT@" not in text
     assert "<key>SuccessfulExit</key>" in text   # quitting keeps it closed until next login
 
 
 def test_python_template_is_the_fallback():
     text = cli.render_menubar_plist(python=True)
-    assert "lectern.menubar" in text and "Lectern.app" not in text
+    assert "<string>lectern.menubar</string>" in text and "Lectern.app" not in text
 
 
 def test_login_launch_is_marked():

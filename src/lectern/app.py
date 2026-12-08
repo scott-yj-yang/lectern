@@ -150,7 +150,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
             await asyncio.to_thread(runtime.stop, 30)
             log.info("Lectern stopped")
 
-    app = FastAPI(title="lectern", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Lectern", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.settings, app.state.runtime, app.state.cache, app.state.studio = settings, runtime, cache, studio
 
     @app.exception_handler(APIError)

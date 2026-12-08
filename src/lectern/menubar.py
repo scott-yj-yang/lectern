@@ -76,11 +76,11 @@ class Controller(NSObject):
     def applicationDidFinishLaunching_(self, _note):
         self.status_item = NSStatusBar.systemStatusBar().statusItemWithLength_(NSVariableStatusItemLength)
         self.status_item.button().setImage_(_symbol("waveform"))
-        self.status_item.button().setToolTip_("lectern")
+        self.status_item.button().setToolTip_("Lectern")
         self.menu = NSMenu.alloc().init()
         self.menu.setAutoenablesItems_(False)
 
-        self.mi_status = self._item("lectern", enabled=False)
+        self.mi_status = self._item("Lectern", enabled=False)
         self.mi_detail = self._item("", enabled=False)
         self.mi_policy = self._item("", enabled=False)
         self.menu.addItem_(NSMenuItem.separatorItem())

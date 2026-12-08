@@ -77,7 +77,7 @@ APP_BINARY = Path.home() / "Applications/Lectern.app/Contents/MacOS/Lectern"
 
 
 def ensure_launcher() -> bool:
-    """Real copies of the venv's python binary named Lectern (service) and
+    """Real copies of the venv's python binary named lectern-service (service) and
     lectern-menu (menu bar), so Activity Monitor, ps and Login Items show those names
     (a symlink is resolved back to python3.12). The binary is a ~50 KB stub that loads
     @rpath/libpython3.x.dylib from @executable_path/../lib, so .venv/lib gets a link to the
