@@ -41,7 +41,7 @@ private struct JobContent: View {
     var openStudio: () -> Void
 
     var body: some View {
-        CardLabel(title: job.kind == .take ? "Sample take" : "Audiobook", detail: startedText)
+        CardLabel(title: job.kind.title, detail: startedText)
         HStack(spacing: 10) {
             BookCover(title: job.displayTitle, image: job.bookId.flatMap { state.covers[$0] }, width: 34)
             VStack(alignment: .leading, spacing: 1) {
@@ -175,7 +175,7 @@ enum PauseText {
         switch job.pauseReason {
         case .zotero?:
             return job.status == .waiting ? "Waiting for a quiet minute in Zotero" : "Paused: you're reading in Zotero"
-        case .take?: return "Paused for a sample take"
+        case .take?: return job.message ?? "Paused for a sample take"
         case .user?: return "Paused by you"
         case .held?: return "Queue paused: stopped after its paragraph"
         case .llmUnavailable?: return job.message ?? "Paused: the LLM (LM Studio) isn't available"

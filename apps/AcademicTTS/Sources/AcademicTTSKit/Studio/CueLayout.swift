@@ -119,7 +119,7 @@ public enum CueLayout {
         let n = scalars.count
         var out = AttributedString()
         let bodyFont = fonts.body
-        let textFont = segment.kind.map { [.heading, .subheading, .title].contains($0) } == true ? fonts.heading : fonts.body
+        let textFont = segment.kind == .heading || segment.kind == .subheading ? fonts.heading : fonts.body
 
         // Which word / sentence each scalar belongs to (nil maps: the take has no timings).
         let wordAt = Self.indexMap(segment.words, count: n)

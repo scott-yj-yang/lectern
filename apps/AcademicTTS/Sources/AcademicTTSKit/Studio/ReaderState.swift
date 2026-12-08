@@ -1,0 +1,198 @@
+import Foundation
+
+/// The Read page's state in `AppState`: your place per book, chapter readings, alignment, and
+/// playing chapters (on to the next rendered one at the end).
+extension AppState {
+    static func readingKey(_ bookID: String, _ sectionID: String) -> String { "\(bookID)/\(sectionID)" }
+
+    public func reading(bookID: String, sectionID: String) -> SectionReading? {
+        readings[Self.readingKey(bookID, sectionID)]
+    }
+
+    // MARK: Your place
+
+    public func readerPlace(bookID: String) -> ReaderPlace {
+        readerPlaces[bookID] ?? readerMemory.place(bookID: bookID)
+    }
+
+    /// Changes and saves what the Read page remembers for a book.
+    public func changeReaderPlace(bookID: String, _ change: (inout ReaderPlace) -> Void) {
+        var place = readerPlace(bookID: bookID)
+        change(&place)
+        place.textSize = ReaderTextSize.clamped(place.textSize)
+        guard place != readerPlaces[bookID] else { return }
+        readerPlaces[bookID] = place
+        readerMemory.save(place, bookID: bookID)
+    }
+
+    /// The chapter the Read page shows for a book.
+    public func readerSection(of book: Book) -> BookSection? {
+        ReaderNavigation.openingSection(in: book, remembered: readerPlace(bookID: book.id).sectionID)
+    }
+
+    /// The paragraph at the top of the page (not observed: it changes as you scroll).
+    public func rememberReaderParagraph(_ paragraphID: String, bookID: String) {
+        readerMemory.saveParagraph(paragraphID, bookID: bookID)
+    }
+
+    // MARK: Chapters
+
+    /// What the Read page shows for a chapter: its rendered reading, else the section's text; nil
+    /// while neither is loaded.
+    public func readerDocument(bookID: String, sectionID: String) -> ReaderDocument? {
+        if let reading = reading(bookID: bookID, sectionID: sectionID), reading.isPlayable {
+            return ReaderDocument(bookID: bookID, reading: reading)
+        }
+        if let text = sectionText(bookID: bookID, sectionID: sectionID) { return ReaderDocument(bookID: bookID, text: text) }
+        return nil
+    }
+
+    /// Opens a chapter on the Read page (and remembers it).
+    public func openReaderSection(_ sectionID: String, bookID: String) async {
+        changeReaderPlace(bookID: bookID) { $0.sectionID = sectionID }
+        await loadReader(bookID: bookID, sectionID: sectionID)
+    }
+
+    /// Loads a chapter's reading, and its text when it has nothing to play.
+    public func loadReader(bookID: String, sectionID: String) async {
+        await loadReading(bookID: bookID, sectionID: sectionID)
+        if reading(bookID: bookID, sectionID: sectionID)?.isPlayable != true {
+            await loadSection(bookID: bookID, sectionID: sectionID)
+        }
+    }
+
+    /// Reads (or re-reads) a chapter's reading. A rendered chapter timed coarser than words asks
+    /// the service to align it, once per session; clicks play from paragraph starts until then.
+    public func loadReading(bookID: String, sectionID: String) async {
+        let key = Self.readingKey(bookID, sectionID)
+        if isPreview {
+            if readings[key] == nil { readings[key] = PreviewData.reading(bookID: bookID, sectionID: sectionID) }
+            return
+        }
+        do {
+            let fresh = try await client.reading(bookID: bookID, sectionID: sectionID)
+            if readings[key] != fresh { readings[key] = fresh }
+            if readingProblems[key] != nil { readingProblems[key] = nil }
+            if fresh.needsAlignment, !alignAsked.contains(key) { await requestAlign(bookID: bookID, sectionID: sectionID) }
+        } catch APIClientError.http(404, _) {
+            // A service without the reader: the text only.
+            readings[key] = SectionReading(sectionId: sectionID, rendered: false, audio: nil, timing: .paragraphs, segments: [])
+        } catch APIClientError.http(409, let message) {
+            // Rendered, but its narrated files are gone: the text, and why it can't play.
+            readings[key] = SectionReading(sectionId: sectionID, rendered: false, audio: nil, timing: .paragraphs, segments: [])
+            readingProblems[key] = message
+        } catch {
+            report(error)
+        }
+    }
+
+    func requestAlign(bookID: String, sectionID: String) async {
+        let key = Self.readingKey(bookID, sectionID)
+        alignAsked.insert(key)
+        do {
+            let job = try await client.align(bookID: bookID, sectionID: sectionID)
+            alignJobs[job.id] = key
+            readings[key]?.aligning = true
+            merge(job)
+        } catch {
+            // Quiet: the page still plays from paragraph starts. Only a lost service is worth a word.
+            if case APIClientError.unreachable? = error as? APIClientError { report(error) }
+        }
+    }
+
+    /// An align job (ours, or one that was running when the page opened) finished: read the
+    /// chapters it timed again.
+    func alignFinished(_ job: JobSummary, bookID: String) {
+        var keys = Set<String>()
+        if let key = alignJobs.removeValue(forKey: job.id) { keys.insert(key) }
+        if job.kind == .align {
+            for (key, reading) in readings where key.hasPrefix(bookID + "/") && reading.aligning { keys.insert(key) }
+        }
+        for key in keys {
+            guard let sectionID = key.split(separator: "/").last.map(String.init) else { continue }
+            Task { await loadReading(bookID: bookID, sectionID: sectionID) }
+        }
+    }
+
+    /// A render finished these chapters: their readings (if the page read them) change.
+    func refreshReadings(bookID: String, sectionIDs: [String]) {
+        guard !isPreview else { return }
+        for sectionID in sectionIDs where readings[Self.readingKey(bookID, sectionID)] != nil {
+            Task { await loadReading(bookID: bookID, sectionID: sectionID) }
+        }
+    }
+
+    // MARK: Playback
+
+    /// What the Read page's player shows: the chapter it played last while that is loaded, else
+    /// the chapter on the page.
+    public func readerPlayingItem() -> AudioPlayer.Item? {
+        guard let readerItem, player.item == readerItem else { return nil }
+        return readerItem
+    }
+
+    /// Plays a chapter from a time (loading its file first when another item is loaded). The
+    /// page follows the voice again unless `follow` is false (going on to the next chapter while
+    /// you read elsewhere).
+    public func playReader(_ document: ReaderDocument, at seconds: Double, follow: Bool = true) async {
+        guard let item = document.item, let audio = document.audio else { return }
+        if follow { readerFollow.follow() }
+        readerItem = item
+        if player.item == item {
+            player.seek(to: seconds)
+            player.play()
+            return
+        }
+        let title = book(id: document.bookID)?.sections.first { $0.id == document.sectionID }?.shortTitle ?? document.sectionID
+        if isPreview {
+            player.showPreview(item: item, title: title, duration: audio.durationS, at: seconds, playing: true)
+            return
+        }
+        do {
+            let local = URL(fileURLWithPath: audio.file)
+            let file: URL
+            if FileManager.default.isReadableFile(atPath: local.path) {
+                file = local
+            } else if let url = audio.url {
+                file = try await client.downloadAudio(path: url)
+            } else {
+                alert = "The chapter's audio file is missing (\(local.lastPathComponent))."
+                return
+            }
+            player.load(file: file, item: item, title: title, startAt: seconds)
+        } catch {
+            report(error)
+        }
+    }
+
+    /// The player bar's play button: pauses or resumes the chapter playing; else plays this
+    /// chapter from the paragraph you are reading.
+    public func toggleReader(_ document: ReaderDocument) async {
+        if readerPlayingItem() != nil || (document.item != nil && player.item == document.item) {
+            player.togglePlay()
+            return
+        }
+        let start = document.startTime(fromParagraph: readerMemory.paragraph(bookID: document.bookID))
+        await playReader(document, at: start)
+    }
+
+    /// A chapter the Read page played came to its end: on with the next rendered chapter. The
+    /// page goes with it while it follows the voice.
+    func playbackFinished(_ item: AudioPlayer.Item) {
+        guard item == readerItem else { return }
+        Task { await continueReading(after: item) }
+    }
+
+    func continueReading(after item: AudioPlayer.Item) async {
+        guard item == readerItem, case .chapter(let bookID, let sectionID) = item, let book = book(id: bookID),
+              let next = ReaderNavigation.nextRendered(after: sectionID, in: book) else { return }
+        let follows = readerFollow.isFollowing && readerSection(of: book)?.id == sectionID
+        await loadReading(bookID: bookID, sectionID: next.id)
+        guard let reading = reading(bookID: bookID, sectionID: next.id), reading.isPlayable else { return }
+        if follows {
+            changeReaderPlace(bookID: bookID) { $0.sectionID = next.id }
+            if let first = reading.segments.first { rememberReaderParagraph(first.paragraphId, bookID: bookID) }
+        }
+        await playReader(ReaderDocument(bookID: bookID, reading: reading), at: 0, follow: follows)
+    }
+}

@@ -12,7 +12,7 @@
  "segments": [
   {
    "paragraph_id": "s05.title",
-   "kind": "title",
+   "kind": "heading",
    "start_s": 0.0,
    "end_s": 1.154,
    "text": "Chapter 3. Snow-Storms.",

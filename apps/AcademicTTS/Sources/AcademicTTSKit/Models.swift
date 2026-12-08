@@ -220,8 +220,29 @@ public struct PolicyInfo: Codable, Sendable, Equatable {
 // MARK: - Jobs
 
 public enum JobKind: String, LenientStringEnum, CaseIterable {
-    case take, render, calibrate, unknown
+    /// `align`: times the words of a rendered chapter for the Read page (reader round).
+    case take, render, calibrate, align, unknown
     public static var fallback: JobKind { .unknown }
+
+    /// What the panel and Home call a job of this kind.
+    public var title: String {
+        switch self {
+        case .take: return "Sample take"
+        case .calibrate: return "Cue calibration"
+        case .align: return "Timing chapter for the reader"
+        case .render, .unknown: return "Audiobook"
+        }
+    }
+
+    /// Home's short pill: "Take 41%", "Timing 41%", "Render 41%".
+    public var shortTitle: String {
+        switch self {
+        case .take: return "Take"
+        case .align: return "Timing"
+        case .calibrate: return "Calibration"
+        case .render, .unknown: return "Render"
+        }
+    }
 }
 
 public enum JobStatus: String, LenientStringEnum, CaseIterable {
@@ -242,7 +263,8 @@ public enum PauseReason: String, LenientStringEnum, CaseIterable {
 }
 
 public enum JobPhase: String, LenientStringEnum, CaseIterable {
-    case extract, enrich, narrate, package, unknown
+    /// `align`: an align job's only phase (reader round).
+    case extract, enrich, narrate, package, align, unknown
     public static var fallback: JobPhase { .unknown }
 
     public static let order: [String] = ["extract", "enrich", "narrate", "package"]
@@ -491,11 +513,7 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
     /// The book's title, or what the job is when it has no book (calibration reports `""`).
     public var displayTitle: String {
         if let title = bookTitle, !title.isEmpty { return title }
-        switch kind {
-        case .calibrate: return "Cue calibration"
-        case .take: return "Sample take"
-        default: return "Audiobook"
-        }
+        return kind.title
     }
 }
 
@@ -816,9 +834,6 @@ public struct BookSection: Codable, Sendable, Equatable, Identifiable, Hashable 
 
 public enum ParagraphKind: String, LenientStringEnum, CaseIterable {
     case text, heading, subheading
-    /// The chapter's spoken title ("Chapter 3. Snow-Storms."), first in a rendered chapter's
-    /// segments when titles are read (reader round; paragraph id `sNN.title`).
-    case title
     public static var fallback: ParagraphKind { .text }
 }
 

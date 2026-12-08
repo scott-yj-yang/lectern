@@ -21,7 +21,9 @@ struct ReaderContractTests {
         #expect(audio.durationS == 54.943)
         #expect(audio.jobId == "j_20261204_0341_ab12")
         #expect(r.segments.map(\.paragraphId) == ["s05.title", "s05.p001", "s05.p002", "s05.p003"])
-        #expect(r.segments.map(\.kind) == [.title, .text, .subheading, .text])
+        // The spoken title comes first, as a heading with its own id.
+        #expect(r.segments.map(\.kind) == [.heading, .text, .subheading, .text])
+        #expect(ReaderDocument(bookID: "b_ab12cd34", reading: r).titleIndex == 0)
         // The same shape as a take's segments; the unreadable word entry is skipped.
         let p = r.segments[1]
         #expect(p.words.count == 86)
@@ -85,11 +87,16 @@ struct ReaderContractTests {
         #expect(inferred.timing == .words)
     }
 
-    @Test func titleSegmentsKeepTheirKind() throws {
-        let seg = try StudioJSON.decode(TakeSegment.self, from: Data(#"""
-            {"paragraph_id": "s05.title", "kind": "title", "start_s": 0, "end_s": 1.2, "text": "Chapter 3. Snow-Storms."}
-            """#.utf8))
-        #expect(seg.kind == .title)
+    @Test func aChapterWhoseFilesAreGoneSaysSo() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_ab12cd34/sections/s05/reading", status: 409,
+                        json: #"{"detail": "The narrated units of this chapter are gone; render it again."}"#)
+        let state = await AppState(client: client(server), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
+        await state.loadReading(bookID: "b_ab12cd34", sectionID: "s05")
+        let problem = await state.readingProblems["b_ab12cd34/s05"]
+        #expect(problem == "The narrated units of this chapter are gone; render it again.")
+        #expect(await state.reading(bookID: "b_ab12cd34", sectionID: "s05")?.isPlayable == false)
+        #expect(await state.alert == nil)
     }
 
     // MARK: Client
@@ -114,13 +121,21 @@ struct ReaderContractTests {
         #expect(req.url?.path == "/studio/books/b_ab12cd34/sections/s05/align")
     }
 
-    @Test func clientFetchesBookPagesWithTheirType() async throws {
+    @Test func clientFetchesBookPagesWithTheirTypeAndPlace() async throws {
         let server = StubServer()
         await server.on("GET /studio/books/b_ab12cd34/pages/s05", bytes: Data("<html/>".utf8),
-                        contentType: "application/xhtml+xml; charset=utf-8")
+                        contentType: "text/html; charset=utf-8",
+                        headers: ["X-Epub-Path": "OEBPS/text/ch%203.xhtml",
+                                  "Content-Location": "/studio/books/b_ab12cd34/epub/OEBPS/text/ch%203.xhtml"])
         let page = try await client(server).bookResource(path: "/studio/books/b_ab12cd34/pages/s05")
-        #expect(page.mimeType == "application/xhtml+xml")
+        #expect(page.mimeType == "text/html")
+        #expect(page.location == "/studio/books/b_ab12cd34/epub/OEBPS/text/ch%203.xhtml")
         #expect(String(decoding: page.data, as: UTF8.self) == "<html/>")
+        // Only the EPUB path: the same place.
+        await server.on("GET /studio/books/b_ab12cd34/pages/s06", bytes: Data("<html/>".utf8), contentType: "text/html",
+                        headers: ["X-Epub-Path": "OEBPS/text/ch4.xhtml"])
+        let other = try await client(server).bookResource(path: "/studio/books/b_ab12cd34/pages/s06")
+        #expect(other.location == "/studio/books/b_ab12cd34/epub/OEBPS/text/ch4.xhtml")
         await #expect(throws: APIClientError.self) {
             _ = try await client(server).bookResource(path: "/studio/books/b_9f31e0c2/pages/s02")   // a PDF: 404
         }

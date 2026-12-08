@@ -1,0 +1,229 @@
+import Foundation
+
+/// The script the Original view injects into the EPUB's page, in a content world of its own (the
+/// page's own JavaScript is off). It finds each paragraph Lectern read (`[data-pid]`), reads its
+/// text the way ingest does (`_text_of` then `_norm`: skipped elements, `<br>` as a space, soft
+/// hyphens and zero-width spaces dropped, whitespace runs collapsed, trimmed) and, when that
+/// equals the paragraph's text, wraps each sentence (code-point offsets) in spans; otherwise the
+/// whole element stands for the paragraph. It highlights the sentence being read, keeps it in
+/// view while the page follows the voice, shows a ▶ beside the hovered sentence and posts clicks,
+/// your own scrolling and the paragraph at the top back to the app (`reader` message handler).
+enum ReaderPageScript {
+    static let worldName = "lectern-reader"
+    static let handlerName = "reader"
+
+    static let source = #"""
+    (() => {
+      if (window.lectern) return;
+      const SKIP = new Set(["img", "figure", "figcaption", "pre", "script", "style", "svg", "nav", "aside", "hr"]);
+      const SKIP_CLASS = /pagenum|page-?number|caption|footnote|fnanchor|noteref|toc/i;
+      // Python's str.isspace(), what ingest's \s matches.
+      const SPACE = /^[\t\n\v\f\r\x1c-\x1f \x85\xa0  -     　]$/;
+      const DROPPED = new Set(["­", "​"]);
+      const post = (message) => { try { window.webkit.messageHandlers.reader.postMessage(message); } catch (e) {} };
+
+      // One entry per code point of the element's normalized text, with the text node and the
+      // UTF-16 range it came from (none for a <br>).
+      function readText(root) {
+        const raw = [];
+        (function walk(node, isRoot) {
+          if (node.nodeType === 3 || node.nodeType === 4) {
+            const s = node.data;
+            for (let i = 0; i < s.length;) {
+              const cp = s.codePointAt(i), len = cp > 0xffff ? 2 : 1;
+              raw.push({ ch: String.fromCodePoint(cp), node, off: i, len });
+              i += len;
+            }
+            return;
+          }
+          if (node.nodeType !== 1) return;
+          const tag = (node.localName || "").toLowerCase();
+          if (!isRoot) {
+            if (SKIP.has(tag) || SKIP_CLASS.test(node.getAttribute("class") || "")) return;
+            if (tag === "sup" && node.querySelector("a")) return;
+          }
+          if (tag === "br") { raw.push({ ch: " ", node: null, off: 0, len: 0 }); return; }
+          for (const child of node.childNodes) walk(child, false);
+        })(root, true);
+        const out = [];
+        let space = null;
+        for (const r of raw) {
+          if (DROPPED.has(r.ch)) continue;
+          if (SPACE.test(r.ch)) { if (!space) space = r; continue; }
+          if (space) {
+            if (out.length) out.push({ ch: " ", node: space.node, off: space.off, len: space.len });
+            space = null;
+          }
+          out.push(r);
+        }
+        return out;
+      }
+
+      // Wraps each sentence's text in spans (several when it crosses inline markup); null when
+      // the element's text isn't the paragraph's (the element then stands for all of it).
+      function wrap(el, para) {
+        const map = readText(el);
+        if (map.map((r) => r.ch).join("") !== para.text || !para.sentences.length) {
+          el.classList.add("lectern-p");
+          return null;
+        }
+        const pieces = new Map();
+        para.sentences.forEach(([a, b], k) => {
+          for (let i = Math.max(0, a); i < Math.min(b, map.length); i++) {
+            const r = map[i];
+            if (!r.node) continue;
+            let list = pieces.get(r.node);
+            if (!list) pieces.set(r.node, (list = []));
+            const last = list[list.length - 1];
+            if (last && last.s === k) last.end = r.off + r.len;
+            else list.push({ start: r.off, end: r.off + r.len, s: k });
+          }
+        });
+        const spans = para.sentences.map(() => []);
+        for (const [node, list] of pieces) {
+          const s = node.data, frag = document.createDocumentFragment();
+          let pos = 0;
+          for (const p of list) {
+            if (p.start > pos) frag.appendChild(document.createTextNode(s.slice(pos, p.start)));
+            const span = document.createElement("span");
+            span.className = "lectern-s";
+            span.setAttribute("data-lectern-s", String(p.s));
+            span.textContent = s.slice(p.start, p.end);
+            frag.appendChild(span);
+            spans[p.s].push(span);
+            pos = p.end;
+          }
+          if (pos < s.length) frag.appendChild(document.createTextNode(s.slice(pos)));
+          node.parentNode.replaceChild(frag, node);
+        }
+        return spans;
+      }
+
+      const paras = new Map();
+      const marker = document.createElement("div");
+      marker.id = "lectern-play";
+      marker.setAttribute("aria-hidden", "true");
+      let playable = false, following = true, now = [], hover = [], hoverKey = null, markerHit = null;
+
+      const byPid = (pid) => document.querySelector('[data-pid="' + CSS.escape(pid) + '"]');
+
+      function setup(json) {
+        const data = JSON.parse(json);
+        playable = !!data.playable;
+        document.documentElement.classList.toggle("lectern-playable", playable);
+        for (const para of data.paragraphs) {
+          if (paras.has(para.pid)) continue;
+          const el = byPid(para.pid);
+          if (el) paras.set(para.pid, { el, spans: wrap(el, para) });
+        }
+        if (!marker.isConnected && document.body) document.body.appendChild(marker);
+      }
+
+      function pieces(pid, s) {
+        const p = paras.get(pid);
+        if (!p) return [];
+        if (!p.spans || s === null || s === undefined || !p.spans[s] || !p.spans[s].length) return [p.el];
+        return p.spans[s];
+      }
+
+      function keepInView(list) {
+        const top = list[0].getBoundingClientRect().top, bottom = list[list.length - 1].getBoundingClientRect().bottom;
+        const h = window.innerHeight;
+        if (top < h * 0.12 || bottom > h * 0.82) window.scrollTo({ top: Math.max(0, window.scrollY + top - h * 0.3), behavior: "smooth" });
+      }
+
+      function highlight(pid, s, follow) {
+        following = follow;
+        for (const e of now) e.classList.remove("lectern-now");
+        now = pid ? pieces(pid, s) : [];
+        for (const e of now) e.classList.add("lectern-now");
+        if (follow && now.length) keepInView(now);
+      }
+
+      function setStyle(css) {
+        let style = document.getElementById("lectern-style");
+        if (!style) {
+          style = document.createElement("style");
+          style.id = "lectern-style";
+          (document.head || document.documentElement).appendChild(style);
+        }
+        style.textContent = css;
+      }
+
+      function scrollToParagraph(pid) {
+        const el = byPid(pid);
+        if (el) el.scrollIntoView({ block: "start" });
+      }
+
+      function topParagraph() {
+        for (const el of document.querySelectorAll("[data-pid]")) {
+          if (el.getBoundingClientRect().bottom > 8) return el.getAttribute("data-pid");
+        }
+        return null;
+      }
+
+      // What a pointer is on: a sentence of a paragraph Lectern read (s null: a whole element).
+      function sentenceAt(target) {
+        if (!playable || !(target instanceof Element) || target.closest("a[href]")) return null;
+        const el = target.closest("[data-pid]");
+        const pid = el && el.getAttribute("data-pid");
+        if (!pid || !paras.has(pid)) return null;
+        const span = target.closest(".lectern-s");
+        if (span) return { pid, s: Number(span.getAttribute("data-lectern-s")) };
+        return paras.get(pid).spans ? null : { pid, s: null };
+      }
+
+      function setHover(hit) {
+        const key = hit ? hit.pid + "#" + hit.s : null;
+        if (key === hoverKey) return;
+        hoverKey = key;
+        for (const e of hover) e.classList.remove("lectern-hover");
+        hover = hit ? pieces(hit.pid, hit.s) : [];
+        for (const e of hover) e.classList.add("lectern-hover");
+        markerHit = hit;
+        if (!hit || !hover.length) { marker.style.display = "none"; return; }
+        const para = paras.get(hit.pid).el.getBoundingClientRect();
+        const first = hover[0].getClientRects()[0] || hover[0].getBoundingClientRect();
+        const origin = document.body.getBoundingClientRect();
+        marker.style.left = (para.left - origin.left - 30) + "px";
+        marker.style.top = (first.top - origin.top + first.height / 2 - 10) + "px";
+        marker.style.display = "block";
+      }
+
+      document.addEventListener("mouseover", (e) => {
+        if (e.target === marker) return;
+        const hit = sentenceAt(e.target);
+        if (hit) { setHover(hit); return; }
+        if (markerHit) {   // the margin beside the hovered sentence's paragraph keeps it (the ▶ is there)
+          const r = paras.get(markerHit.pid).el.getBoundingClientRect();
+          if (e.clientX < r.left && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4) return;
+        }
+        setHover(null);
+      });
+      document.documentElement.addEventListener("mouseleave", () => setHover(null));
+      document.addEventListener("click", (e) => {
+        const hit = e.target === marker ? markerHit : sentenceAt(e.target);
+        if (!hit || String(window.getSelection() || "").length) return;
+        e.preventDefault();
+        post({ type: "play", pid: hit.pid, s: hit.s });
+      }, true);
+
+      const scrolled = () => { if (following) { following = false; post({ type: "scrolled" }); } };
+      addEventListener("wheel", scrolled, { passive: true });
+      addEventListener("keydown", (e) => {
+        if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) scrolled();
+      });
+      let topTimer = null;
+      addEventListener("scroll", () => {
+        if (topTimer) return;
+        topTimer = setTimeout(() => {
+          topTimer = null;
+          const pid = topParagraph();
+          if (pid) post({ type: "top", pid });
+        }, 300);
+      }, { passive: true });
+
+      window.lectern = { setup, highlight, setStyle, scrollToParagraph, topParagraph };
+    })();
+    """#
+}

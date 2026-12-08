@@ -219,12 +219,17 @@ public actor APIClient {
     }
 
     /// A book page or one of its EPUB resources (`/studio/books/{id}/pages/{sid}`,
-    /// `/studio/books/{id}/epub/{path}`) with its MIME type, for the Read page's Original view.
-    public func bookResource(path: String) async throws -> (data: Data, mimeType: String?) {
+    /// `/studio/books/{id}/epub/{path}`), for the Read page's Original view.
+    public func bookResource(path: String) async throws -> BookResource {
         let (data, response) = try await performWithResponse(request("GET", path, accept: "*/*"))
         let mime = response.value(forHTTPHeaderField: "Content-Type")?
             .split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) }
-        return (data, mime)
+        var location = response.value(forHTTPHeaderField: "Content-Location")
+        if location == nil, let epubPath = response.value(forHTTPHeaderField: "X-Epub-Path"),
+           let book = path.split(separator: "/").dropFirst(2).first {
+            location = "/studio/books/\(book)/epub/\(epubPath)"
+        }
+        return BookResource(data: data, mimeType: mime, location: location)
     }
 
     // MARK: Takes
@@ -360,6 +365,21 @@ public actor APIClient {
         var req = request("GET", "/studio/events", accept: "text/event-stream", timeout: 45)
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         return req
+    }
+}
+
+/// A page or EPUB resource of a book. `location`: a page's own place in the EPUB as a service
+/// route (`Content-Location: /studio/books/{id}/epub/<percent-encoded path>`), which its
+/// relative URLs resolve against.
+public struct BookResource: Sendable, Equatable {
+    public var data: Data
+    public var mimeType: String?
+    public var location: String?
+
+    public init(data: Data, mimeType: String?, location: String? = nil) {
+        self.data = data
+        self.mimeType = mimeType
+        self.location = location
     }
 }
 
