@@ -42,15 +42,19 @@ take/render job (jobs.py JobManager, one at a time, resumable steps) runs a pipe
   enrich ─ enrich.py + llm.py (LM Studio; JSON edits → cues.py offsets, verified)
   narrate ─ plan_units (≤ 1,200-byte units) → synth.py generate_unit (Drama 3, preemptible,
             cross-paragraph history, sentence pauses at chunk joins) → checks.py (Whisper WER,
-            one retry) → align.py (word timings, takes only)
+            one retry) → align.py (word timings: takes; renders if studio.align_renders)
   package ─ assemble.py (FLAC units → AAC −18 LUFS .m4a per chapter → .m4b with chapters + cover)
+align job (AlignPipeline) ─ align.py over a rendered chapter's stored units, on demand from the Read page
+reading ─ render_units + unit_spans + take_segments: a rendered chapter's text timed on its .m4a
+pages.py ─ the EPUB's original pages, paragraphs marked with data-pid, scripts stripped
 api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample reports
 ```
 
 | Module | Role |
 |---|---|
-| `jobs.py` | `JobManager`: picks the next job (takes > renders > calibration; renders by `queue_pos`), waits for Zotero, swaps LLM ↔ Drama 3, pause/resume/cancel, queue hold, resume after restart |
-| `pipelines.py` | `TakePipeline`, `RenderPipeline`, `CalibratePipeline`; `StudioServices` (what the API calls: takes, renders, queue view, section states); `plan_units`, `narrate_unit`, `take_segments` |
+| `jobs.py` | `JobManager`: picks the next job (takes > chapter align > renders > calibration; renders by `queue_pos`), waits for Zotero, swaps LLM ↔ Drama 3, pause/resume/cancel, queue hold, resume after restart |
+| `pipelines.py` | `TakePipeline`, `RenderPipeline`, `CalibratePipeline`, `AlignPipeline`; `StudioServices` (what the API calls: takes, renders, queue view, section states, reading); `plan_units`, `render_units`, `narrate_unit`, `unit_spans`, `take_segments` |
+| `pages.py` | original EPUB pages for the Read page: `data-pid` on the elements ingest read, cleaning, manifest-only resources |
 | `api.py` | the router; thin — logic belongs in `StudioServices` |
 | `cues.py` | cue grammar, palette (`config/cues.toml`), rendering cues into TTS text, escaping book brackets |
 | `enrich.py` / `llm.py` | windows of paragraphs → LLM edits → applied cues; cache per window |
@@ -61,10 +65,11 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 
 ### `/studio` API (see `api.py`)
 
-`GET status, events (SSE), books, books/{id}, books/{id}/sections/{sid}, books/{id}/passages,
+`GET status, events (SSE), books, books/{id}, books/{id}/sections/{sid}, books/{id}/sections/{sid}/reading,
+books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/passages,
 books/{id}/cover, books/{id}/takes, takes/{id}, takes/{id}/audio, books/{id}/chapters/{sid}/audio,
 queue, jobs, jobs/{id}, palette, settings` ·
-`POST books, books/{id}/takes, takes/{id}/align, books/{id}/renders, queue/order, queue/hold,
+`POST books, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/renders, queue/order, queue/hold,
 queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy` ·
 `PATCH books/{id}/sections, takes/{id}, settings` · `DELETE books/{id}, takes/{id}`
 
@@ -84,7 +89,9 @@ queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy` ·
 | `…/Studio/RenderingView.swift`, `QueueModel.swift` | the Rendering page: now rendering, System (GPU, memory, models), Up Next (reorder, hold), History; queue order, start/finish times, speed |
 | `…/Studio/ChapterPicker.swift`, `ChapterStates.swift` | the Render page's chapter picker: per-chapter state, filters and counts, search, groups, ranges, keyboard; why a chapter needs attention |
 | `…/Studio/LibraryView.swift`, `LibraryModel.swift`, `BookActions.swift` | the Library table (status, search, filter, sort, multi-select), Add to Render Queue, the book menu shared by Home, sidebar and Library |
-| `…/PreviewData.swift` | demo data for `--demo`, previews and snapshots |
+| `…/Studio/Reader*.swift` | the Read page: `ReaderModel` (pure: what plays, what's highlighted, follow, next chapter, remembered place), `ReaderTextView` (timed text), `ReaderOriginalView` + `ReaderPage`/`ReaderPageScript` (EPUB pages in a WKWebView, `lectern-book://`, offline), `ReaderPlayerBar` |
+| `…/Studio/Timing.swift`, `EnrichedTextView.swift`, `CueLayout.swift` | timed text shared by Tune and Read: `TimedText`, `TimedParagraph` + `TimedTextStyle`, `PlaybackCursor`, `TextHitMap`, `TextFollow` |
+| `…/PreviewData.swift`, `PreviewData+Reader.swift` | demo data for `--demo`, previews and snapshots |
 
 Pure logic sits in small types next to the views (e.g. `Timing.swift`, `RenderPlan.swift`,
 `TakesLibrary.swift`, `HomeModel.swift`, `ChapterStates.swift`, `QueueModel.swift`, `LibraryModel.swift`)

@@ -103,3 +103,25 @@ screenshots via `--demo --snapshot` (old ones to `results/app/_archive/`).
 ## Left to the builder
 Exact layout and spacing, how the ▶ affordance looks, theme colors, the player bar's controls,
 whether the reader's text is SwiftUI or AppKit-backed (performance on a 10,800-word chapter decides).
+
+## As built (2026-12-08)
+
+Service (`feature/reader-service`) and app (`feature/reader-app`) were built in parallel and merged;
+the branch was then renamed with `scripts/rename_to_lectern.py` and merged with the rename.
+Where it differs from the design above:
+
+- `timing` is `"words"` or `"paragraphs"` only: without word times, `take_segments` places
+  sentences by character position, so a sentence carries its paragraph's `start_s`/`end_s` and a
+  click plays from the paragraph's start. (A Snow-Storms paragraph runs 292 s, which is why the
+  Read page asks for alignment as soon as a rendered chapter opens.)
+- The title segment is `paragraph_id: "sNN.title"`, `kind: "heading"`, `text` = the spoken title.
+- Pages come back as `text/html` with their EPUB path in `X-Epub-Path` / `Content-Location`; the
+  app inserts a `<base>` so relative resources load through `epub/{path}`. HTML resources get the
+  same cleaning as pages.
+- Align jobs go after takes and before renders (`KIND_PRIORITY` 0.5): a running render pauses at
+  its next unit while a chapter is timed; they are not in `/studio/queue` and run when it is held.
+- `studio.align_renders` defaults to **false** until `bench/align_cost.py` has measured the cost on
+  this Mac with the GPU free (not yet run: a render was running).
+- The Text view is a lazy stack (first layout 20 ms vs ~1,060 ms eager on a 22.6k-word chapter).
+- `studio/jobs.py` changed (job priority is a float): re-run `bench/priority_test.py` when the GPU is
+  free (CLAUDE.md invariant 1).

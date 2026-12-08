@@ -107,6 +107,12 @@ folder or the `.m4b` in Books, or delete.
 
 <p align="center"><img src="docs/images/library.png" width="860" alt="The Library: every book with its status, chapters rendered, audio length and last activity"></p>
 
+**Read along.** Read the book in the app — the extracted text in a calm serif column, or the
+EPUB's original pages — and click any sentence of a rendered chapter to hear the audiobook from
+there, with the sentence and word highlighted and the page following the voice.
+
+<p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the contents with rendered chapters marked, the chapter text with the sentence and word being read highlighted, and the chapter's player"></p>
+
 Under the hood: cue calibration measured on this Mac (which cues Drama 3 actually honors), a
 Whisper check of every paragraph (regenerated once above 12 % word errors), word timings from a
 forced aligner, sentence pauses where Drama 3's internal chunks join, and AAC at −18 LUFS.
