@@ -51,6 +51,16 @@ public enum LibraryStatus: Equatable, Sendable {
         }
     }
 
+    /// For the sidebar and Home's cards; nil when there is nothing to say (not started).
+    public var shortTitle: String? {
+        switch self {
+        case .attention: return "Needs attention"
+        case .partlyRendered(let done, let of): return "\(done) of \(of) rendered"
+        case .notStarted: return nil
+        default: return title
+        }
+    }
+
     /// Sort by status: what is happening first, finished books last.
     public var rank: Int {
         switch self {

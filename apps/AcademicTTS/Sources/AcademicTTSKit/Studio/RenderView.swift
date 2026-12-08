@@ -372,6 +372,8 @@ private struct RenderProgress: View {
             } else {
                 Button("New Render…", action: newRender)
             }
+            Button("Rendering Page") { state.goRendering() }
+                .help("Every render: the queue, GPU and history")
             Spacer()
             Button {
                 revealOutput()
@@ -494,6 +496,13 @@ private struct ChapterGrid: View {
             }
             .frame(width: 16)
             Text(c.listTitle).lineLimit(1).foregroundStyle(c.status == .pending ? .tertiary : .primary)
+            if c.failedUnits > 0 {
+                Label("\(c.failedUnits)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Tint.orange)
+                    .help((["\(c.failedUnits) paragraph\(c.failedUnits == 1 ? "" : "s") failed the speech check"]
+                           + ChapterStateText.issueLines(c.issues)).joined(separator: "\n"))
+            }
             Spacer(minLength: 6)
             switch c.status {
             case .done:

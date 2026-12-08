@@ -151,7 +151,7 @@ private struct ContinueCard: View {
                     Text(book.title).font(.system(size: 20, weight: .semibold)).lineLimit(2)
                     HStack(spacing: 6) {
                         Text(book.author).foregroundStyle(.secondary)
-                        if book.status != .unknown { StatusBadge(status: book.status) }
+                        LibraryStatusChip(status: state.libraryStatus(of: book), compact: true)
                     }
                     .font(.system(size: 12.5))
                 }
@@ -375,7 +375,7 @@ private struct BookCard: View {
                     Text(book.title).font(.system(size: 13, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
                     Text(book.author).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                     HStack(spacing: 5) {
-                        if book.status != .unknown { StatusBadge(status: book.status) }
+                        LibraryStatusChip(status: state.libraryStatus(of: book), compact: true)
                         Text(book.source.uppercased()).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.tertiary)
                     }
                     .padding(.top, 1)
@@ -407,7 +407,7 @@ private struct BookCard: View {
 
     private var accessibilityText: String {
         var parts = ["\(book.title) by \(book.author)"]
-        if book.status != .unknown { parts.append(book.status.title) }
+        parts.append(state.libraryStatus(of: book).title)
         if !book.includedSections.isEmpty {
             parts.append("\(book.renderedCount) of \(book.includedSections.count) chapters rendered")
         }

@@ -585,9 +585,10 @@ private struct QueueCard: View {
 
     private func detail(_ upNext: [QueuedJob]) -> String {
         guard !upNext.isEmpty else { return "" }
-        var text = "\(upNext.count) waiting"
-        if !queue.held, let finish = queue.estFinishAt { text += " · queue finishes ≈ \(Format.clockTime(finish, now: state.now))" }
-        return text
+        let paused = upNext.filter { $0.job.isPausedByUser }.count
+        let waiting = upNext.count - paused
+        return [waiting > 0 ? "\(waiting) waiting" : nil, paused > 0 ? "\(paused) paused by you" : nil]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     private var columnHeader: some View {

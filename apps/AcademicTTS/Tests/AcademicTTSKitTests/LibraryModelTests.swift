@@ -80,6 +80,16 @@ struct LibraryModelTests {
         #expect(LibraryStatus.notStarted.title == "Not started")
     }
 
+    /// The sidebar and Home cards say the same thing, shorter.
+    @Test func shortTitles() {
+        #expect(LibraryStatus.rendering(progress: 0.41, paused: false).shortTitle == "Rendering 41%")
+        #expect(LibraryStatus.inQueue(position: 2).shortTitle == "In queue #2")
+        #expect(LibraryStatus.attention(chapters: 3).shortTitle == "Needs attention")
+        #expect(LibraryStatus.partlyRendered(rendered: 3, of: 7).shortTitle == "3 of 7 rendered")
+        #expect(LibraryStatus.notStarted.shortTitle == nil)  // nothing to say
+        #expect(LibraryStatus.done.shortTitle == "Done")
+    }
+
     // MARK: Rows
 
     static let books = [

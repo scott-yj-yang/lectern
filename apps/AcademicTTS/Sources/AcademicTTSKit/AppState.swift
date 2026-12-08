@@ -837,6 +837,11 @@ public final class AppState {
         return base.updating(with: jobs)
     }
 
+    /// A book's status as the Library, the sidebar and Home show it.
+    public func libraryStatus(of book: Book) -> LibraryStatus {
+        LibraryStatus.of(book, jobs: Array(jobs.values), queue: liveQueue, hasTakes: !takes(for: book.id).isEmpty)
+    }
+
     /// The sidebar's Rendering badge: the running render's percent, else how many wait.
     public var renderingBadge: String? {
         let q = liveQueue

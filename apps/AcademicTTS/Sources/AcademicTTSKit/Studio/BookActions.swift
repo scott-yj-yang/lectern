@@ -84,17 +84,29 @@ enum DeleteText {
 /// Status chip for the Library and the sidebar: icon, color and words.
 struct LibraryStatusChip: View {
     var status: LibraryStatus
+    /// The short words and no icon (sidebar rows, Home cards).
+    var compact = false
 
     var body: some View {
-        Label(status.title, systemImage: icon)
-            .labelStyle(.titleAndIcon)
-            .font(.system(size: 11, weight: .medium))
+        Label(compact ? (status.shortTitle ?? status.title) : status.title, systemImage: icon)
+            .labelStyle(CompactAwareLabelStyle(showsIcon: !compact))
+            .font(.system(size: compact ? 10 : 11, weight: .medium))
             .lineLimit(1)
-            .padding(.horizontal, 7).padding(.vertical, 2)
+            .padding(.horizontal, compact ? 6 : 7).padding(.vertical, compact ? 1 : 2)
             .foregroundStyle(color)
             .background(Capsule().fill(color.opacity(0.14)))
             .fixedSize()
             .accessibilityLabel(status.title)
+    }
+
+    private struct CompactAwareLabelStyle: LabelStyle {
+        var showsIcon: Bool
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 4) {
+                if showsIcon { configuration.icon }
+                configuration.title
+            }
+        }
     }
 
     private var icon: String {

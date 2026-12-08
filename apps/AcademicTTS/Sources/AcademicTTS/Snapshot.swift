@@ -68,7 +68,7 @@ enum Snapshot {
                 // Add to Render Queue for three books: one with a starred take, two without (custom).
                 let picks = ["The Yosemite", "A Thousand-Mile Walk to the Gulf", "Steep Trails"]
                 let ids = picks.compactMap { title in state.books.first { $0.title == title }?.id }
-                host(AddToQueueSheet(bookIDs: ids).environment(state), size: CGSize(width: 640, height: 820),
+                host(AddToQueueSheet(bookIDs: ids).environment(state),
                      to: dir.appendingPathComponent("library-add-to-queue-\(suffix).png"))
                 window.setContentSize(size)
                 if demo, appearance == .aqua {

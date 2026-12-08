@@ -33,7 +33,7 @@ public struct LibrarySidebar: View {
                 .accessibilityHint("Every book in a table: status, chapters, queue and delete")
             Section("Books") {
                 ForEach(state.books) { book in
-                    BookRow(book: book, cover: state.covers[book.id])
+                    BookRow(book: book, cover: state.covers[book.id], status: state.libraryStatus(of: book))
                         .tag(SidebarItem.book(book.id))
                         .contextMenu { BookActionsMenu(bookIDs: [book.id]) }
                 }
@@ -100,6 +100,7 @@ public struct LibrarySidebar: View {
 private struct BookRow: View {
     var book: Book
     var cover: NSImage?
+    var status: LibraryStatus
 
     var body: some View {
         HStack(spacing: 9) {
@@ -108,30 +109,11 @@ private struct BookRow: View {
                 Text(book.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(2)
                 HStack(spacing: 4) {
                     Text(book.author).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                    if book.status != .unknown && book.status != .new { StatusBadge(status: book.status) }
+                    if status.shortTitle != nil { LibraryStatusChip(status: status, compact: true) }
                 }
             }
         }
         .padding(.vertical, 2)
-    }
-}
-
-struct StatusBadge: View {
-    var status: BookStatus
-    var body: some View {
-        Text(status.title)
-            .font(.system(size: 10))
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .foregroundStyle(color)
-            .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.2)))
-    }
-    private var color: Color {
-        switch status {
-        case .tuning: return Tint.orange
-        case .rendering: return Tint.blue
-        case .done: return Tint.green
-        default: return .secondary
-        }
     }
 }
 
