@@ -237,7 +237,7 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
     public var title: String
     /// It has a rendered file to play.
     public var isRendered: Bool
-    /// "41:15" for a rendered chapter, "Rendering 22%" / "Queued #3" while one is under way.
+    /// "41:15" for a rendered chapter, "Rendering 22%" / "Queued" / "Paused" while one is under way.
     public var detail: String?
     /// Not included in the audiobook (front matter, a table, one you switched off).
     public var isExcluded: Bool
@@ -250,6 +250,8 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
         let state = ChapterState(section)
         if let rendered = section.rendered, !state.isInProgress {
             detail = rendered.durationS > 0 ? Format.clock(rendered.durationS) : nil
+        } else if case .queued = state {
+            detail = "Queued"   // the contents are narrow: no queue position
         } else if state.isInProgress {
             detail = state.title
         } else {

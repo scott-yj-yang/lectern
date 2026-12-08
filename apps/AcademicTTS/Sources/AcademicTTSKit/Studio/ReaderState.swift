@@ -47,8 +47,13 @@ extension AppState {
         return nil
     }
 
-    /// Opens a chapter on the Read page (and remembers it).
+    /// Opens a chapter on the Read page (and remembers it). Leaving the chapter being read stops
+    /// following the voice ("Back to Playing" brings you back).
     public func openReaderSection(_ sectionID: String, bookID: String) async {
+        if case .chapter(let playingBook, let playingSection)? = readerPlayingItem(), playingBook == bookID,
+           playingSection != sectionID {
+            readerFollow.userScrolled()
+        }
         changeReaderPlace(bookID: bookID) { $0.sectionID = sectionID }
         await loadReader(bookID: bookID, sectionID: sectionID)
     }

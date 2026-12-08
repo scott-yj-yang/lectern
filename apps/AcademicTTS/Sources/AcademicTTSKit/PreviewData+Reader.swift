@@ -43,8 +43,9 @@ extension PreviewData {
         }
         let segments = readerSegments(title: spokenTitle(section), sectionID: sectionID, paragraphs: chapter.paragraphs,
                                       words: timing == .words)
+        // The chapter's whole audio; the demo's text is its opening paragraphs.
         let audio = ReadingAudio(file: rendered.file, url: "/studio/books/\(bookID)/chapters/\(sectionID)/audio",
-                                 durationS: segments.last?.endS ?? 0, jobId: rendered.jobId)
+                                 durationS: max(rendered.durationS, segments.last?.endS ?? 0), jobId: rendered.jobId)
         return SectionReading(sectionId: sectionID, rendered: true, audio: audio, timing: timing,
                               aligning: timing == .paragraphs, segments: segments)
     }

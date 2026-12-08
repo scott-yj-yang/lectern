@@ -166,13 +166,16 @@ private struct ReaderContents: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(book.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(look.ink).lineLimit(2)
-                        if !book.author.isEmpty { Text(book.author).font(.system(size: 11.5)).foregroundStyle(look.secondaryInk) }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 16)
-                    .padding(.bottom, 12)
+                    // The book's title is the window's; the list is its contents.
+                    Text("Contents")
+                        .font(.system(size: 11, weight: .semibold))
+                        .textCase(.uppercase)
+                        .tracking(0.8)
+                        .foregroundStyle(look.secondaryInk)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 18)
+                        .padding(.bottom, 8)
+                        .accessibilityAddTraits(.isHeader)
                     ForEach(ReaderChapterRow.rows(for: book)) { row in
                         ReaderContentsRow(row: row, isCurrent: row.id == current, look: look) { open(row.id) }
                             .id(row.id)

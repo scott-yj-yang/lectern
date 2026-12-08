@@ -170,6 +170,19 @@ struct ReaderTests {
         #expect(!state.player.isPlaying)
     }
 
+    @Test func openingAnotherChapterWhileOneIsReadStopsFollowing() async throws {
+        let state = PreviewData.appState(tab: .read)
+        let bookID = PreviewData.bookID
+        await state.openReaderSection("s05", bookID: bookID)
+        let ch3 = try #require(state.readerDocument(bookID: bookID, sectionID: "s05"))
+        await state.playReader(ch3, at: 10)
+        await state.openReaderSection("s05", bookID: bookID)   // the same one: still following
+        #expect(state.readerFollow.isFollowing)
+        await state.openReaderSection("s09", bookID: bookID)
+        #expect(!state.readerFollow.isFollowing)
+        #expect(state.readerFollow.showsBackToPlaying(playing: state.player.isPlaying))
+    }
+
     // MARK: Chapters
 
     @Test func chapterRowsMarkRenderedChapters() throws {
@@ -182,6 +195,7 @@ struct ReaderTests {
         let ch6 = try #require(byID["s08"])   // being rendered now
         #expect(!ch6.isRendered)
         #expect(ch6.detail == "Rendering 22%")
+        #expect(byID["s09"]?.detail == "Queued")   // ch. 7, next in the render
         let header = try #require(byID["s02"])
         #expect(header.isExcluded && header.detail == nil)
         #expect(rows.count == PreviewData.book.sections.count)
