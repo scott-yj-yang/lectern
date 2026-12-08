@@ -32,6 +32,10 @@ def configure_logging(log_dir) -> None:
 
 
 def main() -> None:
+    from .migrate import blocked_by_old_data
+
+    if reason := blocked_by_old_data():   # never start beside unmigrated data (a second folder, a new token)
+        sys.exit(reason)
     import uvicorn
 
     from .app import create_app

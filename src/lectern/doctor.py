@@ -92,6 +92,10 @@ def run_doctor(synth: bool = False) -> int:
         report(OK if loaded() else WARN, f"launchd agent {LABEL} {'loaded' if loaded() else 'installed but not loaded (lectern start)'}")
     else:
         report(WARN, "launchd agent not installed (lectern install)")
+    from . import legacy
+    from .migrate import Migration
+    if left := Migration.for_this_mac(dry_run=True).todo():
+        report(WARN, f"{legacy.PRODUCT} leftovers ({', '.join(left)}): run `lectern migrate --dry-run`, then `lectern migrate`")
     tok = s.token_file
     if tok.exists():
         mode = stat.S_IMODE(tok.stat().st_mode)
