@@ -1,4 +1,5 @@
 import Foundation
+import JavaScriptCore
 import Testing
 @testable import AcademicTTSKit
 
@@ -90,7 +91,10 @@ struct ReaderPageTests {
         #expect(light.contains("#ffffff") && !light.contains("color: inherit"))
         #expect(sepia.contains("#f8f1e3") && sepia.contains("color: inherit !important"))
         #expect(dark.contains("color-scheme: dark") && dark.contains("#1c1c1e"))
-        for css in [light, sepia, dark] { #expect(css.contains("max-width: 680px") && css.contains(".lectern-now")) }
+        for css in [light, sepia, dark] {
+            #expect(css.contains("max-width: 680px") && css.contains(".lectern-now"))
+            #expect(css.contains(#"[class~="pagenum"]"#))   // out of the text, in the margin
+        }
     }
 
     @Test func theDemoPageMarksTheTitleAndEveryParagraph() throws {
@@ -99,5 +103,116 @@ struct ReaderPageTests {
         for p in PreviewData.snowStormParagraphs { #expect(page.contains(#"data-pid="\#(p.id)""#)) }
         #expect(page.contains(#"class="pagenum""#))
         #expect(PreviewData.originalPage(bookID: book, sectionID: "s99") == nil)
+    }
+
+    // MARK: The page's script (run in JavaScriptCore on a small stand-in for the DOM)
+
+    /// Just enough of a DOM for the script's setup, text reading, wrapping and highlighting.
+    private static let fakeDOM = #"""
+        var window = this;
+        class Text { constructor(data) { this.nodeType = 3; this.data = data; this.parentNode = null; } }
+        class ClassList {
+          constructor(el) { this.el = el; }
+          names() { return (this.el.attrs["class"] || "").split(/\s+/).filter(Boolean); }
+          add(c) { const l = this.names(); if (!l.includes(c)) l.push(c); this.el.attrs["class"] = l.join(" "); }
+          remove(c) { this.el.attrs["class"] = this.names().filter((x) => x !== c).join(" "); }
+          contains(c) { return this.names().includes(c); }
+          toggle(c, on) { on ? this.add(c) : this.remove(c); }
+        }
+        class El {
+          constructor(tag, attrs, children) {
+            this.nodeType = tag === "#fragment" ? 11 : 1; this.localName = tag; this.attrs = attrs || {};
+            this.childNodes = []; this.parentNode = null; this.style = {}; this.classList = new ClassList(this);
+            for (const c of children || []) this.appendChild(typeof c === "string" ? new Text(c) : c);
+          }
+          getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }
+          setAttribute(n, v) { this.attrs[n] = String(v); }
+          set className(v) { this.attrs["class"] = v; }
+          set id(v) { this.attrs.id = v; }
+          get id() { return this.attrs.id || ""; }
+          get isConnected() { return !!this.parentNode; }
+          appendChild(c) {
+            const list = c.nodeType === 11 ? c.childNodes.splice(0) : [c];
+            for (const k of list) { k.parentNode = this; this.childNodes.push(k); }
+            return c;
+          }
+          replaceChild(n, old) {
+            const list = n.nodeType === 11 ? n.childNodes.splice(0) : [n];
+            for (const k of list) k.parentNode = this;
+            this.childNodes.splice(this.childNodes.indexOf(old), 1, ...list);
+          }
+          set textContent(v) { this.childNodes = []; this.appendChild(new Text(v)); }
+          get textContent() { return this.childNodes.map((c) => c.nodeType === 3 ? c.data : c.textContent).join(""); }
+          all() { const out = []; (function w(n) { for (const c of n.childNodes) if (c.nodeType === 1) { out.push(c); w(c); } })(this); return out; }
+          querySelectorAll(sel) {
+            const m = /^\[data-pid="(.*)"\]$/.exec(sel);
+            return this.all().filter((e) => m ? e.getAttribute("data-pid") === m[1] : e.localName === sel);
+          }
+          querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+          addEventListener() {}
+          getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, height: 0 }; }
+        }
+        const body = new El("body"), head = new El("head"), root = new El("html", {}, [head, body]);
+        var document = {
+          body, head, documentElement: root, addEventListener() {},
+          createElement: (tag) => new El(tag), createTextNode: (s) => new Text(s),
+          createDocumentFragment: () => new El("#fragment"),
+          getElementById: (id) => root.all().find((e) => e.getAttribute("id") === id) || null,
+          querySelector: (sel) => root.querySelector(sel), querySelectorAll: (sel) => root.querySelectorAll(sel),
+        };
+        var CSS = { escape: (s) => s }, innerHeight = 800, scrollY = 0;
+        function addEventListener() {}
+        function scrollTo() {}
+        function getSelection() { return ""; }
+        // A paragraph with markup the way books have it, and one whose text isn't what was read.
+        var p = new El("p", { "data-pid": "s05.p001" }, [
+          "Hello,\n   ", new El("em", {}, ["wide"]), " world!", new El("br"),
+          "Soft­ly ", new El("sup", {}, [new El("a", { href: "#n1" }, ["1"])]),
+          new El("span", { "class": "pagenum" }, ["[12]"]), " 🌲 trees grow.​ "]);
+        var q = new El("p", { "data-pid": "s05.p002" }, ["Text with a ", new El("img"), "figure."]);
+        body.appendChild(p); body.appendChild(q);
+        function sentence(k) {
+          return document.querySelectorAll("span").filter((s) => s.getAttribute("data-lectern-s") === String(k))
+        }
+        """#
+
+    @Test func theScriptReadsAParagraphLikeIngestAndWrapsItsSentences() throws {
+        // The source must parse: U+2028/U+2029 inside a regex literal end the line (a syntax error).
+        #expect(!ReaderPageScript.source.unicodeScalars.contains { $0.value == 0x2028 || $0.value == 0x2029 })
+        let context = try #require(JSContext())
+        var errors: [String] = []
+        context.exceptionHandler = { _, value in errors.append(value?.toString() ?? "?") }
+        context.evaluateScript(Self.fakeDOM)
+        context.evaluateScript(ReaderPageScript.source)
+        #expect(errors.isEmpty, "\(errors)")
+        func js(_ code: String) -> String? { context.evaluateScript(code)?.toString() }
+
+        // `_text_of` + `_norm`: <br> and whitespace runs are one space, footnote marks, page
+        // numbers, soft hyphens and zero-width spaces are gone, the ends are trimmed.
+        let text = "Hello, wide world! Softly 🌲 trees grow."
+        #expect(js("lectern.textOf(p)") == text)
+        #expect(js("lectern.textOf(q)") == "Text with a figure.")
+        #expect(text.unicodeScalars.count == 39)   // offsets count code points; 🌲 is two UTF-16 units
+
+        let sync = #"{"playable": true, "paragraphs": [{"pid": "s05.p001", "text": "\#(text)", "sentences": [[0, 18], [19, 39]]},"#
+            + #" {"pid": "s05.p002", "text": "A sentence the page doesn't have.", "sentences": [[0, 33]]}]}"#
+        context.setObject(sync, forKeyedSubscript: "sync" as NSString)
+        context.evaluateScript("lectern.setup(sync)")
+        #expect(errors.isEmpty, "\(errors)")
+        // Each sentence is wrapped in the book's own markup, across the elements it spans.
+        #expect(js(#"sentence(0).map((s) => s.textContent).join("|")"#) == "Hello,\n|wide|\u{a0}world!")
+        #expect(js(#"sentence(1).map((s) => s.textContent).join("|")"#) == "Soft\u{ad}ly |🌲 trees\u{2028}grow.")
+        #expect(js("lectern.textOf(p)") == text)   // the words are unchanged
+        // A paragraph whose text differs is highlighted whole.
+        #expect(js(#"q.classList.contains("lectern-p")"#) == "true")
+
+        context.evaluateScript(#"lectern.highlight("s05.p001", 1, true)"#)
+        #expect(js(#"sentence(1).every((s) => s.classList.contains("lectern-now"))"#) == "true")
+        #expect(js(#"sentence(0).some((s) => s.classList.contains("lectern-now"))"#) == "false")
+        context.evaluateScript(#"lectern.highlight("s05.p002", 0, false)"#)
+        #expect(js(#"q.classList.contains("lectern-now") && !sentence(1).some((s) => s.classList.contains("lectern-now"))"#) == "true")
+        context.evaluateScript(#"lectern.setStyle(".lectern-now { color: red; }")"#)
+        #expect(js(#"document.getElementById("lectern-style").textContent"#) == ".lectern-now { color: red; }")
+        #expect(errors.isEmpty, "\(errors)")
     }
 }

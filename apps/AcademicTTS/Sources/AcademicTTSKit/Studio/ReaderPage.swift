@@ -140,8 +140,8 @@ public struct ReaderPageHighlight: Equatable, Sendable {
     }
 }
 
-/// The theme on the EPUB's page: its background and ink, a reading measure, the highlight and
-/// hover colors and the ▶; the book's own fonts and layout otherwise stay.
+/// The theme on the EPUB's page: its background and ink, a reading measure (page numbers in its
+/// margin), the highlight and hover colors and the ▶; the book's own fonts and layout otherwise stay.
 public enum ReaderPageStyle {
     public static func css(theme: ReaderTheme) -> String {
         let (page, ink, link, sentence, hover, marker): (String, String, String, String, String, String)
@@ -159,8 +159,12 @@ public enum ReaderPageStyle {
             :root { color-scheme: \(theme == .dark ? "dark" : "light"); }
             html { background: \(page) !important; }
             body { background: transparent !important; color: \(ink) !important; max-width: 680px !important;
-                   margin: 0 auto !important; padding: 36px 44px 140px !important; position: relative; }
+                   margin: 0 auto !important; padding: 36px 56px 140px !important; position: relative; }
             img, svg, video { max-width: 100% !important; height: auto; }
+            /* Page numbers (Gutenberg's sit at "left: 92%", inside the narrower measure) go to the margin. */
+            [class~="pagenum"], [class~="pageno"], [class~="page-number"] {
+                position: absolute !important; left: auto !important; right: 6px !important; text-indent: 0 !important;
+                font-size: 11px !important; font-style: normal !important; opacity: 0.55; }
             \(recolor)
             .lectern-now { background-color: \(sentence) !important; border-radius: 3px;
                            -webkit-box-decoration-break: clone; box-decoration-break: clone; }

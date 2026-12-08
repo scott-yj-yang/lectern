@@ -18,8 +18,8 @@ enum ReaderPageScript {
       const SKIP = new Set(["img", "figure", "figcaption", "pre", "script", "style", "svg", "nav", "aside", "hr"]);
       const SKIP_CLASS = /pagenum|page-?number|caption|footnote|fnanchor|noteref|toc/i;
       // Python's str.isspace(), what ingest's \s matches.
-      const SPACE = /^[\t\n\v\f\r\x1c-\x1f \x85\xa0  -     　]$/;
-      const DROPPED = new Set(["­", "​"]);
+      const SPACE = /^[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]$/;
+      const DROPPED = new Set(["\u00ad", "\u200b"]);   // soft hyphen, zero-width space
       const post = (message) => { try { window.webkit.messageHandlers.reader.postMessage(message); } catch (e) {} };
 
       // One entry per code point of the element's normalized text, with the text node and the
@@ -223,7 +223,8 @@ enum ReaderPageScript {
         }, 300);
       }, { passive: true });
 
-      window.lectern = { setup, highlight, setStyle, scrollToParagraph, topParagraph };
+      const textOf = (el) => readText(el).map((r) => r.ch).join("");
+      window.lectern = { setup, highlight, setStyle, scrollToParagraph, topParagraph, textOf };
     })();
     """#
 }
