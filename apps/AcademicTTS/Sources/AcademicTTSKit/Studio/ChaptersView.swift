@@ -109,7 +109,7 @@ struct SectionPreview: View {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(text.paragraphs) { p in
                             switch p.kind {
-                            case .heading:
+                            case .heading, .title:
                                 Text(p.text).font(.system(size: 20, weight: .semibold, design: .serif))
                             case .subheading:
                                 Text(p.text).font(.system(size: 15, weight: .semibold, design: .serif)).padding(.top, 6)

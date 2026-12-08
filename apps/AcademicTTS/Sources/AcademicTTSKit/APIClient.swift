@@ -92,6 +92,10 @@ public actor APIClient {
     }
 
     private func perform(_ request: URLRequest) async throws -> Data {
+        try await performWithResponse(request).0
+    }
+
+    private func performWithResponse(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let data: Data, response: HTTPURLResponse
         do {
             (data, response) = try await transport(request)
@@ -101,7 +105,7 @@ public actor APIClient {
             throw APIClientError.unreachable(error.localizedDescription)
         }
         switch response.statusCode {
-        case 200..<300: return data
+        case 200..<300: return (data, response)
         case 401, 403: throw APIClientError.unauthorized
         default: throw APIClientError.http(status: response.statusCode, message: Self.message(from: data, status: response.statusCode))
         }
@@ -199,6 +203,28 @@ public actor APIClient {
 
     public func coverData(bookID: String) async throws -> Data {
         try await perform(request("GET", "/studio/books/\(bookID)/cover", accept: "image/*"))
+    }
+
+    // MARK: Reader
+
+    /// A chapter as the Read page plays it: its newest rendered file and the timed segments, or
+    /// `rendered: false` when it has none.
+    public func reading(bookID: String, sectionID: String) async throws -> SectionReading {
+        try await get(SectionReading.self, "/studio/books/\(bookID)/sections/\(sectionID)/reading")
+    }
+
+    /// Queues (or returns the existing) batch job that times the words of a rendered chapter.
+    public func align(bookID: String, sectionID: String) async throws -> JobSummary {
+        try await send(JobSummary.self, "POST", "/studio/books/\(bookID)/sections/\(sectionID)/align", json: Empty())
+    }
+
+    /// A book page or one of its EPUB resources (`/studio/books/{id}/pages/{sid}`,
+    /// `/studio/books/{id}/epub/{path}`) with its MIME type, for the Read page's Original view.
+    public func bookResource(path: String) async throws -> (data: Data, mimeType: String?) {
+        let (data, response) = try await performWithResponse(request("GET", path, accept: "*/*"))
+        let mime = response.value(forHTTPHeaderField: "Content-Type")?
+            .split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) }
+        return (data, mime)
     }
 
     // MARK: Takes

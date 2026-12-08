@@ -816,6 +816,9 @@ public struct BookSection: Codable, Sendable, Equatable, Identifiable, Hashable 
 
 public enum ParagraphKind: String, LenientStringEnum, CaseIterable {
     case text, heading, subheading
+    /// The chapter's spoken title ("Chapter 3. Snow-Storms."), first in a rendered chapter's
+    /// segments when titles are read (reader round; paragraph id `sNN.title`).
+    case title
     public static var fallback: ParagraphKind { .text }
 }
 
@@ -1045,6 +1048,85 @@ public struct Take: Codable, Sendable, Equatable, Identifiable {
         if !settings.direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("with direction") }
         return parts.joined(separator: " · ")
     }
+}
+
+// MARK: - Reader
+
+/// How finely a rendered chapter is timed (`GET …/sections/{sid}/reading`): every text unit has
+/// word times, sentence times only, or only paragraph starts (each sentence's `t0`/`t1` are its
+/// paragraph's start and end) until `POST …/align` has run.
+public enum ReadingTiming: String, LenientStringEnum, CaseIterable {
+    case words, sentences, paragraphs, unknown
+    public static var fallback: ReadingTiming { .unknown }
+
+    /// Worth asking the service to align (`.unknown` is a newer value: not ours to judge).
+    public var canImprove: Bool { self == .paragraphs || self == .sentences }
+}
+
+/// The newest rendered file of a chapter: `file` is the local m4a path (the app plays it from
+/// disk), `url` the service route for the same audio.
+public struct ReadingAudio: Codable, Sendable, Equatable, Hashable {
+    public var file: String
+    public var url: String?
+    public var durationS: Double
+    /// The render that made it.
+    public var jobId: String?
+
+    public init(file: String, url: String? = nil, durationS: Double, jobId: String? = nil) {
+        self.file = file
+        self.url = url
+        self.durationS = durationS
+        self.jobId = jobId
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        file = try c.decode(String.self, forKey: .file)
+        url = (try? c.decodeIfPresent(String.self, forKey: .url)) ?? nil
+        durationS = ((try? c.decodeIfPresent(Double.self, forKey: .durationS)) ?? nil) ?? 0
+        jobId = (try? c.decodeIfPresent(String.self, forKey: .jobId)) ?? nil
+    }
+}
+
+/// A chapter as the Read page plays it (reader round): the segments of its newest rendered file
+/// (same shape as a take's, times on that file's clock), or `rendered: false` with no audio and
+/// no segments (the page then shows the section's text).
+public struct SectionReading: Codable, Sendable, Equatable {
+    public var sectionId: String
+    public var rendered: Bool
+    public var audio: ReadingAudio?
+    public var timing: ReadingTiming
+    /// An align job for this chapter is queued or running.
+    public var aligning: Bool
+    public var segments: [TakeSegment]
+
+    public init(sectionId: String, rendered: Bool, audio: ReadingAudio?, timing: ReadingTiming, aligning: Bool = false,
+                segments: [TakeSegment]) {
+        self.sectionId = sectionId
+        self.rendered = rendered
+        self.audio = audio
+        self.timing = timing
+        self.aligning = aligning
+        self.segments = segments
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sectionId = ((try? c.decodeIfPresent(String.self, forKey: .sectionId)) ?? nil) ?? ""
+        audio = (try? c.decodeIfPresent(ReadingAudio.self, forKey: .audio)) ?? nil
+        rendered = ((try? c.decodeIfPresent(Bool.self, forKey: .rendered)) ?? nil) ?? (audio != nil)
+        segments = c.lenientList(TakeSegment.self, forKey: .segments)
+        // Missing: words when every segment has them, else paragraphs.
+        timing = ((try? c.decodeIfPresent(ReadingTiming.self, forKey: .timing)) ?? nil)
+            ?? (!segments.isEmpty && segments.allSatisfy { !$0.words.isEmpty } ? .words : .paragraphs)
+        aligning = ((try? c.decodeIfPresent(Bool.self, forKey: .aligning)) ?? nil) ?? false
+    }
+
+    /// There is audio to play and text timed on it.
+    public var isPlayable: Bool { rendered && audio != nil && !segments.isEmpty }
+
+    /// Ask the service to time its words (rendered, coarser than words, no align job yet).
+    public var needsAlignment: Bool { isPlayable && timing.canImprove && !aligning }
 }
 
 // MARK: - Palette

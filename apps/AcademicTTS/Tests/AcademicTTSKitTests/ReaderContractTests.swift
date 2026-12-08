@@ -1,0 +1,128 @@
+import Foundation
+import Testing
+@testable import AcademicTTSKit
+
+/// The Read page's contract (reader round): `GET …/sections/{sid}/reading` for each timing kind and
+/// a chapter that isn't rendered, `POST …/align`, and the Original view's pages and resources.
+@Suite("Reader contract")
+struct ReaderContractTests {
+
+    @Test func wordTimedChapter() throws {
+        let r = try decodeFixture(SectionReading.self, "reading_words")
+        #expect(r.sectionId == "s05")
+        #expect(r.rendered)
+        #expect(r.timing == .words)
+        #expect(!r.aligning)
+        #expect(r.isPlayable)
+        #expect(!r.needsAlignment)
+        let audio = try #require(r.audio)
+        #expect(audio.file == "/Users/scottyang/Audiobooks/John Muir – The Yosemite/03 – Snow-Storms.m4a")
+        #expect(audio.url == "/studio/books/b_ab12cd34/chapters/s05/audio")
+        #expect(audio.durationS == 54.943)
+        #expect(audio.jobId == "j_20261204_0341_ab12")
+        #expect(r.segments.map(\.paragraphId) == ["s05.title", "s05.p001", "s05.p002", "s05.p003"])
+        #expect(r.segments.map(\.kind) == [.title, .text, .subheading, .text])
+        // The same shape as a take's segments; the unreadable word entry is skipped.
+        let p = r.segments[1]
+        #expect(p.words.count == 86)
+        #expect(p.words[24].text(in: p.text) == "Then,")
+        #expect(p.sentences.count == 2)
+        #expect(p.sentences[1].t0 == p.words[24].t0)
+        #expect(p.sentencesAreTimed)
+    }
+
+    @Test func sentenceTimedChapter() throws {
+        let r = try decodeFixture(SectionReading.self, "reading_sentences")
+        #expect(r.timing == .sentences)
+        #expect(r.segments.allSatisfy { $0.words.isEmpty })
+        #expect(r.segments[1].sentencesAreTimed)
+        #expect(r.needsAlignment)
+    }
+
+    @Test func paragraphTimedChapterWhileAligning() throws {
+        let r = try decodeFixture(SectionReading.self, "reading_paragraphs")
+        #expect(r.timing == .paragraphs)
+        #expect(r.aligning)
+        #expect(!r.needsAlignment)   // already asked
+        let p = r.segments[1]
+        #expect(p.sentences.count == 2)
+        #expect(p.sentences.allSatisfy { $0.t0 == p.startS && $0.t1 == p.endS })
+        #expect(!p.sentencesAreTimed)   // each sentence carries its paragraph's start
+        var stale = r
+        stale.aligning = false
+        #expect(stale.needsAlignment)
+    }
+
+    @Test func notRendered() throws {
+        let r = try decodeFixture(SectionReading.self, "reading_not_rendered")
+        #expect(r.sectionId == "s09")
+        #expect(!r.rendered)
+        #expect(r.audio == nil)
+        #expect(r.segments.isEmpty)
+        #expect(!r.isPlayable)
+        #expect(!r.needsAlignment)
+    }
+
+    @Test func missingFieldsAreLenient() throws {
+        let bare = try StudioJSON.decode(SectionReading.self, from: Data(#"{"section_id": "s03"}"#.utf8))
+        #expect(!bare.rendered && bare.audio == nil && bare.segments.isEmpty && !bare.aligning)
+        #expect(bare.timing == .paragraphs)
+        let future = try StudioJSON.decode(SectionReading.self, from: Data(#"""
+            {"section_id": "s03", "audio": {"file": "/a.m4a"}, "timing": "phonemes",
+             "segments": [{"paragraph_id": "s03.p001", "start_s": 0, "end_s": 2, "text": "Hi.",
+                           "words": [{"start": 0, "end": 3, "t0": 0.1, "t1": 0.5}]}, {"bad": true}]}
+            """#.utf8))
+        #expect(future.rendered)   // implied by the audio
+        #expect(future.audio?.durationS == 0)
+        #expect(future.timing == .unknown)
+        #expect(!future.timing.canImprove)
+        #expect(future.segments.count == 1)
+        let inferred = try StudioJSON.decode(SectionReading.self, from: Data(#"""
+            {"section_id": "s03", "rendered": true, "audio": {"file": "/a.m4a", "duration_s": 2},
+             "segments": [{"paragraph_id": "s03.p001", "start_s": 0, "end_s": 2, "text": "Hi.",
+                           "words": [{"start": 0, "end": 3, "t0": 0.1, "t1": 0.5}]}]}
+            """#.utf8))
+        #expect(inferred.timing == .words)
+    }
+
+    @Test func titleSegmentsKeepTheirKind() throws {
+        let seg = try StudioJSON.decode(TakeSegment.self, from: Data(#"""
+            {"paragraph_id": "s05.title", "kind": "title", "start_s": 0, "end_s": 1.2, "text": "Chapter 3. Snow-Storms."}
+            """#.utf8))
+        #expect(seg.kind == .title)
+    }
+
+    // MARK: Client
+
+    private func client(_ server: StubServer) -> APIClient {
+        APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!,
+                  tokenURL: FileManager.default.temporaryDirectory.appendingPathComponent("atts-no-token-\(UUID().uuidString)"),
+                  transport: { request in try await server.handle(request) })
+    }
+
+    @Test func clientReadsAChapterAndAsksToAlignIt() async throws {
+        let server = StubServer()
+        try await server.on("GET /studio/books/b_ab12cd34/sections/s05/reading", fixture: "reading_paragraphs")
+        try await server.on("POST /studio/books/b_ab12cd34/sections/s05/align", fixture: "job")
+        let api = client(server)
+        let reading = try await api.reading(bookID: "b_ab12cd34", sectionID: "s05")
+        #expect(reading.timing == .paragraphs)
+        let job = try await api.align(bookID: "b_ab12cd34", sectionID: "s05")
+        #expect(!job.id.isEmpty)
+        let req = try #require(await server.last)
+        #expect(req.httpMethod == "POST")
+        #expect(req.url?.path == "/studio/books/b_ab12cd34/sections/s05/align")
+    }
+
+    @Test func clientFetchesBookPagesWithTheirType() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_ab12cd34/pages/s05", bytes: Data("<html/>".utf8),
+                        contentType: "application/xhtml+xml; charset=utf-8")
+        let page = try await client(server).bookResource(path: "/studio/books/b_ab12cd34/pages/s05")
+        #expect(page.mimeType == "application/xhtml+xml")
+        #expect(String(decoding: page.data, as: UTF8.self) == "<html/>")
+        await #expect(throws: APIClientError.self) {
+            _ = try await client(server).bookResource(path: "/studio/books/b_9f31e0c2/pages/s02")   // a PDF: 404
+        }
+    }
+}

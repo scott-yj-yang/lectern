@@ -1,0 +1,94 @@
+{
+ "section_id": "s05",
+ "rendered": true,
+ "audio": {
+  "file": "/Users/scottyang/Audiobooks/John Muir – The Yosemite/03 – Snow-Storms.m4a",
+  "url": "/studio/books/b_ab12cd34/chapters/s05/audio",
+  "duration_s": 54.943,
+  "job_id": "j_20261204_0341_ab12"
+ },
+ "timing": "sentences",
+ "aligning": false,
+ "segments": [
+  {
+   "paragraph_id": "s05.title",
+   "kind": "title",
+   "start_s": 0.0,
+   "end_s": 1.154,
+   "text": "Chapter 3. Snow-Storms.",
+   "cues": [],
+   "words": [],
+   "sentences": [
+    {
+     "start": 0,
+     "end": 23,
+     "t0": 0.0,
+     "t1": 1.154
+    }
+   ]
+  },
+  {
+   "paragraph_id": "s05.p001",
+   "kind": "text",
+   "start_s": 1.904,
+   "end_s": 34.981,
+   "text": "As has been already stated, the first of the great snow-storms that replenish the Yosemite fountains seldom sets in before the end of November. Then, warned by the sky, wide-awake mountaineers, together with the deer and most of the birds, make haste to the lowlands or foothills; and burrowing marmots, mountain beavers, wood-rats, and other small mountain people, go into winter quarters, some of them not again to see the light of day until the general awakening and resurrection of the spring in June or July.",
+   "cues": [],
+   "words": [],
+   "sentences": [
+    {
+     "start": 0,
+     "end": 143,
+     "t0": 1.904,
+     "t1": 11.124
+    },
+    {
+     "start": 144,
+     "end": 513,
+     "t0": 11.189,
+     "t1": 34.981
+    }
+   ]
+  },
+  {
+   "paragraph_id": "s05.p002",
+   "kind": "subheading",
+   "start_s": 35.731,
+   "end_s": 36.116,
+   "text": "Avalanches",
+   "cues": [],
+   "words": [],
+   "sentences": [
+    {
+     "start": 0,
+     "end": 10,
+     "t0": 35.731,
+     "t1": 36.116
+    }
+   ]
+  },
+  {
+   "paragraph_id": "s05.p003",
+   "kind": "text",
+   "start_s": 36.866,
+   "end_s": 54.943,
+   "text": "Besides these common after-storm avalanches that are to be found not only in the Yosemite but in all the deep cañons of the Range, there are two other important kinds, which may be called annual and century avalanches. The great century avalanches occur only on the mountains.",
+   "cues": [],
+   "words": [],
+   "sentences": [
+    {
+     "start": 0,
+     "end": 218,
+     "t0": 36.866,
+     "t1": 51.144
+    },
+    {
+     "start": 219,
+     "end": 276,
+     "t0": 51.21,
+     "t1": 54.943
+    }
+   ]
+  }
+ ]
+}
