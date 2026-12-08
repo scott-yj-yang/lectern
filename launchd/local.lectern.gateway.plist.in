@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- Template: `lectern install` fills in @PROJECT@ / @HOME@ and writes it to ~/Library/LaunchAgents.
      .venv/bin/lectern-service is a real copy of the venv's python stub (kept current by `lectern`), so the
-     process is listed as "lectern" in Activity Monitor, ps and Login Items instead of "python3.12". -->
+     process is listed as "lectern-service" in Activity Monitor, ps and Login Items instead of "python3.12". -->
 <plist version="1.0">
 <dict>
     <key>Label</key>

@@ -9,7 +9,10 @@ Everything this project changed on the Mac Studio, and how to undo it:
 | Tailscale Serve route `https://…ts.net/ → 127.0.0.1:8000` | `tailscale serve --https=443 off` |
 | Tailnet HTTPS certificates (enabled in the admin console) | admin console → DNS → HTTPS Certificates → Disable (affects the whole tailnet) |
 | `~/.local/bin/lectern` symlink | `rm ~/.local/bin/lectern` |
-| `.venv/bin/lectern-service` and `lectern-menu` launchers | removed with the venv |
+<!-- lectern-rename: off -->
+| After `lectern migrate` (docs/UPGRADING.md): the link `~/Library/Application Support/academic-tts` → `lectern`, `~/.local/bin/atts`, the preferences domain `local.academic-tts.app` | `rm ~/Library/Application\ Support/academic-tts` (removes the link only), `rm ~/.local/bin/atts`, `defaults delete local.academic-tts.app` |
+<!-- lectern-rename: on -->
+| `.venv/bin/lectern-service` and `lectern-menu` launchers (the processes' names) | removed with the venv |
 | Audio cache `~/Library/Caches/lectern` | `rm -rf ~/Library/Caches/lectern` (also caches OpenReader's source for the contract test) |
 | Token `~/Library/Application Support/lectern/api.token` | delete the directory (also holds the 8-bit Drama 3 model) |
 | 8-bit Drama 3 build (42 GB) | `rm -rf ~/Library/Application\ Support/lectern/models` |

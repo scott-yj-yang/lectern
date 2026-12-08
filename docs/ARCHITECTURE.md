@@ -25,7 +25,8 @@
    for requests that came through Tailscale Serve, the `Tailscale-User-Login` header must be in
    `allowed_tailscale_logins` (git-ignored `config/local.toml`). Serve strips client-supplied copies
    of that header, and the server only listens on loopback, so it cannot be spoofed from the tailnet.
-2. **Routing** — the only model is the virtual `lectern` (empty model also accepted); the
+2. **Routing** — the only model is the virtual `lectern` (empty model also accepted, and so is the
+   id from before the rename, `legacy.MODEL_ALIASES`; `/v1/models` lists both); the
    `voice` selects a profile in `config/voices.toml`, which names an engine/model in
    `config/models.toml`. Unknown fields, voices and models are 400s whose message lists the valid
    values (OpenReader shows that message to the user).
@@ -63,9 +64,9 @@
 * Menu bar control: the SwiftUI app `apps/Lectern` (built by `scripts/build-app.sh`), launched by
   its own launchd agent `local.lectern.menubar`, talking to the local API with the token
   (`lectern/menubar.py`, the earlier PyObjC menu, remains as `lectern menubar --python`). Quitting it (menu or
-  SIGTERM) exits 0, which `KeepAlive: SuccessfulExit=false` leaves closed; `~/Applications/Academic
-  TTS.app` (`lectern/macapp.py`: a shell launcher bundle, no Dock icon) kickstarts or
-  bootstraps the agent to bring it back.
+  SIGTERM) exits 0, which `KeepAlive: SuccessfulExit=false` leaves closed; opening
+  `~/Applications/Lectern.app` again brings it back (with `--python`, `lectern/macapp.py` installs a
+  shell launcher bundle there instead, which kickstarts or bootstraps the agent).
 * Before a load, macOS-reported available memory must reach the model's estimate + 4 GB
   (waiting up to 15 s for memory released by an unload); otherwise 503 instead of swapping.
   Failed preloads (e.g. memory tight right after login) are retried every minute.
@@ -117,9 +118,10 @@ cache); finished books in `~/Audiobooks/`. Details and the workflow: [AUDIOBOOKS
 | Hugging Face weights (pinned) | `~/.cache/huggingface/hub/` |
 | Audio cache (2 GB LRU) | `~/Library/Caches/lectern/audio/` (0700/0600) |
 | Logs (10 MB × 5 rotation) | `~/Library/Logs/lectern/` (0700) |
-| launchd agent | `~/Library/LaunchAgents/local.lectern.gateway.plist` |
+| launchd agent | `~/Library/LaunchAgents/local.lectern.gateway.plist` (process `.venv/bin/lectern-service`) |
 | Menu bar app (SwiftUI) | `~/Applications/Lectern.app`, agent `local.lectern.menubar` |
 | Audiobook Studio data | `~/Library/Application Support/lectern/studio/` (0700) |
+| App preferences | defaults domain `local.lectern.app` |
 | Finished audiobooks | `~/Audiobooks/<Author> – <Title>/` |
 
 ## Privacy

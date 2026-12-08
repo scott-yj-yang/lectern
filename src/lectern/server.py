@@ -32,15 +32,19 @@ def configure_logging(log_dir) -> None:
 
 
 def main() -> None:
+    from .migrate import blocked_by_old_data
+
+    if reason := blocked_by_old_data():   # never start beside unmigrated data (a second folder, a new token)
+        sys.exit(reason)
     import uvicorn
 
     from .app import create_app
-    from .config import LOG_DIR, load_settings
+    from .config import LOG_DIR, env, load_settings
 
     configure_logging(LOG_DIR)
     settings = load_settings()
     host, port = settings.server["host"], int(settings.server["port"])
-    if host not in LOOPBACK and os.environ.get("LECTERN_ALLOW_NONLOCAL") != "1":
+    if host not in LOOPBACK and env("ALLOW_NONLOCAL") != "1":
         sys.exit(f"refusing to bind to {host}: expose the API through Tailscale Serve, not the LAN")
     uvicorn.run(create_app(settings), host=host, port=port, log_config=None, access_log=False,
                 timeout_graceful_shutdown=30, workers=1)

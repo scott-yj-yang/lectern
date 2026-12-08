@@ -1,6 +1,6 @@
 """lectern — manage the Lectern service.
 
-  lectern install | uninstall | start | stop | restart | status | logs [-f]
+  lectern install | uninstall | start | stop | restart | status | logs [-f] | migrate [--dry-run] [--force]
   lectern models | load MODEL | unload [MODEL] | idle [MIN|never] | resident MODEL|none | warmup [VOICE]
   lectern menubar
   lectern cache-clear | token [--show | --rotate]
@@ -77,7 +77,7 @@ APP_BINARY = Path.home() / "Applications/Lectern.app/Contents/MacOS/Lectern"
 
 
 def ensure_launcher() -> bool:
-    """Real copies of the venv's python binary named Lectern (service) and
+    """Real copies of the venv's python binary named lectern-service (service) and
     lectern-menu (menu bar), so Activity Monitor, ps and Login Items show those names
     (a symlink is resolved back to python3.12). The binary is a ~50 KB stub that loads
     @rpath/libpython3.x.dylib from @executable_path/../lib, so .venv/lib gets a link to the
@@ -122,8 +122,24 @@ def _wait_unloaded(timeout: float = 60, label: str = LABEL) -> None:
 
 
 def cmd_install(a) -> int:
+    """Install and start the agents and the app; on a Mac set up under the old name, migrate it
+    first (the migration installs as one of its steps)."""
+    from .migrate import Migration
+    migration = Migration.for_this_mac()
+    if migration.todo():
+        print("This Mac still has the old names: migrating first (`lectern migrate --dry-run` lists the steps).")
+        return migration.run()
+    return install_service(force=a.force)
+
+
+def cmd_migrate(a) -> int:
+    from .migrate import Migration
+    return Migration.for_this_mac(dry_run=a.dry_run, force=a.force).run()
+
+
+def install_service(force: bool = False) -> int:
     rendered = TEMPLATE.read_text().replace("@PROJECT@", str(PROJECT_ROOT)).replace("@HOME@", str(Path.home()))
-    if PLIST.exists() and PLIST.read_text() != rendered and not a.force:
+    if PLIST.exists() and PLIST.read_text() != rendered and not force:
         print(f"{PLIST} exists and differs; re-run with --force to replace it.")
         return 1
     LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -356,7 +372,7 @@ def _write_local_models(overrides: dict[str, dict], path: Path | None = None) ->
     for line in (path.read_text().splitlines() if path.exists() else []):
         if line.strip().startswith("["):
             skipping = line.strip().startswith("[models.")
-        if not skipping and not line.startswith("# Managed by `lectern"):
+        if not skipping and not line.startswith("# Managed by `"):   # also the line written before the rename
             keep.append(line)
     while keep and not keep[-1].strip():
         keep.pop()
@@ -647,9 +663,17 @@ def cmd_doctor(a) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="lectern", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    from . import legacy
+    p = argparse.ArgumentParser(prog="lectern", description=__doc__ + f"\n`{legacy.COMMAND}` (the name before the rename) "
+                                "runs the same command.", formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("install", help="install and start the launchd agent").add_argument("--force", action="store_true")
+    sub.add_parser("install", help="install and start the launchd agents and the app (migrates an old install first)"
+                   ).add_argument("--force", action="store_true", help="replace a launchd plist that differs")
+    from . import migrate
+    sp = sub.add_parser("migrate", help="move an install made under the old name to the Lectern names",
+                        description=migrate.__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sp.add_argument("--dry-run", action="store_true", help="print the steps; change nothing")
+    sp.add_argument("--force", action="store_true", help="even while a render, take or calibration runs or waits")
     sub.add_parser("uninstall", help="stop and remove the launchd agent")
     sub.add_parser("start")
     sub.add_parser("stop")

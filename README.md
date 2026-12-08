@@ -32,15 +32,17 @@ with [MLX](https://github.com/ml-explore/mlx) on the Apple GPU and does two jobs
 Zotero always comes first: reading a paper interrupts book work within a fraction of a second, and
 book work waits until you've stopped reading.
 
-> The project was born as `lectern`; the Python package (`lectern`), the `lectern` command,
-> the launch agents and the menu bar app ("Lectern") keep that name so installed setups keep working.
+<!-- lectern-rename: off -->
+> Lectern was called **Academic TTS** (`academic-tts`, command `atts`) until December 2026. A Mac set
+> up under that name moves over with `lectern migrate`: see [Upgrading from Academic TTS](#upgrading-from-academic-tts).
+<!-- lectern-rename: on -->
 
 ## Contents
 
 - [Audiobook Studio](#audiobook-studio)
 - [Reading in Zotero](#reading-in-zotero)
 - [How it works](#how-it-works)
-- [Install](#install)
+- [Install](#install) · [Upgrading from Academic TTS](#upgrading-from-academic-tts) <!-- lectern-rename: keep -->
 - [Everyday use](#everyday-use)
 - [Voices](#voices)
 - [Memory, priority and restarts](#memory-priority-and-restarts)
@@ -121,6 +123,10 @@ Zotero → Settings → OpenReader → **OpenAI Compatible**:
 | Model | `lectern` | same |
 | Voices | empty (auto) | same |
 
+<!-- lectern-rename: off -->
+Set up before the rename with the model `academic-tts`? Nothing to change: the old id is still accepted.
+<!-- lectern-rename: on -->
+
 Voices appear under **Multilingual** in Read Aloud's voice menu; speed is Read Aloud's slider (the
 server always generates at 1×). Details: [docs/OPENREADER.md](docs/OPENREADER.md) ·
 remote access: [docs/TAILSCALE.md](docs/TAILSCALE.md).
@@ -155,11 +161,29 @@ macOS 26, [uv](https://docs.astral.sh/uv/), Xcode 26 (for the app), ffmpeg, and
 
 ```bash
 scripts/install.sh --int8   # locked deps (uv.lock), pinned weights, 8-bit build, service, CLI
-lectern menubar                # build and install the menu bar app (~/Applications/Lectern.app)
-lectern doctor                 # check dependencies, GPU, weights, memory, API, Tailscale
+lectern menubar             # build and install the menu bar app (~/Applications/Lectern.app)
+lectern doctor              # check dependencies, GPU, weights, memory, API, Tailscale
 ```
 
 Then [docs/TAILSCALE.md](docs/TAILSCALE.md) for other devices. Rollback: [docs/UNINSTALL.md](docs/UNINSTALL.md).
+
+<!-- lectern-rename: off -->
+### Upgrading from Academic TTS
+
+A Mac set up under the old name (`atts`, `~/Applications/Academic TTS.app`, `local.academic-tts.*`
+agents, `~/Library/Application Support/academic-tts`) moves to the Lectern names in one command,
+once nothing is rendering:
+
+```bash
+uv sync --frozen --extra dev              # after checking out the renamed code
+.venv/bin/lectern migrate --dry-run       # the steps, nothing changed
+.venv/bin/lectern migrate                 # stop the old agents, move data, logs, cache and settings, reinstall
+```
+
+OpenReader keeps working without new settings (same URL, token and port; the model id
+`academic-tts` is still accepted), and `atts` stays an alias of `lectern`. Every step, and how to
+roll back: [docs/UPGRADING.md](docs/UPGRADING.md).
+<!-- lectern-rename: on -->
 
 ## Everyday use
 
@@ -180,7 +204,10 @@ lectern studio align-takes           word timings for takes made before they exi
 lectern logs [-f] | doctor | contract-test | token [--show | --rotate]
 ```
 
-Processes show as **`lectern`** (service) and **`Lectern`** (app) in Activity Monitor.
+Processes show as **`lectern-service`** (service) and **`Lectern`** (app) in Activity Monitor.
+<!-- lectern-rename: off -->
+`atts`, the command's name before the rename, still works.
+<!-- lectern-rename: on -->
 
 ## Voices
 
@@ -223,16 +250,17 @@ measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MO
 | [DRAMA3-CUES.md](docs/DRAMA3-CUES.md) | Drama 3's cue syntax and what calibration found |
 | [OPENREADER.md](docs/OPENREADER.md) · [TAILSCALE.md](docs/TAILSCALE.md) | Zotero setup, remote access |
 | [MODELS.md](docs/MODELS.md) · [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) · [UNINSTALL.md](docs/UNINSTALL.md) | models, fixes, rollback |
+| [UPGRADING.md](docs/UPGRADING.md) | moving a Mac from the old name to Lectern (`lectern migrate`) |
 | [PROJECT.md](PROJECT.md) · [CLAUDE.md](CLAUDE.md) | a map of the code, and the rules for working on it |
 
 ## Development
 
 ```bash
-uv sync --extra dev                         # or scripts/install.sh for the full setup
-uv run pytest -q                            # service tests (fakes; no GPU or weights needed)
-swift test --package-path apps/Lectern  # app tests
+uv sync --extra dev                       # or scripts/install.sh for the full setup
+uv run pytest -q                          # service tests (fakes; no GPU or weights needed)
+swift test --package-path apps/Lectern    # app tests
 apps/Lectern/.build/debug/Lectern --demo --snapshot /tmp/shots   # screenshots, demo data
-scripts/readme-images.sh                    # the images above, from results/app/
+scripts/readme-images.sh                  # the images above, from results/app/
 ```
 
 Work on a branch, keep both suites green, and see [PROJECT.md](PROJECT.md) for where things live.

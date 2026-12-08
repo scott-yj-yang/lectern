@@ -1,6 +1,7 @@
 """OpenAI-compatible TTS gateway for Zotero OpenReader.
 
-One virtual model (`lectern`); the `voice` routes to an engine. Endpoints:
+One virtual model (`lectern`, also accepted under its old id, see legacy.py); the `voice` routes
+to an engine. Endpoints:
   POST /v1/audio/speech   GET /v1/models   GET /v1/audio/voices   GET /health
   GET /admin/status   POST /admin/warmup   POST /admin/unload   POST /admin/cache/clear
 """
@@ -24,6 +25,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import audio as audiolib
+from . import legacy
 from .cache import AudioCache, cache_key
 from .config import Settings, VoiceSpec, expand_path, load_settings
 from .normalize import NORMALIZER_VERSION, normalize
@@ -150,7 +152,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
             await asyncio.to_thread(runtime.stop, 30)
             log.info("Lectern stopped")
 
-    app = FastAPI(title="lectern", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Lectern", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.settings, app.state.runtime, app.state.cache, app.state.studio = settings, runtime, cache, studio
 
     @app.exception_handler(APIError)
@@ -198,10 +200,13 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
             body["loading" if (runtime.busy or "").startswith("load:") else "not_loaded"] = pending
         return JSONResponse(body, status_code=200 if ok else 503)
 
+    # The model id, then the ids it had before the rename (OpenReader may still be configured with one).
+    model_ids = list(dict.fromkeys([settings.server["virtual_model"], *legacy.MODEL_ALIASES]))
+
     @app.get("/v1/models", dependencies=[Depends(authorize)])
     async def list_models():
         return {"object": "list", "data": [
-            {"id": settings.server["virtual_model"], "object": "model", "created": int(started), "owned_by": "lectern"}
+            {"id": mid, "object": "model", "created": int(started), "owned_by": "lectern"} for mid in model_ids
         ]}
 
     @app.get("/v1/audio/voices", dependencies=[Depends(authorize)])
@@ -212,8 +217,10 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
 
     def resolve(req: SpeechRequest) -> VoiceSpec:
         model = (req.model or "").strip()
-        if model and model != settings.server["virtual_model"]:
-            raise APIError(400, f"Unknown model '{model}'. This server offers one model: '{settings.server['virtual_model']}'; "
+        if model and model not in model_ids:
+            also = ", ".join(f"'{m}'" for m in model_ids[1:])
+            raise APIError(400, f"Unknown model '{model}'. This server offers one model: '{model_ids[0]}'"
+                                + (f" (also accepted: {also})" if also else "") + "; "
                                 f"choose the engine with the voice.", param="model", code="model_not_found")
         if req.stream or req.stream_format == "sse":
             raise APIError(400, "Streaming responses are not supported; the complete audio file is returned.", param="stream_format")
