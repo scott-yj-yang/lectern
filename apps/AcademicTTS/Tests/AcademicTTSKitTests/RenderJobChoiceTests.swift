@@ -20,6 +20,17 @@ struct RenderJobChoiceTests {
         #expect(state.renderJob(bookID: "b")?.id == "run")
     }
 
+    /// A newer render of the same book that you paused waits; the one under way is shown.
+    @Test func theRunningRenderWinsOverANewerOnePausedByYou() {
+        let state = AppState(preview: true)
+        var paused = job("paused", .paused, created: 30)
+        paused.pauseReason = .user
+        for j in [job("run", .running, created: 10), paused, job("next", .queued, created: 20)] { state.jobs[j.id] = j }
+        #expect(state.renderJob(bookID: "b")?.id == "run")
+        state.jobs["run"] = nil
+        #expect(state.renderJob(bookID: "b")?.id == "paused")  // then the paused one (it has a place to resume)
+    }
+
     @Test func aQueuedRenderAloneIsShown() {
         let state = AppState(preview: true)
         for j in [job("old", .done, created: 1), job("next", .queued, created: 20)] { state.jobs[j.id] = j }

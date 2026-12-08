@@ -76,13 +76,13 @@ public enum ChapterStateText {
     /// "Lively 55"
     public static func style(_ settings: StyleSettings) -> String { "\(settings.level.title) \(settings.expressiveness)" }
 
-    /// The second line under a state: a rendered file's length, style and time ("8.7 min · Lively
-    /// 55 · Today 9:41 PM"), a failure's message, a paused render's progress; nil when there is
-    /// nothing to add.
+    /// The second line under a state: a rendered file's style and time ("Lively 55 · Today 9:41 PM";
+    /// its length has a column of its own), a failure's message, a paused render's progress; nil
+    /// when there is nothing to add.
     public static func detail(_ section: BookSection, now: Date = Date(), calendar: Calendar = .current,
                               locale: Locale = .current) -> String? {
         func file(_ r: RenderedChapter) -> String {
-            var parts = [Format.minutes(r.durationS)]
+            var parts: [String] = []
             if let s = r.settings { parts.append(style(s)) }
             if r.finishedAt > 0 { parts.append(Format.when(r.finishedAt, now: now, calendar: calendar, locale: locale)) }
             return parts.joined(separator: " · ")
@@ -95,9 +95,11 @@ public enum ChapterStateText {
             return [p > 0 ? "at \(Format.percent(p))" : nil, mine].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
         case .rendered, .renderedWithIssues:
             return section.rendered.map(file)
-        case .queued, .rendering, .excluded:
-            // A file from an earlier render is still there (it is replaced when this one finishes).
-            return section.rendered.map { "Has \(Format.minutes($0.durationS)) from \(Format.when($0.finishedAt, now: now, calendar: calendar, locale: locale))" }
+        case .queued, .rendering:
+            // A file from an earlier render is still there; this render replaces it.
+            return section.rendered.map { "Replaces the file from \(Format.when($0.finishedAt, now: now, calendar: calendar, locale: locale))" }
+        case .excluded:
+            return section.rendered.map { "Rendered \(Format.when($0.finishedAt, now: now, calendar: calendar, locale: locale))" }
         case .notRendered:
             return nil
         }

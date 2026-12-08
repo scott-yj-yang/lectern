@@ -99,7 +99,24 @@ enum Snapshot {
                 // The setup page: sections, style from a take, summary.
                 state.setRenderPage(.setup, bookID: bookID)
                 state.renderStyle = .fromTake
+                // Something to replace: chapter 3 (paragraphs failed) and chapter 13 (failed).
+                state.changeRenderSelection(for: state.selectedBook ?? PreviewData.book) { $0.add(["s05"]) }
                 await shot("studio-render")
+                if let book = state.selectedBook {
+                    // The popover behind a chapter's ⓘ (popovers are windows of their own).
+                    for id in ["s05", "s15"] {
+                        if let section = book.sections.first(where: { $0.id == id }) {
+                            host(ChapterIssuesView(book: book, section: section).environment(state),
+                                 to: dir.appendingPathComponent("render-attention-\(id == "s05" ? "paragraphs" : "failed")-\(suffix).png"))
+                        }
+                    }
+                }
+                if demo, appearance == .aqua {
+                    state.chapterFilter = .attention
+                    await shot("studio-render-attention")
+                    state.chapterFilter = .all
+                }
+                state.renderSelections[bookID] = nil
                 if demo, appearance == .aqua {
                     state.renderStyle = .custom
                     state.renderAdvancedExpanded = true

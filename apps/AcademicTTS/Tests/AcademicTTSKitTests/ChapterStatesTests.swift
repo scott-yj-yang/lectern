@@ -88,15 +88,16 @@ struct ChapterStatesTests {
         #expect(ChapterState.excluded.title == "Excluded")
     }
 
-    @Test func renderedDetailSaysLengthStyleAndWhen() {
+    @Test func renderedDetailSaysStyleAndWhen() {
         let now = Date(timeIntervalSince1970: 1_796_391_660 + 600)
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!
         let locale = Locale(identifier: "en_GB")
         let detail = ChapterStateText.detail(Self.s("s3"), now: now, calendar: cal, locale: locale)
-        #expect(detail == "8.7 min · Lively 55 · Today 13:41")
-        // No style known (older services): length and when.
-        #expect(ChapterStateText.detail(Self.s("s4"), now: now, calendar: cal, locale: locale) == "8.7 min · Today 13:41")
+        // The length has its own column; the detail says the style and when.
+        #expect(detail == "Lively 55 · Today 13:41")
+        // No style known (older services): when.
+        #expect(ChapterStateText.detail(Self.s("s4"), now: now, calendar: cal, locale: locale) == "Today 13:41")
         #expect(ChapterStateText.detail(Self.s("s9"), now: now, calendar: cal, locale: locale) == "Drama 3 ran out of memory")
         #expect(ChapterStateText.detail(Self.s("s10"), now: now, calendar: cal, locale: locale) == nil)
     }

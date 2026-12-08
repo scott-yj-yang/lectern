@@ -350,11 +350,15 @@ public final class AppState {
             .max { $0.createdAt < $1.createdAt }
     }
 
-    /// The book's running render (one under way before one queued behind it), else its most
-    /// recent one.
+    /// The book's running render (one under way before one stopped by "Pause Queue", one you
+    /// paused, then one queued behind them), else its most recent one.
     public func renderJob(bookID: String?) -> JobSummary? {
         let renders = jobs.values.filter { $0.kind == .render && $0.bookId == bookID }
-        func underWay(_ j: JobSummary) -> Int { j.status == .queued ? 0 : 1 }
+        func underWay(_ j: JobSummary) -> Int {
+            if j.isUnderWay { return 3 }
+            if j.pauseReason == .held { return 2 }
+            return j.isPausedByUser ? 1 : 0
+        }
         return renders.filter { $0.status.isActive }.max { (underWay($0), $0.createdAt) < (underWay($1), $1.createdAt) }
             ?? renders.max { $0.createdAt < $1.createdAt }
     }
@@ -737,10 +741,13 @@ public final class AppState {
     // MARK: - Render
 
     /// The sections chosen on Render for a book.
+    /// Sections an unfinished render includes are locked out (as the book reports them now).
     public func renderSelection(for book: Book) -> SectionSelection {
         let order = book.sections.map(\.id)
         guard let chosen = renderSelections[book.id] else { return .defaults(for: book) }
-        return chosen.order == order ? chosen : chosen.adapted(to: order)
+        let adapted = chosen.order == order ? chosen : chosen.adapted(to: order)
+        let locked = ChapterPickerModel(book: book).lockedIDs
+        return adapted.locked == locked ? adapted : adapted.locking(locked)
     }
 
     public func changeRenderSelection(for book: Book, _ change: (inout SectionSelection) -> Void) {
