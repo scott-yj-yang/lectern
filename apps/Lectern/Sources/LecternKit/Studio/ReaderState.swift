@@ -127,6 +127,52 @@ extension AppState {
         }
     }
 
+    // MARK: Selecting a passage
+
+    /// The sentences selected in this chapter's document (nil: none here).
+    public func readerSelection(for document: ReaderDocument) -> SentenceSelection? {
+        guard let selected = readerSelection, selected.documentID == document.id else { return nil }
+        return selected.selection
+    }
+
+    /// Changes the selection in a chapter's document (one made in another document is dropped).
+    public func changeReaderSelection(_ document: ReaderDocument, _ change: (inout SentenceSelection) -> Void) {
+        var selection = readerSelection(for: document) ?? SentenceSelection()
+        change(&selection)
+        let next = ReaderSelection(bookID: document.bookID, sectionID: document.sectionID, documentID: document.id,
+                                   selection: selection)
+        if next != readerSelection { readerSelection = next }
+    }
+
+    public func clearReaderSelection() {
+        if readerSelection != nil { readerSelection = nil }
+    }
+
+    /// How many sentences are selected in this chapter's document (nil: none).
+    public func readerSelectedSentences(in document: ReaderDocument) -> Int? {
+        guard let range = readerSelection(for: document)?.range else { return nil }
+        return range.count(in: document.segments.map(\.sentences.count))
+    }
+
+    /// Tune This Passage: the Read page's selected sentences become the book's passage (matched
+    /// to the section's paragraphs by id; the spoken title isn't one), and Tune opens on it.
+    public func tuneReaderSelection(bookID: String) async {
+        guard let selected = readerSelection, selected.bookID == bookID, let range = selected.selection.range,
+              let book = book(id: bookID), let section = book.sections.first(where: { $0.id == selected.sectionID }),
+              let document = readerDocument(bookID: bookID, sectionID: section.id), document.id == selected.documentID
+        else { return }
+        await loadSection(bookID: bookID, sectionID: section.id)
+        guard let text = sectionText(bookID: bookID, sectionID: section.id),
+              let passage = PassageBuilder.passage(range, segments: document.segments, in: text, section: section) else {
+            alert = "The selected sentences couldn't be matched to the chapter's text."
+            return
+        }
+        passages[bookID] = passage
+        selectedBookID = bookID
+        showsHome = false
+        tab = .tune
+    }
+
     // MARK: Playback
 
     /// What the Read page's player shows: the chapter it played last while that is loaded, else

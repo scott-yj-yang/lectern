@@ -24,7 +24,8 @@ struct ReaderView: View {
                 .overlay(alignment: .trailing) { Rectangle().fill(look.hairline).frame(width: 1) }
             }
             VStack(spacing: 0) {
-                ReaderToolbar(book: book, section: section, place: place, look: look, showsContents: $showsContents)
+                ReaderToolbar(book: book, section: section, document: document, place: place, look: look,
+                              showsContents: $showsContents)
                 ZStack(alignment: .bottom) {
                     if let section {
                         content(section: section, document: document, view: place.view, look: look)
@@ -124,7 +125,8 @@ struct ReaderLook: Equatable {
         paragraph: Color(hex: 0xFFCC00, opacity: 0.13), hover: Color(hex: 0x1D1D1F, opacity: 0.06), marker: Tint.blue)
     static let sepiaPalette = HighlightPalette(
         name: "reader-sepia", isDark: false, word: Color(hex: 0xF0BE48, opacity: 0.9), sentence: Color(hex: 0xE2A93B, opacity: 0.22),
-        paragraph: Color(hex: 0xE2A93B, opacity: 0.15), hover: Color(hex: 0x4E3B28, opacity: 0.08), marker: Color(hex: 0xA86A1E))
+        paragraph: Color(hex: 0xE2A93B, opacity: 0.15), hover: Color(hex: 0x4E3B28, opacity: 0.08), marker: Color(hex: 0xA86A1E),
+        selection: Color(hex: 0x9A6A2E, opacity: 0.2))
     static let darkPalette = HighlightPalette(
         name: "reader-dark", isDark: true, word: Color(hex: 0xFFD60A), sentence: Color(hex: 0xFFCC00, opacity: 0.15),
         paragraph: Color(hex: 0xFFCC00, opacity: 0.1), hover: Color(hex: 0xFFFFFF, opacity: 0.08), marker: Tint.blue)
@@ -190,7 +192,7 @@ private struct ReaderContents: View {
     }
 }
 
-private struct ReaderContentsRow: View {
+struct ReaderContentsRow: View {
     var row: ReaderChapterRow
     var isCurrent: Bool
     var look: ReaderLook
@@ -232,11 +234,13 @@ private struct ReaderContentsRow: View {
     }
 }
 
-/// Contents toggle and chapter arrows · Text | Original · A− A+ · Light, Sepia, Dark.
+/// Contents toggle and chapter arrows · Tune This Passage (while sentences are selected) ·
+/// Text | Original · A− A+ · Light, Sepia, Dark.
 private struct ReaderToolbar: View {
     @Environment(AppState.self) private var state
     var book: Book
     var section: BookSection?
+    var document: ReaderDocument?
     var place: ReaderPlace
     var look: ReaderLook
     @Binding var showsContents: Bool
@@ -253,6 +257,9 @@ private struct ReaderToolbar: View {
                 .foregroundStyle(look.secondaryInk)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if place.view == .text, let document, let count = state.readerSelectedSentences(in: document) {
+                tuneSelection(count: count)
+            }
             Picker("View", selection: Binding(get: { place.view }, set: { v in state.changeReaderPlace(bookID: book.id) { $0.view = v } })) {
                 ForEach(ReaderViewMode.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -283,6 +290,21 @@ private struct ReaderToolbar: View {
         .frame(height: 40)
         .background(look.background)
         .overlay(alignment: .bottom) { Rectangle().fill(look.hairline).frame(height: 1) }
+    }
+
+    /// "2 sentences  [Tune This Passage]": the selection, made the passage Tune reads (the count
+    /// is of the sentences selected).
+    private func tuneSelection(count: Int) -> some View {
+        HStack(spacing: 8) {
+            Text("\(count) sentence\(count == 1 ? "" : "s")")
+                .font(.system(size: 12))
+                .foregroundStyle(look.secondaryInk)
+                .lineLimit(1)
+                .fixedSize()
+            Button("Tune This Passage") { Task { await state.tuneReaderSelection(bookID: book.id) } }
+                .help("Make the selected sentences the passage on Tune, to try takes of them")
+                .fixedSize()
+        }
     }
 
     private func neighbor(_ offset: Int) -> BookSection? {

@@ -139,13 +139,11 @@ public struct ReaderDocument: Equatable, Sendable {
         aligning = reading.aligning
     }
 
-    /// A chapter that isn't rendered: its text, nothing timed.
+    /// A chapter that isn't rendered: its text, nothing timed (its sentences can be selected).
     public init(bookID: String, text: SectionText) {
         self.bookID = bookID
         sectionID = text.id
-        segments = text.paragraphs.map {
-            TakeSegment(paragraphId: $0.id, startS: 0, endS: 0, text: $0.text, cues: [], kind: $0.kind)
-        }
+        segments = text.segments
         audio = nil
         timing = .paragraphs
         aligning = false
@@ -199,6 +197,23 @@ public struct ReaderDocument: Equatable, Sendable {
     public func paragraphID(at time: Double) -> String? {
         guard isPlayable, let i = CueLayout.segmentIndex(at: time, in: segments) else { return nil }
         return segments[i].paragraphId
+    }
+}
+
+/// The sentences selected on the Read page's text: in one chapter's document (by its id: a new
+/// render, or the text alone, lays the chapter out in other segments, so a selection made in
+/// another one means nothing there).
+public struct ReaderSelection: Equatable, Sendable {
+    public var bookID: String
+    public var sectionID: String
+    public var documentID: String
+    public var selection: SentenceSelection
+
+    public init(bookID: String, sectionID: String, documentID: String, selection: SentenceSelection) {
+        self.bookID = bookID
+        self.sectionID = sectionID
+        self.documentID = documentID
+        self.selection = selection
     }
 }
 

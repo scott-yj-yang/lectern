@@ -105,6 +105,10 @@ public final class AppState {
     public var takesFilter: TakesFilter = .thisPassage
     public var favoritesOnly = false
     public var passages: [String: Passage] = [:]
+    /// The passage picker (Choose…) is open.
+    public var choosingPassage = false
+    /// What the passage picker searches for (kept while the Studio is open).
+    public var pickerSearch = ""
     public var draft: StyleSettings = .defaults()
     public var tuneAdvancedExpanded = false
     public var textMode: TextMode = .cues
@@ -153,6 +157,8 @@ public final class AppState {
     public internal(set) var readerPlaces: [String: ReaderPlace] = [:]
     /// The Read page follows the voice (scrolling yourself stops it).
     public var readerFollow = ReaderFollow()
+    /// Sentences selected on the Read page's text (Tune This Passage makes them the passage).
+    public var readerSelection: ReaderSelection?
     @ObservationIgnored public let readerMemory: ReaderMemory
     /// The chapter the Read page played last: at its end playback goes on to the next one.
     var readerItem: AudioPlayer.Item?
@@ -579,6 +585,20 @@ public final class AppState {
             sectionTexts["\(bookID)/\(sectionID)"] = try await client.section(bookID: bookID, sectionID: sectionID)
         } catch {
             report(error)
+        }
+    }
+
+    /// Every included chapter's text, for the passage picker's search over the whole book (all 21
+    /// chapters of The Yosemite come in ~40 ms: bench/picker_search.py). Stops at the first error.
+    public func loadIncludedSections(bookID: String) async {
+        guard !isPreview, let book = book(id: bookID) else { return }
+        for section in book.includedSections where sectionText(bookID: bookID, sectionID: section.id) == nil {
+            do {
+                sectionTexts["\(bookID)/\(section.id)"] = try await client.section(bookID: bookID, sectionID: section.id)
+            } catch {
+                report(error)
+                return
+            }
         }
     }
 

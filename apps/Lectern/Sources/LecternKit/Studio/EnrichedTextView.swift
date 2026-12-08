@@ -163,9 +163,16 @@ struct TimedTextStyle: Equatable {
     static let tune = TimedTextStyle()
 }
 
-/// One paragraph: the text (built once), the renderer that draws the highlight, clicks and hover.
-/// Equal when everything but the click action is (that only depends on what is compared).
+/// One paragraph: the text (built once), the renderer that draws the highlight and the selected
+/// sentences, clicks and hover. Equal when everything but the click action is (that only depends
+/// on what is compared).
 struct TimedParagraph: View, Equatable {
+    /// What a click on the text does: play from there (hover shows the word or sentence, and the
+    /// ▶ in the margin when there is one), select a sentence (hover shows it), or nothing.
+    enum Click: Equatable {
+        case play, select, none
+    }
+
     var sourceID: String
     var index: Int
     var segment: TakeSegment
@@ -173,8 +180,9 @@ struct TimedParagraph: View, Equatable {
     var style: TimedTextStyle
     var highlight: TextHighlight
     var recorder: TextHitRecorder
-    /// Clicks play; false when there is nothing to play (the text only reads).
-    var playable = true
+    var click: Click = .play
+    /// The sentences of this paragraph in the selection (passage picker; nil: none).
+    var selected: ClosedRange<Int>? = nil
     var tap: (TextTarget?) -> Void
 
     @State private var hovered: TextTarget?
@@ -182,18 +190,19 @@ struct TimedParagraph: View, Equatable {
 
     nonisolated static func == (a: TimedParagraph, b: TimedParagraph) -> Bool {
         a.sourceID == b.sourceID && a.index == b.index && a.mode == b.mode && a.highlight == b.highlight
-            && a.recorder === b.recorder && a.playable == b.playable && a.style == b.style && a.segment == b.segment
+            && a.recorder === b.recorder && a.click == b.click && a.selected == b.selected && a.style == b.style
+            && a.segment == b.segment
     }
 
     var body: some View {
         let text = StaticCueText(sourceID: sourceID, index: index, segment: segment, mode: mode, fonts: style.fonts,
                                  lineSpacing: style.lineSpacing)
             .equatable()
-            .textRenderer(CueTextRenderer(highlight: highlight, hovered: playable ? hovered : nil,
+            .textRenderer(CueTextRenderer(highlight: highlight, hovered: click != .none ? hovered : nil, selected: selected,
                                           palette: style.palette ?? .for(scheme), recorder: recorder))
             .padding(.leading, style.gutter)
             .overlay(alignment: .topLeading) { playMarker }
-        if playable {
+        if click != .none {
             text
                 .contentShape(Rectangle())
                 .onTapGesture { point in tap(target(at: point)) }
@@ -207,7 +216,7 @@ struct TimedParagraph: View, Equatable {
                 }
                 .help(help)
                 .accessibilityAction { tap(nil) }
-                .accessibilityHint(style.accessibilityHint)
+                .accessibilityHint(click == .select ? "Selects this sentence" : style.accessibilityHint)
         } else {
             text
         }
@@ -229,7 +238,7 @@ struct TimedParagraph: View, Equatable {
     /// Not drawn by the text's renderer: a renderer that draws outside the text is laid out wider
     /// than the text was measured, and its lines no longer fill the paragraph's height.
     @ViewBuilder private var playMarker: some View {
-        if playable, style.gutter > 0, case .sentence(let s)? = hovered, let first = recorder.map.firstBox(ofSentence: s) {
+        if click == .play, style.gutter > 0, case .sentence(let s)? = hovered, let first = recorder.map.firstBox(ofSentence: s) {
             Image(systemName: "play.circle.fill")
                 .font(.system(size: 17))
                 .foregroundStyle((style.palette ?? .for(scheme)).marker)
@@ -240,6 +249,7 @@ struct TimedParagraph: View, Equatable {
     }
 
     private var help: String {
+        if click == .select { return "Click to select this sentence · drag or ⇧-click to select more" }
         if style.granularity == .sentence {
             return segment.sentences.isEmpty ? "Play from this paragraph" : "Play from this sentence"
         }
@@ -273,6 +283,9 @@ final class TextHitRecorders {
         byIndex[index] = recorder
         return recorder
     }
+
+    /// The paragraph's click map if it has been drawn.
+    func existing(_ index: Int) -> TextHitRecorder? { byIndex[index] }
 }
 
 /// The laid-out word boxes of one paragraph, written while it is drawn and read on a click.
@@ -296,8 +309,9 @@ struct TimingMark: TextAttribute {
 }
 
 /// Reading-highlight colors: a yellow marker for the spoken word (dark ink on it in both
-/// appearances), a faint wash of the same yellow on its sentence. Shared instances, so an
-/// unchanged paragraph's renderer compares equal and isn't redrawn (equal by name).
+/// appearances), a faint wash of the same yellow on its sentence; selected sentences in a calm
+/// blue, like selected text. Shared instances, so an unchanged paragraph's renderer compares equal
+/// and isn't redrawn (equal by name).
 struct HighlightPalette: Equatable, Sendable {
     let name: String
     let isDark: Bool
@@ -308,6 +322,8 @@ struct HighlightPalette: Equatable, Sendable {
     let hover: Color
     /// The ▶ beside a hovered sentence.
     let marker: Color
+    /// Selected sentences (passage picker).
+    let selection: Color
 
     init(_ scheme: ColorScheme) {
         let dark = scheme == .dark
@@ -316,7 +332,8 @@ struct HighlightPalette: Equatable, Sendable {
     }
 
     init(name: String, isDark: Bool, word: Color, wordInk: Color = .black, sentence: Color,
-         paragraph: Color = Color.primary.opacity(0.07), hover: Color = Color.primary.opacity(0.1), marker: Color = Tint.blue) {
+         paragraph: Color = Color.primary.opacity(0.07), hover: Color = Color.primary.opacity(0.1), marker: Color = Tint.blue,
+         selection: Color? = nil) {
         self.name = name
         self.isDark = isDark
         self.word = word
@@ -325,6 +342,7 @@ struct HighlightPalette: Equatable, Sendable {
         self.paragraph = paragraph
         self.hover = hover
         self.marker = marker
+        self.selection = selection ?? Tint.blue.opacity(isDark ? 0.34 : 0.2)
     }
 
     static let light = HighlightPalette(.light)
@@ -382,21 +400,27 @@ struct CueText: View {
 struct CueTextRenderer: TextRenderer, Equatable {
     var highlight: TextHighlight = .none
     var hovered: TextTarget?
+    /// Selected sentences: one band per line, under everything else.
+    var selected: ClosedRange<Int>?
     var palette: HighlightPalette
     var recorder: TextHitRecorder?
 
     static func == (a: CueTextRenderer, b: CueTextRenderer) -> Bool {
-        a.highlight == b.highlight && a.hovered == b.hovered && a.palette == b.palette && a.recorder === b.recorder
+        a.highlight == b.highlight && a.hovered == b.hovered && a.selected == b.selected && a.palette == b.palette
+            && a.recorder === b.recorder
     }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         var boxes: [TextHitMap.Box] = []
         var spoken: [CGRect] = []
         var hover: [CGRect] = []
-        // The sentence (or paragraph) wash: one rounded band per line.
+        // The selection, then the sentence (or paragraph) wash: one band per line each. The
+        // selection's bands meet between lines, like selected text.
+        let lineRects = layout.map { $0.typographicBounds.rect }
         for (n, line) in layout.enumerated() {
             var band: CGRect?
             var hoverBand: CGRect?
+            var selectionBand: CGRect?
             for run in line {
                 let rect = run.typographicBounds.rect
                 let mark = run[TimingMark.self]
@@ -404,6 +428,13 @@ struct CueTextRenderer: TextRenderer, Equatable {
                 if washed(mark) { band = band.map { $0.union(rect) } ?? rect }
                 if let w = highlight.word, mark?.word == w { spoken.append(rect) }
                 if isHovered(mark) { hoverBand = hoverBand.map { $0.union(rect) } ?? rect }
+                if let s = mark?.sentence, selected?.contains(s) == true { selectionBand = selectionBand.map { $0.union(rect) } ?? rect }
+            }
+            if let selectionBand {
+                let top = n > 0 ? (lineRects[n - 1].maxY + lineRects[n].minY) / 2 : lineRects[n].minY - 3
+                let bottom = n + 1 < lineRects.count ? (lineRects[n].maxY + lineRects[n + 1].minY) / 2 : lineRects[n].maxY + 3
+                let rect = CGRect(x: selectionBand.minX - 2, y: top, width: selectionBand.width + 4, height: bottom - top)
+                ctx.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(palette.selection))
             }
             if let band {
                 ctx.fill(Path(roundedRect: band.insetBy(dx: -3, dy: -3), cornerRadius: 5),
@@ -458,7 +489,7 @@ struct CueTextRenderer: TextRenderer, Equatable {
     private func isHovered(_ mark: TimingMark?) -> Bool {
         switch hovered {
         case .word(let w)?: return mark?.word == w && highlight.word != w
-        case .sentence(let s)?: return mark?.sentence == s && highlight.sentence != s
+        case .sentence(let s)?: return mark?.sentence == s && highlight.sentence != s && selected?.contains(s) != true
         case nil: return false
         }
     }

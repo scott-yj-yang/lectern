@@ -77,7 +77,23 @@ extension PreviewData {
     }
 
     /// The section text of the demo's chapter that isn't rendered (`GET …/sections/s09`).
-    static var bigTreesText: SectionText { SectionText(id: "s09", title: "The Big Trees", paragraphs: bigTreesParagraphs) }
+    static var bigTreesText: SectionText { demoText("s09", "The Big Trees", bigTreesParagraphs) }
+
+    /// `GET …/sections/{sid}` in the demo: the chapters above with their sentences (split like the
+    /// demo's readings, so a selection on the Read page and in the picker mean the same sentences).
+    static func demoText(_ id: String, _ title: String, _ paragraphs: [SectionParagraph]) -> SectionText {
+        SectionText(id: id, title: title, paragraphs: paragraphs.map { p in
+            let spans = p.kind == .text ? timings(p.text, from: 0, to: 1).sentences.map { TextSpan(start: $0.start, end: $0.end) } : nil
+            return SectionParagraph(id: p.id, kind: p.kind, text: p.text, sentences: spans)
+        })
+    }
+
+    /// The demo's chapter texts, by section id (what the picker reads and searches).
+    static var demoTexts: [String: SectionText] {
+        ["s03": demoText("s03", "The Approach to the Valley", approachParagraphs),
+         "s05": demoText("s05", "Snow-Storms", snowStormParagraphs),
+         "s09": bigTreesText]
+    }
 
     /// `GET /studio/books/{id}/pages/{sid}` in the demo: an HTML page with `data-pid` on the
     /// title heading and every paragraph, hard-wrapped and styled like the Gutenberg EPUB (a page
