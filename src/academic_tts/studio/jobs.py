@@ -27,7 +27,7 @@ from .llm import LLMError
 
 log = logging.getLogger("academic_tts.studio.jobs")
 
-# Takes, then a chapter's word timings for the reader (minutes; a render waits at a unit boundary,
+# Takes, then a chapter's word timings for the reader (a render waits for them at a unit boundary,
 # as for a take), then renders and calibration (the render queue).
 KIND_PRIORITY = {"take": 0, "align": 0.5, "render": 1, "calibrate": 2}
 RESUMABLE_KINDS = ("render", "align")  # queued again by themselves after a restart
@@ -80,7 +80,7 @@ class JobRecord:
     stats: dict = field(default_factory=dict)
 
     @property
-    def priority(self) -> int:
+    def priority(self) -> float:
         return KIND_PRIORITY.get(self.kind, 9)
 
     @property
