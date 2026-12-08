@@ -19,6 +19,9 @@ service, the API (including an OpenReader-shaped request) and Tailscale.
 | A technical term is mispronounced | model's reading | add it to `config/pronunciations.toml` (normalization is on), or use OpenReader *Replacements* |
 | Service keeps restarting | crash loop; launchd throttles restarts to every 15 s | `lectern logs`, `~/Library/Logs/lectern/launchd.err.log` |
 | Port 8000 already in use | another local server | change `server.port` in `config/local.toml` and the Serve target |
+| Service won't start; `launchd.err.log` says "run `lectern migrate`" | the code is Lectern but the data is still in the folder of the old name | `lectern migrate --dry-run`, then `lectern migrate` ([UPGRADING.md](UPGRADING.md)) |
+| `lectern migrate` (or `lectern install`) says REFUSED | a render, take or calibration is running or waiting to run | pause it in the Studio (Rendering) or pause the queue, run it again; or `lectern migrate --force` (a render resumes after the move) |
+| `lectern migrate` says STOP: both data folders exist | something created `~/Library/Application Support/lectern` before the migration | look inside it; if it holds only a fresh token, move it aside, then run `lectern migrate` again |
 
 ## Logs
 * `lectern logs -f` — the gateway log (one line per request: voice, characters, a hash of the

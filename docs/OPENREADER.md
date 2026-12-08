@@ -10,7 +10,7 @@ Verified against OpenReader's source at commit `dc5c59d` (1.17.5-beta, 2026-11-3
 | Enabled | on |
 | Base URL | `https://<mac-studio>.<tailnet>.ts.net` (from any tailnet device). On the Mac Studio itself `http://127.0.0.1:8000` also works. With or without `/v1` — OpenReader strips it. |
 | API key | the token: on the Mac Studio run `lectern token --show` and paste it |
-| Model | `lectern` |
+| Model | `lectern` <!-- lectern-rename: keep -->(set up before the rename with `academic-tts`? that id is still accepted) |
 | Voices | leave **empty** (the server publishes its list), or type `drama3-narrator, drama3-2008, drama3-2009, drama3-2005, drama3-narrator-int8` |
 | Extra headers | empty. Optional: `X-ATTS-Normalize: off` to disable scientific text normalization for this device (on by default) |
 
@@ -28,7 +28,7 @@ Switching voices is just picking another one there; the server address and model
 | Audio check | Reply types `text/*`, `json`, `html`, `xml` are refused as "not audio" | Replies are `audio/mpeg` |
 | Errors | Quotes `error.message` / `error.param` from OpenAI-style JSON | Messages name the valid voices/models |
 | Auth | `Authorization: Bearer <API key>` when the key is set; extra headers from the *headers* field | Bearer token required |
-| Model probe | `GET /v1/models` (`{data:[{id}]}`) | Lists only `lectern` |
+| Model probe | `GET /v1/models` (`{data:[{id}]}`) | Lists `lectern` and its pre-rename alias (`legacy.MODEL_ALIASES`); speech accepts either |
 | Voice list | `GET /v1/audio/voices`, parsed as `{voices:[{id, name}]}`; typed voices win | Lists installed voices only |
 | Long segments | Over 4,096 characters: split at sentence ends, all pieces requested **at once**, MP3s joined (ID3/Xing stripped) | Works (contract test: 4,388 chars → 312 s of audio) |
 | Timeout | 60 s per synthesis (`DEFAULT_SYNTHESIS_TIMEOUT_MS`), 15 s for *Test connection* | Queue waits are capped at 55 s; a started job is finished and cached so a retry is instant |

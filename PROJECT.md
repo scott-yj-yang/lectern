@@ -9,7 +9,7 @@ here are in [CLAUDE.md](CLAUDE.md); the user-facing story is in [README.md](READ
 |---|---|---|
 | What | TTS gateway + Audiobook Studio backend | Menu bar panel + Audiobook Studio window |
 | Code | `src/lectern/` (Python 3.12, FastAPI, MLX) | `apps/Lectern/` (SwiftPM, Swift 6.2, SwiftUI, macOS 26) |
-| Runs as | launchd agent `local.lectern.gateway` → `python -m lectern.server` on `127.0.0.1:8000`, from **this working tree** | launchd agent `local.lectern.menubar` → `~/Applications/Lectern.app` (`--login`: menu bar only) |
+| Runs as | launchd agent `local.lectern.gateway` → `.venv/bin/lectern-service -m lectern.server` (a copy of the venv's python) on `127.0.0.1:8000`, from **this working tree** | launchd agent `local.lectern.menubar` → `~/Applications/Lectern.app` (`--login`: menu bar only) |
 | Talks | `/v1/*` (OpenReader), `/admin/*` (menu/CLI), `/studio/*` (app) | `APIClient` (HTTP + bearer token) and `EventStream` (SSE `/studio/events`) |
 | Tests | `tests/` (pytest; fakes, no GPU) | `apps/Lectern/Tests/LecternKitTests` (Swift Testing; JSON fixtures) |
 
@@ -20,16 +20,18 @@ of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
 
 | Module | Role |
 |---|---|
-| `server.py` | entry point launchd runs; sets offline/telemetry env, starts uvicorn |
-| `app.py` | FastAPI app: `/health`, `/v1/models`, `/v1/audio/voices`, `/v1/audio/speech`, `/admin/*`; mounts the Studio router; auth (token + Tailscale identity) |
+| `server.py` | entry point launchd runs; sets offline/telemetry env, starts uvicorn (refuses to start beside unmigrated data) |
+| `app.py` | FastAPI app: `/health`, `/v1/models`, `/v1/audio/voices`, `/v1/audio/speech`, `/admin/*`; mounts the Studio router; auth (token + Tailscale identity); model id `lectern` plus the aliases in `legacy.py` |
 | `runtime.py` | **the GPU runtime**: one worker thread owns every model; interactive lane (FIFO) before batch lane (priority heap); hold-off, per-frame preemption, memory-yield hooks, idle unload |
 | `engines.py` | MLX engines (Drama 3 BF16/int8): load, synthesize, `synthesize_unit` for the Studio |
 | `normalize.py` | scientific-text normalization (symbols, units, Greek, notation) |
 | `audio.py` | trim, gain, plausibility checks, encoding |
 | `cache.py` | bounded on-disk audio cache for OpenReader requests |
 | `config.py` | settings: `config/lectern.toml` + git-ignored `config/local.toml`; `STUDIO_DEFAULTS` |
-| `cli.py` | `lectern …` (service control, models, `studio …`, `menubar`, install helpers) |
+| `cli.py` | `lectern …` (service control, models, `studio …`, `menubar`, `migrate`, install helpers); `atts` is the same entry point <!-- lectern-rename: keep --> |
 | `doctor.py` | `lectern doctor` |
+| `legacy.py` | every name from before the rename, in one file the rename script skips: the model-id alias, `ATTS_*` env names, the old layout |
+| `migrate.py` | `lectern migrate` (also run by `lectern install`): moves a Mac from the old names, step by step, idempotent, `--dry-run`; see `docs/UPGRADING.md` |
 | `menubar.py`, `macapp.py` | the old PyObjC menu (fallback: `lectern menubar --python`) and its launcher app |
 
 ### Studio: `src/lectern/studio/`
@@ -96,8 +98,13 @@ so it can be tested without UI.
 | Studio data: books, takes, jobs, enrichment cache, `settings.json`, `queue.json` | `~/Library/Application Support/lectern/studio/` |
 | Finished audiobooks | `~/Audiobooks/<Author> – <Title>/` |
 | Model weights (pinned) | `~/.cache/huggingface/hub/` |
-| Logs | `~/Library/Logs/lectern/` |
+| Logs | `~/Library/Logs/lectern/` (`lectern.log`, `launchd.*.log`, `menubar.*.log`) |
+| Audio cache (OpenReader) | `~/Library/Caches/lectern/audio/` |
+| App preferences | defaults domain `local.lectern.app` |
 | Machine-specific config | `config/local.toml` (git-ignored) |
+
+A Mac migrated from the old names also has a symlink at the old data path (one release) and the
+old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 
 ## Everything else
 
@@ -106,6 +113,7 @@ so it can be tested without UI.
 | `config/` | `lectern.toml` (service + `[studio]`), `models.toml` (pinned revisions), `voices.toml`, `pronunciations.toml`, `cues.toml` (calibrated palette) |
 | `voices/` | synthetic reference voices (personal recordings are git-ignored) |
 | `launchd/` | LaunchAgent templates; `scripts/install.sh`, `build-app.sh`, `uninstall.sh`, `readme-images.sh`, `fetch-openreader.sh` |
+| `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
 | `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, … |
 | `results/` | measured results (BENCHMARKS, PRIORITY, cue calibration, samples, app screenshots in `results/app/`) |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |

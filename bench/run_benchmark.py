@@ -1,4 +1,4 @@
-"""Reproducible academic-TTS benchmark against the running service.
+"""Reproducible TTS benchmark on academic passages against the running service.
 
 Phases (all over HTTP, as OpenReader sees the server):
   cold        unload the voice's model, then time load + first synthesis

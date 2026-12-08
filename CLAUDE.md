@@ -6,14 +6,18 @@ map of the code, the data that flows through it, and where state lives on the Ma
 Lectern = a local TTS service (Python, FastAPI, MLX; package `lectern`, CLI `lectern`) + a SwiftUI
 menu bar app with the Audiobook Studio (`apps/Lectern`). It runs on one Apple Silicon Mac and
 serves Zotero/OpenReader live while rendering audiobooks in the background.
+<!-- lectern-rename: off -->
+Until December 2026 it was called Academic TTS (`academic_tts`, `atts`, `apps/AcademicTTS`); see
+*Names* below.
+<!-- lectern-rename: on -->
 
 ## Commands
 
 ```bash
-uv sync --extra dev                          # environment (.venv at the repo root; never pip into system Python)
-uv run pytest -q                             # service tests: hermetic, fakes for every model, ~35 s
-swift test --package-path apps/Lectern   # app tests
-swift build --package-path apps/Lectern  # debug build of the app
+uv sync --extra dev                       # environment (.venv at the repo root; never pip into system Python)
+uv run pytest -q                          # service tests: hermetic, fakes for every model, ~50 s
+swift test --package-path apps/Lectern    # app tests
+swift build --package-path apps/Lectern   # debug build of the app
 apps/Lectern/.build/debug/Lectern --demo --snapshot DIR   # PNGs of every screen with demo data
 ```
 
@@ -24,6 +28,7 @@ lectern restart        # the launchd service runs from this working tree: code c
 lectern menubar        # rebuild + reinstall ~/Applications/Lectern.app (quits other copies)
 lectern studio jobs    # check nothing is rendering before you restart anything
 lectern doctor
+lectern migrate --dry-run   # a Mac still on the old names: what the migration would do (docs/UPGRADING.md)
 ```
 
 ## Invariants — do not break these
@@ -64,6 +69,14 @@ lectern doctor
   move superseded ones to `results/app/_archive/` (never delete), then `scripts/readme-images.sh`.
 - **Commits** are authored by the repository owner only: no `Co-Authored-By` lines or other AI
   attribution in commit messages.
+<!-- lectern-rename: off -->
+- **Names.** Everything is Lectern. The old names (Academic TTS, `academic-tts`, `academic_tts`,
+  `AcademicTTS`, `atts`) appear only where they must: `src/lectern/legacy.py` (the model-id alias
+  `academic-tts`, the `ATTS_*` variables, the old layout), `src/lectern/migrate.py`, their tests,
+  `docs/UPGRADING.md`, dated specs and `results/`. Kept as is on purpose: the `x-atts-*` HTTP headers
+  (wire contract) and the LM Studio instance `atts-enricher`. A branch started before the rename:
+  run `scripts/rename_to_lectern.py` on it, commit, merge the rename; `--check` must then find nothing.
+<!-- lectern-rename: on -->
 
 ## Gotchas
 
