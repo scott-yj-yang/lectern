@@ -90,7 +90,7 @@ def _ffmeta_escape(text: str) -> str:
 
 
 def build_m4b(chapters: list[tuple[Path, str]], out: Path, *, title: str, author: str,
-              cover: bytes | None = None) -> Path:
+              cover: bytes | None = None, comment: str | None = None) -> Path:
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -100,6 +100,8 @@ def build_m4b(chapters: list[tuple[Path, str]], out: Path, *, title: str, author
                                    for p, _ in chapters))
         lines = [";FFMETADATA1", f"title={_ffmeta_escape(title)}", f"artist={_ffmeta_escape(author)}",
                  f"album={_ffmeta_escape(title)}", "genre=Audiobook"]
+        if comment:
+            lines.append(f"comment={_ffmeta_escape(comment)}")
         start = 0
         for path, name in chapters:
             end = start + int(round(probe_duration(path) * 1000))

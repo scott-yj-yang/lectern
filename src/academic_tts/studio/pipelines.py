@@ -886,6 +886,34 @@ class RenderPipeline:
                  for s in sections}
         folder = self.s.output_folder(book.author, book.title)
         chapter_files: list[tuple[Path, str]] = []
+
+        def rebuild_m4b(c: JobContext, *, final: bool) -> None:
+            # The .m4b always covers the whole book: every readable chapter that has been rendered
+            # (by this or an earlier render), so re-rendering one chapter never shrinks the book.
+            # Rebuilt after every chapter, so a long book can be listened to while it renders;
+            # until it is complete its comment tag says how many chapters it has. Each chapter's
+            # file is the newest one a render recorded for it: numbers shift when the readable
+            # sections change, so another chapter's old file can carry the same number.
+            current = store.book(book.id)
+            planned = {s.id for s in sections}
+            wanted = [s for s in current.sections if s.include or s.id in planned]
+            rendered, _states = self.s.section_states(book.id)
+            files = [(Path(rendered[s.id]["file"]), s.spoken_title or s.title) for s in wanted if s.id in rendered]
+            if not files:
+                return
+            complete = len(files) == len(wanted)
+            comment = None if complete else (f"{len(files)} of {len(wanted)} chapters rendered" if final
+                                             else f"Rendering: {len(files)} of {len(wanted)} chapters")
+            cover = store.cover(book.id)
+            out = build_m4b(files, folder / (_safe_name(f"{book.author} – {book.title}") + ".m4b"),
+                            title=book.title, author=book.author, cover=cover[0] if cover else None,
+                            comment=comment)
+            c.job.output = {"folder": str(folder), "m4b": str(out)}
+            if final:
+                store.update_book_meta(book.id, status="done" if complete else "tuning", output=c.job.output)
+                if not complete:
+                    c.emit(f"The .m4b has {len(files)} of {len(wanted)} chapters; render the rest to complete it")
+
         for n, section in enumerate(sections):
             units = plans[section.id]
             units_dir = jdir / "units" / section.id
@@ -919,29 +947,13 @@ class RenderPipeline:
                                           "file": str(path), "finished_at": time.time(),
                                           **chapter_checks(store, plans[section.id], units_dir)})
                 c.job.output["folder"] = str(folder)
+                c.set_current(f"Updating the audiobook (.m4b) with chapter {n + 1}")
+                rebuild_m4b(c, final=False)
             yield Step("package", f"package:{section.id}", package_chapter, "none")
 
         def package_book(c: JobContext):
-            # The .m4b always covers the whole book: every readable chapter that has been rendered
-            # (by this or an earlier render), so re-rendering one chapter never shrinks the book.
             c.set_current("Building the audiobook (.m4b)")
-            current = store.book(book.id)
-            planned = {s.id for s in sections}
-            wanted = [s for s in current.sections if s.include or s.id in planned]
-            files = []
-            for s in wanted:
-                found = sorted(folder.glob(f"{_chapter_number(current, s.id, planned):02d} – *.m4a"),
-                               key=lambda p: p.stat().st_mtime)
-                if found:
-                    files.append((found[-1], s.spoken_title or s.title))
-            cover = store.cover(book.id)
-            out = build_m4b(files, folder / (_safe_name(f"{book.author} – {book.title}") + ".m4b"),
-                            title=book.title, author=book.author, cover=cover[0] if cover else None)
-            c.job.output = {"folder": str(folder), "m4b": str(out)}
-            complete = len(files) == len(wanted)
-            store.update_book_meta(book.id, status="done" if complete else "tuning", output=c.job.output)
-            if not complete:
-                c.emit(f"The .m4b has {len(files)} of {len(wanted)} chapters; render the rest to complete it")
+            rebuild_m4b(c, final=True)
             self.s.runtime.submit("studio:asr-unload", self.s.unload_checkers,
                                   lane="batch").future.result()
         yield Step("package", "package:m4b", package_book, "none")

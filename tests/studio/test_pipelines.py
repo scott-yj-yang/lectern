@@ -421,3 +421,50 @@ def test_a_misheard_word_in_a_short_line_passes_and_units_keep_what_was_heard(st
     assert title["tts_text"] and title["heard"] == " ".join(title["tts_text"].split()[1:])
     para = json.loads(next(units.glob("s01.p001*.json")).read_text())
     assert para["errors"] == 0 and para["heard"] == para["tts_text"]
+
+
+def test_the_m4b_grows_after_every_chapter(studio, monkeypatch):
+    """A long book is listened to while it renders: the .m4b (title, author, cover, chapter marks)
+    is rebuilt as soon as each chapter is packaged, and says it is incomplete until it isn't."""
+    from academic_tts.studio import pipelines
+
+    calls = []
+    real = pipelines.build_m4b
+
+    def spy(chapters, out, **kw):
+        calls.append((len(chapters), kw.get("comment")))
+        return real(chapters, out, **kw)
+
+    monkeypatch.setattr(pipelines, "build_m4b", spy)
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    job = services.start_render(book.id, {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""},
+                                ["s01", "s02"], None)
+    job = wait_done(manager, job.id, timeout=60)
+    assert job.status == "done", job.message
+    assert [n for n, _ in calls] == [1, 2, 2]               # after chapter 1, after chapter 2, final
+    assert calls[0][1] == "Rendering: 1 of 2 chapters" and calls[-1][1] is None
+    m4b = Path(job.output["m4b"])
+    tags = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_format", "-of", "json", str(m4b)],
+                                     capture_output=True, text=True).stdout)["format"]["tags"]
+    assert tags["title"] == "Test Book" and "comment" not in {k.lower() for k in tags}
+
+
+def test_the_m4b_never_takes_another_chapters_file_with_the_same_number(studio):
+    """Chapter numbers shift when the readable sections change: The Yosemite's Dec 4 test left
+    "05 – The Trees of the Valley.m4a", and 05 is now Snow Banners. The .m4b uses the file each
+    render recorded for each chapter, not whatever file carries the chapter's number."""
+    import numpy as np
+    from academic_tts.studio.assemble import encode_m4a
+
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    folder = tmp_path / "Audiobooks" / "A. Writer – Test Book"
+    encode_m4a(np.zeros(16000, np.float32), 16000, folder / "02 – Some Other Chapter.m4a",
+               title="Some Other Chapter", album="Test Book", artist="A. Writer")
+    job = services.start_render(book.id, {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""},
+                                ["s01"], None)
+    assert wait_done(manager, job.id, 60).status == "done", job.message
+    info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "json",
+                                      str(folder / "A. Writer – Test Book.m4b")], capture_output=True, text=True).stdout)
+    assert [c["tags"]["title"] for c in info["chapters"]] == ["Chapter 1. Snow."]
