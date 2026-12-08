@@ -67,22 +67,54 @@ public struct PlaybackCursor: Equatable, Sendable {
             // Before the first word (the paragraph's lead-in) the first word is shown.
             let w = TimingLookup.lastStarted(seg.words, at: time) ?? 0
             highlight = .word(w, sentence: TimingLookup.containing(offset: seg.words[w].start, in: seg.sentences))
-        } else if !seg.sentences.isEmpty {
+        } else if seg.sentencesAreTimed {
             highlight = .sentence(TimingLookup.lastStarted(seg.sentences, at: time) ?? 0)
         } else {
             highlight = .paragraph
         }
     }
 
+    /// The sentence playing, when the highlight knows it.
+    public var sentence: SentenceRef? { highlight.sentence.map { SentenceRef(segment: segment, sentence: $0) } }
+
     public func highlight(forSegment index: Int) -> TextHighlight {
         index == segment ? highlight : .none
     }
+}
+
+extension TakeSegment {
+    /// Its sentences carry their own times. A chapter timed only by paragraphs (reader round)
+    /// sends every sentence with its paragraph's start, which says nothing about where in the
+    /// paragraph the voice is: the paragraph is highlighted then.
+    public var sentencesAreTimed: Bool {
+        guard let first = sentences.first, let last = sentences.last else { return false }
+        return sentences.count == 1 || last.t0 > first.t0
+    }
+}
+
+/// One sentence of a text made of segments (paragraphs): the unit the Read page plays from, and
+/// what a run of selected sentences (a later passage picker) is made of. Ordered by reading order.
+public struct SentenceRef: Hashable, Comparable, Sendable {
+    public var segment: Int
+    public var sentence: Int
+
+    public init(segment: Int, sentence: Int) {
+        self.segment = segment
+        self.sentence = sentence
+    }
+
+    public static func < (a: SentenceRef, b: SentenceRef) -> Bool { (a.segment, a.sentence) < (b.segment, b.sentence) }
 }
 
 /// What a click on a paragraph's text points at.
 public enum TextTarget: Equatable, Hashable, Sendable {
     case word(Int)
     case sentence(Int)
+
+    /// What a click picks: the word (Tune plays from any word) or its sentence (Read).
+    public enum Granularity: Sendable, Equatable {
+        case word, sentence
+    }
 }
 
 public enum SeekTarget {
@@ -120,8 +152,9 @@ public struct TextHitMap: Equatable, Sendable {
     }
 
     /// The word under `point` (or the nearest one on that line, so the space between words and
-    /// the end of a line count too), else the sentence there; nil off the text.
-    public func target(at point: CGPoint, lineGap: CGFloat = 9) -> TextTarget? {
+    /// the end of a line count too), else the sentence there; nil off the text. With `.sentence`
+    /// granularity, the sentence of the nearest piece that has one.
+    public func target(at point: CGPoint, lineGap: CGFloat = 9, granularity: TextTarget.Granularity = .word) -> TextTarget? {
         var lines: [Int: CGRect] = [:]
         for box in boxes { lines[box.line] = lines[box.line].map { $0.union(box.rect) } ?? box.rect }
         let near = lines.map { line, rect -> (Int, CGFloat) in
@@ -134,9 +167,15 @@ public struct TextHitMap: Equatable, Sendable {
         func nearest(_ candidates: [Box]) -> Box? {
             candidates.min { distance($0.rect, point.x) < distance($1.rect, point.x) }
         }
-        if let w = nearest(onLine.filter { $0.word != nil })?.word { return .word(w) }
+        if granularity == .word, let w = nearest(onLine.filter { $0.word != nil })?.word { return .word(w) }
         if let s = nearest(onLine.filter { $0.sentence != nil })?.sentence { return .sentence(s) }
         return nil
+    }
+
+    /// The first line a sentence is drawn on, and the box of its first piece there (the Read
+    /// page puts its ▶ beside it).
+    public func firstBox(ofSentence sentence: Int) -> Box? {
+        boxes.filter { $0.sentence == sentence }.min { ($0.line, $0.rect.minX) < ($1.line, $1.rect.minX) }
     }
 
     private func distance(_ rect: CGRect, _ x: CGFloat) -> CGFloat {

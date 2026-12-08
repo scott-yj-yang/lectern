@@ -4,14 +4,19 @@ import Testing
 
 /// Records every request and answers from a table keyed by "METHOD /path".
 actor StubServer {
-    struct Reply: Sendable { var status: Int = 200; var body: Data = Data("{}".utf8); var contentType = "application/json" }
+    struct Reply: Sendable {
+        var status: Int = 200; var body: Data = Data("{}".utf8); var contentType = "application/json"
+        var headers: [String: String] = [:]
+    }
     private(set) var requests: [URLRequest] = []
     private var replies: [String: Reply] = [:]
     private var failure: URLError?
 
     func on(_ key: String, status: Int = 200, json: String) { replies[key] = Reply(status: status, body: Data(json.utf8)) }
     func on(_ key: String, status: Int = 200, fixture name: String) throws { replies[key] = Reply(status: status, body: try fixture(name)) }
-    func on(_ key: String, bytes: Data, contentType: String) { replies[key] = Reply(body: bytes, contentType: contentType) }
+    func on(_ key: String, bytes: Data, contentType: String, headers: [String: String] = [:]) {
+        replies[key] = Reply(body: bytes, contentType: contentType, headers: headers)
+    }
     func failAll(_ error: URLError) { failure = error }
 
     func handle(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
@@ -20,7 +25,7 @@ actor StubServer {
         let key = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
         let reply = replies[key] ?? Reply(status: 404, body: Data(#"{"detail":"Not Found"}"#.utf8))
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": reply.contentType])!
+                                       headerFields: reply.headers.merging(["Content-Type": reply.contentType]) { a, _ in a })!
         return (reply.body, response)
     }
 

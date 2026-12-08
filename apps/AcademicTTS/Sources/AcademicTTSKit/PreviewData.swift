@@ -558,7 +558,9 @@ public enum PreviewData {
             state.queue = RenderQueue()
         }
         state.sectionTexts["\(bookID)/s05"] = sectionText
+        state.sectionTexts["\(bookID)/s09"] = bigTreesText
         state.selectedSectionID = "s05"
+        state.readerPlaces[bookID] = ReaderPlace(sectionID: "s05")
         state.fixedNow = now
         return state
     }

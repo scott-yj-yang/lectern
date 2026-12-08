@@ -3,7 +3,7 @@ import Foundation
 import Observation
 
 public enum StudioTab: String, CaseIterable, Identifiable, Sendable {
-    case chapters = "Chapters", tune = "Tune", render = "Render"
+    case chapters = "Chapters", read = "Read", tune = "Tune", render = "Render"
     public var id: String { rawValue }
 }
 
@@ -144,6 +144,23 @@ public final class AppState {
     /// Books "Delete…" was chosen for (the confirmation shows while set).
     public var deletingBookIDs: [String]?
 
+    // Read
+    /// Rendered chapters as the Read page plays them, by "book/section".
+    public var readings: [String: SectionReading] = [:]
+    /// Why a rendered chapter can't be played (409: its narrated files are gone), by "book/section".
+    public var readingProblems: [String: String] = [:]
+    /// Per book: the chapter and look the Read page shows (saved in `readerMemory`).
+    public internal(set) var readerPlaces: [String: ReaderPlace] = [:]
+    /// The Read page follows the voice (scrolling yourself stops it).
+    public var readerFollow = ReaderFollow()
+    @ObservationIgnored public let readerMemory: ReaderMemory
+    /// The chapter the Read page played last: at its end playback goes on to the next one.
+    var readerItem: AudioPlayer.Item?
+    /// Chapters already asked to be aligned this session (asked once).
+    @ObservationIgnored var alignAsked: Set<String> = []
+    /// Align jobs we started, to the reading they time.
+    @ObservationIgnored var alignJobs: [String: String] = [:]
+
     // Jobs and settings
     public var jobs: [String: JobSummary] = [:]
     public var prefs: StudioPrefs?
@@ -158,7 +175,7 @@ public final class AppState {
     @ObservationIgnored private var loadedStudioData = false
     @ObservationIgnored private var studioDataTask: Task<Void, Never>?
     @ObservationIgnored private var audioFiles: [String: URL] = [:]
-    @ObservationIgnored private let isPreview: Bool
+    @ObservationIgnored let isPreview: Bool
     /// The window just opened on Home: switch to Rendering if the jobs that arrive show a render.
     @ObservationIgnored private var awaitingLanding = false
     @ObservationIgnored private var queueRefreshTask: Task<Void, Never>?
@@ -167,11 +184,15 @@ public final class AppState {
 
     /// `gpuSource`: where GPU utilization is read (IOKit unless given; nothing in previews);
     /// `gpuHistory`: samples to start with (demo).
+    /// `readerMemory`: where the Read page keeps your place (UserDefaults unless given; memory
+    /// only in previews).
     public init(client: APIClient = APIClient(), preview: Bool = false, gpuSource: (any GPUUtilizationSource)? = nil,
-                gpuHistory: [Double] = []) {
+                gpuHistory: [Double] = [], readerMemory: ReaderMemory? = nil) {
         self.client = client
         self.isPreview = preview
         self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : IOKitGPUSource()), history: gpuHistory)
+        self.readerMemory = readerMemory ?? ReaderMemory(defaults: preview ? nil : .standard)
+        player.onFinish = { [weak self] item in self?.playbackFinished(item) }
     }
 
     // MARK: - Live updates
@@ -237,6 +258,12 @@ public final class AppState {
         if let previous, previous.status != job.status, !job.status.isActive, job.status != .unknown {
             Task { await jobFinished(job) }
         }
+        if job.kind == .render, let bookID = job.bookId {
+            // Chapters it just finished: the Read page can play them now.
+            let before = Set(previous?.chapters.filter { $0.status == .done }.map(\.sectionId) ?? [])
+            let done = job.chapters.filter { $0.status == .done && !before.contains($0.sectionId) }.map(\.sectionId)
+            if previous != nil, !done.isEmpty { refreshReadings(bookID: bookID, sectionIDs: done) }
+        }
         guard job.isQueueKind else { return }
         // A new render, one that started, stopped or finished, or a chapter done: the queue and
         // the book's chapter states change.
@@ -251,6 +278,7 @@ public final class AppState {
 
     private func jobFinished(_ job: JobSummary) async {
         guard let bookID = job.bookId else { return }
+        alignFinished(job, bookID: bookID)
         switch job.kind {
         case .take:
             await loadTakes(bookID: bookID)
@@ -426,7 +454,7 @@ public final class AppState {
         await selectBook(bookID)
     }
 
-    /// The Go menu's ⌘1–3: that tab of the book open now (from another page: the one used last).
+    /// The Go menu's ⌘1–4: that tab of the book open now (from another page: the one used last).
     public func open(tab: StudioTab) {
         guard let id = page != .book ? (HomeModel.recentBook(books: books, takes: takes, jobs: Array(jobs.values))?.id ?? selectedBookID)
                                      : selectedBookID else { return }
@@ -497,6 +525,8 @@ public final class AppState {
             books.removeAll { $0.id == id }
             takes[id] = nil
             renderSelections[id] = nil
+            readerMemory.forget(bookID: id)
+            readerPlaces[id] = nil
             librarySelection.remove(id)
             if selectedBookID == id {
                 selectedBookID = books.first?.id

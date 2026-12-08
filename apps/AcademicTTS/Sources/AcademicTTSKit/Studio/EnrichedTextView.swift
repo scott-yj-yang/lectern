@@ -1,5 +1,34 @@
 import SwiftUI
 
+/// Text timed against one audio file: a take's segments (Tune), or a rendered chapter's (Read).
+/// `id` is what each paragraph's drawing is kept for; `audio` is the player item the times are
+/// on (nil: nothing to play, like a chapter that isn't rendered yet).
+struct TimedText: Equatable {
+    var id: String
+    var segments: [TakeSegment]
+    var audio: AudioPlayer.Item?
+
+    init(id: String, segments: [TakeSegment], audio: AudioPlayer.Item?) {
+        self.id = id
+        self.segments = segments
+        self.audio = audio
+    }
+
+    init(take: Take) {
+        self.init(id: take.id, segments: take.segments, audio: .take(take.id))
+    }
+
+    /// The player has this text's audio loaded.
+    @MainActor func isLoaded(in player: AudioPlayer) -> Bool { audio != nil && player.item == audio }
+
+    /// Where the player is in this text (nil when another item or nothing is loaded). While
+    /// playing it reads AVPlayer's clock (call it from a timeline); paused, the observed position.
+    @MainActor func cursor(in player: AudioPlayer) -> PlaybackCursor? {
+        guard isLoaded(in: player) else { return nil }
+        return PlaybackCursor(segments: segments, time: player.isPlaying ? player.playbackTime() : player.currentTime)
+    }
+}
+
 /// The take's text with cue pills. While the take plays, the word being spoken is highlighted and
 /// its sentence tinted (the sentence, else the whole paragraph, for takes without word timings);
 /// clicking a word plays from there. The playing paragraph scrolls into view, and a paragraph
@@ -8,29 +37,34 @@ import SwiftUI
 /// Cost: each paragraph's text is built once (`StaticCueText` is equatable); while playing, a
 /// 30 Hz timeline only finds the word (binary search) and redraws the playing paragraph.
 struct EnrichedTextView: View {
-    var take: Take
+    var text: TimedText
     var mode: TextMode
     var player: AudioPlayer
     /// Plays this take from a time (the caller loads it first when another take is loaded).
     var play: (Double) -> Void
+
+    init(take: Take, mode: TextMode, player: AudioPlayer, play: @escaping (Double) -> Void) {
+        self.text = TimedText(take: take)
+        self.mode = mode
+        self.player = player
+        self.play = play
+    }
 
     @State private var heights: [Int: CGFloat] = [:]
     @State private var viewport: CGFloat = 0
     /// One click map per paragraph, kept here so timeline ticks allocate nothing.
     @State private var recorders = TextHitRecorders()
 
-    private var isLoaded: Bool { player.takeID == take.id }
-
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !(isLoaded && player.isPlaying))) { _ in
-                    let cursor = currentCursor
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !(text.isLoaded(in: player) && player.isPlaying))) { _ in
+                    let cursor = text.cursor(in: player)
                     VStack(alignment: .leading, spacing: 16) {
-                        ForEach(Array(take.segments.enumerated()), id: \.offset) { i, segment in
+                        ForEach(Array(text.segments.enumerated()), id: \.offset) { i, segment in
                             // Equatable: on a tick only the paragraph whose highlight moved updates.
-                            SegmentText(takeID: take.id, index: i, segment: segment, mode: mode,
-                                        highlight: cursor?.highlight(forSegment: i) ?? .none, recorder: recorders[i]) { target in
+                            TimedParagraph(sourceID: text.id, index: i, segment: segment, mode: mode, style: .tune,
+                                           highlight: cursor?.highlight(forSegment: i) ?? .none, recorder: recorders[i]) { target in
                                 play(SeekTarget.time(for: target, in: segment))
                             }
                             .equatable()
@@ -45,8 +79,10 @@ struct EnrichedTextView: View {
                     .padding(.horizontal, 26)
                     .padding(.vertical, 16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .onChange(of: cursor.map(FollowKey.init)) { old, new in
-                        follow(new, from: old, cursor: cursor, proxy: proxy)
+                    .onChange(of: cursor.map(TextFollow.Key.init)) { old, new in
+                        guard let new, let cursor, text.segments.indices.contains(new.segment) else { return }
+                        TextFollow.scroll(to: cursor, in: text.segments[new.segment], height: heights[new.segment] ?? 0,
+                                          viewport: viewport, newParagraph: new.segment != old?.segment, proxy: proxy)
                     }
                 }
             }
@@ -56,109 +92,178 @@ struct EnrichedTextView: View {
         }
     }
 
-    /// Where the player is in this take (nil when another take or nothing is loaded). While
-    /// playing it reads AVPlayer's clock on every timeline tick; paused, the observed position.
-    private var currentCursor: PlaybackCursor? {
-        guard isLoaded else { return nil }
-        return PlaybackCursor(segments: take.segments, time: player.isPlaying ? player.playbackTime() : player.currentTime)
-    }
-
     private var hint: String {
-        if take.segments.contains(where: { !$0.words.isEmpty }) { return "Click any word to play from there." }
-        if take.segments.contains(where: { !$0.sentences.isEmpty }) { return "Click a sentence to play from there." }
+        if text.segments.contains(where: { !$0.words.isEmpty }) { return "Click any word to play from there." }
+        if text.segments.contains(where: { !$0.sentences.isEmpty }) { return "Click a sentence to play from there." }
         return "Click a paragraph to play from there."
-    }
-
-    /// Scrolls when the paragraph changes; inside a paragraph taller than the window, at each
-    /// sentence (or every dozen words), so the spoken word stays in view.
-    private func follow(_ key: FollowKey?, from old: FollowKey?, cursor: PlaybackCursor?, proxy: ScrollViewProxy) {
-        guard let key, let cursor, take.segments.indices.contains(key.segment) else { return }
-        let segment = take.segments[key.segment]
-        let tall = viewport > 0 && (heights[key.segment] ?? 0) > viewport * 0.8
-        if tall {
-            let offset: Int
-            switch cursor.highlight {
-            case .word(let w, _) where segment.words.indices.contains(w): offset = segment.words[w].start
-            case .sentence(let s) where segment.sentences.indices.contains(s): offset = segment.sentences[s].start
-            default: offset = 0
-            }
-            // A point a fraction down the paragraph lands the same fraction down the window.
-            let fraction = min(0.9, max(0.08, Double(offset) / Double(max(1, segment.text.unicodeScalars.count))))
-            withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(key.segment, anchor: UnitPoint(x: 0, y: fraction)) }
-        } else if key.segment != old?.segment {
-            withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(key.segment, anchor: .center) }
-        }
     }
 }
 
-/// When the view should consider scrolling: a new paragraph, or a new sentence in it.
-private struct FollowKey: Equatable {
-    var segment: Int
-    var step: Int
+/// Keeps the voice in view: scrolls when the playing paragraph changes; inside a paragraph taller
+/// than the window, at each sentence (or every dozen words), so the spoken word stays in view.
+enum TextFollow {
+    /// When a view should consider scrolling: a new paragraph, or a new sentence in it.
+    struct Key: Equatable {
+        var segment: Int
+        var step: Int
 
-    init(_ cursor: PlaybackCursor) {
-        segment = cursor.segment
-        switch cursor.highlight {
-        case .word(let w, let s): step = s ?? w / 12
-        case .sentence(let s): step = s
-        default: step = 0
+        init(_ cursor: PlaybackCursor) {
+            segment = cursor.segment
+            switch cursor.highlight {
+            case .word(let w, let s): step = s ?? w / 12
+            case .sentence(let s): step = s
+            default: step = 0
+            }
         }
     }
+
+    /// Where to put the playing paragraph, and how long the scroll takes; nil: leave it.
+    struct Move: Equatable {
+        var anchor: UnitPoint
+        var duration: Double
+    }
+
+    /// A point a fraction down a tall paragraph lands the same fraction down the window; a
+    /// paragraph that fits is centered when it starts playing.
+    static func move(for cursor: PlaybackCursor, in segment: TakeSegment, height: CGFloat, viewport: CGFloat,
+                     newParagraph: Bool) -> Move? {
+        let tall = viewport > 0 && height > viewport * 0.8
+        guard tall else { return newParagraph ? Move(anchor: .center, duration: 0.3) : nil }
+        let offset: Int
+        switch cursor.highlight {
+        case .word(let w, _) where segment.words.indices.contains(w): offset = segment.words[w].start
+        case .sentence(let s) where segment.sentences.indices.contains(s): offset = segment.sentences[s].start
+        default: offset = 0
+        }
+        let fraction = min(0.9, max(0.08, Double(offset) / Double(max(1, segment.text.unicodeScalars.count))))
+        return Move(anchor: UnitPoint(x: 0, y: fraction), duration: 0.35)
+    }
+
+    @MainActor
+    static func scroll(to cursor: PlaybackCursor, in segment: TakeSegment, height: CGFloat, viewport: CGFloat,
+                       newParagraph: Bool, proxy: ScrollViewProxy) {
+        guard let move = move(for: cursor, in: segment, height: height, viewport: viewport, newParagraph: newParagraph) else { return }
+        withAnimation(.easeInOut(duration: move.duration)) { proxy.scrollTo(cursor.segment, anchor: move.anchor) }
+    }
+}
+
+/// How a timed paragraph looks and what a click on it picks. Tune: words, cue pills, the system
+/// serif. Read: sentences, a ▶ in a margin beside the hovered sentence, the reader's face, size
+/// and theme.
+struct TimedTextStyle: Equatable {
+    var fonts: CueLayout.Fonts = .tune
+    var lineSpacing: CGFloat = CueText.lineSpacing
+    /// nil: the light or dark palette, from the color scheme.
+    var palette: HighlightPalette?
+    var granularity: TextTarget.Granularity = .word
+    /// A margin this wide left of the text, where a ▶ shows beside the hovered sentence (0: none).
+    var gutter: CGFloat = 0
+    var accessibilityHint = "Plays the take from this paragraph"
+
+    static let tune = TimedTextStyle()
 }
 
 /// One paragraph: the text (built once), the renderer that draws the highlight, clicks and hover.
 /// Equal when everything but the click action is (that only depends on what is compared).
-private struct SegmentText: View, Equatable {
-    var takeID: String
+struct TimedParagraph: View, Equatable {
+    var sourceID: String
     var index: Int
     var segment: TakeSegment
     var mode: TextMode
+    var style: TimedTextStyle
     var highlight: TextHighlight
     var recorder: TextHitRecorder
+    /// Clicks play; false when there is nothing to play (the text only reads).
+    var playable = true
     var tap: (TextTarget?) -> Void
 
     @State private var hovered: TextTarget?
     @Environment(\.colorScheme) private var scheme
 
-    nonisolated static func == (a: SegmentText, b: SegmentText) -> Bool {
-        a.takeID == b.takeID && a.index == b.index && a.mode == b.mode && a.highlight == b.highlight
-            && a.recorder === b.recorder && a.segment == b.segment
+    nonisolated static func == (a: TimedParagraph, b: TimedParagraph) -> Bool {
+        a.sourceID == b.sourceID && a.index == b.index && a.mode == b.mode && a.highlight == b.highlight
+            && a.recorder === b.recorder && a.playable == b.playable && a.style == b.style && a.segment == b.segment
     }
 
     var body: some View {
-        StaticCueText(takeID: takeID, index: index, segment: segment, mode: mode)
+        let text = StaticCueText(sourceID: sourceID, index: index, segment: segment, mode: mode, fonts: style.fonts,
+                                 lineSpacing: style.lineSpacing)
             .equatable()
-            .textRenderer(CueTextRenderer(highlight: highlight, hovered: hovered, palette: .for(scheme), recorder: recorder))
-            .contentShape(Rectangle())
-            .onTapGesture { point in tap(recorder.map.target(at: point, lineGap: CueText.lineSpacing)) }
-            .onContinuousHover { phase in
-                let target: TextTarget?
-                switch phase {
-                case .active(let point): target = recorder.map.target(at: point, lineGap: CueText.lineSpacing)
-                case .ended: target = nil
+            .textRenderer(CueTextRenderer(highlight: highlight, hovered: playable ? hovered : nil,
+                                          palette: style.palette ?? .for(scheme), recorder: recorder))
+            .padding(.leading, style.gutter)
+            .overlay(alignment: .topLeading) { playMarker }
+        if playable {
+            text
+                .contentShape(Rectangle())
+                .onTapGesture { point in tap(target(at: point)) }
+                .onContinuousHover { phase in
+                    let target: TextTarget?
+                    switch phase {
+                    case .active(let point): target = self.target(at: point)
+                    case .ended: target = nil
+                    }
+                    if target != hovered { hovered = target }
                 }
-                if target != hovered { hovered = target }
-            }
-            .help(segment.words.isEmpty ? (segment.sentences.isEmpty ? "Play from this paragraph" : "Play from this sentence")
-                                        : "Play from this word")
-            .accessibilityAction { tap(nil) }
-            .accessibilityHint("Plays the take from this paragraph")
+                .help(help)
+                .accessibilityAction { tap(nil) }
+                .accessibilityHint(style.accessibilityHint)
+        } else {
+            text
+        }
+    }
+
+    /// What is under a point of this view. In the margin (left of the text), the ▶ there belongs
+    /// to the sentence already hovered; else the line's first sentence.
+    private func target(at point: CGPoint) -> TextTarget? {
+        let p = CGPoint(x: point.x - style.gutter, y: point.y)
+        let map = recorder.map
+        if p.x < 0, style.gutter > 0 {
+            if let hovered { return hovered }
+            return map.target(at: CGPoint(x: 0, y: p.y), lineGap: style.lineSpacing, granularity: style.granularity)
+        }
+        return map.target(at: p, lineGap: style.lineSpacing, granularity: style.granularity)
+    }
+
+    /// The ▶ in the margin beside the hovered sentence's first line (where its click map puts it).
+    /// Not drawn by the text's renderer: a renderer that draws outside the text is laid out wider
+    /// than the text was measured, and its lines no longer fill the paragraph's height.
+    @ViewBuilder private var playMarker: some View {
+        if playable, style.gutter > 0, case .sentence(let s)? = hovered, let first = recorder.map.firstBox(ofSentence: s) {
+            Image(systemName: "play.circle.fill")
+                .font(.system(size: 17))
+                .foregroundStyle((style.palette ?? .for(scheme)).marker)
+                .position(x: style.gutter / 2, y: first.rect.midY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var help: String {
+        if style.granularity == .sentence {
+            return segment.sentences.isEmpty ? "Play from this paragraph" : "Play from this sentence"
+        }
+        return segment.words.isEmpty ? (segment.sentences.isEmpty ? "Play from this paragraph" : "Play from this sentence")
+                                     : "Play from this word"
     }
 }
 
-/// The paragraph's text, rebuilt only when the take, paragraph or mode changes.
+/// The paragraph's text, rebuilt only when the source, paragraph, mode or fonts change.
 private struct StaticCueText: View, Equatable {
-    var takeID: String
+    var sourceID: String
     var index: Int
     var segment: TakeSegment
     var mode: TextMode
+    var fonts: CueLayout.Fonts
+    var lineSpacing: CGFloat
 
     var body: some View {
-        CueText(attributed: CueLayout.attributed(segment: segment, index: index, mode: mode, highlighted: false))
+        CueText(attributed: CueLayout.attributed(segment: segment, index: index, mode: mode, highlighted: false, fonts: fonts),
+                spacing: lineSpacing)
     }
 }
 
-/// The click maps of a take's paragraphs, created on first use.
+/// The click maps of a text's paragraphs, created on first use.
 final class TextHitRecorders {
     private var byIndex: [Int: TextHitRecorder] = [:]
 
@@ -191,38 +296,54 @@ struct TimingMark: TextAttribute {
 }
 
 /// Reading-highlight colors: a yellow marker for the spoken word (dark ink on it in both
-/// appearances), a faint wash of the same yellow on its sentence. Two shared instances, so an
-/// unchanged paragraph's renderer compares equal and isn't redrawn.
+/// appearances), a faint wash of the same yellow on its sentence. Shared instances, so an
+/// unchanged paragraph's renderer compares equal and isn't redrawn (equal by name).
 struct HighlightPalette: Equatable, Sendable {
+    let name: String
     let isDark: Bool
     let word: Color
-    let wordInk: Color = .black
+    let wordInk: Color
     let sentence: Color
-    let paragraph: Color = Color.primary.opacity(0.07)
-    let hover: Color = Color.primary.opacity(0.1)
+    let paragraph: Color
+    let hover: Color
+    /// The ▶ beside a hovered sentence.
+    let marker: Color
 
     init(_ scheme: ColorScheme) {
-        isDark = scheme == .dark
-        word = Color(hex: isDark ? 0xFFD60A : 0xFFD426)
-        sentence = Color(hex: 0xFFCC00, opacity: isDark ? 0.14 : 0.2)
+        let dark = scheme == .dark
+        self.init(name: dark ? "dark" : "light", isDark: dark, word: Color(hex: dark ? 0xFFD60A : 0xFFD426),
+                  sentence: Color(hex: 0xFFCC00, opacity: dark ? 0.14 : 0.2))
+    }
+
+    init(name: String, isDark: Bool, word: Color, wordInk: Color = .black, sentence: Color,
+         paragraph: Color = Color.primary.opacity(0.07), hover: Color = Color.primary.opacity(0.1), marker: Color = Tint.blue) {
+        self.name = name
+        self.isDark = isDark
+        self.word = word
+        self.wordInk = wordInk
+        self.sentence = sentence
+        self.paragraph = paragraph
+        self.hover = hover
+        self.marker = marker
     }
 
     static let light = HighlightPalette(.light)
     static let dark = HighlightPalette(.dark)
     static func `for`(_ scheme: ColorScheme) -> HighlightPalette { scheme == .dark ? dark : light }
 
-    static func == (a: HighlightPalette, b: HighlightPalette) -> Bool { a.isDark == b.isDark }
+    static func == (a: HighlightPalette, b: HighlightPalette) -> Bool { a.name == b.name }
 }
 
 /// Draws an AttributedString from `CueLayout` as one `Text` with a custom attribute per piece
 /// (pills, spans, words).
 struct CueText: View {
-    static let lineSpacing: CGFloat = 9
+    nonisolated static let lineSpacing: CGFloat = 9
     var attributed: AttributedString
+    var spacing: CGFloat = CueText.lineSpacing
 
     var body: some View {
         Self.text(attributed)
-            .lineSpacing(Self.lineSpacing)
+            .lineSpacing(spacing)
             .fixedSize(horizontal: false, vertical: true)
     }
 

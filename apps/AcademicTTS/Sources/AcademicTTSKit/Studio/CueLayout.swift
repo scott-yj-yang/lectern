@@ -78,6 +78,19 @@ private typealias UI = AttributeScopes.SwiftUIAttributes
 /// Builds the Tune screen's text from a take's segments: the unchanged book text with cue pills
 /// at their offsets, span underlines, and the playing segment marked.
 public enum CueLayout {
+    /// The book text's fonts: Tune's, or the Read page's (its own face and size).
+    public struct Fonts: Equatable, Sendable {
+        public var body: Font
+        public var heading: Font
+
+        public init(body: Font, heading: Font) {
+            self.body = body
+            self.heading = heading
+        }
+
+        public static let tune = Fonts(body: CueLayout.bodyFont, heading: .system(size: 17, weight: .semibold, design: .serif))
+    }
+
     static let bodyFont = Font.system(size: 16, design: .serif)
     static let pillFont = Font.system(size: 10.5, weight: .semibold)
     static let labelFont = Font.system(size: 9, weight: .semibold)
@@ -90,22 +103,23 @@ public enum CueLayout {
     }
 
     /// All segments as one string, separated by paragraph breaks.
-    public static func attributed(_ segments: [TakeSegment], mode: TextMode, highlighted: Int?) -> AttributedString {
+    public static func attributed(_ segments: [TakeSegment], mode: TextMode, highlighted: Int?, fonts: Fonts = .tune) -> AttributedString {
         var out = AttributedString()
         for (i, seg) in segments.enumerated() {
-            if i > 0 { out.append(inserted("\n\n", font: bodyFont)) }
-            out.append(attributed(segment: seg, index: i, mode: mode, highlighted: highlighted == i))
+            if i > 0 { out.append(inserted("\n\n", font: fonts.body)) }
+            out.append(attributed(segment: seg, index: i, mode: mode, highlighted: highlighted == i, fonts: fonts))
         }
         return out
     }
 
     /// One segment (paragraph).
-    public static func attributed(segment: TakeSegment, index: Int, mode: TextMode, highlighted: Bool) -> AttributedString {
+    public static func attributed(segment: TakeSegment, index: Int, mode: TextMode, highlighted: Bool,
+                                  fonts: Fonts = .tune) -> AttributedString {
         let scalars = Array(segment.text.unicodeScalars)
         let n = scalars.count
         var out = AttributedString()
-        let textFont = segment.kind == .heading || segment.kind == .subheading
-            ? Font.system(size: 17, weight: .semibold, design: .serif) : bodyFont
+        let bodyFont = fonts.body
+        let textFont = segment.kind == .heading || segment.kind == .subheading ? fonts.heading : fonts.body
 
         // Which word / sentence each scalar belongs to (nil maps: the take has no timings).
         let wordAt = Self.indexMap(segment.words, count: n)

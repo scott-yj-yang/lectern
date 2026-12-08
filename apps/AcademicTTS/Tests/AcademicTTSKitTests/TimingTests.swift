@@ -113,6 +113,62 @@ struct TimingTests {
         #expect(map.target(at: CGPoint(x: 10, y: 35)) == nil)
     }
 
+    @Test func hitMapCanPickSentencesOverWords() {
+        // The Read page plays from sentences: a click on a word picks its sentence.
+        let map = TextHitMap(boxes: [
+            .init(rect: CGRect(x: 0, y: 0, width: 40, height: 20), word: 0, sentence: 0, line: 0),
+            .init(rect: CGRect(x: 45, y: 0, width: 40, height: 20), word: 1, sentence: 1, line: 0),
+            .init(rect: CGRect(x: 0, y: 29, width: 40, height: 20), word: 2, sentence: 1, line: 1),
+        ])
+        #expect(map.target(at: CGPoint(x: 50, y: 5), granularity: .sentence) == .sentence(1))
+        #expect(map.target(at: CGPoint(x: 50, y: 5)) == .word(1))
+        #expect(map.target(at: CGPoint(x: 5, y: 35), granularity: .sentence) == .sentence(1))
+        // Where a sentence starts (its ▶ goes beside it).
+        #expect(map.firstBox(ofSentence: 1)?.rect.minX == 45)
+        #expect(map.firstBox(ofSentence: 1)?.line == 0)
+        #expect(map.firstBox(ofSentence: 7) == nil)
+    }
+
+    @Test func sentencesWithTheirParagraphsTimesHighlightTheParagraph() throws {
+        // A chapter timed only by paragraphs: every sentence starts with its paragraph.
+        let reading = try decodeFixture(SectionReading.self, "reading_paragraphs")
+        let c = try #require(PlaybackCursor(segments: reading.segments, time: 20))
+        #expect(c.segment == 1)
+        #expect(c.highlight == .paragraph)
+        #expect(c.sentence == nil)
+        // A click on a sentence plays from its paragraph's start.
+        #expect(SeekTarget.time(for: .sentence(1), in: reading.segments[1]) == reading.segments[1].startS)
+        // Sentence-timed: the sentence.
+        let timed = try decodeFixture(SectionReading.self, "reading_sentences")
+        let s = try #require(PlaybackCursor(segments: timed.segments, time: 20))
+        #expect(s.highlight == .sentence(1))
+        #expect(s.sentence == SentenceRef(segment: 1, sentence: 1))
+    }
+
+    @Test func sentenceRefsAreInReadingOrder() {
+        let refs = [SentenceRef(segment: 2, sentence: 0), SentenceRef(segment: 0, sentence: 3), SentenceRef(segment: 0, sentence: 1)]
+        #expect(refs.sorted() == [SentenceRef(segment: 0, sentence: 1), SentenceRef(segment: 0, sentence: 3),
+                                  SentenceRef(segment: 2, sentence: 0)])
+        let run = SentenceRef(segment: 0, sentence: 2)...SentenceRef(segment: 1, sentence: 0)
+        #expect(run.contains(SentenceRef(segment: 0, sentence: 9)))
+        #expect(!run.contains(SentenceRef(segment: 1, sentence: 1)))
+    }
+
+    // MARK: Following the voice
+
+    @Test func followCentersANewParagraphAndStepsThroughTallOnes() throws {
+        let segments = Self.take.segments
+        let c = try #require(PlaybackCursor(segments: segments, time: 6.3))   // word 14, sentence 1
+        // Fits the window: centered once, when it starts.
+        #expect(TextFollow.move(for: c, in: segments[0], height: 200, viewport: 600, newParagraph: true)?.anchor == .center)
+        #expect(TextFollow.move(for: c, in: segments[0], height: 200, viewport: 600, newParagraph: false) == nil)
+        // Taller than the window: the spoken word's place in the paragraph.
+        let tall = try #require(TextFollow.move(for: c, in: segments[0], height: 900, viewport: 600, newParagraph: false))
+        let fraction = Double(segments[0].words[14].start) / Double(segments[0].text.unicodeScalars.count)
+        #expect(abs(tall.anchor.y - fraction) < 1e-9)
+        #expect(TextFollow.Key(c) == TextFollow.Key(try #require(PlaybackCursor(segments: segments, time: 6.6))))
+    }
+
     // MARK: Unicode scalar offsets (Python str indices)
 
     @Test func scalarOffsetsMapToStringIndices() {
