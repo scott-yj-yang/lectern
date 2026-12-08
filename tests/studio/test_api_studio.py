@@ -88,9 +88,13 @@ def test_sections_patch_and_text(api):
     r = c.patch(f"/studio/books/{book['id']}/sections", json={"include": {"s02": False}})
     assert [s["include"] for s in r.json()["sections"]] == [True, False]
     sec = c.get(f"/studio/books/{book['id']}/sections/s01").json()
-    assert sec["paragraphs"][0] == {"id": "s01.p001", "kind": "text", "text": P1}
+    first = P1.index(" In all")
+    assert sec["paragraphs"][0] == {"id": "s01.p001", "kind": "text", "text": P1,
+                                    "sentences": [[0, first], [first + 1, len(P1)]]}
     passages = c.get(f"/studio/books/{book['id']}/passages?mode=suggest").json()["passages"]
-    assert passages and set(passages[0]) == {"section_id", "start", "end", "title", "words"}
+    assert passages and set(passages[0]) == {"section_id", "start", "end", "start_sentence", "end_sentence", "title",
+                                             "words"}
+    assert (passages[0]["start_sentence"], passages[0]["end_sentence"]) == (0, None)
     assert c.get(f"/studio/books/{book['id']}/passages?mode=random").json()["passages"]
 
 
@@ -110,6 +114,52 @@ def test_take_roundtrip(api):
     assert audio.status_code == 200 and audio.headers["content-type"] == "audio/mp4" and len(audio.content) > 1000
     assert [t["id"] for t in c.get(f"/studio/books/{book['id']}/takes").json()["takes"]] == [take["id"]]
     assert c.get(f"/studio/books/{book['id']}").json()["status"] == "tuning"
+
+
+def test_section_text_marks_the_sentences_passages_count(api):
+    """Each paragraph's sentences as [start, end) offsets: the units a passage's sentence bounds
+    index (a heading is one)."""
+    c, tmp_path = api
+    path = make_epub(tmp_path, [("Chapter 1<br/>Snow", [P1, "<b>A Ride. On An Avalanche</b>", P2])], name="s.epub")
+    book = c.post("/studio/books", json={"path": str(path)}).json()
+    for p in c.get(f"/studio/books/{book['id']}/sections/s01").json()["paragraphs"]:
+        pieces = [p["text"][a:b] for a, b in p["sentences"]]
+        assert " ".join(pieces) == p["text"]
+        assert len(pieces) == (1 if p["kind"] != "text" else 2)
+
+
+def test_a_take_of_sentences_echoes_its_bounds_and_reads_only_them(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/takes", json={
+        "passage": {"section_id": "s01", "start": 0, "end": 2, "start_sentence": 1, "end_sentence": 1},
+        "settings": {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""}})
+    assert r.status_code == 200, r.text
+    job = _wait_job(c, r.json()["id"])
+    take = c.get(f"/studio/takes/{job['take_id']}").json()
+    assert take["passage"] == {"section_id": "s01", "start": 0, "end": 2, "start_sentence": 1, "end_sentence": 1,
+                               "title": "Ch. 1 · Snow", "words": 11 + 14}
+    assert [s["text"] for s in take["segments"]] == [
+        "In all my mountaineering I have enjoyed only one avalanche ride!",
+        "The wallowing ascent had taken nearly all day, the descent only about a minute."]
+    assert [s["paragraph_id"] for s in take["segments"]] == ["s01.p001", "s01.p002"]
+    # A request without sentence bounds is whole paragraphs, as before; the echo says so.
+    r = c.post(f"/studio/books/{book['id']}/takes", json={
+        "passage": {"section_id": "s01", "start": 1, "end": 2}, "settings": {"expressiveness": 0}})
+    take = c.get(f"/studio/takes/{_wait_job(c, r.json()['id'])['take_id']}").json()
+    assert (take["passage"]["start_sentence"], take["passage"]["end_sentence"]) == (0, None)
+    assert [s["text"] for s in take["segments"]] == [P2]
+
+
+@pytest.mark.parametrize("bounds", [{"start_sentence": 2}, {"end_sentence": 3}, {"start_sentence": 1, "end_sentence": 1},
+                                    {"start_sentence": -1}, {"end_sentence": 0}])
+def test_sentence_bounds_outside_the_passage_are_a_400(api, bounds):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/takes", json={
+        "passage": {"section_id": "s01", "start": 0, "end": 1, **bounds}, "settings": {"expressiveness": 0}})
+    assert r.status_code in (400, 422), r.text
+    assert c.get(f"/studio/books/{book['id']}/takes").json()["takes"] == []
 
 
 def test_render_job_and_chapter_audio(api):

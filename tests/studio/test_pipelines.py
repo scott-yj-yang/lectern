@@ -469,3 +469,105 @@ def test_the_m4b_never_takes_another_chapters_file_with_the_same_number(studio):
     info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "json",
                                       str(folder / "A. Writer – Test Book.m4b")], capture_output=True, text=True).stdout)
     assert [c["tags"]["title"] for c in info["chapters"]] == ["Chapter 1. Snow."]
+
+
+# ---- passages of whole sentences (passage picker) ---------------------------------------------
+
+P3 = ("When the avalanche started I threw myself on my back. I spread my arms to try to keep from sinking. "
+      "On no part of the rush was I buried. This was a fine experience.")
+P3_SENTENCES = ["When the avalanche started I threw myself on my back.", "I spread my arms to try to keep from sinking.",
+                "On no part of the rush was I buried.", "This was a fine experience."]
+PLAIN = {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""}
+
+
+def _sentence_take(studio, passage, settings=None):
+    services, manager, tmp_path = studio
+    path = make_epub(tmp_path, [("Chapter 1<br/>Snow", [P1, P3, P2])], name="sentences.epub")
+    book = services.store.import_book(path)
+    take, job = services.create_take(book.id, {"section_id": "s01", **passage}, settings or PLAIN)
+    job = wait_done(manager, job.id)
+    assert job.status == "done", job.message
+    return services.take(take["id"])
+
+
+def test_a_take_of_two_sentences_narrates_exactly_them(studio):
+    services = studio[0]
+    services.aligner = FakeAligner()
+    FakeEngine.unit_calls.clear()
+    data = _sentence_take(studio, {"start": 1, "end": 2, "start_sentence": 1, "end_sentence": 3})
+    expected = " ".join(P3_SENTENCES[1:3])
+    assert [c["text"] for c in FakeEngine.unit_calls] == [expected]                 # nothing else was read
+    p = data["passage"]
+    assert (p["start"], p["end"], p["start_sentence"], p["end_sentence"]) == (1, 2, 1, 3)
+    assert p["words"] == len(expected.split())
+    [seg] = data["segments"]
+    assert seg["paragraph_id"] == "s01.p002" and seg["text"] == expected and seg["text"] in P3
+    assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == expected.split()
+    assert [seg["text"][s["start"]:s["end"]] for s in seg["sentences"]] == P3_SENTENCES[1:3]
+    assert data["checks"]["fidelity_ok"] is True
+
+
+def test_a_take_across_paragraphs_trims_the_first_and_last(studio):
+    FakeEngine.unit_calls.clear()
+    data = _sentence_take(studio, {"start": 0, "end": 3, "start_sentence": 1, "end_sentence": 1},
+                          {"voice": "drama3-narrator", "expressiveness": 85, "direction": ""})
+    texts = [s["text"] for s in data["segments"]]
+    assert texts == ["In all my mountaineering I have enjoyed only one avalanche ride.", P3,
+                     "The wallowing ascent had taken nearly all day, the descent only about a minute."]
+    assert [s["paragraph_id"] for s in data["segments"]] == ["s01.p001", "s01.p002", "s01.p003"]
+    assert data["passage"]["words"] == sum(len(t.split()) for t in texts)
+    # Cues are offsets into the trimmed text, and the words still match the book.
+    for seg in data["segments"]:
+        assert all(0 <= c["start"] <= c["end"] <= len(seg["text"]) for c in seg["cues"])
+    assert data["checks"]["fidelity_ok"] is True
+    assert "[with quiet wonder] In all my mountaineering" in FakeEngine.unit_calls[0]["text"]
+
+
+def test_a_sentence_bound_at_the_paragraph_end_is_the_whole_paragraph(studio):
+    data = _sentence_take(studio, {"start": 1, "end": 2, "start_sentence": 0, "end_sentence": 4})
+    assert data["passage"]["end_sentence"] is None and data["passage"]["start_sentence"] == 0
+    assert [s["text"] for s in data["segments"]] == [P3]
+
+
+def test_passages_without_sentence_bounds_read_whole_paragraphs_as_before(studio):
+    FakeEngine.unit_calls.clear()
+    data = _sentence_take(studio, {"start": 0, "end": 2})
+    assert [s["text"] for s in data["segments"]] == [P1, P3]
+    assert [c["text"] for c in FakeEngine.unit_calls] == [P1, P3]
+    p = data["passage"]
+    assert (p["start_sentence"], p["end_sentence"]) == (0, None)
+    assert p["words"] == len(P1.split()) + len(P3.split())
+
+
+def test_a_take_job_from_before_sentence_bounds_still_runs(studio):
+    """A take queued by an older service (its job payload's passage has no sentence keys) resumes as
+    whole paragraphs."""
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    take, _job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 1}, PLAIN)
+    old = {"section_id": "s01", "start": 0, "end": 2, "title": "Ch. 1 · Snow", "words": 41}
+    job = manager.submit("take", book.id, {"passage": old, "settings": services.with_pauses(PLAIN)}, take_id=take["id"],
+                         book_title=book.title, author=book.author)
+    assert wait_done(manager, job.id).status == "done"
+    assert [s["text"] for s in services.take(take["id"])["segments"]] == [P1, P2]
+
+
+@pytest.mark.parametrize("bounds", [{"start_sentence": 2}, {"end_sentence": 5}, {"start_sentence": 1, "end_sentence": 1},
+                                    {"start_sentence": -1}])
+def test_sentence_bounds_outside_the_passage_are_refused_before_anything_is_queued(studio, bounds):
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    with pytest.raises(ValueError):
+        services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 1, **bounds}, PLAIN)
+    assert manager.jobs() == [] and services.store.book_meta(book.id).get("takes", 0) == 0
+
+
+def test_word_timings_backfill_a_take_of_sentences(studio):
+    services = studio[0]
+    services.aligner = None
+    data = _sentence_take(studio, {"start": 1, "end": 2, "start_sentence": 2, "end_sentence": None})
+    assert data["segments"][0]["words"] == []
+    services.aligner = FakeAligner()
+    seg = services.align_take(data["id"])["segments"][0]
+    assert seg["text"] == " ".join(P3_SENTENCES[2:])
+    assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == seg["text"].split()

@@ -32,10 +32,14 @@ class SectionsBody(BaseModel):
 
 
 class PassageBody(BaseModel):
+    """Paragraphs [start, end); the first from sentence `start_sentence`, the last up to sentence
+    `end_sentence` (exclusive; null: to its end). Sentences are the section text's `sentences`."""
     model_config = ConfigDict(extra="ignore")
     section_id: str
     start: int = Field(ge=0)
     end: int = Field(ge=1)
+    start_sentence: int = Field(default=0, ge=0)
+    end_sentence: int | None = Field(default=None, ge=1)
 
 
 class StyleBody(BaseModel):
@@ -253,7 +257,8 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             s = get_book(book_id).section(section_id)
         except KeyError:
             raise api_error(404, f"No section '{section_id}'.", param="section_id")
-        return {"id": s.id, "label": s.label, "title": s.title, "paragraphs": [p.to_json() for p in s.paragraphs]}
+        return {"id": s.id, "label": s.label, "title": s.title,
+                "paragraphs": [{**p.to_json(), "sentences": [list(span) for span in p.sentence_spans]} for p in s.paragraphs]}
 
     @router.get("/books/{book_id}/passages")
     async def passages(book_id: str, mode: str = "suggest"):
