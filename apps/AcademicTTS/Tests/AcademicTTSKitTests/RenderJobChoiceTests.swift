@@ -58,9 +58,14 @@ struct RenderJobChoiceTests {
         state.changeRenderSelection(for: book) { $0.selectNone(); $0.click("s05", .plain) }
         #expect(state.renderSelection(for: book).ordered == ["s05"])
         await state.startRender(book: book)
-        let body = try #require((await server.last)?.httpBody)
+        let requests = await server.requests
+        let body = try #require(requests.first { $0.httpMethod == "POST" }?.httpBody)
         let sent = try #require((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["sections"] as? [String])
         #expect(sent == ["s05"])
+        // Then the book (its sections now queued) and the queue are read again.
+        let reads = requests.filter { $0.httpMethod == "GET" }.compactMap { $0.url?.path }
+        #expect(reads.contains("/studio/books/b_ab12cd34"))
+        #expect(reads.contains("/studio/queue"))
         #expect(state.renderSelections[book.id] == nil)
         #expect(state.renderSelection(for: book) == SectionSelection.defaults(for: book))
     }

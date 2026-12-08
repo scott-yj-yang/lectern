@@ -1,11 +1,15 @@
 import Foundation
 
 /// Realistic data for SwiftUI previews, `--demo` and `--snapshot`: *The Yosemite* by John Muir,
-/// 41% narrated with chapters 1–5 rendered; six takes of two passages (named, favorites, word and
-/// sentence timings, an old take without timings, a failed one); two more books.
+/// 41% through a render of chapters 1–12 (chapters in every state: rendered, failed paragraphs,
+/// rendering, queued, paused, failed, not rendered, excluded); two more renders queued and one
+/// paused; finished, failed and cancelled renders; eight books in every library state; six takes
+/// of two passages; a GPU history.
 public enum PreviewData {
     public static let bookID = "b_ab12cd34"
-    public static let started = 1_796_391_660.0  // 9:41 PM in the mockups
+    public static let started = 1_796_391_660.0  // the reference time of the demo
+    /// "Now" in the demo: 20 minutes after `started` (relative times like "Today 9:37 PM").
+    public static let nowEpoch = started + 1_200
 
     private static let wordsPerSecond = 1 / 0.387
 
@@ -15,81 +19,207 @@ public enum PreviewData {
                     include: include, reason: reason, words: words, estAudioS: (Double(words) / wordsPerSecond).rounded())
     }
 
+    // MARK: - Jobs (ids)
+
+    static let runningID = "j_20261204_0341_ab12"
+    static let sierraJobID = "j_20261204_0402_9f31"
+    static let mountainsJobID = "j_20261204_0410_c4d2"
+    static let pausedJobID = "j_20261204_0415_ab12"
+    static let failedJobID = "j_20261203_0410_ab12"
+
+    /// The running render started about 2¼ hours before "now".
+    static let renderStarted = started - 7_000
+
+    static let renderedDurations: [Double] = [4_262, 861, 729, 1_540, 451]
+    static let outputFolder = "/Users/scottyang/Audiobooks/John Muir – The Yosemite"
+
+    static let chapterTitles: [(String, Int)] = [
+        ("The Approach to the Valley", 10_936), ("Winter Storms and Spring Floods", 2_181), ("Snow-Storms", 1_878),
+        ("Snow Banners", 3_949), ("The Trees of the Valley", 1_150), ("The Forest Trees in General", 3_420),
+        ("The Big Trees", 4_210), ("Flowering Plants", 3_890), ("The Birds of the Valley", 2_766),
+        ("The Water-Ouzel", 3_612), ("The Wild Sheep", 2_988), ("How Best to Spend One's Yosemite Time", 4_105),
+        ("Early History of the Valley", 3_240), ("The Glaciers", 4_410), ("The Upper Tuolumne", 2_961),
+        ("Hetch Hetchy Valley", 3_065),
+    ]
+
+    static let chapterThreeIssues = [
+        UnitIssue(unit: "s05.p004", problem: "words missing at the end", wer: 0.31),
+        UnitIssue(unit: "s05.p011", problem: "repeated a phrase", wer: 0.18),
+    ]
+
+    /// When chapters 1–5 of the running render finished (after ~20 min of enrichment).
+    static let chapterFinished: [Double] = {
+        var t = renderStarted + 1_200
+        return renderedDurations.map { d in
+            t += d * 0.588
+            return t.rounded()
+        }
+    }()
+
     public static let sections: [BookSection] = {
-        let chapters: [(String, Int)] = [
-            ("The Approach to the Valley", 10_936), ("Winter Storms and Spring Floods", 2_181), ("Snow-Storms", 1_878),
-            ("Snow Banners", 3_949), ("The Trees of the Valley", 1_150), ("The Forest Trees in General", 3_420),
-            ("The Big Trees", 4_210), ("Flowering Plants", 3_890), ("The Birds of the Valley", 2_766),
-            ("The Water-Ouzel", 3_612), ("The Wild Sheep", 2_988), ("How Best to Spend One's Yosemite Time", 4_105),
-            ("Early History of the Valley", 3_240), ("The Glaciers", 4_410), ("The Upper Tuolumne", 2_961),
-            ("Hetch Hetchy Valley", 3_065),
-        ]
         var list = [section(2, "", "Project Gutenberg header", .front, 318, include: false, reason: "front matter")]
-        var finished = started
-        for (i, (title, words)) in chapters.enumerated() {
+        for (i, (title, words)) in chapterTitles.enumerated() {
             var s = section(3 + i, "Chapter \(i + 1)", title, .chapter, words)
-            if i < renderedDurations.count {
-                // Chapters 1–5 are finished by the running render.
-                finished += renderedDurations[i] * 0.6
-                s.rendered = RenderedChapter(file: "\(outputFolder)/\(String(format: "%02d", i + 1)) – \(title).m4a",
-                                             durationS: renderedDurations[i], finishedAt: finished)
+            switch i {
+            case 0..<5:
+                // Finished by the running render; chapter 3 with two paragraphs that failed the check.
+                s.rendered = RenderedChapter(
+                    file: "\(outputFolder)/\(String(format: "%02d", i + 1)) – \(title).m4a", durationS: renderedDurations[i],
+                    finishedAt: chapterFinished[i], jobId: runningID, failedUnits: i == 2 ? 2 : 0, wer: i == 2 ? 0.041 : 0.02,
+                    issues: i == 2 ? chapterThreeIssues : [], settings: runningSettings, fromTake: nil)
+            case 5:
+                s.renderState = SectionRenderState(state: .rendering, jobId: runningID, progress: 0.22, position: 1)
+            case 6..<12:
+                s.renderState = SectionRenderState(state: .queued, jobId: runningID, position: 1)
+            case 12:
+                s.renderState = SectionRenderState(state: .failed, jobId: failedJobID, progress: 0.35,
+                                                   message: "Drama 3 ran out of memory while reading ¶ 14")
+            case 13:
+                s.renderState = SectionRenderState(state: .paused, jobId: pausedJobID, position: 4, message: "Paused by you")
+            default:
+                break
             }
             list.append(s)
         }
-        list.append(section(19, "Appendix A", "Legislation", .appendix, 1_823))
+        var appendixA = section(19, "Appendix A", "Legislation", .appendix, 1_823)
+        appendixA.renderState = SectionRenderState(state: .paused, jobId: pausedJobID, position: 4, message: "Paused by you")
+        list.append(appendixA)
         list.append(section(20, "Appendix B", "Table of Distances", .appendix, 147, include: false, reason: "table"))
         list.append(section(21, "Appendix C", "Transportation Rates", .appendix, 616, include: false, reason: "table"))
         list.append(section(22, "", "Project Gutenberg License", .back, 2_913, include: false, reason: "back matter"))
         return list
     }()
 
-    static let renderedDurations: [Double] = [4_262, 861, 729, 1_540, 451]
-    static let outputFolder = "/Users/scottyang/Audiobooks/John Muir – The Yosemite"
-
     public static let book = Book(
         id: bookID, title: "The Yosemite", author: "John Muir", language: "en", source: "epub",
-        addedAt: started - 6_000, hasCover: false, status: .rendering,
+        addedAt: started - 96_000, hasCover: false, status: .rendering,
         wordsIncluded: sections.filter(\.include).reduce(0) { $0 + $1.words },
         estAudioS: sections.filter(\.include).reduce(0) { $0 + $1.estAudioS },
-        sections: sections, output: OutputInfo(folder: outputFolder, m4b: nil))
+        sections: sections, output: OutputInfo(folder: outputFolder, m4b: nil), updatedAt: chapterFinished[4])
 
-    public static let secondBook = Book(
-        id: "b_9f31e0c2", title: "My First Summer in the Sierra", author: "John Muir", source: "pdf",
-        addedAt: started - 90_000, hasCover: false, status: .new, wordsIncluded: 58_120, estAudioS: 22_492)
+    /// A book's chapters: `rendered` of them finished `finished` ago, the rest in `state`.
+    private static func chapters(_ titles: [String], words: Int, rendered: Int = 0, finished: Double = 0,
+                                 failed: [Int: Int] = [:], state: SectionRenderState? = nil, folder: String = "") -> [BookSection] {
+        var list = [section(1, "", "Title page", .front, 40, include: false, reason: "front matter")]
+        for (i, title) in titles.enumerated() {
+            var s = section(2 + i, "Chapter \(i + 1)", title, .chapter, words + (i * 397) % 1_400)
+            if i < rendered {
+                let n = failed[i] ?? 0
+                s.rendered = RenderedChapter(file: "\(folder)/\(String(format: "%02d", i + 1)) – \(title).m4a",
+                                             durationS: Double(s.words) * 0.387, finishedAt: finished + Double(i) * 900,
+                                             failedUnits: n, issues: n > 0 ? [UnitIssue(unit: String(format: "s%02d.p%03d", 2 + i, 7),
+                                                                                       problem: "words missing at the end", wer: 0.27)] : [])
+            } else {
+                s.renderState = state
+            }
+            list.append(s)
+        }
+        return list
+    }
 
-    public static let thirdBook = Book(
-        id: "b_5e77a910", title: "Travels in Alaska", author: "John Muir", source: "epub",
-        addedAt: started - 860_000, hasCover: false, status: .done, wordsIncluded: 79_802, estAudioS: 30_891,
-        output: OutputInfo(folder: "/Users/scottyang/Audiobooks/John Muir – Travels in Alaska",
-                           m4b: "/Users/scottyang/Audiobooks/John Muir – Travels in Alaska/John Muir – Travels in Alaska.m4b"))
+    static let sierraChapters = ["Through the Foothills with a Flock of Sheep", "In Camp on the North Fork of the Merced",
+                                 "A Bread Famine", "To the High Mountains", "The Yosemite", "The Mono Trail",
+                                 "Bloody Cañon and Mono Lake", "The Tuolumne Camp", "Back to the Lowlands"]
+
+    public static let secondBook: Book = {
+        let sections = chapters(sierraChapters, words: 6_200,
+                                state: SectionRenderState(state: .queued, jobId: sierraJobID, position: 2))
+        return Book(id: "b_9f31e0c2", title: "My First Summer in the Sierra", author: "John Muir", source: "pdf",
+                    addedAt: started - 90_000, status: .tuning, wordsIncluded: sections.filter(\.include).reduce(0) { $0 + $1.words },
+                    estAudioS: 22_492, sections: sections, updatedAt: started + 1_020)
+    }()
+
+    public static let thirdBook: Book = {
+        let folder = "/Users/scottyang/Audiobooks/John Muir – Travels in Alaska"
+        let sections = chapters(["Puget Sound and British Columbia", "Wrangell Island and Alaska Summers", "The Stickeen River",
+                                 "The Coast Ranges", "Glenora Peak", "Wrangell Village", "Alaska Indians", "The Thlinket Tribes",
+                                 "Glacier Bay", "The Taku Fjord"],
+                                words: 7_600, rendered: 10, finished: started - 345_600, folder: folder)
+        return Book(id: "b_5e77a910", title: "Travels in Alaska", author: "John Muir", source: "epub",
+                    addedAt: started - 860_000, status: .done, wordsIncluded: 79_802, estAudioS: 30_891, sections: sections,
+                    output: OutputInfo(folder: folder, m4b: "\(folder)/John Muir – Travels in Alaska.m4b"),
+                    updatedAt: started - 345_600 + 9_000)
+    }()
+
+    static let mountainsBook: Book = {
+        let sections = chapters(["The Sierra Nevada", "The Glaciers", "The Snow", "A Near View of the High Sierra",
+                                 "The Passes", "The Glacier Lakes", "The Glacier Meadows", "The Forests", "The Douglas Squirrel",
+                                 "A Wind-Storm in the Forests", "The River Floods", "Sierra Thunder-Storms"],
+                                words: 5_350, state: SectionRenderState(state: .queued, jobId: mountainsJobID, position: 3))
+        return Book(id: "b_c4d2a8e1", title: "The Mountains of California", author: "John Muir", source: "epub",
+                    addedAt: started - 4_000, status: .new, wordsIncluded: sections.filter(\.include).reduce(0) { $0 + $1.words },
+                    estAudioS: 24_820, sections: sections, updatedAt: started + 600)
+    }()
+
+    static let stickeenBook: Book = {
+        let folder = "/Users/scottyang/Audiobooks/John Muir – Stickeen"
+        let sections = chapters(["The Glacier", "The Storm", "The Crevasse"], words: 2_400, rendered: 3,
+                                finished: started - 170_000, failed: [1: 3], folder: folder)
+        return Book(id: "b_77e0f412", title: "Stickeen", author: "John Muir", source: "epub", addedAt: started - 200_000,
+                    status: .done, wordsIncluded: 7_600, estAudioS: 2_941, sections: sections,
+                    output: OutputInfo(folder: folder, m4b: "\(folder)/John Muir – Stickeen.m4b"), updatedAt: started - 168_000)
+    }()
+
+    static let boyhoodBook: Book = {
+        let folder = "/Users/scottyang/Audiobooks/John Muir – The Story of My Boyhood and Youth"
+        let sections = chapters(["A Boyhood in Scotland", "Beginnings of Life in America", "Life on a Wisconsin Farm",
+                                 "Young Hunters", "The Ploughboy", "Knowledge and Inventions", "The World and the University"],
+                                words: 6_800, rendered: 3, finished: started - 520_000, folder: folder)
+        return Book(id: "b_3a19b07c", title: "The Story of My Boyhood and Youth", author: "John Muir", source: "epub",
+                    addedAt: started - 600_000, status: .rendering, wordsIncluded: 49_000, estAudioS: 18_963, sections: sections,
+                    output: OutputInfo(folder: folder, m4b: nil), updatedAt: started - 517_000)
+    }()
+
+    static let walkBook = Book(id: "b_d81c5e93", title: "A Thousand-Mile Walk to the Gulf", author: "John Muir", source: "epub",
+                               addedAt: started - 260_000, status: .tuning, wordsIncluded: 42_310, estAudioS: 16_374,
+                               sections: chapters(["Kentucky Forests and Caves", "Crossing the Cumberland Mountains",
+                                                   "Through River Country", "Camping Among the Tombs", "Through Florida Swamps"],
+                                                  words: 8_100),
+                               updatedAt: started - 250_000)
+
+    static let steepBook = Book(id: "b_51f0e2a7", title: "Steep Trails", author: "John Muir", source: "pdf",
+                                addedAt: started - 30_000, status: .new, wordsIncluded: 88_430, estAudioS: 34_222,
+                                sections: chapters(["Wild Wool", "A Geologist's Winter Walk", "Summer Days at Mount Shasta",
+                                                    "Shasta Rambles", "Mount Shasta", "The City of the Saints"], words: 7_900),
+                                updatedAt: started - 30_000)
+
+    /// Every book of the demo library, newest first.
+    public static let books: [Book] = [book, secondBook, mountainsBook, thirdBook, stickeenBook, walkBook, boyhoodBook, steepBook]
 
     public static let settings = StyleSettings(
         voice: "drama3-narrator", expressiveness: 55,
         direction: "Calm and unhurried, like a ranger telling a story by the fire. Let the excitement build during the avalanche, then settle.",
         advanced: AdvancedSettings(sentencePauseS: 0.8))
 
+    /// The running render's style.
+    static let runningSettings = StyleSettings(voice: "drama3-narrator", expressiveness: 35, direction: settings.direction,
+                                               advanced: AdvancedSettings())
+
     public static let renderJob: JobSummary = {
-        let included = sections.filter(\.include)
-        let durations = renderedDurations
-        let chapters = included.enumerated().map { i, s -> ChapterProgress in
-            let title = s.label.isEmpty ? s.title : "\(s.label). \(s.title)"
-            if i < durations.count { return ChapterProgress(sectionId: s.id, title: title, status: .done, progress: 1, durationS: durations[i]) }
-            if i == durations.count { return ChapterProgress(sectionId: s.id, title: title, status: .running, progress: 0.22, durationS: nil) }
+        let rendering = sections.filter { $0.kind == .chapter }.prefix(12)
+        let chapters = rendering.enumerated().map { i, s -> ChapterProgress in
+            let title = "\(s.label). \(s.title)"
+            if i < renderedDurations.count {
+                return ChapterProgress(sectionId: s.id, title: title, status: .done, progress: 1, durationS: renderedDurations[i],
+                                       units: 20 + s.words / 120, failedUnits: i == 2 ? 2 : 0, wer: i == 2 ? 0.041 : 0.02,
+                                       issues: i == 2 ? chapterThreeIssues : [], finishedAt: chapterFinished[i])
+            }
+            if i == renderedDurations.count { return ChapterProgress(sectionId: s.id, title: title, status: .running, progress: 0.22, durationS: nil) }
             return ChapterProgress(sectionId: s.id, title: title, status: .pending, progress: 0, durationS: nil)
         }
         return JobSummary(
-            id: "j_20261204_0941_ab12", kind: .render, bookId: bookID, bookTitle: "The Yosemite", author: "John Muir",
+            id: runningID, kind: .render, bookId: bookID, bookTitle: "The Yosemite", author: "John Muir",
             status: .running, phase: .narrate,
             phases: ["extract": PhaseProgress(done: 1, total: 1), "enrich": PhaseProgress(done: 61, total: 61),
-                     "narrate": PhaseProgress(done: 412, total: 1_004), "package": PhaseProgress(done: 0, total: 18)],
+                     "narrate": PhaseProgress(done: 412, total: 1_004), "package": PhaseProgress(done: 5, total: 12)],
             progress: 0.41, current: "Ch. 6 · The Forest Trees in General", etaS: 8_100,
-            audioDoneS: 9_600, audioTotalS: 23_400, createdAt: started, startedAt: started + 2,
-            settings: StyleSettings(voice: "drama3-narrator", expressiveness: 35, direction: settings.direction, advanced: AdvancedSettings()),
-            output: OutputInfo(folder: outputFolder, m4b: nil),
+            audioDoneS: 9_600, audioTotalS: 23_400, createdAt: renderStarted, startedAt: renderStarted + 2,
+            settings: runningSettings, output: OutputInfo(folder: outputFolder, m4b: nil),
             chapters: chapters,
-            events: [JobEvent(at: started + 2, text: "Started: 17 sections, Expressiveness 35"),
-                     JobEvent(at: started + 1_860, text: "Paused 7 min: you were reading in Zotero"),
-                     JobEvent(at: started + 2_280, text: "Resumed after 1 min of quiet")])
+            events: [JobEvent(at: renderStarted + 2, text: "Started: 12 chapters, Expressiveness 35"),
+                     JobEvent(at: renderStarted + 3_400, text: "Paused 7 min: you were reading in Zotero"),
+                     JobEvent(at: renderStarted + 3_820, text: "Resumed after 1 min of quiet")],
+            queuePos: 1, etaAt: nowEpoch - 60, stats: JobStats(narrateS: 5_647, narrateWords: 24_806))
     }()
 
     public static let zoteroPausedJob: JobSummary = {
@@ -99,6 +229,100 @@ public enum PreviewData {
         job.message = "Waiting for 60 s without Zotero requests"
         return job
     }()
+
+    private static func queuedJob(_ id: String, book: Book, status: JobStatus = .queued, reason: PauseReason? = nil,
+                                  created: Double, position: Double) -> JobSummary {
+        let chosen = book.sections.filter { $0.renderState?.jobId == id }
+        return JobSummary(id: id, kind: .render, bookId: book.id, bookTitle: book.title, author: book.author, status: status,
+                          pauseReason: reason, message: reason == .user ? "Paused by you" : nil, phase: nil, phases: [:],
+                          progress: 0, createdAt: created, settings: settings,
+                          chapters: chosen.map { ChapterProgress(sectionId: $0.id, title: "\($0.label). \($0.title)", status: .pending,
+                                                                 progress: 0, durationS: nil) },
+                          queuePos: position)
+    }
+
+    static let sierraJob = queuedJob(sierraJobID, book: secondBook, created: started + 1_020, position: 2)
+    static let mountainsJob = queuedJob(mountainsJobID, book: mountainsBook, created: started + 1_080, position: 3)
+    static let pausedJob = queuedJob(pausedJobID, book: book, status: .paused, reason: .user, created: started + 1_140, position: 4)
+
+    /// Seconds of narration a word took in the running render.
+    static let secondsPerWord = 5_647.0 / 24_806
+
+    /// The running render, two books after it, and a re-render of two Yosemite chapters you paused.
+    public static let queue: RenderQueue = {
+        func words(_ job: JobSummary) -> Int {
+            let ids = Set(job.chapters.map(\.sectionId))
+            return books.first { $0.id == job.bookId }?.sections.filter { ids.contains($0.id) }.reduce(0) { $0 + $1.words } ?? 0
+        }
+        let runningLeft = 8_040.0
+        var t = nowEpoch + runningLeft
+        var entries = [QueuedJob(job: renderJob, position: 1, words: 38_512, estRemainingS: runningLeft,
+                                 estStartAt: renderStarted + 2, estFinishAt: t)]
+        for (i, job) in [sierraJob, mountainsJob].enumerated() {
+            let w = words(job)
+            let left = (Double(w) * secondsPerWord + Double(w) / 3_600 * 60).rounded()
+            entries.append(QueuedJob(job: job, position: i + 2, words: w, estRemainingS: left, estStartAt: t, estFinishAt: t + left))
+            t += left
+        }
+        entries.append(QueuedJob(job: pausedJob, position: 4, words: words(pausedJob)))
+        return RenderQueue(held: false, secondsPerWord: secondsPerWord, estFinishAt: t, jobs: entries)
+    }()
+
+    // MARK: - History
+
+    static let failedJob = JobSummary(
+        id: failedJobID, kind: .render, bookId: bookID, bookTitle: "The Yosemite", author: "John Muir", status: .failed,
+        message: "Drama 3 ran out of memory while reading ¶ 14", phase: .narrate,
+        phases: ["extract": PhaseProgress(done: 1, total: 1), "enrich": PhaseProgress(done: 4, total: 4),
+                 "narrate": PhaseProgress(done: 31, total: 88), "package": PhaseProgress(done: 0, total: 1)],
+        progress: 0.35, createdAt: started - 90_000, startedAt: started - 89_990, finishedAt: started - 88_200, settings: settings,
+        output: OutputInfo(folder: outputFolder, m4b: nil),
+        chapters: [ChapterProgress(sectionId: "s15", title: "Chapter 13. Early History of the Valley", status: .running,
+                                   progress: 0.35, durationS: nil)])
+
+    static let alaskaJob: JobSummary = {
+        let chapters = thirdBook.includedSections.map {
+            ChapterProgress(sectionId: $0.id, title: "\($0.label). \($0.title)", status: .done, progress: 1,
+                            durationS: $0.rendered?.durationS, units: 60, failedUnits: 0, wer: 0.019, finishedAt: $0.rendered?.finishedAt)
+        }
+        return JobSummary(id: "j_20261130_2210_5e77", kind: .render, bookId: thirdBook.id, bookTitle: thirdBook.title,
+                          author: "John Muir", status: .done, phase: .package, phases: [:], progress: 1,
+                          audioDoneS: chapters.compactMap(\.durationS).reduce(0, +), createdAt: started - 346_000,
+                          startedAt: started - 345_990, finishedAt: started - 345_600 + 9_000, settings: settings,
+                          output: thirdBook.output, chapters: chapters, stats: JobStats(narrateS: 17_930, narrateWords: 79_802))
+    }()
+
+    static let stickeenJob: JobSummary = {
+        let chapters = stickeenBook.includedSections.map {
+            ChapterProgress(sectionId: $0.id, title: "\($0.label). \($0.title)", status: .done, progress: 1,
+                            durationS: $0.rendered?.durationS, units: 24, failedUnits: $0.rendered?.failedUnits ?? 0,
+                            issues: $0.rendered?.issues ?? [], finishedAt: $0.rendered?.finishedAt)
+        }
+        return JobSummary(id: "j_20261202_1300_77e0", kind: .render, bookId: stickeenBook.id, bookTitle: stickeenBook.title,
+                          author: "John Muir", status: .done, phase: .package, phases: [:], progress: 1,
+                          createdAt: started - 172_000, startedAt: started - 171_990, finishedAt: started - 168_000,
+                          settings: settings, output: stickeenBook.output, chapters: chapters)
+    }()
+
+    static let cancelledJob = JobSummary(
+        id: "j_20261201_0900_9f31", kind: .render, bookId: secondBook.id, bookTitle: secondBook.title, author: "John Muir",
+        status: .cancelled, phase: .enrich, phases: [:], progress: 0.12, createdAt: started - 260_000,
+        startedAt: started - 259_990, finishedAt: started - 258_000, settings: settings,
+        chapters: secondBook.includedSections.map { ChapterProgress(sectionId: $0.id, title: $0.title, status: .pending, progress: 0, durationS: nil) })
+
+    /// Every job the demo knows (the running and queued renders, history, a take).
+    static var allJobs: [JobSummary] {
+        [renderJob, sierraJob, mountainsJob, pausedJob, failedJob, alaskaJob, stickeenJob, cancelledJob, takeJob]
+    }
+
+    /// Ten minutes of GPU samples (every 2 s): busy while Drama 3 narrates, a dip while chapter 5
+    /// was packaged.
+    public static let gpuHistory: [Double] = (0..<GPUMonitor.historyLength).map { i in
+        let x = Double(i)
+        if (196..<214).contains(i) { return 9 + 4 * sin(x / 2) }
+        let wobble = 5 * sin(x / 6.5) + 3 * sin(x / 1.7 + 1) + 2 * cos(x / 11)
+        return min(99, max(60, 87 + wobble))
+    }
 
     public static let status = StudioStatus(
         service: ServiceInfo(up: true, uptimeS: 812, version: "0.2.0"),
@@ -298,17 +522,18 @@ public enum PreviewData {
         phase: .package, phases: ["enrich": PhaseProgress(done: 1, total: 1), "narrate": PhaseProgress(done: 2, total: 2)],
         progress: 1, createdAt: started - 240, startedAt: started - 238, finishedAt: started - 150, settings: fireside, takeId: "t_0006")
 
-    /// "Now" in the demo: 20 minutes after the render started (relative times like "Today 9:37 PM").
-    public static let now = Date(timeIntervalSince1970: started + 1_200)
+    /// "Now" in the demo (relative times like "Today 9:37 PM").
+    public static let now = Date(timeIntervalSince1970: nowEpoch)
 
     /// An AppState filled with the data above (no network).
     @MainActor
     public static func appState(status: StudioStatus? = PreviewData.status, connection: ConnectionState = .live,
                                 tab: StudioTab = .tune) -> AppState {
-        let state = AppState(client: APIClient(baseURL: URL(string: "http://127.0.0.1:9")!), preview: true)
+        let state = AppState(client: APIClient(baseURL: URL(string: "http://127.0.0.1:9")!), preview: true,
+                             gpuHistory: status?.job != nil ? gpuHistory : [])
         state.status = status
         state.connection = connection
-        state.books = [book, secondBook, thirdBook]
+        state.books = books
         state.libraryLoaded = true
         state.selectedBookID = bookID
         state.showsHome = false  // previews show the book; the window opens on Home
@@ -324,8 +549,14 @@ public enum PreviewData {
         state.palette = palette
         state.voices = voices
         state.prefs = prefs
-        state.jobs[renderJob.id] = status?.job ?? renderJob
-        state.jobs[takeJob.id] = takeJob
+        if status?.job != nil {
+            for job in allJobs { state.jobs[job.id] = job }
+            state.jobs[renderJob.id] = status?.job ?? renderJob
+            state.queue = queue
+        } else {
+            for job in allJobs where !job.status.isActive { state.jobs[job.id] = job }
+            state.queue = RenderQueue()
+        }
         state.sectionTexts["\(bookID)/s05"] = sectionText
         state.selectedSectionID = "s05"
         state.fixedNow = now

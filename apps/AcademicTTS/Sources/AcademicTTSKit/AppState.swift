@@ -34,6 +34,29 @@ public enum RenderPage: Equatable, Sendable {
     case progress(jobID: String)
 }
 
+/// What the Studio's detail area shows (the sidebar's selection).
+public enum StudioPage: Hashable, Sendable {
+    case home, rendering, library
+    /// The selected book's tab.
+    case book
+}
+
+/// A render to start or queue (the Render page, Add to Render Queue).
+public struct RenderRequest: Equatable, Sendable {
+    public var bookID: String
+    public var sections: [String]
+    /// nil with `fromTake`: that take's settings.
+    public var settings: StyleSettings?
+    public var fromTake: String?
+
+    public init(bookID: String, sections: [String], settings: StyleSettings?, fromTake: String?) {
+        self.bookID = bookID
+        self.sections = sections
+        self.settings = settings
+        self.fromTake = fromTake
+    }
+}
+
 /// Which passages the takes library lists.
 public enum TakesFilter: String, CaseIterable, Identifiable, Sendable {
     case thisPassage = "This passage", all = "All passages"
@@ -57,8 +80,13 @@ public final class AppState {
     // Library
     public var books: [Book] = []
     public var selectedBookID: String?
-    /// Home is showing (the Studio opens on it); otherwise the selected book's tab.
-    public var showsHome = true
+    /// Home, Rendering, Library or the selected book's tab.
+    public var page: StudioPage = .home
+    /// Home is showing (the Studio opens on it unless a render runs); otherwise another page.
+    public var showsHome: Bool {
+        get { page == .home }
+        set { page = newValue ? .home : .book }
+    }
     public var tab: StudioTab = .chapters
     public var importing = false
     /// The book list has been read from the service at least once since it was reachable (Home
@@ -93,6 +121,28 @@ public final class AppState {
     public var renderSelections: [String: SectionSelection] = [:]
     /// Per book: what its Render tab shows (`.automatic` when not set).
     public var renderPages: [String: RenderPage] = [:]
+    /// The chapter picker's filter chip, search and collapsed groups.
+    public var chapterFilter: ChapterFilter = .all
+    public var chapterSearch = ""
+    public var collapsedGroups: Set<ChapterGroupKind> = []
+
+    // Queue
+    /// The last `GET /studio/queue` (nil until read, or when the service has no queue route).
+    public var queue: RenderQueue?
+    /// False when the service answers 404 to `/studio/queue` (older than the render queue).
+    public internal(set) var queueSupported = true
+    /// GPU utilization now and over the last 10 minutes.
+    public let gpu: GPUMonitor
+
+    // Library page
+    public var librarySearch = ""
+    public var libraryFilter: LibraryFilter = .all
+    public var librarySort: LibrarySort = .recent
+    public var librarySelection: Set<String> = []
+    /// Books "Add to Render Queue…" was chosen for (the sheet shows while set).
+    public var queueSheetBookIDs: [String]?
+    /// Books "Delete…" was chosen for (the confirmation shows while set).
+    public var deletingBookIDs: [String]?
 
     // Jobs and settings
     public var jobs: [String: JobSummary] = [:]
@@ -109,16 +159,26 @@ public final class AppState {
     @ObservationIgnored private var studioDataTask: Task<Void, Never>?
     @ObservationIgnored private var audioFiles: [String: URL] = [:]
     @ObservationIgnored private let isPreview: Bool
+    /// The window just opened on Home: switch to Rendering if the jobs that arrive show a render.
+    @ObservationIgnored private var awaitingLanding = false
+    @ObservationIgnored private var queueRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingBookReloads: Set<String> = []
+    @ObservationIgnored private var bookReloadTask: Task<Void, Never>?
 
-    public init(client: APIClient = APIClient(), preview: Bool = false) {
+    /// `gpuSource`: where GPU utilization is read (IOKit unless given; nothing in previews);
+    /// `gpuHistory`: samples to start with (demo).
+    public init(client: APIClient = APIClient(), preview: Bool = false, gpuSource: (any GPUUtilizationSource)? = nil,
+                gpuHistory: [Double] = []) {
         self.client = client
         self.isPreview = preview
+        self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : IOKitGPUSource()), history: gpuHistory)
     }
 
     // MARK: - Live updates
 
     public func start() {
         guard !isPreview, streamTask == nil else { return }
+        gpu.start()
         let stream = EventStream(client: client).updates()
         streamTask = Task { [weak self] in
             for await update in stream {
@@ -177,6 +237,16 @@ public final class AppState {
         if let previous, previous.status != job.status, !job.status.isActive, job.status != .unknown {
             Task { await jobFinished(job) }
         }
+        guard job.isQueueKind else { return }
+        // A new render, one that started, stopped or finished, or a chapter done: the queue and
+        // the book's chapter states change.
+        let finishedChapters = { (j: JobSummary?) in j?.chapters.filter { $0.status == .done }.count ?? 0 }
+        if previous == nil || previous?.status != job.status || previous?.pauseReason != job.pauseReason
+            || finishedChapters(job) > finishedChapters(previous) {
+            scheduleQueueRefresh()
+            if let bookID = job.bookId, job.kind == .render { scheduleBookReload(bookID) }
+            settleLanding()
+        }
     }
 
     private func jobFinished(_ job: JobSummary) async {
@@ -218,6 +288,9 @@ public final class AppState {
             }
         }
         for job in await jobsTask ?? [] where jobs[job.id] == nil { jobs[job.id] = job }
+        await refreshQueue()
+        settleLanding()
+        if loaded { awaitingLanding = false }
         return loaded
     }
 
@@ -317,19 +390,40 @@ public final class AppState {
         }
     }
 
-    public func goHome() { showsHome = true }
+    public func goHome() { go(.home) }
+    public func goRendering() { go(.rendering) }
+    public func goLibrary() { go(.library) }
+
+    private func go(_ page: StudioPage) {
+        awaitingLanding = false
+        self.page = page
+    }
+
+    /// The Studio window opened: Rendering while a render runs or waits, else Home. When the jobs
+    /// aren't known yet, it switches to Rendering once they arrive (unless you moved on).
+    public func openLandingPage() {
+        page = StudioLanding.opensOnRendering(jobs: Array(jobs.values), queue: queue) ? .rendering : .home
+        awaitingLanding = page == .home && !loadedStudioData
+    }
+
+    private func settleLanding() {
+        guard awaitingLanding, page == .home,
+              StudioLanding.opensOnRendering(jobs: Array(jobs.values), queue: queue) else { return }
+        page = .rendering
+        awaitingLanding = false
+    }
 
     /// Opens a book on a tab (Home, the sidebar, the Go menu); nil keeps the current tab.
     public func open(bookID: String, tab: StudioTab? = nil) async {
-        showsHome = false
+        go(.book)
         if let tab { self.tab = tab }
         await selectBook(bookID)
     }
 
-    /// The Go menu's ⌘1–3: that tab of the book open now (from Home: the one used last).
+    /// The Go menu's ⌘1–3: that tab of the book open now (from another page: the one used last).
     public func open(tab: StudioTab) {
-        guard let id = showsHome ? (HomeModel.recentBook(books: books, takes: takes, jobs: Array(jobs.values))?.id ?? selectedBookID)
-                                 : selectedBookID else { return }
+        guard let id = page != .book ? (HomeModel.recentBook(books: books, takes: takes, jobs: Array(jobs.values))?.id ?? selectedBookID)
+                                     : selectedBookID else { return }
         Task { await open(bookID: id, tab: tab) }
     }
 
@@ -397,13 +491,34 @@ public final class AppState {
             books.removeAll { $0.id == id }
             takes[id] = nil
             renderSelections[id] = nil
+            librarySelection.remove(id)
             if selectedBookID == id {
                 selectedBookID = books.first?.id
-                showsHome = true
+                if page == .book { page = .home }
             }
+            scheduleQueueRefresh()  // its renders are gone
         } catch {
             report(error)
         }
+    }
+
+    /// Deletes books one after another (after you confirmed).
+    public func deleteBooks(_ ids: [String]) async {
+        for id in ids { await deleteBook(id) }
+    }
+
+    /// "Add to Render Queue…" for these books: loads their takes (for the style) and shows the sheet.
+    public func requestQueue(bookIDs: [String]) {
+        guard !bookIDs.isEmpty else { return }
+        queueSheetBookIDs = bookIDs
+        guard !isPreview else { return }
+        Task { for id in bookIDs where takes[id] == nil { await loadTakes(bookID: id) } }
+    }
+
+    /// "Delete…" for these books: shows the confirmation.
+    public func requestDelete(bookIDs: [String]) {
+        guard !bookIDs.isEmpty else { return }
+        deletingBookIDs = bookIDs
     }
 
     public func setIncluded(_ section: BookSection, _ include: Bool) async {
@@ -680,9 +795,151 @@ public final class AppState {
             merge(job)
             renderSelections[book.id] = nil  // the next setup offers what is still not rendered
             setRenderPage(.automatic, bookID: book.id)
+            await reloadBook(id: book.id)  // its sections now show as queued
+            await refreshQueue()
         } catch {
             report(error)
         }
+    }
+
+    /// Queues one render per request (Add to Render Queue), each with its sections spelled out.
+    /// Returns how many were queued.
+    @discardableResult
+    public func queueRenders(_ requests: [RenderRequest]) async -> Int {
+        var queued = 0
+        for r in requests where !r.sections.isEmpty {
+            do {
+                merge(try await client.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake))
+                renderSelections[r.bookID] = nil
+                queued += 1
+                await reloadBook(id: r.bookID)
+            } catch {
+                report(error)
+            }
+        }
+        await refreshQueue()
+        return queued
+    }
+
+    // MARK: - Queue
+
+    /// The queue as it is now: the service's order and estimates with live job updates; derived
+    /// from the jobs when the service has no queue route (or it hasn't answered yet).
+    public var liveQueue: RenderQueue {
+        let base = queueSupported ? (queue ?? .derived(from: Array(jobs.values))) : .derived(from: Array(jobs.values))
+        return base.updating(with: jobs)
+    }
+
+    /// The sidebar's Rendering badge: the running render's percent, else how many wait.
+    public var renderingBadge: String? {
+        let q = liveQueue
+        if let current = q.current, current.job.isUnderWay { return Format.percent(current.job.progress) }
+        return q.jobs.isEmpty ? nil : "\(q.jobs.count)"
+    }
+
+    /// Reads the queue (quietly: it is refreshed often; a 404 means an older service).
+    public func refreshQueue() async {
+        guard !isPreview else { return }
+        do {
+            queue = try await client.queue()
+            queueSupported = true
+        } catch APIClientError.http(404, _) {
+            queueSupported = false
+            queue = nil
+        } catch {
+            if case APIClientError.unreachable? = error as? APIClientError { report(error) }
+        }
+    }
+
+    /// Refreshes the queue shortly (job events come in bursts).
+    func scheduleQueueRefresh() {
+        guard !isPreview, queueRefreshTask == nil else { return }
+        queueRefreshTask = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            queueRefreshTask = nil
+            await refreshQueue()
+        }
+    }
+
+    private func scheduleBookReload(_ id: String) {
+        guard !isPreview else { return }
+        pendingBookReloads.insert(id)
+        guard bookReloadTask == nil else { return }
+        bookReloadTask = Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            let ids = pendingBookReloads
+            pendingBookReloads = []
+            bookReloadTask = nil
+            for id in ids where book(id: id) != nil { await reloadBook(id: id) }
+        }
+    }
+
+    /// Puts the queue in this order (the full list of job ids). Shown at once; the service's
+    /// answer then replaces it.
+    public func reorderQueue(_ ids: [String]) async {
+        let before = queue
+        var q = liveQueue
+        let byID = Dictionary(uniqueKeysWithValues: q.jobs.map { ($0.id, $0) })
+        q.jobs = ids.compactMap { byID[$0] } + q.jobs.filter { !ids.contains($0.id) }
+        for i in q.jobs.indices { q.jobs[i].position = i + 1 }
+        queue = q
+        guard !isPreview else { return }
+        guard queueSupported else {
+            queue = before
+            alert = "This service can't reorder renders yet (it needs the render queue update)."
+            return
+        }
+        do {
+            queue = try await client.reorderQueue(jobIDs: ids)
+        } catch {
+            queue = before
+            report(error)
+        }
+    }
+
+    public enum QueueMove: Sendable {
+        case up, down, runNext
+        case before(String?)
+    }
+
+    public func move(_ id: String, _ move: QueueMove) async {
+        let q = liveQueue
+        let ids = q.jobs.map(\.id)
+        let pinned = q.pinnedIDs
+        let order: [String]
+        switch move {
+        case .up: order = QueueOrder.moveUp(id, in: ids, pinned: pinned)
+        case .down: order = QueueOrder.moveDown(id, in: ids, pinned: pinned)
+        case .runNext: order = QueueOrder.runNext(id, in: ids, pinned: pinned)
+        case .before(let target): order = QueueOrder.move(id, before: target, in: ids, pinned: pinned)
+        }
+        guard order != ids else { return }
+        await reorderQueue(order)
+    }
+
+    /// Pause Queue / Resume Queue: the running render stops after its paragraph; nothing new starts.
+    public func setQueueHeld(_ held: Bool) async {
+        if isPreview {
+            var q = liveQueue
+            q.held = held
+            queue = q
+            return
+        }
+        guard queueSupported else {
+            alert = "This service can't pause the whole queue yet (it needs the render queue update)."
+            return
+        }
+        do {
+            queue = held ? try await client.holdQueue() : try await client.releaseQueue()
+        } catch {
+            report(error)
+        }
+    }
+
+    /// Remove from the queue = cancel the job (after you confirmed).
+    public func removeFromQueue(_ job: JobSummary) async {
+        await cancel(job)
+        await refreshQueue()
     }
 
     public func pause(_ job: JobSummary) async { await control(job) { try await $0.pause(jobID: job.id) } }

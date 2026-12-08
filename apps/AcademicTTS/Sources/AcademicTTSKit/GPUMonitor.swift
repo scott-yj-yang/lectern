@@ -71,9 +71,9 @@ public final class FixedGPUSource: GPUUtilizationSource, @unchecked Sendable {
 /// registry read off the main thread each time).
 @MainActor @Observable
 public final class GPUMonitor {
-    public static let interval: Duration = .seconds(2)
+    public nonisolated static let interval: Duration = .seconds(2)
     /// 10 minutes of samples.
-    public static let historyLength = 300
+    public nonisolated static let historyLength = 300
 
     public private(set) var history: SampleBuffer
     /// False once a read failed (no accelerator found): the page says so instead of a 0 %.
