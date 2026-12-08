@@ -267,8 +267,13 @@ enum Snapshot {
             await state.playReader(doc, at: doc.segments[3].words[40].t0 + 0.05)
         }
         await shot("studio-read", 1.6)
+        state.changeReaderPlace(bookID: bookID) { $0.view = .original }
+        await shot("studio-read-original", 3.5)
+        state.changeReaderPlace(bookID: bookID) { $0.view = .text }
         if demo {
-            // Three sentences of ¶ 3 selected: Tune This Passage in the toolbar.
+            // Three sentences of ¶ 3 selected: Tune This Passage in the toolbar. Back in Text while
+            // the chapter still plays, the page opens at the voice in ¶ 3; then it stops.
+            try? await Task.sleep(for: .seconds(0.8))
             state.player.stop()
             if let doc = state.readerDocument(bookID: bookID, sectionID: "s05") {
                 state.changeReaderSelection(doc) { $0.drag(from: SentenceRef(segment: 3, sentence: 1), to: SentenceRef(segment: 3, sentence: 3)) }
@@ -276,9 +281,6 @@ enum Snapshot {
             await shot("studio-read-selection", 1.4)
             state.clearReaderSelection()
         }
-        state.changeReaderPlace(bookID: bookID) { $0.view = .original }
-        await shot("studio-read-original", 3.5)
-        state.changeReaderPlace(bookID: bookID) { $0.view = .text }
         if demo, light {
             state.changeReaderPlace(bookID: bookID) { $0.theme = .sepia; $0.textSize = 18 }
             await state.openReaderSection("s03", bookID: bookID)
