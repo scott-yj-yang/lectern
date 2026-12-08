@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Menu bar control for Lectern. `lectern install` / `lectern menubar` fill in @PROJECT@ / @HOME@.
+     Listed as "lectern-menu" (a real copy of the venv's python stub). -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>local.lectern.menubar</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@PROJECT@/.venv/bin/lectern-menu</string>
+        <string>-m</string>
+        <string>lectern.menubar</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>@PROJECT@</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+    </dict>
+    <!-- Needs the logged-in GUI session (it draws in the menu bar). -->
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <!-- Restart after a crash; "Quit menu bar item" (clean exit) keeps it closed until next login. -->
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>15</integer>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>Umask</key>
+    <integer>63</integer>
+    <key>StandardOutPath</key>
+    <string>@HOME@/Library/Logs/lectern/menubar.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>@HOME@/Library/Logs/lectern/menubar.err.log</string>
+</dict>
+</plist>

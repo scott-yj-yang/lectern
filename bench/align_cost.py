@@ -6,7 +6,7 @@ render's stored units. Read-only on the Studio store: nothing there is written.
     .venv/bin/python bench/align_cost.py                            # newest render, up to 60 units
     .venv/bin/python bench/align_cost.py --job j_20261208_114225_937d --sections s03 s05 --limit 0
 
-Run it while the GPU is otherwise idle: no render or take running (`atts studio jobs`) and no
+Run it while the GPU is otherwise idle: no render or take running (`lectern studio jobs`) and no
 Zotero reading. It refuses to measure while a Studio job is running (--force overrides).
 
 The aligner sees exactly what a render would give it (the unit's stored, trimmed audio and its
@@ -33,13 +33,13 @@ import sys
 import time
 from pathlib import Path
 
-from academic_tts.config import PROJECT_ROOT, load_settings
-from academic_tts.studio.assemble import read_flac
-from academic_tts.studio.cues import Cue
-from academic_tts.studio.pipelines import NARRATE_OVERHEAD, render_units
-from academic_tts.studio.textmodel import Book
+from lectern.config import PROJECT_ROOT, load_settings
+from lectern.studio.assemble import read_flac
+from lectern.studio.cues import Cue
+from lectern.studio.pipelines import NARRATE_OVERHEAD, render_units
+from lectern.studio.textmodel import Book
 
-STORE = Path.home() / "Library/Application Support/academic-tts/studio"
+STORE = Path.home() / "Library/Application Support/lectern/studio"
 THRESHOLD = 0.05
 
 
@@ -117,7 +117,7 @@ def main() -> None:
     if busy and not args.force:
         sys.exit("Not measuring while a Studio job runs: it would slow it and skew the numbers (--force to override).")
 
-    from academic_tts.studio.align import Aligner
+    from lectern.studio.align import Aligner
 
     studio = load_settings().studio
     aligner = Aligner(studio["aligner_repo"], studio["aligner_revision"])

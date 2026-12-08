@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from lxml import html
 
-from academic_tts.studio.ingest import _text_of, ingest
-from academic_tts.studio.pages import epub_resource, section_page
+from lectern.studio.ingest import _text_of, ingest
+from lectern.studio.pages import epub_resource, section_page
 
 from .conftest import CONTAINER, YOSEMITE, make_epub
 

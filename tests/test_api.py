@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from conftest import FakeEngine
 
-OPENREADER_BODY = {"model": "academic-tts", "voice": "drama3-narrator", "input": "Hippocampal place cells.", "response_format": "mp3"}
+OPENREADER_BODY = {"model": "lectern", "voice": "drama3-narrator", "input": "Hippocampal place cells.", "response_format": "mp3"}
 
 
 def test_health_needs_no_token(client):
@@ -16,7 +16,7 @@ def test_health_needs_no_token(client):
 def test_models_openai_shape(client):
     r = client.get("/v1/models")
     assert r.status_code == 200
-    assert [m["id"] for m in r.json()["data"]] == ["academic-tts"]
+    assert [m["id"] for m in r.json()["data"]] == ["lectern"]
 
 
 def test_voices_shape_parsed_by_openreader(client):
@@ -70,7 +70,7 @@ def test_empty_model_means_virtual_model(client):
 
 def test_unknown_model_is_400_with_reason(client):
     r = client.post("/v1/audio/speech", json={**OPENREADER_BODY, "model": "tts-1"})
-    assert r.status_code == 400 and "academic-tts" in r.json()["error"]["message"]
+    assert r.status_code == 400 and "lectern" in r.json()["error"]["message"]
 
 
 def test_unknown_voice_lists_voices(client):
@@ -211,7 +211,7 @@ def test_never_unload_when_idle_is_zero(client):
 
 
 def test_memory_pressure_releases_idle_model(client, monkeypatch):
-    from academic_tts import runtime as runtime_mod
+    from lectern import runtime as runtime_mod
     client.post("/v1/audio/speech", json={**OPENREADER_BODY, "input": "Pressure test sentence."})
     client.post("/admin/policy", json={"idle_unload_s": 0})        # even "never" yields to pressure
     rt = _runtime(client)

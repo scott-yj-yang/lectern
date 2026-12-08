@@ -9,8 +9,8 @@ import threading
 
 import pytest
 
-from academic_tts.studio.assemble import flac_samples, probe_duration, read_flac
-from academic_tts.studio.pipelines import assemble_units, unit_spans
+from lectern.studio.assemble import flac_samples, probe_duration, read_flac
+from lectern.studio.pipelines import assemble_units, unit_spans
 
 from .test_pipelines import P1, P2, FakeAligner, book_with, studio, wait_done  # noqa: F401 (fixture)
 
@@ -191,7 +191,7 @@ def test_asking_again_while_a_chapter_is_aligning_returns_the_same_job(studio):
 
 
 def test_align_requests_that_cannot_run(studio):
-    from academic_tts.studio.pipelines import NotRendered
+    from lectern.studio.pipelines import NotRendered
 
     services = studio[0]
     book, _render_job = _render(studio)
@@ -220,7 +220,7 @@ def test_aligner_failures_leave_paragraphs_untimed_but_finish_the_job(studio):
 
 
 def test_align_jobs_go_before_renders_and_ignore_a_held_queue(studio):
-    from academic_tts.studio.jobs import JobRecord
+    from lectern.studio.jobs import JobRecord
 
     services, manager, _ = studio
     take, align, render = (JobRecord(id=k, kind=k, book_id=None, payload={}) for k in ("take", "align", "render"))
@@ -237,7 +237,7 @@ def test_align_jobs_go_before_renders_and_ignore_a_held_queue(studio):
 
 
 def test_an_align_job_interrupted_by_a_restart_resumes_by_itself(studio):
-    from academic_tts.studio.jobs import JobManager, JobRecord
+    from lectern.studio.jobs import JobManager, JobRecord
 
     services, manager, _ = studio
     record = JobRecord(id="j_align", kind="align", book_id="b_x", payload={"section_id": "s01", "render_job_id": "j_r"},
@@ -249,7 +249,7 @@ def test_an_align_job_interrupted_by_a_restart_resumes_by_itself(studio):
 
 
 def test_a_render_paused_for_an_align_job_says_so(studio):
-    from academic_tts.studio.jobs import JobManager, JobRecord
+    from lectern.studio.jobs import JobManager, JobRecord
 
     services, manager, _ = studio
     idle = JobManager(services.store, services.runtime, services.settings, services.llm, manager.pipelines,

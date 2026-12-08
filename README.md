@@ -32,8 +32,8 @@ with [MLX](https://github.com/ml-explore/mlx) on the Apple GPU and does two jobs
 Zotero always comes first: reading a paper interrupts book work within a fraction of a second, and
 book work waits until you've stopped reading.
 
-> The project was born as `academic-tts`; the Python package (`academic_tts`), the `atts` command,
-> the launch agents and the menu bar app ("Academic TTS") keep that name so installed setups keep working.
+> The project was born as `lectern`; the Python package (`lectern`), the `lectern` command,
+> the launch agents and the menu bar app ("Lectern") keep that name so installed setups keep working.
 
 ## Contents
 
@@ -117,8 +117,8 @@ Zotero → Settings → OpenReader → **OpenAI Compatible**:
 | Field | From another device (Tailscale) | On the Mac itself |
 |---|---|---|
 | Base URL | `https://<mac>.<tailnet>.ts.net` | `http://127.0.0.1:8000` |
-| API key | `atts token --show \| pbcopy` on the Mac, then paste | same |
-| Model | `academic-tts` | same |
+| API key | `lectern token --show \| pbcopy` on the Mac, then paste | same |
+| Model | `lectern` | same |
 | Voices | empty (auto) | same |
 
 Voices appear under **Multilingual** in Read Aloud's voice menu; speed is Read Aloud's slider (the
@@ -131,7 +131,7 @@ remote access: [docs/TAILSCALE.md](docs/TAILSCALE.md).
 flowchart LR
     Z["Zotero + OpenReader"] -- "/v1/audio/speech<br/>interactive lane: always first" --> RT
     APP["Menu bar app +<br/>Audiobook Studio (SwiftUI)"] -- "/studio/* (this Mac only)" --> API
-    subgraph SVC ["academic-tts service · 127.0.0.1:8000 (FastAPI)"]
+    subgraph SVC ["Lectern service · 127.0.0.1:8000 (FastAPI)"]
         API["Studio API"] --> JM["Job manager<br/>takes · render queue"]
         JM -- "batch lane: waits for Zotero" --> RT["GPU runtime<br/>one model owner"]
         RT --> D3["Drama 3 BF16 (MLX)"]
@@ -155,32 +155,32 @@ macOS 26, [uv](https://docs.astral.sh/uv/), Xcode 26 (for the app), ffmpeg, and
 
 ```bash
 scripts/install.sh --int8   # locked deps (uv.lock), pinned weights, 8-bit build, service, CLI
-atts menubar                # build and install the menu bar app (~/Applications/Academic TTS.app)
-atts doctor                 # check dependencies, GPU, weights, memory, API, Tailscale
+lectern menubar                # build and install the menu bar app (~/Applications/Lectern.app)
+lectern doctor                 # check dependencies, GPU, weights, memory, API, Tailscale
 ```
 
 Then [docs/TAILSCALE.md](docs/TAILSCALE.md) for other devices. Rollback: [docs/UNINSTALL.md](docs/UNINSTALL.md).
 
 ## Everyday use
 
-The **menu bar item** (the waveform, top right) starts at login. Opening *Academic TTS* yourself
+The **menu bar item** (the waveform, top right) starts at login. Opening *Lectern* yourself
 (Spotlight, Launchpad, `~/Applications`) shows the Audiobook Studio; the service keeps running
 whether the app is open or not.
 
 ```text
-atts status                       service, loaded models, memory, cache
-atts load drama3-bf16 | unload    load now / free memory now
-atts idle 30 | 2h | never         release the model after this long without requests
-atts start | stop | restart       the service (launchd)
-atts studio import PATH           add a book (EPUB or PDF)
-atts studio sample BOOK …         takes at several expressiveness levels + an HTML comparison
-atts studio render BOOK …         render chapters (also from the Studio)
-atts studio jobs | status         what's running and what's queued
-atts studio align-takes           word timings for takes made before they existed
-atts logs [-f] | doctor | contract-test | token [--show | --rotate]
+lectern status                       service, loaded models, memory, cache
+lectern load drama3-bf16 | unload    load now / free memory now
+lectern idle 30 | 2h | never         release the model after this long without requests
+lectern start | stop | restart       the service (launchd)
+lectern studio import PATH           add a book (EPUB or PDF)
+lectern studio sample BOOK …         takes at several expressiveness levels + an HTML comparison
+lectern studio render BOOK …         render chapters (also from the Studio)
+lectern studio jobs | status         what's running and what's queued
+lectern studio align-takes           word timings for takes made before they existed
+lectern logs [-f] | doctor | contract-test | token [--show | --rotate]
 ```
 
-Processes show as **`academic-tts`** (service) and **`AcademicTTS`** (app) in Activity Monitor.
+Processes show as **`lectern`** (service) and **`Lectern`** (app) in Activity Monitor.
 
 ## Voices
 
@@ -230,8 +230,8 @@ measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MO
 ```bash
 uv sync --extra dev                         # or scripts/install.sh for the full setup
 uv run pytest -q                            # service tests (fakes; no GPU or weights needed)
-swift test --package-path apps/AcademicTTS  # app tests
-apps/AcademicTTS/.build/debug/AcademicTTS --demo --snapshot /tmp/shots   # screenshots, demo data
+swift test --package-path apps/Lectern  # app tests
+apps/Lectern/.build/debug/Lectern --demo --snapshot /tmp/shots   # screenshots, demo data
 scripts/readme-images.sh                    # the images above, from results/app/
 ```
 

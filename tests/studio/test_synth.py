@@ -7,9 +7,9 @@ import mlx.core as mx
 import numpy as np
 import pytest
 
-from academic_tts.runtime import Preempted
-from academic_tts.studio import synth
-from academic_tts.studio.synth import Turn, generate_unit
+from lectern.runtime import Preempted
+from lectern.studio import synth
+from lectern.studio.synth import Turn, generate_unit
 
 LONG = ("The wallowing ascent had taken nearly all day, the descent only about a minute. " * 3
         + "When the avalanche started I threw myself on my back and spread my arms to try to keep from sinking. " * 2)
@@ -95,7 +95,7 @@ def test_turn_npz_roundtrip(tmp_path):
 
 # ---- sentence pauses where chunks join -------------------------------------------------------
 
-from academic_tts.studio.synth import join_chunks, join_target_s  # noqa: E402
+from lectern.studio.synth import join_chunks, join_target_s  # noqa: E402
 
 
 def test_join_target_follows_how_the_chunk_ends():

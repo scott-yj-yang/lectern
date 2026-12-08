@@ -79,7 +79,7 @@ def main(out: Path) -> None:
     from mlx_audio.stt.utils import load_model as load_stt
     from mlx_audio.tts.utils import load_model as load_tts
 
-    from academic_tts.config import load_settings
+    from lectern.config import load_settings
 
     settings = load_settings()
     raw = json.loads((out / "raw.json").read_text())

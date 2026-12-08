@@ -8,15 +8,15 @@ here are in [CLAUDE.md](CLAUDE.md); the user-facing story is in [README.md](READ
 | | Service | App |
 |---|---|---|
 | What | TTS gateway + Audiobook Studio backend | Menu bar panel + Audiobook Studio window |
-| Code | `src/academic_tts/` (Python 3.12, FastAPI, MLX) | `apps/AcademicTTS/` (SwiftPM, Swift 6.2, SwiftUI, macOS 26) |
-| Runs as | launchd agent `local.academic-tts.gateway` → `python -m academic_tts.server` on `127.0.0.1:8000`, from **this working tree** | launchd agent `local.academic-tts.menubar` → `~/Applications/Academic TTS.app` (`--login`: menu bar only) |
+| Code | `src/lectern/` (Python 3.12, FastAPI, MLX) | `apps/Lectern/` (SwiftPM, Swift 6.2, SwiftUI, macOS 26) |
+| Runs as | launchd agent `local.lectern.gateway` → `python -m lectern.server` on `127.0.0.1:8000`, from **this working tree** | launchd agent `local.lectern.menubar` → `~/Applications/Lectern.app` (`--login`: menu bar only) |
 | Talks | `/v1/*` (OpenReader), `/admin/*` (menu/CLI), `/studio/*` (app) | `APIClient` (HTTP + bearer token) and `EventStream` (SSE `/studio/events`) |
-| Tests | `tests/` (pytest; fakes, no GPU) | `apps/AcademicTTS/Tests/AcademicTTSKitTests` (Swift Testing; JSON fixtures) |
+| Tests | `tests/` (pytest; fakes, no GPU) | `apps/Lectern/Tests/LecternKitTests` (Swift Testing; JSON fixtures) |
 
 The contract between them is JSON in snake_case (the app decodes camelCase, leniently). Each round
 of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
 
-## Service: `src/academic_tts/`
+## Service: `src/lectern/`
 
 | Module | Role |
 |---|---|
@@ -27,12 +27,12 @@ of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
 | `normalize.py` | scientific-text normalization (symbols, units, Greek, notation) |
 | `audio.py` | trim, gain, plausibility checks, encoding |
 | `cache.py` | bounded on-disk audio cache for OpenReader requests |
-| `config.py` | settings: `config/academic-tts.toml` + git-ignored `config/local.toml`; `STUDIO_DEFAULTS` |
-| `cli.py` | `atts …` (service control, models, `studio …`, `menubar`, install helpers) |
-| `doctor.py` | `atts doctor` |
-| `menubar.py`, `macapp.py` | the old PyObjC menu (fallback: `atts menubar --python`) and its launcher app |
+| `config.py` | settings: `config/lectern.toml` + git-ignored `config/local.toml`; `STUDIO_DEFAULTS` |
+| `cli.py` | `lectern …` (service control, models, `studio …`, `menubar`, install helpers) |
+| `doctor.py` | `lectern doctor` |
+| `menubar.py`, `macapp.py` | the old PyObjC menu (fallback: `lectern menubar --python`) and its launcher app |
 
-### Studio: `src/academic_tts/studio/`
+### Studio: `src/lectern/studio/`
 
 ```
 import ─ ingest.py (EPUB lxml / PDF PyMuPDF) → textmodel.py (Book → Section → Paragraph) ─ store.py
@@ -66,14 +66,14 @@ queue, jobs, jobs/{id}, palette, settings` ·
 queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy` ·
 `PATCH books/{id}/sections, takes/{id}, settings` · `DELETE books/{id}, takes/{id}`
 
-## App: `apps/AcademicTTS/`
+## App: `apps/Lectern/`
 
 | Path | Role |
 |---|---|
-| `Sources/AcademicTTS/AcademicTTSApp.swift` | `@main`: `MenuBarExtra` + `Window("Audiobook Studio")`; launch intent, single instance |
-| `Sources/AcademicTTS/Snapshot.swift`, `StatusItemDump.swift` | dev aids: `--snapshot DIR [--demo]`, `--dump-status-item DIR` |
-| `Sources/AcademicTTSKit/Models.swift` | every API type (lenient `Decodable`) |
-| `…/APIClient.swift`, `EventStream.swift` | HTTP client (token from `~/Library/Application Support/academic-tts/api.token`), SSE |
+| `Sources/Lectern/LecternApp.swift` | `@main`: `MenuBarExtra` + `Window("Audiobook Studio")`; launch intent, single instance |
+| `Sources/Lectern/Snapshot.swift`, `StatusItemDump.swift` | dev aids: `--snapshot DIR [--demo]`, `--dump-status-item DIR` |
+| `Sources/LecternKit/Models.swift` | every API type (lenient `Decodable`) |
+| `…/APIClient.swift`, `EventStream.swift` | HTTP client (token from `~/Library/Application Support/lectern/api.token`), SSE |
 | `…/AppState.swift` | the observable app state: status, books, jobs, takes, selection, player |
 | `…/AudioPlayer.swift` | playback (word highlighting polls it at ~30 Hz while playing) |
 | `…/GPUMonitor.swift` | GPU utilization from IOKit (`IOAccelerator` → `PerformanceStatistics`), sampled every 2 s, 10-minute history |
@@ -92,23 +92,23 @@ so it can be tested without UI.
 
 | What | Where |
 |---|---|
-| API token | `~/Library/Application Support/academic-tts/api.token` (0600) |
-| Studio data: books, takes, jobs, enrichment cache, `settings.json`, `queue.json` | `~/Library/Application Support/academic-tts/studio/` |
+| API token | `~/Library/Application Support/lectern/api.token` (0600) |
+| Studio data: books, takes, jobs, enrichment cache, `settings.json`, `queue.json` | `~/Library/Application Support/lectern/studio/` |
 | Finished audiobooks | `~/Audiobooks/<Author> – <Title>/` |
 | Model weights (pinned) | `~/.cache/huggingface/hub/` |
-| Logs | `~/Library/Logs/academic-tts/` |
+| Logs | `~/Library/Logs/lectern/` |
 | Machine-specific config | `config/local.toml` (git-ignored) |
 
 ## Everything else
 
 | Path | What |
 |---|---|
-| `config/` | `academic-tts.toml` (service + `[studio]`), `models.toml` (pinned revisions), `voices.toml`, `pronunciations.toml`, `cues.toml` (calibrated palette) |
+| `config/` | `lectern.toml` (service + `[studio]`), `models.toml` (pinned revisions), `voices.toml`, `pronunciations.toml`, `cues.toml` (calibrated palette) |
 | `voices/` | synthetic reference voices (personal recordings are git-ignored) |
 | `launchd/` | LaunchAgent templates; `scripts/install.sh`, `build-app.sh`, `uninstall.sh`, `readme-images.sh`, `fetch-openreader.sh` |
 | `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, … |
 | `results/` | measured results (BENCHMARKS, PRIORITY, cue calibration, samples, app screenshots in `results/app/`) |
-| `tests/openreader/` | OpenReader's own provider code run against the server (`atts contract-test`) |
+| `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
 | `docs/` | user and design docs; `docs/superpowers/specs|plans/` hold each round's design and plan |
 
 ## Recipes
@@ -118,8 +118,8 @@ so it can be tested without UI.
   → fixture + decoding test → UI → docs.
 - **New job step:** yield a `Step(phase, stable_key, run, needs)` from a pipeline; `needs` is
   `none | llm | tts` (the manager arranges memory and waits for Zotero before model steps).
-- **New cue:** add it as a candidate in `pipelines.CANDIDATES`, run `atts studio calibrate`, and keep
+- **New cue:** add it as a candidate in `pipelines.CANDIDATES`, run `lectern studio calibrate`, and keep
   it only if it passes (`config/cues.toml`, report in `results/cues/`).
-- **New screen:** view + pure model type in `AcademicTTSKit/Studio/`, demo data in `PreviewData`,
+- **New screen:** view + pure model type in `LecternKit/Studio/`, demo data in `PreviewData`,
   a shot in `Snapshot.swift`, tests for the model type.
 - **New voice:** `bench/design_voices.py` → `voices/` + `config/voices.toml`.

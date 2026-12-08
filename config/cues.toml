@@ -1,5 +1,5 @@
 # Drama 3 cue palette for the Audiobook Studio (see docs/DRAMA3-CUES.md).
-# Written by `atts studio calibrate` on 2026-12-04 00:11: only cues that were never
+# Written by `lectern studio calibrate` on 2026-12-04 00:11: only cues that were never
 # read aloud and (where measurable) changed the audio are kept. Values = lowest Expressiveness level:
 #   monotone (0-15) < natural (16-40) < lively (41-70) < theatrical (71-100).
 version = 2

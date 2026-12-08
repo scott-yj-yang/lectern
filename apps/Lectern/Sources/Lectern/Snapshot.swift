@@ -1,0 +1,275 @@
+import LecternKit
+import AppKit
+import SwiftUI
+import WebKit
+
+/// Development aid: `Lectern --snapshot DIR [--demo]` writes PNGs of the menu bar panel, the
+/// sidebar, the inspector and takes library, and the Studio screens (light and dark) by drawing
+/// the app's own views — no screen-recording permission needed — then quits.
+@MainActor
+enum Snapshot {
+    static var directory: URL? {
+        let args = CommandLine.arguments
+        guard let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count else { return nil }
+        return URL(fileURLWithPath: args[i + 1], isDirectory: true)
+    }
+
+    /// The snapshot run's Studio window: the same view as the app's "Audiobook Studio" window,
+    /// with its toolbar and title, in a window of our own (there is no menu bar item to open the
+    /// scene from).
+    private static var studioWindow: NSWindow?
+
+    static func openWindow(state: AppState) {
+        let controller = NSHostingController(rootView: StudioWindow().environment(state))
+        controller.sceneBridgingOptions = [.toolbars, .title]
+        controller.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 740),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.identifier = NSUserInterfaceItemIdentifier("studio-snapshot")
+        window.contentViewController = controller
+        window.toolbarStyle = .unified
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1240, height: 740))
+        window.center()
+        AppActivation.bringToFront()
+        window.makeKeyAndOrderFront(nil)
+        studioWindow = window
+    }
+
+    /// Menu bar items this process shows (a snapshot run must show none: it would look like a
+    /// second copy of the app). SwiftUI keeps a status window for a `MenuBarExtra` that isn't
+    /// inserted, off screen and 0 pt high; only one with a height is in the menu bar.
+    static func visibleStatusItems() -> [NSWindow] {
+        let windows = NSApp.windows.filter { String(describing: type(of: $0)).contains("StatusBar") }
+        for w in windows {
+            FileHandle.standardError.write(Data("snapshot: \(type(of: w)) visible=\(w.isVisible) frame=\(w.frame) onScreen=\(w.occlusionState.contains(.visible))\n".utf8))
+        }
+        return windows.filter { $0.frame.height > 0 || $0.occlusionState.contains(.visible) }
+    }
+
+    static func run(state: AppState, to dir: URL) async {
+        guard visibleStatusItems().isEmpty else {
+            FileHandle.standardError.write(Data("snapshot: a menu bar item is showing; quitting\n".utf8))
+            NSApp.terminate(nil)
+            return
+        }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? await Task.sleep(for: .seconds(2.5))  // first status / books
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            let suffix = appearance == .darkAqua ? "dark" : "light"
+            panel(state: state, to: dir.appendingPathComponent("panel-\(suffix).png"))
+            host(menuBarStates, to: dir.appendingPathComponent("menubar-icons-\(suffix).png"))
+            // The window's sidebar is vibrant and doesn't draw into a bitmap; draw it alone too
+            // (on Home, where the Studio opens).
+            let showedHome = state.showsHome
+            state.goHome()
+            host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 720),
+                 to: dir.appendingPathComponent("sidebar-\(suffix).png"))
+            state.showsHome = showedHome
+            if let book = state.selectedBook {
+                state.inspectorTab = .style
+                state.tuneAdvancedExpanded = true  // shows the paragraph and sentence pauses
+                host(InspectorView(book: book).environment(state), size: CGSize(width: 320, height: 900),
+                     to: dir.appendingPathComponent("inspector-\(suffix).png"))
+                state.tuneAdvancedExpanded = false
+                // The takes library: every passage, grouped, with the A/B pair.
+                state.inspectorTab = .takes
+                state.takesFilter = .all
+                host(InspectorView(book: book).environment(state), size: CGSize(width: 320, height: 780),
+                     to: dir.appendingPathComponent("takes-library-\(suffix).png"))
+                state.inspectorTab = .style
+                state.takesFilter = .thisPassage
+            }
+            if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("studio") == true && $0.isVisible }) {
+                window.orderFrontRegardless()  // occluded windows don't redraw updates
+                func shot(_ name: String, wait: Double = 1.2) async {
+                    try? await Task.sleep(for: .seconds(wait))
+                    let view = window.contentView?.superview ?? window.contentView
+                    view?.layoutSubtreeIfNeeded()
+                    view?.display()
+                    await write(view, withWebViews: true, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
+                }
+                let demo = CommandLine.arguments.contains("--demo")
+                state.goHome()
+                await shot("studio-home")
+                // Rendering: where the Studio opens while a render runs; tall enough for the
+                // queue and the history.
+                let size = window.frame.size
+                window.setContentSize(NSSize(width: 1240, height: 1180))
+                state.goRendering()
+                await shot("studio-rendering")
+                window.setContentSize(NSSize(width: 1240, height: 740))
+                state.goLibrary()
+                state.librarySelection = [PreviewData.bookID, PreviewData.secondBook.id]
+                await shot("studio-library")
+                state.librarySelection = []
+                // Add to Render Queue for three books: one with a starred take, two without (custom).
+                let picks = ["The Yosemite", "A Thousand-Mile Walk to the Gulf", "Steep Trails"]
+                let ids = picks.compactMap { title in state.books.first { $0.title == title }?.id }
+                host(AddToQueueSheet(bookIDs: ids).environment(state),
+                     to: dir.appendingPathComponent("library-add-to-queue-\(suffix).png"))
+                window.setContentSize(size)
+                if demo, appearance == .aqua {
+                    // A first launch: no books yet.
+                    let (books, takes, jobs, status) = (state.books, state.takes, state.jobs, state.status)
+                    state.books = []
+                    state.takes = [:]
+                    state.jobs = [:]
+                    state.status = PreviewData.idleStatus
+                    await shot("studio-home-empty")
+                    (state.books, state.takes, state.jobs, state.status) = (books, takes, jobs, status)
+                }
+                state.showsHome = false
+                state.tab = .chapters
+                await shot("studio-chapters")
+                await readShots(state: state, demo: demo, light: appearance == .aqua, shot: shot)
+                state.tab = .tune
+                await shot("studio-tune")
+                if demo, let take = state.selectedTake {
+                    // Mid-playback: the player's time is faked, the word under it is highlighted.
+                    state.player.showPreview(take: take, at: 33.0, playing: true)
+                    await shot("studio-tune-playing")
+                    state.player.stop()
+                }
+                state.tab = .render
+                let bookID = state.selectedBookID ?? PreviewData.bookID
+                state.setRenderPage(.automatic, bookID: bookID)
+                await shot("studio-render-progress")
+                // The setup page: sections, style from a take, summary.
+                state.setRenderPage(.setup, bookID: bookID)
+                state.renderStyle = .fromTake
+                // Something to replace: chapter 3 (paragraphs failed) and chapter 13 (failed).
+                state.changeRenderSelection(for: state.selectedBook ?? PreviewData.book) { $0.add(["s05"]) }
+                await shot("studio-render")
+                if let book = state.selectedBook {
+                    // The popover behind a chapter's ⓘ (popovers are windows of their own).
+                    for id in ["s05", "s15"] {
+                        if let section = book.sections.first(where: { $0.id == id }) {
+                            host(ChapterIssuesView(book: book, section: section).environment(state),
+                                 to: dir.appendingPathComponent("render-attention-\(id == "s05" ? "paragraphs" : "failed")-\(suffix).png"))
+                        }
+                    }
+                }
+                if demo, appearance == .aqua {
+                    state.chapterFilter = .attention
+                    await shot("studio-render-attention")
+                    state.chapterFilter = .all
+                }
+                state.renderSelections[bookID] = nil
+                if demo, appearance == .aqua {
+                    state.renderStyle = .custom
+                    state.renderAdvancedExpanded = true
+                    await shot("studio-render-custom")
+                    state.renderAdvancedExpanded = false
+                }
+                state.setRenderPage(.automatic, bookID: bookID)
+                state.tab = .tune
+                if demo, appearance == .aqua {
+                    // The Tune tab while Take 7 is being generated.
+                    var job = PreviewData.renderJob
+                    job.id = "j_take_demo"
+                    job.kind = .take
+                    job.phase = .enrich
+                    job.progress = 0.15
+                    job.current = "Adding cues (LLM)…"
+                    job.chapters = []
+                    job.createdAt += 10
+                    state.merge(job)
+                    await shot("studio-tune-generating")
+                }
+            }
+        }
+        NSApp.terminate(nil)
+    }
+
+    /// Every menu bar icon state, tinted the way the menu bar tints template images.
+    private static var menuBarStates: some View {
+        let states: [MenuBarLabelModel] = [
+            .init(symbols: ["waveform"], dimmed: true), .init(symbols: ["hourglass"]),
+            .init(symbols: ["waveform"], text: "72 GB"), .init(symbols: ["sparkles"], text: "12%"),
+            .init(symbols: ["waveform"], text: "41%"), .init(symbols: ["book", "pause.fill"], text: "41%"),
+            .init(symbols: ["pause.circle"], text: "41%"), .init(symbols: ["speaker.slash"]),
+        ]
+        return HStack(spacing: 18) {
+            ForEach(states, id: \.self) { MenuBarLabel(model: $0).foregroundStyle(.primary) }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 24)
+    }
+
+    private static func panel(state: AppState, to url: URL) {
+        host(PanelView().environment(state), to: url)
+    }
+
+    private static func host(_ view: some View, size fixed: CGSize? = nil, to url: URL) {
+        // Opaque: a hosted view draws on a clear background (dark captures looked blank).
+        let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
+        let size = fixed ?? host.fittingSize
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.backgroundColor = .windowBackgroundColor
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        host.layoutSubtreeIfNeeded()
+        write(host, to: url)
+    }
+
+    /// The Read page: Ch. 3 playing (word timings) as Text and as the EPUB's page; in the demo's
+    /// light run also Ch. 1 in sepia (timed by paragraph, being aligned) and Ch. 7 (not rendered).
+    private static func readShots(state: AppState, demo: Bool, light: Bool, shot: (String, Double) async -> Void) async {
+        let bookID = state.selectedBookID ?? PreviewData.bookID
+        state.tab = .read
+        await state.openReaderSection("s05", bookID: bookID)
+        if demo, let doc = state.readerDocument(bookID: bookID, sectionID: "s05"), doc.segments.count > 3,
+           doc.segments[3].words.count > 40 {
+            // Mid-paragraph in ¶ 3: the word under the faked time and its sentence are highlighted.
+            await state.playReader(doc, at: doc.segments[3].words[40].t0 + 0.05)
+        }
+        await shot("studio-read", 1.6)
+        state.changeReaderPlace(bookID: bookID) { $0.view = .original }
+        await shot("studio-read-original", 3.5)
+        state.changeReaderPlace(bookID: bookID) { $0.view = .text }
+        if demo, light {
+            state.changeReaderPlace(bookID: bookID) { $0.theme = .sepia; $0.textSize = 18 }
+            await state.openReaderSection("s03", bookID: bookID)
+            if let doc = state.readerDocument(bookID: bookID, sectionID: "s03"), doc.segments.count > 2 {
+                await state.playReader(doc, at: doc.segments[2].startS + 4)
+            }
+            await shot("studio-read-sepia", 1.6)
+            state.player.stop()
+            await state.openReaderSection("s09", bookID: bookID)
+            state.changeReaderPlace(bookID: bookID) { $0.theme = nil; $0.textSize = ReaderTextSize.standard }
+            await shot("studio-read-not-rendered", 1.6)
+            await state.openReaderSection("s05", bookID: bookID)
+        }
+        state.player.stop()
+    }
+
+    private static func write(_ view: NSView?, to url: URL) {
+        guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// Like `write`, with each web view's own snapshot drawn over its place (a web view draws in
+    /// another process, so `cacheDisplay` leaves it blank).
+    private static func write(_ view: NSView?, withWebViews: Bool, to url: URL) async {
+        guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        for web in webViews(in: view) where !web.isHiddenOrHasHiddenAncestor {
+            guard let image = try? await web.takeSnapshot(configuration: nil) else { continue }
+            var frame = web.convert(web.bounds, to: view)
+            if view.isFlipped { frame.origin.y = view.bounds.height - frame.maxY }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            image.draw(in: frame)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    private static func webViews(in view: NSView) -> [WKWebView] {
+        (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap(webViews(in:))
+    }
+}

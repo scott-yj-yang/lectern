@@ -1,9 +1,9 @@
-"""`atts studio sample` makes one take per expressiveness value and writes an HTML page
+"""`lectern studio sample` makes one take per expressiveness value and writes an HTML page
 (enriched text with cue pills, audio players, checks) into results/audiobook-samples/."""
 
 from __future__ import annotations
 
-from academic_tts import cli
+from lectern import cli
 
 TEXT = "Few Yosemite visitors ever see snow avalanches. The descent took only about a minute."
 
@@ -66,7 +66,7 @@ def test_parse_paras():
 
 
 def test_align_takes_picks_finished_takes_without_words():
-    from academic_tts.cli import takes_missing_words
+    from lectern.cli import takes_missing_words
 
     takes = [{"id": "a", "status": "done", "segments": [{"words": []}]},
              {"id": "b", "status": "done", "segments": [{"words": [{"start": 0}]}]},

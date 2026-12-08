@@ -3,8 +3,8 @@
 Rules for code agents working in this repository. Start with **[PROJECT.md](PROJECT.md)**: the
 map of the code, the data that flows through it, and where state lives on the Mac.
 
-Lectern = a local TTS service (Python, FastAPI, MLX; package `academic_tts`, CLI `atts`) + a SwiftUI
-menu bar app with the Audiobook Studio (`apps/AcademicTTS`). It runs on one Apple Silicon Mac and
+Lectern = a local TTS service (Python, FastAPI, MLX; package `lectern`, CLI `lectern`) + a SwiftUI
+menu bar app with the Audiobook Studio (`apps/Lectern`). It runs on one Apple Silicon Mac and
 serves Zotero/OpenReader live while rendering audiobooks in the background.
 
 ## Commands
@@ -12,18 +12,18 @@ serves Zotero/OpenReader live while rendering audiobooks in the background.
 ```bash
 uv sync --extra dev                          # environment (.venv at the repo root; never pip into system Python)
 uv run pytest -q                             # service tests: hermetic, fakes for every model, ~35 s
-swift test --package-path apps/AcademicTTS   # app tests
-swift build --package-path apps/AcademicTTS  # debug build of the app
-apps/AcademicTTS/.build/debug/AcademicTTS --demo --snapshot DIR   # PNGs of every screen with demo data
+swift test --package-path apps/Lectern   # app tests
+swift build --package-path apps/Lectern  # debug build of the app
+apps/Lectern/.build/debug/Lectern --demo --snapshot DIR   # PNGs of every screen with demo data
 ```
 
-On the machine where Lectern is installed (`atts` on PATH):
+On the machine where Lectern is installed (`lectern` on PATH):
 
 ```bash
-atts restart        # the launchd service runs from this working tree: code changes go live only after this
-atts menubar        # rebuild + reinstall ~/Applications/Academic TTS.app (quits other copies)
-atts studio jobs    # check nothing is rendering before you restart anything
-atts doctor
+lectern restart        # the launchd service runs from this working tree: code changes go live only after this
+lectern menubar        # rebuild + reinstall ~/Applications/Lectern.app (quits other copies)
+lectern studio jobs    # check nothing is rendering before you restart anything
+lectern doctor
 ```
 
 ## Invariants — do not break these
@@ -52,7 +52,7 @@ atts doctor
   `master`. Merge only with both test suites green; push branches to `origin` as you go.
 - **Test first.** Write the failing test, watch it fail, implement, watch it pass. Service tests use
   the fakes in `tests/conftest.py` and `tests/studio/test_pipelines.py`; app logic lives in testable
-  types in `AcademicTTSKit` with Swift Testing tests and JSON fixtures in `Tests/…/Fixtures`.
+  types in `LecternKit` with Swift Testing tests and JSON fixtures in `Tests/…/Fixtures`.
 - **Change the contract on both sides.** A new or changed `/studio` field needs: the Python side +
   a pytest API test, the Swift model (lenient decoding — old data lacks new fields) + a decoding
   test with a fixture, and a line in the relevant design doc / `docs/AUDIOBOOKS.md`.

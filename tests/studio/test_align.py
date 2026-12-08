@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from academic_tts.studio.align import map_alignment, sentence_times, word_spans
+from lectern.studio.align import map_alignment, sentence_times, word_spans
 
 
 def test_word_spans_keep_punctuation_and_skip_bare_marks():

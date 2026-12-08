@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "bench"))
 sys.path.insert(0, str(ROOT / "src"))
 from run_benchmark import CORPUS, Bench, pct  # noqa: E402
 
-from academic_tts.config import load_settings  # noqa: E402
+from lectern.config import load_settings  # noqa: E402
 
 VOICE = "drama3-narrator"
 

@@ -2,15 +2,15 @@
 
 Verified against OpenReader's source at commit `dc5c59d` (1.17.5-beta, 2026-11-30; release
 1.17.4 has the same provider code) and by running the plugin's **own** provider module
-(`src/core/providers/compatible.ts`) against this server: `atts contract-test`.
+(`src/core/providers/compatible.ts`) against this server: `lectern contract-test`.
 
 ## Settings (OpenReader → *OpenAI Compatible*)
 | Field | Value |
 |---|---|
 | Enabled | on |
 | Base URL | `https://<mac-studio>.<tailnet>.ts.net` (from any tailnet device). On the Mac Studio itself `http://127.0.0.1:8000` also works. With or without `/v1` — OpenReader strips it. |
-| API key | the token: on the Mac Studio run `atts token --show` and paste it |
-| Model | `academic-tts` |
+| API key | the token: on the Mac Studio run `lectern token --show` and paste it |
+| Model | `lectern` |
 | Voices | leave **empty** (the server publishes its list), or type `drama3-narrator, drama3-2008, drama3-2009, drama3-2005, drama3-narrator-int8` |
 | Extra headers | empty. Optional: `X-ATTS-Normalize: off` to disable scientific text normalization for this device (on by default) |
 
@@ -28,7 +28,7 @@ Switching voices is just picking another one there; the server address and model
 | Audio check | Reply types `text/*`, `json`, `html`, `xml` are refused as "not audio" | Replies are `audio/mpeg` |
 | Errors | Quotes `error.message` / `error.param` from OpenAI-style JSON | Messages name the valid voices/models |
 | Auth | `Authorization: Bearer <API key>` when the key is set; extra headers from the *headers* field | Bearer token required |
-| Model probe | `GET /v1/models` (`{data:[{id}]}`) | Lists only `academic-tts` |
+| Model probe | `GET /v1/models` (`{data:[{id}]}`) | Lists only `lectern` |
 | Voice list | `GET /v1/audio/voices`, parsed as `{voices:[{id, name}]}`; typed voices win | Lists installed voices only |
 | Long segments | Over 4,096 characters: split at sentence ends, all pieces requested **at once**, MP3s joined (ID3/Xing stripped) | Works (contract test: 4,388 chars → 312 s of audio) |
 | Timeout | 60 s per synthesis (`DEFAULT_SYNTHESIS_TIMEOUT_MS`), 15 s for *Test connection* | Queue waits are capped at 55 s; a started job is finished and cached so a retry is instant |
@@ -46,7 +46,7 @@ Switching voices is just picking another one there; the server address and model
 * Prefetch defaults (5 sentences, 2 requests) are fine; more requests do not help, the GPU
   generates one sentence at a time.
 * If *Test connection* times out, Drama 3 was not in memory and is still loading (the test
-  allows 15 s): press *Load now* in the menu bar (or `atts load drama3-bf16`) and test again.
+  allows 15 s): press *Load now* in the menu bar (or `lectern load drama3-bf16`) and test again.
 
 ## Testing on the MacBook (manual — could not be automated from the Mac Studio)
 1. Tailscale connected on the MacBook. In Terminal:
