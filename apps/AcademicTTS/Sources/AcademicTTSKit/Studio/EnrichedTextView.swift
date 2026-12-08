@@ -190,8 +190,9 @@ struct TimedParagraph: View, Equatable {
                                  lineSpacing: style.lineSpacing)
             .equatable()
             .textRenderer(CueTextRenderer(highlight: highlight, hovered: playable ? hovered : nil,
-                                          palette: style.palette ?? .for(scheme), recorder: recorder, marker: style.gutter))
+                                          palette: style.palette ?? .for(scheme), recorder: recorder))
             .padding(.leading, style.gutter)
+            .overlay(alignment: .topLeading) { playMarker }
         if playable {
             text
                 .contentShape(Rectangle())
@@ -222,6 +223,20 @@ struct TimedParagraph: View, Equatable {
             return map.target(at: CGPoint(x: 0, y: p.y), lineGap: style.lineSpacing, granularity: style.granularity)
         }
         return map.target(at: p, lineGap: style.lineSpacing, granularity: style.granularity)
+    }
+
+    /// The ▶ in the margin beside the hovered sentence's first line (where its click map puts it).
+    /// Not drawn by the text's renderer: a renderer that draws outside the text is laid out wider
+    /// than the text was measured, and its lines no longer fill the paragraph's height.
+    @ViewBuilder private var playMarker: some View {
+        if playable, style.gutter > 0, case .sentence(let s)? = hovered, let first = recorder.map.firstBox(ofSentence: s) {
+            Image(systemName: "play.circle.fill")
+                .font(.system(size: 17))
+                .foregroundStyle((style.palette ?? .for(scheme)).marker)
+                .position(x: style.gutter / 2, y: first.rect.midY)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private var help: String {
@@ -369,15 +384,10 @@ struct CueTextRenderer: TextRenderer, Equatable {
     var hovered: TextTarget?
     var palette: HighlightPalette
     var recorder: TextHitRecorder?
-    /// The margin left of the text where a ▶ marks the hovered sentence (0: no marker).
-    var marker: CGFloat = 0
 
     static func == (a: CueTextRenderer, b: CueTextRenderer) -> Bool {
         a.highlight == b.highlight && a.hovered == b.hovered && a.palette == b.palette && a.recorder === b.recorder
-            && a.marker == b.marker
     }
-
-    var displayPadding: EdgeInsets { EdgeInsets(top: 0, leading: marker, bottom: 0, trailing: 0) }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         var boxes: [TextHitMap.Box] = []
@@ -404,10 +414,6 @@ struct CueTextRenderer: TextRenderer, Equatable {
         recorder?.update(boxes)
         for rect in hover {
             ctx.fill(Path(roundedRect: rect.insetBy(dx: -2.5, dy: -1), cornerRadius: 4), with: .color(palette.hover))
-        }
-        if marker > 0, case .sentence(let s)? = hovered,
-           let first = TextHitMap(boxes: boxes).firstBox(ofSentence: s) {
-            drawPlayMarker(at: CGPoint(x: -marker / 2, y: first.rect.midY), in: &ctx)
         }
         // Span tint and cue pills.
         for line in layout {
@@ -438,18 +444,6 @@ struct CueTextRenderer: TextRenderer, Equatable {
                 }
             }
         }
-    }
-
-    /// A small filled disc with a play triangle (the Read page's "play from this sentence").
-    private func drawPlayMarker(at center: CGPoint, in ctx: inout GraphicsContext) {
-        let r: CGFloat = 9
-        ctx.fill(Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r)), with: .color(palette.marker))
-        var triangle = Path()
-        triangle.move(to: CGPoint(x: center.x - 2.6, y: center.y - 4.4))
-        triangle.addLine(to: CGPoint(x: center.x + 4.6, y: center.y))
-        triangle.addLine(to: CGPoint(x: center.x - 2.6, y: center.y + 4.4))
-        triangle.closeSubpath()
-        ctx.fill(triangle, with: .color(.white))
     }
 
     private func washed(_ mark: TimingMark?) -> Bool {

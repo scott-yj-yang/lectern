@@ -16,8 +16,13 @@ struct ReaderTextView: View {
     var look: ReaderLook
 
     @State private var recorders = TextHitRecorders()
-    @State private var heights: [Int: CGFloat] = [:]
+    /// Each laid-out paragraph's height, for following the voice through tall ones (not view
+    /// state: measuring a paragraph doesn't redraw the page).
+    @State private var heights = RowHeights()
     @State private var viewport: CGFloat = 0
+    /// Set once the page is at the paragraph it opens at: until then what shows on top (the
+    /// heading, first) isn't where you were reading, and isn't remembered.
+    @State private var opened = false
 
     private var text: TimedText { TimedText(id: document.id, segments: document.segments, audio: document.item) }
 
@@ -73,7 +78,7 @@ struct ReaderTextView: View {
                 if phase == .interacting { state.readerFollow.userScrolled() }
             }
             .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.1) { ids in
-                guard let top = ids.filter({ $0 >= 0 }).min(), document.segments.indices.contains(top) else { return }
+                guard opened, let top = ids.filter({ $0 >= 0 }).min(), document.segments.indices.contains(top) else { return }
                 state.rememberReaderParagraph(document.segments[top].paragraphId, bookID: book.id)
             }
             .task { await open(proxy: proxy) }
@@ -93,13 +98,21 @@ struct ReaderTextView: View {
 
     private func follow(_ cursor: PlaybackCursor, newParagraph: Bool, proxy: ScrollViewProxy) {
         guard document.segments.indices.contains(cursor.segment) else { return }
-        TextFollow.scroll(to: cursor, in: document.segments[cursor.segment], height: heights[cursor.segment] ?? 0,
-                          viewport: viewport, newParagraph: newParagraph, proxy: proxy)
+        let segment = document.segments[cursor.segment]
+        guard let height = heights[cursor.segment] else {
+            // Not laid out yet (the lazy stack builds what is near the window): an animated
+            // scroll doesn't get there, a jump does.
+            guard let move = TextFollow.move(for: cursor, in: segment, height: 0, viewport: viewport, newParagraph: true) else { return }
+            proxy.scrollTo(cursor.segment, anchor: move.anchor)
+            return
+        }
+        TextFollow.scroll(to: cursor, in: segment, height: height, viewport: viewport, newParagraph: newParagraph, proxy: proxy)
     }
 
     /// Opens at the voice when this chapter plays and the page follows it, else at the paragraph
     /// you were reading.
     private func open(proxy: ScrollViewProxy) async {
+        defer { opened = true }
         try? await Task.sleep(for: .milliseconds(30))  // the lazy stack lays out first
         if state.readerFollow.isFollowing, let cursor = text.cursor(in: state.player) {
             proxy.scrollTo(cursor.segment, anchor: UnitPoint(x: 0, y: 0.3))
@@ -107,6 +120,7 @@ struct ReaderTextView: View {
                   let i = document.index(ofParagraph: id), i > 0 {
             proxy.scrollTo(i, anchor: .top)
         }
+        try? await Task.sleep(for: .milliseconds(300))   // the scroll settles before the top is remembered again
     }
 
     /// Under the heading: why there is nothing to play, or that the words are being timed.
@@ -204,5 +218,15 @@ private struct ReaderChapterHeader: View {
         .padding(.bottom, 22)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Row heights a view reads when it needs them (a reference: writing one doesn't redraw).
+final class RowHeights {
+    private var byIndex: [Int: CGFloat] = [:]
+
+    subscript(index: Int) -> CGFloat? {
+        get { byIndex[index] }
+        set { byIndex[index] = newValue }
     }
 }
