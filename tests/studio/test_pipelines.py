@@ -393,3 +393,31 @@ def test_render_chapters_report_failed_paragraphs(studio):
     assert ch["units"] == 3 and ch["failed_units"] == 1 and ch["finished_at"] > 0
     assert ch["issues"] == [{"unit": "s01.p001#0", "problem": None, "wer": ch["issues"][0]["wer"]}]
     assert ch["issues"][0]["wer"] > 0.5 and 0 < ch["wer"] < 1
+
+
+class DropFirstWordChecker(FakeChecker):
+    """Hears what was synthesized, but misses the first word of short lines (Whisper on "Title: The
+    Yosemite" heard "The Yosemite", 2026-12-08)."""
+
+    def transcribe(self, audio, sr):
+        self.calls += 1
+        words = FakeEngine.unit_calls[-1]["text"].split()
+        return " ".join(words[1:] if len(words) <= 4 else words)
+
+
+def test_a_misheard_word_in_a_short_line_passes_and_units_keep_what_was_heard(studio):
+    services, manager, tmp_path = studio
+    services.studio["asr_check"] = True
+    services.checker = DropFirstWordChecker()
+    book = book_with(tmp_path, services.store)
+    job = services.start_render(book.id, {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""},
+                                ["s01"], None)
+    job = wait_done(manager, job.id, timeout=60)
+    assert job.status == "done", job.message
+    assert job.chapters[0]["failed_units"] == 0
+    units = services.store.root / "jobs" / job.id / "units" / "s01"
+    title = json.loads((units / "s01.title.json").read_text())
+    assert title["ok"] and title["errors"] == 1 and title["wer"] > 0.12
+    assert title["tts_text"] and title["heard"] == " ".join(title["tts_text"].split()[1:])
+    para = json.loads(next(units.glob("s01.p001*.json")).read_text())
+    assert para["errors"] == 0 and para["heard"] == para["tts_text"]

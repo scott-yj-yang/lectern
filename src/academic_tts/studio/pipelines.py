@@ -30,7 +30,7 @@ from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
 from .align import sentence_times
 from .assemble import concat, encode_m4a, build_m4b, read_flac, silence, write_flac
-from .checks import word_error_rate
+from .checks import compare, speech_failed, word_error_rate
 from .cues import Cue, Palette, escape_book_text, load_palette, normalize_protected, render_tts_text
 from .enrich import Enricher, cue_density, make_windows
 from .jobs import JobContext, JobRecord, Step, StepInterrupted
@@ -612,20 +612,21 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
         lead, end = audiolib.trim_bounds(result.audio, sr, 20, 60)
         trimmed = result.audio[lead:end]
         problem = audiolib.plausibility(trimmed, sr, unit.plain_text)
-        wer = None
+        wer = heard = errors = None
         if asr and problem is None:
             pcm = trimmed
-            hyp = runtime.submit("studio:asr", lambda: services.checker.transcribe(pcm, sr), lane="batch",
-                                 priority=priority).future.result()
-            wer = word_error_rate(unit.plain_text, hyp)
-        ok = problem is None and (wer is None or wer <= threshold)
+            heard = runtime.submit("studio:asr", lambda: services.checker.transcribe(pcm, sr), lane="batch",
+                                   priority=priority).future.result()
+            comparison = compare(unit.plain_text, heard)
+            wer, errors = comparison.wer, comparison.errors
+        ok = problem is None and (wer is None or not speech_failed(comparison, threshold))
         score = (0 if ok else 1, 1 if problem else 0, wer if wer is not None else 0.0)
         if best is None or score < best[0]:
-            best = (score, trimmed, sr, result, wer, problem, ok, gen_s, lead / sr)
+            best = (score, trimmed, sr, result, wer, problem, ok, gen_s, lead / sr, heard, errors)
         if ok:
             break
         log.warning("unit %s attempt %d failed checks: %s", unit.key, attempts, problem or f"WER {wer}")
-    _score, trimmed, sr, result, wer, problem, ok, gen_s, lead_s = best
+    _score, trimmed, sr, result, wer, problem, ok, gen_s, lead_s, heard, errors = best
     word_times = None
     if align and services.aligner is not None and unit.plain_text.strip():
         pcm = trimmed
@@ -644,11 +645,14 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
     if result.first is not None:
         result.first.to_npz(units_dir / f"{stem}.first.npz")
     meta = {"key": unit.key, "paragraph_id": unit.paragraph_id, "kind": unit.kind, "duration_s": round(len(trimmed) / sr, 3),
-            "sample_rate": sr, "attempts": attempts, "wer": wer, "problem": problem, "ok": ok,
+            "sample_rate": sr, "attempts": attempts, "wer": wer, "errors": errors, "problem": problem, "ok": ok,
             "gen_s": round(gen_s, 2), "words": len(unit.plain_text.split()), "cues": [c.name for c in unit.cues],
             "sentence_pause_s": sentence_pause_s,
             "chunk_starts": [round(max(0.0, t - lead_s), 3) for t in (getattr(result, "chunk_starts", None) or [0.0])],
-            "word_times": word_times}
+            "word_times": word_times,
+            # What Drama 3 was given and what Whisper heard: for reviewing a flagged paragraph and
+            # as training data (private, like the book text it comes from).
+            "tts_text": text, "heard": heard}
     services.store.write_json(units_dir.relative_to(services.store.root) / f"{stem}.json", meta)
     stats = ctx.job.stats
     stats["narrate_s"] = stats.get("narrate_s", 0.0) + gen_s
