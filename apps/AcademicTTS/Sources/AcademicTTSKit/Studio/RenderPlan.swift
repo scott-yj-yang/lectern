@@ -132,6 +132,12 @@ public struct RenderPlan: Equatable, Sendable {
     public var narrateS: Double { audioS * RenderEstimate.realTimeFactor }
     public var enrichS: Double { enrich ? Double(words) / RenderEstimate.enrichWordsPerMinute * 60 : 0 }
     public var renderS: Double { narrateS + enrichS }
+    /// Narration at the service's measured seconds per word (`/studio/queue`), or the default rate
+    /// before it has measured any: the same rate the queue's start and finish times use.
+    public func narrateS(secondsPerWord spw: Double?) -> Double {
+        Double(words) * (spw.flatMap { $0 > 0 ? $0 : nil } ?? QueuePlacement.defaultSecondsPerWord)
+    }
+    public func renderS(secondsPerWord spw: Double?) -> Double { narrateS(secondsPerWord: spw) + enrichS }
     /// Selected sections that already have a chapter file (it is replaced).
     public var replaced: [BookSection] { sections.filter { $0.rendered != nil } }
     /// Selected sections that need attention (their last render failed or had failed paragraphs).

@@ -210,9 +210,9 @@ private struct RenderSummary: View {
                 row("Chapters", plan.isEmpty ? "None selected" : "\(plan.sections.count) of \(book.sections.count)")
                 row("Words", Format.count(plan.words))
                 row("Audio", "≈ \(Format.duration(plan.audioS))")
-                row("Time", "≈ \(Format.duration(plan.renderS))")
-                    .help(plan.enrich ? "LLM ≈ \(Format.duration(plan.enrichS)) + Drama 3 ≈ \(Format.duration(plan.narrateS)); pauses while you read in Zotero"
-                                      : "Drama 3 ≈ \(Format.duration(plan.narrateS)) (no cues at this level)")
+                row("Time", "≈ \(Format.duration(plan.renderS(secondsPerWord: queue.secondsPerWord)))")
+                    .help(plan.enrich ? "LLM ≈ \(Format.duration(plan.enrichS)) + Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))); pauses while you read in Zotero"
+                                      : "Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))) (no cues at this level)")
                 row("Output", outputFolder(book: book, prefs: state.prefs))
             }
             .font(.system(size: 12))

@@ -153,6 +153,18 @@ struct RenderPlanTests {
         #expect(RenderPlan(book: Self.book, selection: SectionSelection(order: Self.ids), settings: .defaults(), enrich: true).isEmpty)
     }
 
+    /// The summary's "Time" and its finish time come from the same estimate: the service's
+    /// measured seconds per word once it has one, the default rate before.
+    @Test func timeMatchesTheQueuePlacement() {
+        let sel = SectionSelection(order: Self.ids, selected: ["s2", "s3", "s4"])
+        let plan = RenderPlan(book: Self.book, selection: sel, settings: .defaults(), enrich: true)
+        for queue in [RenderQueue(secondsPerWord: 0.308), RenderQueue(), RenderQueue(secondsPerWord: 0)] {
+            let placement = QueuePlacement.estimate(queue: queue, words: plan.words, extraS: plan.enrichS, now: 1_000)
+            #expect(abs(plan.renderS(secondsPerWord: queue.secondsPerWord) - (placement.finishAt - placement.startAt)) < 0.01)
+        }
+        #expect(abs(plan.narrateS(secondsPerWord: 0.308) - 14_995 * 0.308) < 0.01)
+    }
+
     @Test func takeChoicesPutFavoritesFirst() {
         let p = Passage(sectionId: "s4", start: 0, end: 2, title: "Ch. 3", words: 90)
         func take(_ n: Int, _ created: Double, favorite: Bool = false, status: String = "done") -> Take {
