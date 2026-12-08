@@ -169,6 +169,7 @@ class StudioServices:
     results_dir: Path = PROJECT_ROOT / "results"
     _palette: Palette | None = None
     _take_lock: threading.Lock = field(default_factory=threading.Lock)
+    _checks_cache: dict = field(default_factory=dict)
 
     @property
     def studio(self) -> dict:
@@ -459,10 +460,11 @@ class StudioServices:
                 sid, path = ch.get("section_id"), ch.get("file")
                 if sid in rendered or ch.get("status") != "done" or not path or not Path(path).exists():
                     continue
+                checks = ch if "units" in ch else self._stored_checks(job.id, sid)
                 rendered[sid] = {"file": path, "duration_s": ch.get("duration_s"),
                                  "finished_at": ch.get("finished_at") or job.finished_at or Path(path).stat().st_mtime,
-                                 "job_id": job.id, "failed_units": int(ch.get("failed_units", 0) or 0),
-                                 "wer": ch.get("wer"), "issues": ch.get("issues") or [],
+                                 "job_id": job.id, "failed_units": int(checks.get("failed_units", 0) or 0),
+                                 "wer": checks.get("wer"), "issues": checks.get("issues") or [],
                                  "settings": job.payload.get("settings"), "from_take": job.payload.get("from_take")}
         states: dict[str, dict] = {}
         positions = {j.id: i + 1 for i, j in enumerate(self.manager.queue_order())}
@@ -484,6 +486,21 @@ class StudioServices:
                 states[sid] = {"state": "failed", "job_id": job.id, "progress": float(chapters.get(sid, {}).get("progress", 0)),
                                "position": None, "message": job.message}
         return rendered, states
+
+    def _stored_checks(self, job_id: str, section_id: str) -> dict:
+        """Checks of a chapter rendered before chapters recorded them, read once from its units."""
+        key = (job_id, section_id)
+        if key not in self._checks_cache:
+            metas = [self.store.read_json(p.relative_to(self.store.root)) or {}
+                     for p in sorted(self.store.path(f"jobs/{job_id}/units/{section_id}").glob("*.json"))]
+            failed = [m for m in metas if not m.get("ok", True)]
+            checked = [(m["wer"], m.get("words", 0)) for m in metas if m.get("wer") is not None]
+            words = sum(n for _, n in checked)
+            self._checks_cache[key] = {
+                "units": len(metas), "failed_units": len(failed),
+                "wer": round(sum(w * n for w, n in checked) / words, 4) if words else None,
+                "issues": [{"unit": m.get("key"), "problem": m.get("problem"), "wer": m.get("wer")} for m in failed[:20]]}
+        return self._checks_cache[key]
 
     def _render_state(self, job: JobRecord, ch: dict, position: int) -> dict:
         state = {"job_id": job.id, "progress": float(ch.get("progress", 0.0)), "position": position}

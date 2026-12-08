@@ -335,3 +335,20 @@ def test_books_report_when_they_last_changed(api):
         "settings": {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""}})
     _wait_job(c, r.json()["id"])
     assert c.get(f"/studio/books/{book['id']}").json()["updated_at"] > before
+
+
+def test_chapters_rendered_before_checks_were_recorded_get_them_from_their_units(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    job = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01"]}).json()
+    assert _wait_job(c, job["id"], timeout=60)["status"] == "done"
+    services = c.app.state.studio
+    record = services.manager.job(job["id"])
+    for key in ("units", "failed_units", "wer", "issues"):          # as recorded before 2026-12-08
+        record.chapters[0].pop(key, None)
+    meta_path = next((tmp_path / "studio" / "jobs" / job["id"] / "units" / "s01").glob("s01.p001*.json"))
+    meta = json.loads(meta_path.read_text())
+    meta.update({"ok": False, "wer": 0.4})
+    meta_path.write_text(json.dumps(meta))
+    s01 = {s["id"]: s for s in c.get(f"/studio/books/{book['id']}").json()["sections"]}["s01"]["rendered"]
+    assert s01["failed_units"] == 1 and s01["issues"][0]["unit"] == "s01.p001#0" and s01["issues"][0]["wer"] == 0.4
