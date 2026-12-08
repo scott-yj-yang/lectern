@@ -363,3 +363,33 @@ def test_long_paragraph_words_map_onto_the_whole_paragraph(studio):
     assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == seg["text"].split()
     assert all(a["t0"] <= b["t0"] for a, b in zip(seg["words"], seg["words"][1:]))
     assert len(seg["sentences"]) == 16
+
+
+# ---- chapters report what needs attention ----------------------------------------------------
+
+class EchoChecker(FakeChecker):
+    """Hears what was synthesized, except text containing `garble` (that unit fails its check)."""
+
+    def __init__(self, garble: str):
+        super().__init__()
+        self.garble = garble
+
+    def transcribe(self, audio, sr):
+        self.calls += 1
+        text = FakeEngine.unit_calls[-1]["text"]
+        return "completely different words here" if self.garble in text else text
+
+
+def test_render_chapters_report_failed_paragraphs(studio):
+    services, manager, tmp_path = studio
+    services.studio["asr_check"] = True
+    services.checker = EchoChecker(garble="Few Yosemite")
+    book = book_with(tmp_path, services.store)
+    job = services.start_render(book.id, {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""},
+                                ["s01"], None)
+    job = wait_done(manager, job.id, timeout=60)
+    assert job.status == "done", job.message
+    ch = job.chapters[0]
+    assert ch["units"] == 3 and ch["failed_units"] == 1 and ch["finished_at"] > 0
+    assert ch["issues"] == [{"unit": "s01.p001#0", "problem": None, "wer": ch["issues"][0]["wer"]}]
+    assert ch["issues"][0]["wer"] > 0.5 and 0 < ch["wer"] < 1

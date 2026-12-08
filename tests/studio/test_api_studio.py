@@ -261,3 +261,77 @@ def test_chapter_audio_serves_the_rendered_file_the_book_reports(api):
     Path(rendered["s01"]["file"]).unlink()           # file gone (moved to _archive, deleted): both agree
     assert c.get(f"/studio/books/{book['id']}").json()["sections"][0]["rendered"] is None
     assert c.get(f"/studio/books/{book['id']}/chapters/s01/audio").status_code == 404
+
+
+# ---- render queue and chapter states ---------------------------------------------------------
+
+def _import_named(c, tmp_path, name):
+    path = make_epub(tmp_path, [("Chapter 1<br/>Snow", [P1, P2]), ("Chapter 2<br/>Rain", [P2, P1])],
+                     title=name.title(), name=f"{name}.epub")
+    r = c.post("/studio/books", json={"path": str(path)})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_queue_runs_books_in_the_order_you_set(api):
+    c, tmp_path = api
+    a, b = _import_named(c, tmp_path, "alpha"), _import_named(c, tmp_path, "beta")
+    assert a["id"] != b["id"]
+    held = c.post("/studio/queue/hold").json()
+    assert held["held"] is True and held["jobs"] == [] and held["est_finish_at"] is None
+    ja = c.post(f"/studio/books/{a['id']}/renders", json={"sections": ["s01"]}).json()
+    jb = c.post(f"/studio/books/{b['id']}/renders", json={"sections": ["s01", "s02"]}).json()
+    q = c.get("/studio/queue").json()
+    assert [j["id"] for j in q["jobs"]] == [ja["id"], jb["id"]] and [j["position"] for j in q["jobs"]] == [1, 2]
+    first, second = q["jobs"]
+    assert second["words"] > first["words"] > 0 and q["seconds_per_word"] > 0
+    assert first["est_start_at"] <= first["est_finish_at"] == second["est_start_at"] < second["est_finish_at"]
+    assert q["est_finish_at"] == second["est_finish_at"]
+    assert all(j["pause_reason"] in (None, "held") for j in q["jobs"])
+    q = c.post("/studio/queue/order", json={"job_ids": [jb["id"]]}).json()
+    assert [j["id"] for j in q["jobs"]] == [jb["id"], ja["id"]]
+    assert c.post("/studio/queue/order", json={"job_ids": ["j_nope"]}).status_code == 400
+    assert c.post("/studio/queue/release").json()["held"] is False
+    done_b, done_a = _wait_job(c, jb["id"], timeout=60), _wait_job(c, ja["id"], timeout=60)
+    assert done_b["status"] == done_a["status"] == "done" and done_b["started_at"] < done_a["started_at"]
+    assert c.get("/studio/queue").json()["jobs"] == []
+
+
+def test_sections_say_what_is_queued_rendered_and_needs_attention(api, monkeypatch):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    c.post("/studio/queue/hold")
+    job = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01"]}).json()
+    sections = {s["id"]: s for s in c.get(f"/studio/books/{book['id']}").json()["sections"]}
+    st = sections["s01"]["render_state"]
+    assert st["state"] == "queued" and st["job_id"] == job["id"] and st["position"] == 1 and st["message"] == "Queue paused"
+    assert sections["s02"]["render_state"] is None
+    c.post("/studio/queue/release")
+    assert _wait_job(c, job["id"], timeout=60)["status"] == "done"
+    s01 = {s["id"]: s for s in c.get(f"/studio/books/{book['id']}").json()["sections"]}["s01"]
+    assert s01["render_state"] is None
+    r = s01["rendered"]
+    assert r["job_id"] == job["id"] and r["failed_units"] == 0 and r["issues"] == [] and r["settings"]["voice"]
+    assert r["from_take"] is None
+
+    from academic_tts.studio import pipelines
+
+    def broken(*a, **k):
+        raise RuntimeError("disk full")
+    monkeypatch.setattr(pipelines, "encode_m4a", broken)
+    job2 = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s02"]}).json()
+    assert _wait_job(c, job2["id"], timeout=60)["status"] == "failed"
+    s02 = {s["id"]: s for s in c.get(f"/studio/books/{book['id']}").json()["sections"]}["s02"]
+    assert s02["render_state"]["state"] == "failed" and "disk full" in s02["render_state"]["message"]
+
+
+def test_books_report_when_they_last_changed(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    before = book["updated_at"]
+    assert before >= book["added_at"]
+    r = c.post(f"/studio/books/{book['id']}/takes", json={
+        "passage": {"section_id": "s01", "start": 0, "end": 1},
+        "settings": {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""}})
+    _wait_job(c, r.json()["id"])
+    assert c.get(f"/studio/books/{book['id']}").json()["updated_at"] > before
