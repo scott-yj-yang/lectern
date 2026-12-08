@@ -48,6 +48,15 @@ struct ChapterPicker: View {
             Divider()
             footer(selection)
         }
+        .onChange(of: book.id) {
+            // Another book: its own chapters, so start from all of them.
+            state.chapterFilter = .all
+            state.chapterSearch = ""
+            rangeText = ""
+            rangeNote = nil
+            focusedRow = nil
+        }
+        .onChange(of: rangeText) { rangeNote = nil }
     }
 
     // MARK: Controls

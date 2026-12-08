@@ -81,7 +81,7 @@ private struct JobContent: View {
 
     /// "Then 2 more · all done ≈ 9:40 PM"
     @ViewBuilder private var queueLine: some View {
-        if let line = QueueText.panelLine(state.liveQueue, now: state.now) {
+        if let line = QueueText.panelLine(state.liveQueue, after: job.id, now: state.now) {
             HStack(spacing: 5) {
                 Image(systemName: "list.number").font(.system(size: 10))
                 Text(line).lineLimit(1).truncationMode(.middle)

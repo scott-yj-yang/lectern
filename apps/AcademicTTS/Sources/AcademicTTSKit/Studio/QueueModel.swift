@@ -22,8 +22,9 @@ extension JobSummary {
 }
 
 extension RenderQueue {
-    /// The jobs under way at the top of the queue: nothing is moved above them.
-    public var pinnedIDs: Set<String> { Set(jobs.prefix { $0.job.isUnderWay }.map(\.id)) }
+    /// The jobs under way at the top of the queue (or stopped there by "Pause Queue", which go on
+    /// first when you resume): nothing is moved above them.
+    public var pinnedIDs: Set<String> { Set(jobs.prefix { $0.job.isUnderWay || $0.job.pauseReason == .held }.map(\.id)) }
 
     /// What the Rendering page shows as "now": the first job not paused by you (the running one,
     /// or the one "Pause Queue" stopped, or the next to start).
@@ -185,12 +186,16 @@ public struct QueuePlacement: Equatable, Sendable {
     public var startAt: Double
     public var finishAt: Double
     public var held: Bool
+    /// False when renders are ahead but nothing about them is estimated (an older service, or
+    /// before the queue was read): then no times are given.
+    public var estimated: Bool
 
-    public init(ahead: Int, startAt: Double, finishAt: Double, held: Bool) {
+    public init(ahead: Int, startAt: Double, finishAt: Double, held: Bool, estimated: Bool = true) {
         self.ahead = ahead
         self.startAt = startAt
         self.finishAt = finishAt
         self.held = held
+        self.estimated = estimated
     }
 
     /// Seconds of narration a word takes before the service has measured it.
@@ -202,11 +207,13 @@ public struct QueuePlacement: Equatable, Sendable {
         let jobs = (queue?.jobs ?? []).filter { !$0.job.isPausedByUser }
         let spw = queue?.secondsPerWord.flatMap { $0 > 0 ? $0 : nil } ?? defaultSecondsPerWord
         var start = now
+        var estimated = true
         if !jobs.isEmpty {
+            estimated = queue?.estFinishAt != nil || jobs.contains { $0.estRemainingS != nil }
             start = max(now, queue?.estFinishAt ?? (now + jobs.reduce(0) { $0 + ($1.estRemainingS ?? 0) }))
         }
         return QueuePlacement(ahead: jobs.count, startAt: start, finishAt: start + Double(words) * spw + extraS,
-                              held: queue?.held ?? false)
+                              held: queue?.held ?? false, estimated: estimated)
     }
 
     /// "Starts after 2 renders, ≈ 9:40 PM; finishes ≈ Tue 1:15 AM", "Starts now; finishes ≈ 3:40 PM".
@@ -216,6 +223,7 @@ public struct QueuePlacement: Equatable, Sendable {
             return ahead == 0 ? "The queue is paused: starts when you resume it"
                               : "The queue is paused: starts after \(renders) once you resume it"
         }
+        if !estimated { return "Starts after \(renders)" }
         let finish = Format.clockTime(finishAt, now: now, calendar: calendar, locale: locale)
         if ahead == 0 { return "Starts now; finishes ≈ \(finish)" }
         let start = Format.clockTime(startAt, now: now, calendar: calendar, locale: locale)
@@ -226,15 +234,22 @@ public struct QueuePlacement: Equatable, Sendable {
 // MARK: - Words
 
 public enum QueueText {
-    /// The panel's line under the running job: "Then 2 more · all done ≈ 9:40 PM".
-    public static func panelLine(_ queue: RenderQueue?, now: Date = Date(), calendar: Calendar = .current,
-                                 locale: Locale = .current) -> String? {
+    /// The panel's line under the job it shows (`after`: that job's id, which may be a take or a
+    /// render you paused): "Then 2 more · all done ≈ 9:40 PM". Renders you paused wait for you,
+    /// not in line.
+    public static func panelLine(_ queue: RenderQueue?, after shown: String?, now: Date = Date(),
+                                 calendar: Calendar = .current, locale: Locale = .current) -> String? {
         guard let queue, !queue.jobs.isEmpty else { return nil }
-        if queue.held { return "Queue paused · \(queue.jobs.count) waiting" }
-        // Renders you paused wait for you, not in line.
-        let paused = queue.jobs.filter { $0.job.isPausedByUser }.count
-        let more = max(0, queue.jobs.count - paused - 1)
+        let others = queue.jobs.filter { $0.id != shown }
+        if queue.held { return others.isEmpty ? "Queue paused" : "Queue paused · \(others.count) more waiting" }
+        let paused = others.filter { $0.job.isPausedByUser }.count
+        let more = others.count - paused
         let finish = queue.estFinishAt.map { Format.clockTime($0, now: now, calendar: calendar, locale: locale) }
+        if others.isEmpty {
+            // Only the job shown: when it is done (unless you paused it).
+            guard queue.jobs.first?.job.isPausedByUser == false else { return nil }
+            return finish.map { "Nothing after it · done ≈ \($0)" }
+        }
         if more == 0 {
             let head = paused > 0 ? "\(paused) paused after it" : "Nothing after it"
             return finish.map { "\(head) · done ≈ \($0)" } ?? (paused > 0 ? head : nil)
@@ -277,6 +292,11 @@ public enum RenderHistory {
     public static func audioS(_ job: JobSummary) -> Double {
         let chapters = job.chapters.compactMap(\.durationS).reduce(0, +)
         return chapters > 0 ? chapters : (job.audioDoneS ?? 0)
+    }
+
+    /// The speech check ran on its chapters (they report units or an error rate).
+    public static func wasChecked(_ job: JobSummary) -> Bool {
+        job.chapters.contains { $0.units != nil || $0.wer != nil }
     }
 
     /// "3 paragraphs failed the check"; nil when none did.

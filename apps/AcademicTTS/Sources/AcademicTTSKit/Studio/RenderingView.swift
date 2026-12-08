@@ -194,8 +194,11 @@ private struct NowRenderingCard: View {
 
     /// Paused for Zotero / waiting / paused by you / queue paused / failed.
     private func stateLine(_ job: JobSummary) -> String? {
-        if job.pauseReason == .held || (held && job.status != .running) {
+        if job.pauseReason == .held {
             return "Queue paused: this render stopped after its paragraph. Resume the queue to go on."
+        }
+        if held && job.status == .queued {
+            return "Queue paused: this render starts when you resume the queue."
         }
         switch job.status {
         case .paused where job.pauseReason == .zotero: return "Paused: you're reading in Zotero. It picks up after a quiet minute."
@@ -532,6 +535,7 @@ struct Sparkline: View {
 // MARK: - Queue
 
 private struct QueueCard: View {
+    static let endTarget = "end of queue"
     @Environment(AppState.self) private var state
     var queue: RenderQueue
     @State private var removing: JobSummary?
@@ -566,8 +570,18 @@ private struct QueueCard: View {
                                 return true
                             } isTargeted: { dropTarget = $0 ? entry.id : (dropTarget == entry.id ? nil : dropTarget) }
                     }
-                    Text("Drag rows to change the order, or use the arrows. The render that is running always finishes first.")
-                        .font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 2)
+                    Text("Drag rows to change the order (drop here for last), or use the arrows. The render that is running always finishes first.")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 4)
+                        .overlay(alignment: .top) {
+                            if dropTarget == Self.endTarget { Rectangle().fill(Tint.blue).frame(height: 2) }
+                        }
+                        .dropDestination(for: String.self) { ids, _ in
+                            guard let id = ids.first else { return false }
+                            Task { await state.move(id, .before(nil)) }
+                            return true
+                        } isTargeted: { dropTarget = $0 ? Self.endTarget : (dropTarget == Self.endTarget ? nil : dropTarget) }
                 }
             }
         }
@@ -848,7 +862,9 @@ private struct HistoryRow: View {
         case .cancelled:
             return ("Cancelled at \(Format.percent(job.progress))", .secondary, "Chapters it finished stay on disk")
         default:
-            guard let text = RenderHistory.issueText(job) else { return ("No problems", .secondary, "Every paragraph passed the speech check") }
+            guard let text = RenderHistory.issueText(job) else {
+                return RenderHistory.wasChecked(job) ? ("No problems", .secondary, "Every paragraph passed the speech check") : nil
+            }
             let lines = job.chapters.filter { $0.failedUnits > 0 }.flatMap { c in
                 ["\(c.listTitle):"] + ChapterStateText.issueLines(c.issues).map { "  \($0)" }
             }

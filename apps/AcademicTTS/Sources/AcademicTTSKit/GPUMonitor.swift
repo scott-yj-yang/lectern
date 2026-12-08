@@ -94,7 +94,8 @@ public final class GPUMonitor {
         guard task == nil else { return }
         task = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.sampleNow()
+                guard let self else { return }
+                await self.sampleNow()
                 try? await Task.sleep(for: Self.interval)
             }
         }

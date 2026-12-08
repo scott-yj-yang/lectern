@@ -287,7 +287,9 @@ public final class AppState {
                 renderDraft.voice = p.defaultVoice
             }
         }
-        for job in await jobsTask ?? [] where jobs[job.id] == nil { jobs[job.id] = job }
+        // The list wins over what was kept from before a reconnect (jobs may have finished, been
+        // cancelled or re-saved while the app wasn't listening).
+        for job in await jobsTask ?? [] { jobs[job.id] = job }
         await refreshQueue()
         settleLanding()
         if loaded { awaitingLanding = false }
@@ -853,8 +855,11 @@ public final class AppState {
     public func refreshQueue() async {
         guard !isPreview else { return }
         do {
-            queue = try await client.queue()
+            let fresh = try await client.queue()
+            queue = fresh
             queueSupported = true
+            // Jobs the stream hasn't told us about yet (the stream stays the newer source for the rest).
+            for entry in fresh.jobs where jobs[entry.id] == nil { jobs[entry.id] = entry.job }
         } catch APIClientError.http(404, _) {
             queueSupported = false
             queue = nil

@@ -142,9 +142,11 @@ struct QueueModelTests {
         #expect(q.current?.id == "run")
         #expect(q.upNext.map(\.id) == ["p", "q"])
         // Held: the stopped render is not running; nothing is pinned, it still shows as current.
-        let held = Self.queue([Self.job("run", status: .queued, reason: .held, progress: 0.4), Self.job("q")], held: true)
-        #expect(held.pinnedIDs.isEmpty)
+        // Held: the stopped render stays first (it goes on when you resume); still current.
+        let held = Self.queue([Self.job("run", status: .queued, reason: .held, progress: 0.4), Self.job("q"), Self.job("r")], held: true)
+        #expect(held.pinnedIDs == ["run"])
         #expect(held.current?.id == "run")
+        #expect(QueueOrder.runNext("r", in: held.jobs.map(\.id), pinned: held.pinnedIDs) == ["run", "r", "q"])
         // Paused by you is skipped: the next one is current.
         let skipped = Self.queue([Self.job("p", status: .paused, reason: .user), Self.job("q")])
         #expect(skipped.current?.id == "q")
@@ -211,6 +213,15 @@ struct QueueModelTests {
                 == "The queue is paused: starts when you resume it")
     }
 
+    /// Nothing estimated (an older service, or before the queue was read): no made-up times.
+    @Test func noEstimatesNoTimes() {
+        let q = RenderQueue.derived(from: [Self.job("run", status: .running), Self.job("q")])
+        let p = QueuePlacement.estimate(queue: q, words: 1_000, extraS: 0, now: Self.now)
+        #expect(!p.estimated)
+        #expect(p.text(now: Date(timeIntervalSince1970: Self.now), calendar: Self.utc, locale: Self.gb) == "Starts after 2 renders")
+        #expect(QueuePlacement.estimate(queue: RenderQueue(), words: 1_000, extraS: 0, now: Self.now).estimated)
+    }
+
     /// Without a finish estimate for the queue, the jobs' remaining time is added up.
     @Test func startFallsBackToRemainingTimes() {
         var q = Self.queue([Self.job("run", status: .running), Self.job("q")], finish: nil)
@@ -222,14 +233,14 @@ struct QueueModelTests {
     // MARK: Panel
 
     @Test func panelLineSaysWhatComesNext() {
-        func line(_ q: RenderQueue?) -> String? {
-            QueueText.panelLine(q, now: Date(timeIntervalSince1970: Self.now), calendar: Self.utc, locale: Self.gb)
+        func line(_ q: RenderQueue?, shown: String? = "run") -> String? {
+            QueueText.panelLine(q, after: shown, now: Date(timeIntervalSince1970: Self.now), calendar: Self.utc, locale: Self.gb)
         }
         let three = Self.queue([Self.job("run", status: .running), Self.job("a"), Self.job("b")], finish: Self.now + 14 * 3_600)
         #expect(line(three) == "Then 2 more · all done ≈ Wed 0:00")
         #expect(line(Self.queue([Self.job("run", status: .running)], finish: Self.now + 3_600)) == "Nothing after it · done ≈ 11:00")
         #expect(line(Self.queue([Self.job("run", status: .running), Self.job("a")], finish: nil)) == "Then 1 more")
-        #expect(line(Self.queue([Self.job("run", status: .queued, reason: .held), Self.job("a")], held: true)) == "Queue paused · 2 waiting")
+        #expect(line(Self.queue([Self.job("run", status: .queued, reason: .held), Self.job("a")], held: true)) == "Queue paused · 1 more waiting")
         #expect(line(RenderQueue()) == nil)
         #expect(line(nil) == nil)
         // Renders you paused wait for you, not in line.
@@ -239,6 +250,12 @@ struct QueueModelTests {
         let onlyPaused = Self.queue([Self.job("run", status: .running), Self.job("p", status: .paused, reason: .user)],
                                     finish: Self.now + 3_600)
         #expect(line(onlyPaused) == "1 paused after it · done ≈ 11:00")
+        // The panel shows a render you paused: it isn't "after" itself.
+        let mine = Self.queue([Self.job("p", status: .paused, reason: .user)], finish: nil)
+        #expect(line(mine, shown: "p") == nil)
+        // The panel shows a take: every render in the queue comes after it.
+        let behindTake = Self.queue([Self.job("a", status: .paused, reason: .take), Self.job("b")], finish: Self.now + 3_600)
+        #expect(line(behindTake, shown: "take") == "Then 2 more · all done ≈ 11:00")
     }
 
     @Test func queueSummaryForThePage() {
@@ -271,5 +288,10 @@ struct QueueModelTests {
         #expect(RenderHistory.audioS(done) == 150)
         #expect(RenderHistory.issueText(done) == "3 paragraphs failed the check")
         #expect(RenderHistory.issueText(Self.job("x", status: .done)) == nil)
+        // "No problems" only when the speech check ran.
+        #expect(RenderHistory.wasChecked(done) == false)
+        let checked = Self.job("c", status: .done, chapters: [ChapterProgress(sectionId: "s1", title: "1", status: .done, progress: 1,
+                                                                                durationS: 9, units: 30, wer: 0.02)])
+        #expect(RenderHistory.wasChecked(checked))
     }
 }
