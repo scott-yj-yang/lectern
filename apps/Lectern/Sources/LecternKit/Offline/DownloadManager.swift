@@ -15,13 +15,27 @@ public enum DownloadJob: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// `<store root>/queue.json`: the downloads not done yet, in order, the running one first. Written and read with plain
-/// JSON coders (no snake case), here and in the tests alike: `encoded()` and `decoded(from:)`.
+/// A downloaded chapter, named for the word-timing follow-up.
+public struct ChapterRef: Codable, Hashable, Sendable {
+    public var bookID: String
+    public var sectionID: String
+
+    public init(bookID: String, sectionID: String) {
+        self.bookID = bookID
+        self.sectionID = sectionID
+    }
+}
+
+/// `<store root>/queue.json`: the downloads not done yet, in order, the running one first, then the chapters waiting to
+/// have their words timed (`aligns`; missing in a file saved before they existed). Written and read with plain JSON
+/// coders (no snake case), here and in the tests alike: `encoded()` and `decoded(from:)`.
 public struct DownloadQueueFile: Codable, Equatable, Sendable {
     public var jobs: [DownloadJob]
+    public var aligns: [ChapterRef] = []
 
-    public init(jobs: [DownloadJob]) {
+    public init(jobs: [DownloadJob], aligns: [ChapterRef] = []) {
         self.jobs = jobs
+        self.aligns = aligns
     }
 
     public func encoded() throws -> Data {
@@ -32,6 +46,14 @@ public struct DownloadQueueFile: Codable, Equatable, Sendable {
 
     public static func decoded(from data: Data) throws -> DownloadQueueFile {
         try JSONDecoder().decode(DownloadQueueFile.self, from: data)
+    }
+}
+
+extension DownloadQueueFile {
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        jobs = try values.decode([DownloadJob].self, forKey: .jobs)
+        aligns = try values.decodeIfPresent([ChapterRef].self, forKey: .aligns) ?? []
     }
 }
 
@@ -84,6 +106,12 @@ public final class DownloadManager {
     public private(set) var fraction: Double = 0
     /// Why the last job failed; cleared when downloading starts again.
     public private(set) var lastError: String?
+    /// The downloaded chapters waiting to have their words timed, in order; the one being timed stays first until it
+    /// ends. Mirrored to `queue.json`.
+    public private(set) var aligns: [ChapterRef] = []
+    /// Seconds between looks at a running align job.
+    @ObservationIgnored public var alignPoll: Double = 10
+    @ObservationIgnored public var sleep: @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     /// Called with the book's id after each job that ended (stored or failed; not when cancelled or stopped).
     @ObservationIgnored public var onChange: (@MainActor (String) -> Void)?
 
@@ -100,6 +128,8 @@ public final class DownloadManager {
     /// Bumped whenever `fraction` starts over, so a progress report from before is dropped.
     @ObservationIgnored private var progressGeneration = 0
     @ObservationIgnored private var loadedQueueFile = false
+    /// The align being asked for or waited on (it is `aligns.first`).
+    @ObservationIgnored private var aligning: ChapterRef?
 
     static let queueFileName = "queue.json"
     static let log = Logger(subsystem: "local.lectern.app", category: "downloads")
@@ -147,7 +177,7 @@ public final class DownloadManager {
     /// Drops the book's jobs, stops its running one at the next chunk, and deletes what they left half written (all of
     /// it for a book not downloaded yet).
     public func cancel(bookID: String) {
-        setQueue(queue.filter { $0.bookID != bookID })
+        setQueue(queue.filter { $0.bookID != bookID }, aligns: aligns.filter { $0.bookID != bookID })
         if current?.bookID == bookID {
             runningCancelled = true
             running?.cancel()                 // cleaned up once it has stopped
@@ -174,7 +204,7 @@ public final class DownloadManager {
         startWorker()
     }
 
-    /// Returns once the queue is empty, or processing stopped (the Studio can't be reached, or refused the key).
+    /// Returns once the downloads and the aligns after them are done, or processing stopped (the Studio can't be reached, or refused the key).
     public func idle() async {
         while let worker { await worker.value }
     }
@@ -203,29 +233,33 @@ public final class DownloadManager {
             return
         }
         let merged = saved.jobs + queue.filter { !saved.jobs.contains($0) }
-        if merged != queue { setQueue(merged) }
+        let savedAligns = saved.aligns.filter { OfflineStore.isSafe($0.bookID) && OfflineStore.isSafe($0.sectionID) }
+        let mergedAligns = savedAligns + aligns.filter { !savedAligns.contains($0) }
+        if merged != queue || mergedAligns != aligns { setQueue(merged, aligns: mergedAligns) }
     }
 
-    private func setQueue(_ jobs: [DownloadJob]) {
+    private func setQueue(_ jobs: [DownloadJob], aligns newAligns: [ChapterRef]? = nil) {
         queue = jobs
+        if let newAligns { aligns = newAligns }
         persist()
     }
 
     private func persist() {
         do {
-            try store.writeRootFile(DownloadQueueFile(jobs: queue).encoded(), name: Self.queueFileName)
+            try store.writeRootFile(DownloadQueueFile(jobs: queue, aligns: aligns).encoded(), name: Self.queueFileName)
         } catch {
             Self.log.error("the download queue wasn't saved: \(String(describing: type(of: error)), privacy: .public)")
         }
     }
 
     private func startWorker() {
-        guard worker == nil, !queue.isEmpty else { return }
+        guard worker == nil, !queue.isEmpty || !aligns.isEmpty else { return }
         lastError = nil
         worker = Task { await self.drain() }
     }
 
-    /// Runs the queue's first job until the queue is empty or a job stops on a lost connection or a refused key (that job
+    /// Runs the queue's first job until the queue is empty, then the aligns one at a time (a download asked for meanwhile
+    /// goes first), or until a job stops on a lost connection or a refused key (that job
     /// and the rest stay queued). Each job runs in its own task, so cancelling one book leaves the others running.
     private func drain() async {
         defer {
@@ -233,7 +267,11 @@ public final class DownloadManager {
             current = nil
             restartFraction()
         }
-        while let job = queue.first {
+        while !queue.isEmpty || !aligns.isEmpty {
+            guard let job = queue.first else {
+                guard await alignFirst() else { return }
+                continue
+            }
             current = job
             runningCancelled = false
             restartFraction()
@@ -401,6 +439,7 @@ public final class DownloadManager {
                         try commit(bookID, sectionID, reading: raw,
                                    chapter: OfflineChapter(jobId: jobID, bytes: bytes, durationS: rendered.durationS,
                                                            timing: second.timing, downloadedAt: Date().timeIntervalSince1970))
+                        if second.timing.canImprove { askForWords(ChapterRef(bookID: bookID, sectionID: sectionID)) }
                         return
                     }
                 }
@@ -456,6 +495,76 @@ public final class DownloadManager {
             throw error
         }
         manifest.chapters[sectionID] = chapter
+        try store.saveManifest(manifest)
+    }
+
+    // MARK: Word timings
+
+    /// Queues the chapter to have its words timed, unless it already waits (the one being timed now doesn't count: it
+    /// may be timing an older render).
+    private func askForWords(_ chapter: ChapterRef) {
+        let waiting = aligning != nil && aligns.first == aligning ? aligns.dropFirst() : aligns[...]
+        if !waiting.contains(chapter) { setQueue(queue, aligns: aligns + [chapter]) }
+    }
+
+    /// Times the first queued chapter: asks the Studio to align it, looks every `alignPoll` seconds until the job ends,
+    /// then takes the better reading. Returns false when processing must stop (the Studio can't be reached or refused
+    /// the key); the chapter stays queued then. The Studio's own answer that it won't, or can't, drops the chapter (a
+    /// "turned off" answer, every chapter).
+    private func alignFirst() async -> Bool {
+        guard let chapter = aligns.first else { return true }
+        aligning = chapter
+        defer { aligning = nil }
+        do {
+            var job = try await client.align(bookID: chapter.bookID, sectionID: chapter.sectionID)
+            while job.status.isActive {
+                try await sleep(alignPoll)
+                job = try await client.job(id: job.id)
+            }
+            if job.status == .done {
+                try await takeWords(chapter)
+                onChange?(chapter.bookID)
+            }
+            dropAlign(chapter)
+        } catch APIClientError.unreachable, is CancellationError {
+            Self.log.info("word timings stopped: the Studio can't be reached")
+            return false
+        } catch APIClientError.unauthorized, APIClientError.refused {
+            Self.log.error("word timings stopped: the Studio refused the key")
+            return false
+        } catch {
+            Self.log.error("word timing dropped: \(Self.code(error), privacy: .public)")
+            if case APIClientError.http(409, let message) = error, message.contains("turned off") {
+                setQueue(queue, aligns: [])
+            } else {
+                dropAlign(chapter)
+            }
+        }
+        return true
+    }
+
+    private func dropAlign(_ chapter: ChapterRef) {
+        guard let at = aligns.firstIndex(of: chapter) else { return }
+        var rest = aligns
+        rest.remove(at: at)
+        setQueue(queue, aligns: rest)
+    }
+
+    /// The reading again, over the stored one, when it is the render stored for the chapter (job id and length); the
+    /// manifest follows. Both checks and both writes happen without a suspension between them.
+    private func takeWords(_ chapter: ChapterRef) async throws {
+        let path = "/studio/books/\(chapter.bookID)/sections/\(chapter.sectionID)/reading"
+        let raw = try await client.rawJSON(path: path)
+        let reading = try decode(SectionReading.self, raw, path: path)
+        guard reading.isPlayable, let audio = reading.audio,
+              var manifest = store.manifest(bookID: chapter.bookID),
+              var stored = manifest.chapters[chapter.sectionID], stored.jobId == audio.jobId,
+              let had = store.reading(bookID: chapter.bookID, sectionID: chapter.sectionID)?.audio, had.isSameRender(as: audio),
+              store.chapterAudio(bookID: chapter.bookID, sectionID: chapter.sectionID) != nil
+        else { return }
+        try store.write(raw, "chapters/\(chapter.sectionID).reading.json", bookID: chapter.bookID)
+        stored.timing = reading.timing
+        manifest.chapters[chapter.sectionID] = stored
         try store.saveManifest(manifest)
     }
 
