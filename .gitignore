@@ -35,3 +35,6 @@ results/cues/_archive/
 
 # Agent worktrees (local only)
 .worktrees/
+
+# Docs site: local preview link to docs/images (the Pages workflow copies them instead)
+/site/images

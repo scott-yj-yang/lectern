@@ -70,8 +70,9 @@ struct ReaderPageTests {
         let json = try #require(JSONSerialization.jsonObject(with: Data(sync.json.utf8)) as? [String: Any])
         #expect(json["playable"] as? Bool == true)
         #expect((json["paragraphs"] as? [[String: Any]])?.first?["text"] as? String == "Chapter 3. Snow-Storms.")
-        // Not rendered: the page shows, nothing plays.
-        #expect(!ReaderPageSync(document: ReaderDocument(bookID: book, text: PreviewData.bigTreesText)).playable)
+        // Not rendered: read live, so a click plays there too (the title is the page's heading).
+        let live = ReaderPageSync(document: ReaderDocument(bookID: book, text: PreviewData.bigTreesText, title: "Chapter 7. The Big Trees."))
+        #expect(live.playable && live.paragraphs.first?.pid == "s09.title")
         #expect(ReaderPageSync(document: nil).paragraphs.isEmpty)
     }
 

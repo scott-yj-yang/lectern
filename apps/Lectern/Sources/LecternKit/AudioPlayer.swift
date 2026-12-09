@@ -2,12 +2,29 @@ import AVFoundation
 import Foundation
 import Observation
 
-/// Plays a downloaded take or chapter file (never a URL carrying the token).
+/// Plays a downloaded take or chapter file (never a URL carrying the token), or a chapter read
+/// live: its pieces (`LivePlan`) queued back to back as they come from the service, so the next
+/// one starts without a gap (an `AVQueuePlayer` loads it ahead).
 @MainActor @Observable
 public final class AudioPlayer {
     public enum Item: Equatable, Sendable {
         case take(String)
         case chapter(bookID: String, sectionID: String)
+        /// A chapter read live (live-reading round): `piece` says which of its pieces is playing.
+        case live(bookID: String, sectionID: String)
+
+        public var isLive: Bool {
+            if case .live = self { return true }
+            return false
+        }
+
+        /// The chapter it plays (rendered or live); nil for a take.
+        public var chapter: (bookID: String, sectionID: String)? {
+            switch self {
+            case .chapter(let bookID, let sectionID), .live(let bookID, let sectionID): return (bookID, sectionID)
+            case .take: return nil
+            }
+        }
     }
 
     public private(set) var item: Item?
@@ -23,10 +40,21 @@ public final class AudioPlayer {
 
     /// Called when an item plays to its end (the Read page goes on to the next chapter).
     @ObservationIgnored public var onFinish: (@MainActor (Item) -> Void)?
+    /// Live: called when a piece has played to its end (or couldn't be played), with its index.
+    @ObservationIgnored public var onPieceEnded: (@MainActor (Item, Int) -> Void)?
 
-    @ObservationIgnored private let player = AVPlayer()
+    /// Live: the piece playing (nil while none is: waiting for the next one, or not live).
+    public private(set) var piece: Int?
+    /// Live: everything queued has been played; the next piece hasn't come yet.
+    public private(set) var isStarved = false
+
+    @ObservationIgnored private let player = AVQueuePlayer()
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
+    /// Live: the queued pieces in order (the first is playing), with their observers.
+    @ObservationIgnored private var queued: [(index: Int, item: AVPlayerItem, observers: [any NSObjectProtocol], status: NSKeyValueObservation)] = []
+    /// Previews: the live piece shown.
+    @ObservationIgnored private var previewPiece: Int?
 
     public init() {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
@@ -57,7 +85,8 @@ public final class AudioPlayer {
 
     /// Previews and snapshots: pretend a take is loaded at `time` without loading audio.
     public func showPreview(take: Take, at time: Double, playing: Bool) {
-        player.replaceCurrentItem(with: nil)
+        clearPieces()
+        player.removeAllItems()
         isPreview = true
         item = .take(take.id)
         title = take.displayName
@@ -70,9 +99,11 @@ public final class AudioPlayer {
         }
     }
 
-    /// Previews and snapshots: pretend a chapter (or any item) is loaded at `time`.
-    public func showPreview(item: Item, title: String, duration: Double, at time: Double, playing: Bool) {
-        player.replaceCurrentItem(with: nil)
+    /// Previews and snapshots: pretend a chapter (or any item) is loaded at `time`; for a live
+    /// chapter, `piece` is the piece playing (nil: waiting for it).
+    public func showPreview(item: Item, title: String, duration: Double, at time: Double, playing: Bool, piece: Int? = nil) {
+        clearPieces()
+        player.removeAllItems()
         isPreview = true
         self.item = item
         self.title = title
@@ -80,15 +111,20 @@ public final class AudioPlayer {
         currentTime = time
         isPlaying = playing
         waveform = []
+        previewPiece = piece
+        self.piece = piece
+        isStarved = item.isLive && piece == nil
     }
 
     public func load(file: URL, item: Item, title: String, startAt: Double = 0, autoplay: Bool = true,
                      waveform wantsWaveform: Bool = false) {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        clearPieces()
         isPreview = false
         seekTarget = nil
         let playerItem = AVPlayerItem(url: file)
-        player.replaceCurrentItem(with: playerItem)
+        player.removeAllItems()
+        player.insert(playerItem, after: nil)
         self.item = item
         self.title = title
         self.currentTime = startAt
@@ -113,6 +149,10 @@ public final class AudioPlayer {
     }
 
     public func play() {
+        if item?.isLive == true, player.currentItem == nil {
+            isPlaying = true   // waiting for a piece: it plays when it comes
+            return
+        }
         guard player.currentItem != nil else { return }
         if duration > 0, currentTime >= duration - 0.05 { seek(to: 0) }
         player.playImmediately(atRate: rate)
@@ -146,7 +186,8 @@ public final class AudioPlayer {
         pause()
         isPreview = false
         seekTarget = nil
-        player.replaceCurrentItem(with: nil)
+        clearPieces()
+        player.removeAllItems()
         item = nil
         title = ""
         currentTime = 0
@@ -158,6 +199,101 @@ public final class AudioPlayer {
         guard seconds.isFinite, player.currentItem != nil else { return }
         if seekTarget == nil { currentTime = seconds }  // mid-seek the clock still reads the old time
         isPlaying = player.rate != 0
+    }
+
+    // MARK: Live pieces
+
+    /// Starts a live chapter (or jumps in it): nothing queued yet, playing as soon as a piece comes.
+    public func beginLive(item: Item, title: String) {
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        clearPieces()
+        player.removeAllItems()
+        isPreview = false
+        seekTarget = nil
+        previewPiece = nil
+        self.item = item
+        self.title = title
+        currentTime = 0
+        duration = 0
+        waveform = []
+        piece = nil
+        isStarved = true
+        isPlaying = true
+    }
+
+    /// The pieces queued, the playing one first.
+    public var queuedPieces: [Int] { queued.map(\.index) }
+
+    /// Queues a live piece after the others. The first one plays at once (from `startAt`) unless
+    /// you paused.
+    public func appendPiece(_ index: Int, file: URL, startAt: Double = 0) {
+        guard item?.isLive == true, !isPreview else { return }
+        let playerItem = AVPlayerItem(url: file)
+        let id = ObjectIdentifier(playerItem)
+        let center = NotificationCenter.default
+        let ended = center.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: playerItem, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pieceEnded(id) }
+        }
+        let failed = center.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: playerItem, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pieceEnded(id) }
+        }
+        let status = playerItem.observe(\.status) { [weak self] observed, _ in
+            guard observed.status == .failed else { return }
+            Task { @MainActor in self?.pieceEnded(id) }   // a piece that can't be read is skipped
+        }
+        let wasEmpty = queued.isEmpty
+        queued.append((index, playerItem, [ended, failed], status))
+        player.insert(playerItem, after: player.items().last)
+        guard wasEmpty else { return }
+        isStarved = false
+        piece = index
+        currentTime = startAt
+        duration = 0
+        if startAt > 0 { seek(to: startAt) }
+        if isPlaying { player.playImmediately(atRate: rate) }
+    }
+
+    /// Live: the piece playing and the time in it (AVPlayer's clock, for the highlight).
+    public func livePosition() -> (piece: Int, time: Double)? {
+        guard item?.isLive == true else { return nil }
+        if isPreview { return previewPiece.map { ($0, currentTime) } }
+        guard let first = queued.first, player.currentItem === first.item else { return nil }
+        return (first.index, playbackTime())
+    }
+
+    private func pieceEnded(_ id: ObjectIdentifier) {
+        guard let position = queued.firstIndex(where: { ObjectIdentifier($0.item) == id }), let item else { return }
+        let ended = queued[position]
+        let playerItem = ended.item
+        // Pieces before it were skipped by AVQueuePlayer too (they failed): drop them as well.
+        for entry in queued[...position] { forget(entry) }
+        queued.removeFirst(position + 1)
+        if player.items().contains(playerItem) { player.remove(playerItem) }
+        seekTarget = nil
+        currentTime = 0
+        duration = 0
+        if let next = queued.first {
+            piece = next.index
+            if isPlaying, player.rate == 0 { player.playImmediately(atRate: rate) }
+        } else {
+            piece = nil
+            isStarved = true   // `isPlaying` keeps saying what you want: the next piece plays when it comes
+        }
+        onPieceEnded?(item, ended.index)
+    }
+
+    private func forget(_ entry: (index: Int, item: AVPlayerItem, observers: [any NSObjectProtocol], status: NSKeyValueObservation)) {
+        for observer in entry.observers { NotificationCenter.default.removeObserver(observer) }
+        entry.status.invalidate()
+    }
+
+    private func clearPieces() {
+        for entry in queued { forget(entry) }
+        queued = []
+        piece = nil
+        isStarved = false
+        previewPiece = nil
     }
 
     private func didEnd() {

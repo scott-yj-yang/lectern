@@ -111,10 +111,16 @@ folder or the `.m4b` in Books, or delete.
 
 **Read along.** Read the book in the app — the extracted text in a calm serif column, or the
 EPUB's original pages — and click any sentence of a rendered chapter to hear the audiobook from
-there, with the sentence and word highlighted and the page following the voice. Select a few
-sentences and *Tune This Passage* takes them straight to Tune.
+there, with the sentence and word highlighted and the page following the voice. A chapter that
+isn't rendered yet plays too: Drama 3 reads it live, like OpenReader in Zotero (no LLM, no job;
+renders pause while you listen). At a chapter's end it goes on into the next one. Scroll, or turn
+**Pages** like in Books — two side by side on a wide window, turned with the arrow keys, a swipe or
+a click in the margin, and turned for you as the voice reads. Select a few sentences and *Tune
+This Passage* takes them straight to Tune.
 
 <p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the contents with rendered chapters marked, the chapter text with the sentence and word being read highlighted, and the chapter's player"></p>
+
+<p align="center"><img src="docs/images/read-pages.png" width="860" alt="The Read page in Pages: the chapter as two pages side by side, the sentence and word being read highlighted, page numbers under the pages"></p>
 
 Under the hood: cue calibration measured on this Mac (which cues Drama 3 actually honors), a
 Whisper check of every paragraph (regenerated once above 12 % word errors), word timings from a
@@ -205,13 +211,21 @@ lectern status                       service, loaded models, memory, cache
 lectern load drama3-bf16 | unload    load now / free memory now
 lectern idle 30 | 2h | never         release the model after this long without requests
 lectern start | stop | restart       the service (launchd)
-lectern studio import PATH           add a book (EPUB or PDF)
+lectern studio books | sections BOOK the library; a book's sections, what is rendered and still to do
+lectern studio import PATH…          add books (EPUB/PDF files, Apple Books .epub folders, folders)
 lectern studio sample BOOK …         takes at several expressiveness levels + an HTML comparison
-lectern studio render BOOK …         render chapters (also from the Studio)
-lectern studio jobs | status         what's running and what's queued
+lectern studio render BOOK… --todo   render what is still to do, in several books at once
+lectern studio jobs | job | queue    what's running and queued, with ETAs; reorder or hold the queue
+lectern studio wait | pause | resume | cancel    one job, several, a book's, or --all
+lectern studio outputs | takes | transcripts     where the audiobooks are; export takes and transcripts
 lectern studio align-takes           word timings for takes made before they existed
+lectern mcp                          the same, as an MCP server for AI agents
 lectern logs [-f] | doctor | contract-test | token [--show | --rotate]
 ```
+
+Every `lectern studio` command takes `--json` for scripts and agents. All of them, and the MCP server
+(`claude mcp add lectern -- lectern mcp`): [docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#command-line-and-automation)
+and [docs/AGENTS.md](docs/AGENTS.md).
 
 Processes show as **`lectern-service`** (service) and **`Lectern`** (app) in Activity Monitor.
 <!-- lectern-rename: off -->

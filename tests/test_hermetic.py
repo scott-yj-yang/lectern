@@ -24,3 +24,13 @@ def test_the_app_under_test_never_reaches_the_real_lm_studio(client):
     assert llm.base_url != "http://127.0.0.1:1234"
     assert not llm.lms_path.exists()
     assert llm.unload() is False   # unreachable server, no CLI: nothing of the live service is touched
+
+
+def test_the_cli_never_reaches_the_live_service():
+    """`lectern studio …` and `lectern mcp` talk to the service through `cli.api`; in tests it points at a
+    closed port, so a test that forgets its fake gets "unreachable" instead of driving live renders."""
+    from lectern import cli
+
+    assert cli._base() == "http://127.0.0.1:9"
+    code, body = cli.api("GET", "/studio/jobs", timeout=2)
+    assert code == 0 and "error" in body

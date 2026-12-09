@@ -297,7 +297,36 @@ enum Snapshot {
             await state.openReaderSection("s09", bookID: bookID)
             state.changeReaderPlace(bookID: bookID) { $0.theme = nil; $0.textSize = ReaderTextSize.standard }
             await shot("studio-read-not-rendered", 1.6)
+            // Chapter 7 isn't rendered: a click on a sentence of ¶ 2 reads it live with Drama 3.
+            if let doc = state.readerDocument(bookID: bookID, sectionID: "s09"), doc.segments.count > 2 {
+                await state.playReader(doc, segment: 2, target: .sentence(5))
+            }
+            await shot("studio-read-live", 1.6)
+            state.player.stop()
+            // The end of chapter 1 with "Continue to Next Chapter" off: the next one, a click away.
+            state.setReaderContinues(false)
+            await state.openReaderSection("s03", bookID: bookID)
+            if let doc = state.readerDocument(bookID: bookID, sectionID: "s03"), let audio = doc.audio, let item = doc.item {
+                await state.playReader(doc, at: max(0, audio.durationS - 1.5))
+                state.player.pause()
+                await state.continueReading(after: item)
+            }
+            await shot("studio-read-chapter-end", 1.6)
+            state.player.stop()
+            state.setReaderContinues(true)
+            // Pages: chapter 3 as two pages side by side (contents hidden), the sentence being read
+            // highlighted.
             await state.openReaderSection("s05", bookID: bookID)
+            state.readerShowsContents = false
+            state.changeReaderPlace(bookID: bookID) { $0.layout = .pages }
+            if let doc = state.readerDocument(bookID: bookID, sectionID: "s05"), doc.segments.count > 3,
+               doc.segments[3].words.count > 40 {
+                await state.playReader(doc, at: doc.segments[3].words[40].t0 + 0.05)
+            }
+            await shot("studio-read-pages", 1.6)
+            state.player.stop()
+            state.readerShowsContents = true
+            state.changeReaderPlace(bookID: bookID) { $0.layout = .scroll }
         }
         state.player.stop()
     }

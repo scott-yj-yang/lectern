@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Upgrading to Lectern</title>
+  <meta name="description" content="Move a Mac set up under Lectern's old name to the new names with lectern migrate.">
+  <meta name="theme-color" content="#f5f6f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#172030" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="masthead">
+  <div class="wrap masthead__inner">
+    <a class="brand" href="../" aria-label="Lectern home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path class="desk" d="M3.5 13.2 27.8 6.4v4.1L3.5 17.3Z" stroke-width="1.8" stroke-linejoin="round"/><path class="stand" d="M16 15.6V27.2M9.6 27.6h12.8" stroke-width="2.8" stroke-linecap="round"/></svg>
+      Lectern
+    </a>
+    <nav class="sitenav" aria-label="Site">
+      <ul>
+        <li><a href="install.html">Install</a></li>
+        <li><a href="zotero.html">Zotero</a></li>
+        <li><a href="studio.html"><span class="long">Audiobook </span>Studio</a></li>
+        <li><a href="./" aria-current="true">Docs</a></li>
+        <li><a href="https://github.com/scott-yj-yang/lectern">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="docnav" aria-label="Documentation">
+    <div class="docnav__inner">
+      <details open>
+        <summary>Documentation pages</summary>
+        <ul>
+          <li><a href="./">Overview</a></li>
+          <li><a href="install.html">Install</a></li>
+          <li><a href="zotero.html">Zotero and OpenReader</a></li>
+          <li><a href="studio.html">Audiobook Studio</a></li>
+          <li><a href="cli.html">Command line</a></li>
+          <li><a href="troubleshooting.html">Troubleshooting</a></li>
+          <li><a href="upgrading.html" aria-current="page">Upgrading</a></li>
+          <li><a href="privacy.html">Privacy and how it works</a></li>
+        </ul>
+      </details>
+    </div>
+  </nav>
+
+  <main id="main" class="doc">
+<!-- lectern-rename: off -->
+    <h1>Upgrading to Lectern</h1>
+    <p class="lead">Lectern was called <strong>Academic TTS</strong> until December 2026: package <code>academic_tts</code>, command <code>atts</code>, app <code>~/Applications/Academic TTS.app</code>, data in <code>~/Library/Application Support/academic-tts</code>. A Mac set up under those names moves to the new ones with one command, <code>lectern migrate</code>.</p>
+
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#keeps">What keeps working</a></li>
+        <li><a href="#upgrade">Upgrade</a></li>
+        <li><a href="#steps">What the migration does</a></li>
+        <li><a href="#check">Check OpenReader afterwards</a></li>
+        <li><a href="#left">Left behind on purpose</a></li>
+        <li><a href="#rollback">Rolling back</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="keeps">What keeps working</h2>
+    <ul>
+      <li><strong>OpenReader needs no changes.</strong> Same URL and port, same API key (the token moves with the data folder), and the model id <code>academic-tts</code> is still accepted. New setups use <code>lectern</code>.</li>
+      <li><strong><code>atts</code> still works</strong>, as an alias of <code>lectern</code>.</li>
+      <li>The Tailscale Serve route, the pinned model weights, your audiobooks in <code>~/Audiobooks</code>, and every book, take and render job. A render that was waiting resumes by itself.</li>
+      <li>The old <code>ATTS_CONFIG_DIR</code>, <code>ATTS_LOG_DIR</code> and <code>ATTS_ALLOW_NONLOCAL</code> variables are still read when the <code>LECTERN_*</code> name isn’t set, and requests may still send <code>X-ATTS-*</code> headers.</li>
+    </ul>
+
+    <h2 id="upgrade">Upgrade</h2>
+    <p>The service runs from the repository’s folder, so check out the new code first, and do it when nothing is rendering: the migration stops the service.</p>
+<pre data-copy><code>cd path/to/your/clone
+atts studio jobs                       <span class="c"># nothing running? Otherwise pause it on the Rendering page</span>
+git switch master &amp;&amp; git pull
+uv sync --frozen --extra dev           <span class="c"># installs the lectern package; atts now runs Lectern too</span>
+.venv/bin/lectern migrate --dry-run    <span class="c"># read the plan; changes nothing</span>
+.venv/bin/lectern migrate              <span class="c"># do it, printing each step</span>
+lectern doctor</code></pre>
+    <p>Between <code>git switch</code> and <code>lectern migrate</code>, the old service keeps running the code it already loaded; don’t restart it in between. If it was restarted anyway, <code>lectern migrate</code> still works.</p>
+    <p class="note"><code>lectern install</code> runs the migration too when it finds the old names. The migration refuses while a render, take or calibration is running or waiting; pause it (or the queue) and run it again, or use <code>lectern migrate --force</code>: the service saves the job’s state as it stops, a render resumes after the move, and a take waits for you to resume it.</p>
+
+    <h2 id="steps">What the migration does</h2>
+    <p>Each step prints one line, and <code>--dry-run</code> prints what it would do. Running it again does only what is left; on a migrated Mac it says there is nothing to migrate.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Step</th><th scope="col">What</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">check</th><td>Refuses while a job runs or waits to run. Stops if <code>~/Library/Application Support/lectern</code> already exists and isn’t empty: it never merges two data folders.</td></tr>
+          <tr><th scope="row">stop</th><td>Stops the old <code>local.academic-tts.*</code> agents, waits for the service to exit, removes their plists, and quits copies of the old app you opened by hand.</td></tr>
+          <tr><th scope="row">data</th><td>Renames <code>~/Library/Application Support/academic-tts</code> to <code>…/lectern</code> (token, Studio data, 8-bit Drama 3: one rename, nothing copied, permissions kept) and leaves a symlink at the old path.</td></tr>
+          <tr><th scope="row">paths</th><td>Rewrites absolute paths into the old folder stored in the Studio’s JSON and in <code>config/local.toml</code>.</td></tr>
+          <tr><th scope="row">logs</th><td><code>~/Library/Logs/academic-tts</code> becomes <code>~/Library/Logs/lectern</code>.</td></tr>
+          <tr><th scope="row">cache</th><td><code>~/Library/Caches/academic-tts</code> becomes <code>~/Library/Caches/lectern</code>; OpenReader’s clips stay cached.</td></tr>
+          <tr><th scope="row">settings</th><td>Copies the app’s preferences (window sizes, service URL) to the new preferences domain if it is empty.</td></tr>
+          <tr><th scope="row">command</th><td>Links <code>~/.local/bin/lectern</code> next to <code>~/.local/bin/atts</code> and removes the old process launchers.</td></tr>
+          <tr><th scope="row">install</th><td>Installs the <code>local.lectern.*</code> agents and builds <code>~/Applications/Lectern.app</code>, as <code>lectern install</code> does.</td></tr>
+          <tr><th scope="row">app</th><td>Moves <code>~/Applications/Academic TTS.app</code> to the Trash. It never deletes it; empty the Trash yourself.</td></tr>
+          <tr><th scope="row">verify</th><td>Waits for the service and checks that <code>/v1/models</code> lists <code>lectern</code> and <code>academic-tts</code>.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="check">Check OpenReader afterwards</h2>
+    <p>On the Mac, without printing the token:</p>
+<pre data-copy><code>printf 'Authorization: Bearer %s\n' "$(cat ~/Library/Application\ Support/lectern/api.token)" |
+  curl -s -H @- http://127.0.0.1:8000/v1/models        <span class="c"># lists "lectern" and "academic-tts"</span></code></pre>
+    <p>Then, in Zotero on this Mac and on any other device: OpenReader → <em>Test connection</em>, and read a sentence aloud.</p>
+
+    <h2 id="left">Left behind on purpose</h2>
+    <ul>
+      <li><code>~/Library/Application Support/academic-tts</code> stays as a symlink to <code>lectern</code> for one release, for anything that still uses the old path. Remove it later with <code>rm ~/Library/Application\ Support/academic-tts</code>, which removes only the link.</li>
+      <li>The old preferences domain (<code>defaults delete local.academic-tts.app</code> when you no longer need it) and <code>~/Library/Preferences/AcademicTTS.plist</code>, written by development runs of the old app.</li>
+      <li><code>~/.local/bin/atts</code>.</li>
+    </ul>
+
+    <h2 id="rollback">Rolling back</h2>
+    <p>The old code is the commit before the rename (<code>git log --oneline -- scripts/rename_to_lectern.py</code>). To go back: <code>lectern uninstall</code>, check out that commit, <code>uv sync --frozen --extra dev</code>, replace the symlink with the folder, move the logs and cache back the same way, then <code>atts install</code>. Every command: <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/UPGRADING.md#rolling-back">docs/UPGRADING.md</a>.</p>
+<!-- lectern-rename: on -->
+
+  <nav class="pager" aria-label="Previous and next page">
+    <a class="prev" href="troubleshooting.html"><span>Previous</span><strong>Troubleshooting</strong></a>
+    <a class="next" href="privacy.html"><span>Next</span><strong>Privacy and how it works</strong></a>
+  </nav>
+  </main>
+</div>
+
+<footer class="site-foot">
+  <div class="wrap site-foot__grid">
+    <div>
+      <p><strong>Built with Fish Audio.</strong> Drama 3 is © Fish Audio and used under the Fish Audio Community License (personal, non-commercial use).</p>
+      <p>Screenshots use demo data; the sample books in them come from Project Gutenberg.</p>
+    </div>
+    <ul>
+      <li><a href="install.html">Install</a></li>
+      <li><a href="zotero.html">Zotero setup</a></li>
+      <li><a href="studio.html">Audiobook Studio</a></li>
+      <li><a href="cli.html">Command line</a></li>
+      <li><a href="troubleshooting.html">Troubleshooting</a></li>
+      <li><a href="upgrading.html">Upgrading</a></li>
+      <li><a href="privacy.html">Privacy and how it works</a></li>
+      <li><a href="https://github.com/scott-yj-yang/lectern">Source on GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

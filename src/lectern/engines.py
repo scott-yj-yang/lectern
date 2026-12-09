@@ -153,6 +153,21 @@ class Drama3Engine(Engine):
                              previous=previous, should_stop=should_stop, max_frames=max_frames,
                              sentence_pause_s=sentence_pause_s, **kw)
 
+    def synthesize_pieces(self, pieces: list[str], voice: VoiceSpec, *, sentence_pause_s: float = 0.0):
+        """Live reading: the pieces (one per sentence) read in one call, each chunked on its own so
+        `piece_spans` gives every sentence's place in the audio (lectern.studio.synth). Not
+        preemptible: it runs on the interactive lane, like OpenReader's requests."""
+        from .studio.synth import generate_unit
+
+        if voice.ref_audio is None or not voice.ref_text:
+            raise ValueError(f"voice {voice.id} needs ref_audio and ref_text")
+        kw = _sampling(voice)
+        max_frames = kw.pop("max_tokens", None)
+        kw.pop("repetition_penalty", None)
+        return generate_unit(self.model, " ".join(pieces), self._reference(voice.ref_audio), voice.ref_text, pinned=None,
+                             previous=None, should_stop=lambda: False, max_frames=max_frames,
+                             sentence_pause_s=sentence_pause_s, pieces=pieces, **kw)
+
     def design(self, text: str, seed: int) -> np.ndarray:
         """Speech with no reference: Drama 3 picks a voice itself (a different one per
         seed). Used once to create new synthetic reference voices at the codec's full
