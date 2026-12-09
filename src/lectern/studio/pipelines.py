@@ -630,9 +630,12 @@ class StudioServices:
         jobs = [j for j in self.manager.jobs() if j.book_id == book_id]
         for j in jobs:
             self.manager.cancel(j.id)
+        # Wait until the worker has let go of them: a job reads "done" (or stops) before the worker writes
+        # its last record, and that write would bring back the folder removed below.
+        ids = {j.id for j in jobs}
         deadline = time.monotonic() + wait_s
-        while any(self.manager.job(j.id).status in ("running", "waiting") for j in jobs) and time.monotonic() < deadline:
-            time.sleep(0.1)
+        while (active := self.manager.active()) is not None and active.id in ids and time.monotonic() < deadline:
+            time.sleep(0.05)
         for j in jobs:
             self.manager.forget(j.id)
             shutil.rmtree(self.store.path(f"jobs/{j.id}"), ignore_errors=True)

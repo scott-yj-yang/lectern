@@ -253,6 +253,28 @@ def test_delete_book_removes_its_takes_and_jobs(api):
     assert all(j["book_id"] != book["id"] for j in c.get("/studio/jobs").json()["jobs"])
 
 
+def test_deleting_a_book_right_after_its_job_finishes_leaves_nothing(api, monkeypatch):
+    """A job reads "done" before the worker writes its last record; a delete in that gap used to remove the
+    job's folder and then see the worker write it again (CI flake in test_delete_book_removes_its_takes_and_jobs)."""
+    c, tmp_path = api
+    manager = c.app.state.studio.manager
+    release = manager._release_llm
+
+    def slow_release():   # widen the gap between "done" and the worker's final save
+        time.sleep(0.5)
+        release()
+
+    monkeypatch.setattr(manager, "_release_llm", slow_release)
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/takes", json={
+        "passage": {"section_id": "s01", "start": 0, "end": 1}, "settings": {"expressiveness": 0}})
+    job = _wait_job(c, r.json()["id"])
+    assert c.delete(f"/studio/books/{book['id']}").status_code == 200
+    time.sleep(0.8)        # long enough for a late write to land
+    assert not (tmp_path / "studio" / "jobs" / job["id"]).exists()
+    assert all(j["book_id"] != book["id"] for j in c.get("/studio/jobs").json()["jobs"])
+
+
 # ---- takes library, rendered chapters, word timings backfill ---------------------------------
 
 def _make_take(c, tmp_path, settings=None):
