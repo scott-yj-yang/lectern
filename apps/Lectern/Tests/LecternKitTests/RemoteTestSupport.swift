@@ -113,3 +113,46 @@ actor RequestGate {
         waiting = []
     }
 }
+
+// MARK: - Offline store helpers
+
+/// A book `id` with sections s01, s02 and s03; those in `rendered` (section id → render job id) carry a rendered chapter.
+func offlineBook(id: String = "b_off1", rendered: [String: String], durationS: [String: Double] = [:]) -> Book {
+    let sections = ["s01", "s02", "s03"].enumerated().map { i, sid in
+        BookSection(id: sid, index: i, label: "\(i + 1)", title: "Chapter \(i + 1)", kind: .chapter, include: true,
+                    words: 100, estAudioS: 60,
+                    rendered: rendered[sid].map {
+                        RenderedChapter(file: "/Studio/x.m4a", durationS: durationS[sid] ?? 2, finishedAt: 0, jobId: $0)
+                    })
+    }
+    return Book(id: id, title: "Offline", author: "A", sections: sections)
+}
+
+/// A chapter's reading: one segment, its audio route under book b_off1.
+func offlineReading(_ sid: String, jobID: String, timing: ReadingTiming = .words, durationS: Double = 2) -> SectionReading {
+    SectionReading(sectionId: sid, rendered: true,
+                   audio: ReadingAudio(file: "/Studio/x.m4a", url: "/studio/books/b_off1/chapters/\(sid)/audio",
+                                       durationS: durationS, jobId: jobID),
+                   timing: timing,
+                   segments: [TakeSegment(paragraphId: "p1", startS: 0, endS: 2, text: "Hello there.", cues: [])])
+}
+
+func encoded(_ value: some Encodable) throws -> Data { try StudioJSON.encoder().encode(value) }
+
+/// A minimal EPUB: META-INF/container.xml, OEBPS/ch1.xhtml and OEBPS/css/style.css, zipped with ditto.
+func tinyEPUB() throws -> Data {
+    let dir = tempDir().appending(path: "epub")
+    let fm = FileManager.default
+    try fm.createDirectory(at: dir.appending(path: "META-INF"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: dir.appending(path: "OEBPS/css"), withIntermediateDirectories: true)
+    try Data(#"<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>"#.utf8)
+        .write(to: dir.appending(path: "META-INF/container.xml"))
+    try Data("<html><body><p>Hi</p></body></html>".utf8).write(to: dir.appending(path: "OEBPS/ch1.xhtml"))
+    try Data("body{}".utf8).write(to: dir.appending(path: "OEBPS/css/style.css"))
+    let zip = tempDir().appending(path: "tiny.epub")
+    let ditto = Process()
+    ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+    ditto.arguments = ["-c", "-k", "--sequesterRsrc", dir.path, zip.path]
+    try ditto.run(); ditto.waitUntilExit()
+    return try Data(contentsOf: zip)
+}
