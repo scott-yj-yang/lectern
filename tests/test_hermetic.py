@@ -1,0 +1,26 @@
+"""Tests share this Mac with the live service and its LM Studio: none may load or unload a real model.
+
+On 2026-12-08 two runs of this suite unloaded the LLM under a live render: the `client` fixture built
+the app with the real LM Studio client, and JobManager.start's crash cleanup ran the real
+`lms unload atts-enricher` (LM Studio's server log: unloadModel from lms-cli at 21:49:22 and
+21:51:04, inside the two runs; the render paused with "Model unloaded.").
+"""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+def test_running_lm_studios_cli_is_refused():
+    with pytest.raises(PermissionError, match="LM Studio"):
+        subprocess.run([str(Path.home() / ".lmstudio/bin/lms"), "ps"], capture_output=True)
+
+
+def test_the_app_under_test_never_reaches_the_real_lm_studio(client):
+    llm = client.app.state.studio.llm
+    assert llm.base_url != "http://127.0.0.1:1234"
+    assert not llm.lms_path.exists()
+    assert llm.unload() is False   # unreachable server, no CLI: nothing of the live service is touched
