@@ -3,10 +3,6 @@ import Testing
 @testable import LecternKit
 
 @Suite("Files to disk") struct DownloadFileTests {
-    private func perms(_ url: URL) throws -> Int? {
-        try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
-    }
-
     @Test func aFileArrivesWholeAndPrivate() async throws {
         let bytes = Data((0..<300_000).map { UInt8($0 % 253) })
         let server = StubServer(); await server.on("GET /studio/books/b_1/source", ranged: bytes, contentType: "application/epub+zip")

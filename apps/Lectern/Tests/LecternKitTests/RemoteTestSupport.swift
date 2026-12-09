@@ -84,6 +84,11 @@ final class Locked<Value>: @unchecked Sendable {
     }
 }
 
+/// A file's or folder's POSIX mode (0o600, 0o700, …).
+func perms(_ url: URL) throws -> Int? {
+    try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+}
+
 /// Polls `condition` every 10 ms until it holds or `seconds` pass; whether it held (no fixed sleeps in tests).
 func eventually(within seconds: Double = 5, isolation: isolated (any Actor)? = #isolation,
                 _ condition: () async -> Bool) async -> Bool {

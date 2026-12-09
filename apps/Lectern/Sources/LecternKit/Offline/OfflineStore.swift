@@ -195,6 +195,9 @@ public struct OfflineStore: Sendable {
 
     public func cover(bookID: String) -> Data? { read(bookID, "cover") }
 
+    /// The stored reading as written (the Studio's own JSON).
+    func rawReading(bookID: String, sectionID: String) -> Data? { read(bookID, "chapters/\(sectionID).reading.json") }
+
     public func library() -> LibraryInfo? {
         (try? Data(contentsOf: root.appending(path: "library.json"))).flatMap { try? StudioJSON.decode(LibraryInfo.self, from: $0) }
     }

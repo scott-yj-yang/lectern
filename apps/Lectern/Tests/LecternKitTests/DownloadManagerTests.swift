@@ -6,10 +6,6 @@ import Testing
     private let readingKey = "GET /studio/books/b_off1/sections/s01/reading"
     private let audioKey = "GET /studio/books/b_off1/chapters/s01/audio"
 
-    private func perms(_ url: URL) throws -> Int? {
-        try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
-    }
-
     @Test func aBookIsStoredForReadingOffline() async throws {
         let server = StubServer(); try await stubOfflineStudio(server)
         let (downloads, store) = offlineDownloads(server)
@@ -201,6 +197,13 @@ import Testing
             .encoded().write(to: store.root.appending(path: "queue.json"))
         let half = store.root.appending(path: "b_off1/chapters/s02.next.m4a.part")
         try Data(count: 1234).write(to: half)
+        // Left by downloads no queued job redoes: only resume's clean-up can delete them.
+        let strays = ["b_off1/chapters/s09.next.m4a.part", "b_off1/chapters/s09.next.m4a", "b_off1/source.part/OEBPS/x.css"]
+            .map { store.root.appending(path: $0) }
+        for stray in strays {
+            try FileManager.default.createDirectory(at: stray.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(count: 10).write(to: stray)
+        }
         let before = await server.requests.count
         let second = DownloadManager(store: store, client: remoteClient(server), chunk: 100_000)
         second.resume(); await second.idle()
@@ -212,6 +215,8 @@ import Testing
         #expect(bytes == OfflineStudio.audio("j_1"))
         #expect(!FileManager.default.fileExists(atPath: half.path) && second.queue.isEmpty)
         #expect(try savedQueue(store).jobs.isEmpty)
+        let kept = strays.map(\.path).filter { FileManager.default.fileExists(atPath: $0) }
+        #expect(kept.isEmpty && !FileManager.default.fileExists(atPath: store.root.appending(path: "b_off1/source.part").path))
     }
 
     /// `resume()` runs at start and on every reconnect: while a job runs it neither starts a second worker nor discards
@@ -260,6 +265,102 @@ import Testing
         downloads.downloadBook("b_off1"); await downloads.idle()
         let modes = try [store.root.appending(path: "queue.json"), store.root].map(perms)
         #expect(modes == [0o600, 0o700])
+    }
+
+    /// A repackage seen half-way (the reading moves before the listing): the chapter is stored with the listing's old
+    /// length. Once the listing catches up, an update fixes the length without downloading again, so the chapter
+    /// doesn't stay "Update available" for ever.
+    @Test func aStoredChapterTakesTheLengthTheListingCatchesUpTo() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        await server.on(readingKey, json: try readingJSON("s01", "j_1", durationS: 2.537))
+        await server.on(audioKey, ranged: OfflineStudio.audio("j_1 repackaged"), contentType: "audio/mp4")
+        let (downloads, store) = offlineDownloads(server)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()    // the listing still says 2 s
+        #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.durationS == 2)
+        let caughtUp = offlineStudioBook(durationS: ["s01": 2.5])
+        await server.on("GET /studio/books/b_off1", json: try jsonText(caughtUp))
+        #expect(store.staleChapters(bookID: "b_off1", book: caughtUp) == ["s01"])
+        let audioCalls = await server.calls(audioKey)
+        downloads.update(caughtUp); await downloads.idle()
+        #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.durationS == 2.5)
+        #expect(store.staleChapters(bookID: "b_off1", book: caughtUp).isEmpty && downloads.lastError == nil)
+        let audioCallsAfter = await server.calls(audioKey)
+        #expect(audioCallsAfter == audioCalls && store.chapterAudio(bookID: "b_off1", sectionID: "s01") != nil)
+    }
+
+    /// The commit fails half-way (here the staged audio vanishes before its rename): the old pair and its manifest entry
+    /// are back, as for any other failure.
+    @Test func aCommitThatFailsKeepsTheOldCopy() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let (downloads, store) = offlineDownloads(server)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()     // j_1 stored
+        let newer = offlineStudioBook(rendered: ["s01": "j_2", "s02": "j_1"])
+        await server.on("GET /studio/books/b_off1", json: try jsonText(newer))
+        await server.on(readingKey, json: try readingJSON("s01", "j_2"))
+        await server.on(audioKey, ranged: OfflineStudio.audio("j_2"), contentType: "audio/mp4")
+        let (readingKey, staged) = (self.readingKey, store.root.appending(path: "b_off1/chapters/s01.next.m4a"))
+        await server.onRequest { _, request in                  // r2 of the update: the staged audio is fully there
+            if "GET \(request.url!.path)" == readingKey && FileManager.default.fileExists(atPath: staged.path) {
+                try? FileManager.default.removeItem(at: staged)
+            }
+        }
+        downloads.update(newer); await downloads.idle()
+        #expect(downloads.lastError != nil)
+        #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.jobId == "j_1")
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.audio?.jobId == "j_1")
+        let audio = try #require(store.chapterAudio(bookID: "b_off1", sectionID: "s01"))
+        let bytes = try Data(contentsOf: audio)
+        #expect(bytes == OfflineStudio.audio("j_1"))
+    }
+
+    /// Chapters asked for while the book itself downloads for the first time don't download the book a second time.
+    @Test func chaptersAskedForWhileTheBookDownloadsDontQueueItAgain() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let gate = RequestGate()
+        let held = gatedClient(server, holding: "/studio/books/b_off1/source", gate: gate)
+        let (downloads, store) = offlineDownloads(server, client: held)
+        downloads.downloadBook("b_off1")
+        #expect(await eventually { await gate.held == 1 })
+        downloads.downloadChapters(["s01"], bookID: "b_off1")
+        downloads.downloadAllRendered(offlineStudioBook())
+        #expect(downloads.queue == [.book(bookID: "b_off1"), .chapter(bookID: "b_off1", sectionID: "s01"),
+                                    .chapter(bookID: "b_off1", sectionID: "s02")])
+        await gate.open(); await downloads.idle()
+        let textFetches = await server.calls("GET /studio/books/b_off1/sections/s01")
+        #expect(textFetches == 1 && store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil)
+    }
+
+    @Test func removingABookWhileItsChapterDownloadsLeavesNoFolder() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let gate = RequestGate()
+        let held = gatedClient(server, holding: "/studio/books/b_off1/chapters/s02/audio", gate: gate)
+        let (downloads, store) = offlineDownloads(server, client: held)
+        downloads.downloadChapters(["s01", "s02"], bookID: "b_off1")
+        #expect(await eventually { await gate.held == 1 })
+        try downloads.remove(bookID: "b_off1")
+        await gate.open(); await downloads.idle()
+        let book = store.root.appending(path: "b_off1")
+        #expect(!FileManager.default.fileExists(atPath: book.path) && downloads.queue.isEmpty && store.bookIDs().isEmpty)
+        #expect(downloads.lastError == nil && store.totalSize() == 0)
+    }
+
+    /// A first download of a book that fails or is cancelled leaves nothing: without a manifest none of it can be read,
+    /// listed or removed, yet it would count in the size.
+    @Test(arguments: [true, false])
+    func aFirstBookDownloadThatEndsEarlyLeavesNoFolder(cancelled: Bool) async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let gate = RequestGate()
+        let source = "/studio/books/b_off1/source"
+        if !cancelled { await server.on("GET \(source)", status: 500, json: #"{"error":{"message":"boom"}}"#) }
+        let (downloads, store) = offlineDownloads(server, client: gatedClient(server, holding: source, gate: gate))
+        downloads.downloadChapters(["s01"], bookID: "b_off1")
+        #expect(await eventually { await gate.held == 1 })                    // book.json, sections, cover, page written
+        #expect(FileManager.default.fileExists(atPath: store.root.appending(path: "b_off1/book.json").path))
+        if cancelled { downloads.cancel(bookID: "b_off1") }
+        await gate.open(); await downloads.idle()
+        #expect(!FileManager.default.fileExists(atPath: store.root.appending(path: "b_off1").path))
+        #expect(store.totalSize() == 0 && downloads.queue.isEmpty)
+        #expect((downloads.lastError != nil) == !cancelled)
     }
 
     @Test func cancelLeavesNoPartAndRemoveDeletes() async throws {

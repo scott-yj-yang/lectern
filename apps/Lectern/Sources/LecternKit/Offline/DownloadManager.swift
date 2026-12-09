@@ -120,9 +120,10 @@ public final class DownloadManager {
         enqueue([.book(bookID: bookID)])
     }
 
-    /// These chapters, after the book itself when it isn't downloaded yet.
+    /// These chapters, after the book itself when it isn't downloaded yet (and isn't already downloading or queued).
     public func downloadChapters(_ sectionIDs: [String], bookID: String) {
-        let book: [DownloadJob] = store.manifest(bookID: bookID) == nil ? [.book(bookID: bookID)] : []
+        let bookJob = DownloadJob.book(bookID: bookID)
+        let book = store.manifest(bookID: bookID) == nil && current != bookJob && !queue.contains(bookJob) ? [bookJob] : []
         enqueue(book + sectionIDs.map { .chapter(bookID: bookID, sectionID: $0) })
     }
 
@@ -143,14 +144,15 @@ public final class DownloadManager {
         enqueue(stale.map { .chapter(bookID: book.id, sectionID: $0) })
     }
 
-    /// Drops the book's jobs, stops its running one at the next chunk, and deletes what they left half written.
+    /// Drops the book's jobs, stops its running one at the next chunk, and deletes what they left half written (all of
+    /// it for a book not downloaded yet).
     public func cancel(bookID: String) {
         setQueue(queue.filter { $0.bookID != bookID })
         if current?.bookID == bookID {
             runningCancelled = true
-            running?.cancel()                 // its partial files are discarded once it has stopped
+            running?.cancel()                 // cleaned up once it has stopped
         } else {
-            store.discardPartials(bookID: bookID)
+            cleanUp(bookID)
         }
     }
 
@@ -242,7 +244,7 @@ public final class DownloadManager {
             current = nil
             if runningCancelled {
                 runningCancelled = false
-                store.discardPartials(bookID: job.bookID)
+                cleanUp(job.bookID)
                 if removedWhileRunning.remove(job.bookID) != nil { try? store.remove(bookID: job.bookID) }
                 continue
             }
@@ -263,8 +265,9 @@ public final class DownloadManager {
                     Self.log.error("download failed: \(Self.kind(job), privacy: .public) \(Self.code(error), privacy: .public)")
                     lastError = error.localizedDescription
                     var rest = queue.first == job ? Array(queue.dropFirst()) : queue
-                    if case .book = job, store.manifest(bookID: job.bookID) == nil {
-                        rest.removeAll { $0.bookID == job.bookID }       // its chapters can't be stored without it
+                    if store.manifest(bookID: job.bookID) == nil {       // the book itself failed: its chapters can't be stored
+                        rest.removeAll { $0.bookID == job.bookID }
+                        cleanUp(job.bookID)
                     }
                     setQueue(rest)
                     onChange?(job.bookID)
@@ -378,9 +381,13 @@ public final class DownloadManager {
             guard first.isPlayable, let audio = first.audio, let jobID = audio.jobId, let url = audio.url else {
                 throw DownloadFailure.notRendered
             }
-            if isStored(bookID, sectionID, audio) { return }
             let listing = try decode(Book.self, try await client.rawJSON(path: base), path: base)
-            if let rendered = listing.sections.first(where: { $0.id == sectionID })?.rendered, rendered.jobId == jobID {
+            let listed = listing.sections.first(where: { $0.id == sectionID })?.rendered
+            if isStored(bookID, sectionID, audio) {
+                if let listed, listed.jobId == jobID { try await takeListedLength(bookID, sectionID, listed.durationS, r1: audio) }
+                return
+            }
+            if let rendered = listed, rendered.jobId == jobID {
                 try Task.checkCancellation()
                 var bytes: Int64?
                 do {
@@ -404,6 +411,23 @@ public final class DownloadManager {
         throw DownloadFailure.changed
     }
 
+    /// A stored chapter whose length the listing now states differently takes the listing's. The Studio moves a
+    /// repackaged chapter's reading before its listing, so a download between the two stored the old length and the
+    /// chapter would look stale for ever. Taken only when the reading, read again after the listing, is still `r1`'s
+    /// render: a listing read in between then belongs to it too.
+    private func takeListedLength(_ bookID: String, _ sectionID: String, _ durationS: Double, r1: ReadingAudio) async throws {
+        guard let stored = store.manifest(bookID: bookID)?.chapters[sectionID], stored.durationS != durationS else { return }
+        let readingPath = "/studio/books/\(bookID)/sections/\(sectionID)/reading"
+        let again = try decode(SectionReading.self, try await client.rawJSON(path: readingPath), path: readingPath)
+        guard let audio = again.audio, audio.isSameRender(as: r1) else { return }
+        try Task.checkCancellation()
+        guard var manifest = store.manifest(bookID: bookID), var chapter = manifest.chapters[sectionID],
+              chapter.jobId == r1.jobId else { return }
+        chapter.durationS = durationS
+        manifest.chapters[sectionID] = chapter
+        try store.saveManifest(manifest)
+    }
+
     /// The manifest already has this render of the chapter, with its reading and its audio.
     private func isStored(_ bookID: String, _ sectionID: String, _ audio: ReadingAudio) -> Bool {
         guard store.manifest(bookID: bookID)?.chapters[sectionID]?.jobId == audio.jobId,
@@ -414,17 +438,35 @@ public final class DownloadManager {
 
     /// Reading, then audio, then manifest (all on the main actor, after the last cancellation check). The old entry is
     /// dropped first: a repackage keeps the job id, so a crash between the two renames would otherwise leave the new
-    /// timings counted as belonging to the old audio. A crash anywhere in here leaves the chapter not downloaded.
+    /// timings counted as belonging to the old audio. A crash anywhere in here leaves the chapter not downloaded; a write
+    /// that fails puts the old reading and entry back (the old audio is only replaced by the rename, the last step).
     private func commit(_ bookID: String, _ sectionID: String, reading raw: Data, chapter: OfflineChapter) throws {
         guard var manifest = store.manifest(bookID: bookID) else { throw DownloadFailure.notDownloaded }
-        if manifest.chapters.removeValue(forKey: sectionID) != nil { try store.saveManifest(manifest) }
-        try store.write(raw, "chapters/\(sectionID).reading.json", bookID: bookID)
-        try store.commitStagedChapterAudio(bookID: bookID, sectionID: sectionID)
+        let old = manifest.chapters.removeValue(forKey: sectionID)
+        let oldReading = old == nil ? nil : store.rawReading(bookID: bookID, sectionID: sectionID)
+        if old != nil { try store.saveManifest(manifest) }
+        do {
+            try store.write(raw, "chapters/\(sectionID).reading.json", bookID: bookID)
+            try store.commitStagedChapterAudio(bookID: bookID, sectionID: sectionID)
+        } catch {
+            if let old, let oldReading, (try? store.write(oldReading, "chapters/\(sectionID).reading.json", bookID: bookID)) != nil {
+                manifest.chapters[sectionID] = old
+                try? store.saveManifest(manifest)
+            }
+            throw error
+        }
         manifest.chapters[sectionID] = chapter
         try store.saveManifest(manifest)
     }
 
     // MARK: Helpers
+
+    /// Deletes what an ended job left half written; for a book with no manifest, everything (none of it can be read,
+    /// listed or removed, yet it would count in the size).
+    private func cleanUp(_ bookID: String) {
+        store.discardPartials(bookID: bookID)
+        if store.manifest(bookID: bookID) == nil { try? store.remove(bookID: bookID) }
+    }
 
     private func restartFraction() {
         progressGeneration += 1
