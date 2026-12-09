@@ -149,6 +149,8 @@ public final class AppState {
     public var librarySelection: Set<String> = []
     /// Listed Apple Books books being opened (imported), by item key: "Preparing…", "Downloading from iCloud…".
     public var importSteps: [String: ImportStep] = [:]
+    /// New Tag… or Manage Tags… (the Studio window shows the sheet while set).
+    public var tagSheet: TagSheet?
     /// Books "Add to Render Queue…" was chosen for (the sheet shows while set).
     public var queueSheetBookIDs: [String]?
     /// Books "Delete…" was chosen for (the confirmation shows while set).
@@ -527,11 +529,118 @@ public final class AppState {
     public func markPlaybackStarted(bookID: String) async {
         guard libraryInfo != nil else { return }
         guard let next = LibraryModel.statusOnPlay(libraryItem(bookID: bookID)?.status) else { return }
+        if isPreview { return previewChange([bookID]) { $0.status = next } }
         do {
             applyLibraryItems([try await client.setStatus(bookID, next)])
         } catch {
             report(error)
         }
+    }
+
+    /// The library items with these keys (books and listed books).
+    public func libraryItems(keys: [String]) -> [LibraryItem] {
+        let byKey = Dictionary((libraryInfo?.items ?? []).map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        return keys.compactMap { key in byKey[key] ?? book(id: key).map(LibraryItem.init(book:)) }
+    }
+
+    /// Sets (nil: clears) the reading status of one item, or of several in one request.
+    public func setReadingStatus(_ status: ReadingStatus?, keys: [String]) async {
+        guard !keys.isEmpty else { return }
+        if isPreview { return previewChange(keys) { $0.status = status } }
+        do {
+            if keys.count == 1 {
+                applyLibraryItems([try await client.setStatus(keys[0], status)])
+            } else {
+                applyLibraryItems(try await client.batchLibrary(keys: keys, status: .some(status), addTags: [], removeTags: []))
+            }
+        } catch {
+            report(error)
+        }
+    }
+
+    /// The Tags menu's checkmark: a tag every item has comes off them all; otherwise it goes on them all.
+    public func toggleTag(_ tag: String, keys: [String]) async {
+        let all = LibraryModel.tagState(tag, in: libraryItems(keys: keys)) == .everyItem
+        await changeTags(add: all ? [] : [tag], remove: all ? [tag] : [], keys: keys)
+    }
+
+    public func changeTags(add: [String], remove: [String], keys: [String]) async {
+        guard !keys.isEmpty, !(add.isEmpty && remove.isEmpty) else { return }
+        if isPreview {
+            return previewChange(keys) { item in
+                item.tags.removeAll { t in remove.contains { $0.caseInsensitiveCompare(t) == .orderedSame } }
+                for tag in add where !item.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { item.tags.append(tag) }
+            }
+        }
+        do {
+            applyLibraryItems(try await client.batchLibrary(keys: keys, status: .none, addTags: add, removeTags: remove))
+        } catch {
+            report(error)
+        }
+    }
+
+    public func renameTag(from old: String, to new: String) async {
+        do {
+            _ = try await client.renameTag(from: old, to: new)
+            await refreshLibrary()
+        } catch {
+            report(error)
+        }
+    }
+
+    public func deleteTag(_ name: String) async {
+        do {
+            _ = try await client.deleteTag(name)
+            await refreshLibrary()
+        } catch {
+            report(error)
+        }
+    }
+
+    /// Remove for listed books: hidden from the library (Apple Books keeps them; Settings › Show Again).
+    public func removeListed(keys: [String]) async {
+        for key in keys {
+            do { try await client.removeDiscovered(key) } catch { report(error) }
+            librarySelection.remove(key)
+        }
+        await refreshLibrary()
+    }
+
+    /// Settings › Apple Books: Show Again.
+    public func showRemovedListed() async {
+        do {
+            _ = try await client.unhideDiscovered()
+            await refreshLibrary()
+        } catch {
+            report(error)
+        }
+    }
+
+    /// Settings › Apple Books: Scan Now.
+    public func scanAppleBooks() async {
+        do {
+            try await client.scanAppleBooks()
+            await refreshLibrary()
+        } catch {
+            report(error)
+        }
+    }
+
+    /// Opens a library item on a tab (nil: where its book would open), importing a listed book first.
+    public func openItem(_ item: LibraryItem, tab: StudioTab? = nil) async {
+        guard let id = await ensureImported(item) else { return }
+        await open(bookID: id, tab: tab ?? book(id: id)?.suggestedTab)
+    }
+
+    /// A listed book's cover, read by the service from Apple Books (rows ask as they appear).
+    public func loadLibraryCover(_ item: LibraryItem) async {
+        guard item.isListed, item.hasCover, covers[item.key] == nil, !isPreview,
+              let data = try? await client.discoveredCoverData(item.key), let image = NSImage(data: data) else { return }
+        covers[item.key] = image
+    }
+
+    private func previewChange(_ keys: [String], _ change: (inout LibraryItem) -> Void) {
+        applyLibraryItems(libraryItems(keys: keys).map { var item = $0; change(&item); return item })
     }
 
     /// The book id of a library item, importing a listed Apple Books book first (every way of opening one comes
@@ -1143,7 +1252,15 @@ public final class AppState {
 
     public func updatePrefs(_ new: StudioPrefs) async {
         do {
+            let before = prefs
             prefs = try await client.updatePrefs(new)
+            if before?.discoverAppleBooks != new.discoverAppleBooks || before?.appleBooksDir != new.appleBooksDir {
+                await refreshLibrary()   // on or off at once; the books found by the scan it started a moment later
+                Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    await refreshLibrary()
+                }
+            }
         } catch {
             report(error)
         }
@@ -1186,5 +1303,18 @@ public final class AppState {
 
     func message(_ error: any Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+}
+
+/// The tag sheets the Studio window shows.
+public enum TagSheet: Identifiable, Equatable, Sendable {
+    /// New Tag… for these items.
+    case new([String])
+    case manage
+    public var id: String {
+        switch self {
+        case .new(let keys): return "new:" + keys.joined(separator: ",")
+        case .manage: return "manage"
+        }
     }
 }

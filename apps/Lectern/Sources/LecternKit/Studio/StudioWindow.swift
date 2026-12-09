@@ -42,6 +42,11 @@ public struct StudioWindow: View {
                 }
             }
             ToolbarItemGroup(placement: .primaryAction) {
+                if showsBook, state.libraryInfo != nil, let id = state.selectedBookID {
+                    // The book's reading status and tags.
+                    ReadingStatusMenu(keys: [id], showsStatus: true)
+                    TagsMenu(keys: [id])
+                }
                 Button(action: importWithPanel) { Label("Import", systemImage: "plus") }
                     .keyboardShortcut("o", modifiers: .command)
                     .help("Import an EPUB or PDF (⌘O)")
@@ -49,6 +54,12 @@ public struct StudioWindow: View {
             }
         }
         .frame(minWidth: 1000, minHeight: 600)
+        .sheet(item: $state.tagSheet) { sheet in
+            switch sheet {
+            case .new(let keys): NewTagSheet(keys: keys).environment(state)
+            case .manage: ManageTagsSheet().environment(state)
+            }
+        }
         .sheet(isPresented: Binding(get: { state.queueSheetBookIDs != nil }, set: { if !$0 { state.queueSheetBookIDs = nil } })) {
             AddToQueueSheet(bookIDs: state.queueSheetBookIDs ?? []).environment(state)
         }
@@ -135,7 +146,9 @@ public struct StudioWindow: View {
             return state.books.isEmpty ? "" : "\(state.books.count) book\(state.books.count == 1 ? "" : "s")"
         }
         let sections = book.sections.isEmpty ? "" : " · \(book.sections.count) sections in book"
-        return book.author + sections
+        let item = state.libraryItem(bookID: book.id)
+        let source = item?.link == "matched" ? " · Also in Apple Books" : (item?.link == "opened" ? " · From Apple Books" : "")
+        return book.author + sections + source
     }
 
     private func importWithPanel() {

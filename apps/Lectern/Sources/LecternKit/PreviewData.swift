@@ -520,6 +520,49 @@ public enum PreviewData {
     /// "Now" in the demo (relative times like "Today 9:37 PM").
     public static let now = Date(timeIntervalSince1970: nowEpoch)
 
+    // MARK: Library: reading status, tags, Apple Books (demo)
+
+    static let waldenKey = "d_3f9a1c2b7e"
+    static let beagleKey = "d_8b20d4e6f1"
+    static let maineKey = "d_c71e5a9034"
+    public static let originKey = "d_5d0b7e21ac"
+
+    /// The demo library: statuses and tags on the books, two of them from Apple Books (one opened there, one
+    /// imported by hand and also there), and four books listed from Apple Books (one in iCloud, one protected).
+    public static let libraryInfo: LibraryInfo = {
+        func item(_ book: Book, _ status: ReadingStatus?, _ tags: [String], link: String? = nil, opened: Double? = nil) -> LibraryItem {
+            var item = LibraryItem(book: book)
+            item.status = status
+            item.tags = tags
+            item.link = link
+            item.autoDiscovered = link == "opened"
+            item.availability = link == nil ? nil : .available
+            item.lastOpenedAt = opened
+            return item
+        }
+        func listed(_ key: String, _ title: String, _ author: String, _ availability: Availability, _ status: ReadingStatus?,
+                    _ tags: [String], seen: Double) -> LibraryItem {
+            LibraryItem(key: key, kind: "discovered", name: "\(title).epub", title: title, author: author, status: status,
+                        tags: tags, autoDiscovered: true, availability: availability, firstSeen: seen)
+        }
+        let items = [
+            item(book, .reading, ["Sierra Nevada", "Book club"], link: "matched", opened: started - 600),
+            item(secondBook, .toRead, ["Sierra Nevada"], link: "opened", opened: started - 40_000),
+            item(thirdBook, .finished, ["Travel"], opened: started - 700_000),
+            item(mountainsBook, nil, ["Sierra Nevada"]),
+            item(stickeenBook, .finished, ["Short"], opened: started - 180_000),
+            item(walkBook, .toRead, ["Travel"], link: "opened"),
+            item(boyhoodBook, nil, []),
+            item(steepBook, .abandoned, []),
+            listed(waldenKey, "Walden", "Henry David Thoreau", .available, .toRead, ["Book club"], seen: started - 3_000),
+            listed(beagleKey, "The Voyage of the Beagle", "Charles Darwin", .inIcloud, nil, ["Travel"], seen: started - 2_000),
+            listed(maineKey, "The Maine Woods", "Henry David Thoreau", .protected, nil, [], seen: started - 1_000),
+            listed(originKey, "On the Origin of Species", "Charles Darwin", .available, nil, [], seen: started - 500),
+        ]
+        return LibraryInfo(scannedAt: started - 120, scanError: nil, discoverEnabled: true, entries: 6, removed: 1,
+                           tags: ["Book club", "Short", "Sierra Nevada", "Travel"], items: items)
+    }()
+
     /// An AppState filled with the data above (no network).
     @MainActor
     public static func appState(status: StudioStatus? = PreviewData.status, connection: ConnectionState = .live,
@@ -544,6 +587,7 @@ public enum PreviewData {
         state.palette = palette
         state.voices = voices
         state.prefs = prefs
+        state.libraryInfo = libraryInfo
         if status?.job != nil {
             for job in allJobs { state.jobs[job.id] = job }
             state.jobs[renderJob.id] = status?.job ?? renderJob

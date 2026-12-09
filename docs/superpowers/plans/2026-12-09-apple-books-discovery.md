@@ -1102,7 +1102,7 @@ git commit -m "App: open a listed Apple Books book through one import path; play
 - Rows of listed items show "Preparing…" or "Downloading from iCloud…" from `state.importSteps[key]`. A failure shows
   the message through the existing `AlertBanner`.
 
-- [ ] **Step 1: Build and snapshot**
+- [x] **Step 1: Build and snapshot**
 
 Run: `swift build --package-path apps/Lectern && apps/Lectern/.build/debug/Lectern --demo --snapshot /private/tmp/lectern-snap`
 Expected: builds. In the PNGs:
@@ -1112,12 +1112,12 @@ Expected: builds. In the PNGs:
 
 Look at each PNG and fix what reads wrong.
 
-- [ ] **Step 2: Run the app suite**
+- [x] **Step 2: Run the app suite**
 
 Run: `swift test --package-path apps/Lectern`
 Expected: all pass.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add apps/Lectern

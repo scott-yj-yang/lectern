@@ -100,6 +100,11 @@ private func stubClient(_ server: StubServer) -> APIClient {
               transport: { try await server.handle($0) })
 }
 
+private func bodyJSON(_ request: URLRequest?) -> [String: Any]? {
+    guard let data = request?.httpBody else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+}
+
 @MainActor @Suite("Library state") struct LibraryStateTests {
     private func state(_ server: StubServer, items: [LibraryItem]) -> AppState {
         let state = AppState(client: stubClient(server), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
@@ -147,6 +152,30 @@ private func stubClient(_ server: StubServer) -> APIClient {
         #expect(await state.ensureImported(listed) == "b_ab12cd34")
         #expect(state.book(id: "b_ab12cd34") != nil && state.importSteps["d_1"] == nil)
         #expect(state.libraryInfo?.items.count == 3)   // refreshed from the service
+    }
+
+    @Test func oneItemsStatusIsPatchedSeveralGoInOneBatch() async throws {
+        let server = StubServer()
+        await server.on("PATCH /studio/library/b_1", json: #"{"key":"b_1","kind":"book","title":"T","status":"finished"}"#)
+        await server.on("POST /studio/library/batch", json: #"{"items":[{"key":"b_1","kind":"book","title":"T"},{"key":"d_1","kind":"discovered","title":"Snow"}]}"#)
+        let state = state(server, items: [LibraryItem(key: "b_1", title: "T"), listed])
+        await state.setReadingStatus(.finished, keys: ["b_1"])
+        #expect(state.libraryInfo?.items.first?.status == .finished)
+        await state.setReadingStatus(nil, keys: ["b_1", "d_1"])
+        let body = try #require(bodyJSON(await server.last))
+        #expect(body["status"] is NSNull && body["keys"] as? [String] == ["b_1", "d_1"])
+        #expect(state.libraryInfo?.items.first?.status == nil)
+    }
+
+    @Test func aTagEveryItemHasIsRemovedElseAdded() async throws {
+        let server = StubServer()
+        await server.on("POST /studio/library/batch", json: #"{"items":[]}"#)
+        let state = state(server, items: [LibraryItem(key: "b_1", title: "T", tags: ["Gift"]), LibraryItem(key: "b_2", title: "U")])
+        await state.toggleTag("gift", keys: ["b_1", "b_2"])
+        #expect(bodyJSON(await server.last)?["add_tags"] as? [String] == ["gift"])
+        await state.toggleTag("gift", keys: ["b_1"])
+        let body = try #require(bodyJSON(await server.last))
+        #expect(body["remove_tags"] as? [String] == ["gift"] && body["status"] == nil)
     }
 
     @Test func aFailedImportIsShown() async {

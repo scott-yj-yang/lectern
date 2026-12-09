@@ -301,6 +301,35 @@ public enum LibraryModel {
         }
     }
 
+    /// How many of some items carry a tag (for a menu's checkmark).
+    public enum TagState: Equatable, Sendable { case everyItem, someItems, noItem }
+
+    public static func tagState(_ tag: String, in items: [LibraryItem]) -> TagState {
+        let n = items.filter { $0.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }.count
+        return n == 0 ? .noItem : (n == items.count ? .everyItem : .someItems)
+    }
+
+    /// The status every one of `items` has (`.some(nil)`: all "No status"); `.none` when they differ.
+    public static func commonStatus(_ items: [LibraryItem]) -> ReadingStatus?? {
+        guard let first = items.first else { return .none }
+        let status = first.status == .unknown ? nil : first.status
+        return items.allSatisfy { ($0.status == .unknown ? nil : $0.status) == status } ? .some(status) : .none
+    }
+
+    /// Items per tag, case-insensitively; a tag is named by the first spelling met.
+    public static func tagCounts(_ items: [LibraryItem]) -> [String: Int] {
+        var names: [String: String] = [:]
+        var counts: [String: Int] = [:]
+        for item in items {
+            for tag in item.tags {
+                let name = names[tag.lowercased()] ?? tag
+                names[tag.lowercased()] = name
+                counts[name, default: 0] += 1
+            }
+        }
+        return counts
+    }
+
     /// The only automatic status change: playback starting in the Read tab moves an item with no status, or
     /// To read, to Reading. nil: leave it.
     public static func statusOnPlay(_ current: ReadingStatus?) -> ReadingStatus? {

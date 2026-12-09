@@ -208,6 +208,17 @@ struct LibraryModelTests {
         #expect(LibraryModel.statusOnPlay(.abandoned) == nil)
     }
 
+    @Test func menusShowWhatTheSelectionShares() {
+        let items = [Self.item("a", "A", status: .reading, tags: ["Gift", "Later"]), Self.item("b", "B", status: .reading, tags: ["gift"])]
+        #expect(LibraryModel.commonStatus(items) == .some(.reading))
+        #expect(LibraryModel.commonStatus(items + [Self.item("c", "C")]) == .none)   // mixed: no checkmark
+        #expect(LibraryModel.commonStatus([Self.item("c", "C")]) == .some(nil))      // all "No status"
+        #expect(LibraryModel.tagState("GIFT", in: items) == .everyItem)
+        #expect(LibraryModel.tagState("Later", in: items) == .someItems)
+        #expect(LibraryModel.tagState("Other", in: items) == .noItem)
+        #expect(LibraryModel.tagCounts(items) == ["Gift": 2, "Later": 1])          // the first spelling names it
+    }
+
     @Test func filterTitlesUseTheFixedCopy() {
         #expect(ReadingFilter.allCases.map(\.title) == ["All", "To read", "Reading", "Finished", "Abandoned", "No status"])
         #expect(SourceFilter.allCases.map(\.title) == ["All", "Imported", "Apple Books"])
