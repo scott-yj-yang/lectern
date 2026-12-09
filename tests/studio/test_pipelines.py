@@ -14,8 +14,8 @@ from conftest import FakeEngine
 from lectern.runtime import Runtime
 from lectern.studio.cues import Cue
 from lectern.studio.jobs import JobManager
-from lectern.studio.pipelines import (AlignPipeline, CalibratePipeline, RenderPipeline, StudioServices,
-                                           TakePipeline, calibration_verdicts, plan_units)
+from lectern.studio.pipelines import (AlignPipeline, CalibratePipeline, RenderPipeline, RepackagePipeline,
+                                           StudioServices, TakePipeline, calibration_verdicts, plan_units)
 from lectern.studio.store import Store
 from lectern.studio.textmodel import Paragraph, Section
 
@@ -102,7 +102,8 @@ def studio(settings, tmp_path):
                               palette_path=FIXTURES / "cues.toml")
     manager = JobManager(store, rt, settings, llm, {"take": TakePipeline(services), "render": RenderPipeline(services),
                                                     "calibrate": CalibratePipeline(services),
-                                                    "align": AlignPipeline(services)}, keep_awake=False)
+                                                    "align": AlignPipeline(services),
+                                                    "repackage": RepackagePipeline(services)}, keep_awake=False)
     services.manager = manager
     manager.start()
     yield services, manager, tmp_path

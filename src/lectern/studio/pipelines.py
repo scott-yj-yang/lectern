@@ -18,7 +18,7 @@ import re
 import shutil
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -30,7 +30,7 @@ from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
 from .align import sentence_times
-from .assemble import concat, encode_m4a, build_m4b, flac_samples, read_flac, silence, write_flac
+from .assemble import concat, encode_m4a, build_m4b, flac_samples, probe_tags, read_flac, silence, write_flac
 from .checks import compare, speech_failed, word_error_rate
 from .cues import Cue, Palette, escape_book_text, load_palette, normalize_protected, render_tts_text
 from .enrich import Enricher, cue_density, make_windows
@@ -464,6 +464,30 @@ class StudioServices:
         return self.manager.submit("render", book_id, {"settings": settings, "sections": sections,
                                                        "from_take": from_take},
                                    book_title=book.title, author=book.author)
+
+    def start_repackage(self, book_id: str) -> JobRecord:
+        """Queue a `repackage` job: the book's rendered chapter files and its .m4b rebuilt from the stored
+        narrated units with the current pauses, in place (or the one already queued or running for the
+        book). Nothing is narrated again. KeyError: no such book; NotRendered: nothing of it is rendered."""
+        book = self.store.book(book_id)
+        for job in self.manager.jobs():
+            if job.kind == "repackage" and job.book_id == book_id and job.status not in TERMINAL:
+                return job
+        rendered, _states = self.section_states(book_id)
+        sections = [s.id for s in book.sections if s.id in rendered]
+        if not sections:
+            raise NotRendered("Nothing of this book has been rendered yet.")
+        return self.manager.submit("repackage", book_id, {"sections": sections}, book_title=book.title,
+                                   author=book.author)
+
+    def m4b_chapters(self, book_id: str, planned: set[str]) -> tuple[list[tuple[Path, str]], int]:
+        """What the book's .m4b holds: (file, chapter title) of every section that is readable or `planned`
+        and has a rendered file (each chapter's newest), in book order; and how many such sections there are."""
+        current = self.store.book(book_id)
+        wanted = [s for s in current.sections if s.include or s.id in planned]
+        rendered, _states = self.section_states(book_id)
+        files = [(Path(rendered[s.id]["file"]), s.spoken_title or s.title) for s in wanted if s.id in rendered]
+        return files, len(wanted)
 
     # the render queue -----------------------------------------------------------------
 
@@ -1172,16 +1196,12 @@ class RenderPipeline:
             # until it is complete its comment tag says how many chapters it has. Each chapter's
             # file is the newest one a render recorded for it: numbers shift when the readable
             # sections change, so another chapter's old file can carry the same number.
-            current = store.book(book.id)
-            planned = {s.id for s in sections}
-            wanted = [s for s in current.sections if s.include or s.id in planned]
-            rendered, _states = self.s.section_states(book.id)
-            files = [(Path(rendered[s.id]["file"]), s.spoken_title or s.title) for s in wanted if s.id in rendered]
+            files, wanted = self.s.m4b_chapters(book.id, {s.id for s in sections})
             if not files:
                 return
-            complete = len(files) == len(wanted)
-            comment = None if complete else (f"{len(files)} of {len(wanted)} chapters rendered" if final
-                                             else f"Rendering: {len(files)} of {len(wanted)} chapters")
+            complete = len(files) == wanted
+            comment = None if complete else (f"{len(files)} of {wanted} chapters rendered" if final
+                                             else f"Rendering: {len(files)} of {wanted} chapters")
             cover = store.cover(book.id)
             out = build_m4b(files, folder / (_safe_name(f"{book.author} – {book.title}") + ".m4b"),
                             title=book.title, author=book.author, cover=cover[0] if cover else None,
@@ -1190,7 +1210,7 @@ class RenderPipeline:
             if final:
                 store.update_book_meta(book.id, status="done" if complete else "tuning", output=c.job.output)
                 if not complete:
-                    c.emit(f"The .m4b has {len(files)} of {len(wanted)} chapters; render the rest to complete it")
+                    c.emit(f"The .m4b has {len(files)} of {wanted} chapters; render the rest to complete it")
 
         for n, section in enumerate(sections):
             units = plans[section.id]
@@ -1237,6 +1257,83 @@ class RenderPipeline:
             self.s.runtime.submit("studio:asr-unload", self.s.unload_checkers,
                                   lane="batch").future.result()
         yield Step("package", "package:m4b", package_book, "none")
+
+
+# ---- repackage: a rendered book's files laid out again, nothing narrated ----------------------
+
+def _track(value) -> int | None:
+    head = str(value or "").split("/")[0].strip()
+    return int(head) if head.isdigit() else None
+
+
+class RepackagePipeline:
+    """A rendered book's chapter files and .m4b rebuilt from its stored narrated units with the current
+    pauses (`chapter_gaps`, layout `PAUSE_LAYOUT`): one step per chapter (`repackage:{sid}`), then the
+    .m4b (`repackage:m4b`). Each chapter's newest rendered file is replaced in place (same path and tags,
+    written to a temporary file first), then its package record says how it is laid out, so the reader
+    times it right. A chapter already laid out this way is left alone, so a resumed or repeated job only
+    does what is left; one whose narrated units are gone is kept as it was. No model, no words changed."""
+
+    def __init__(self, services: StudioServices):
+        self.s = services
+
+    def phases(self, ctx: JobContext) -> dict[str, int]:
+        return {"package": len(ctx.job.payload.get("sections") or []) + 1}
+
+    def steps(self, ctx: JobContext):
+        sids = list(ctx.job.payload.get("sections") or [])
+        for i, sid in enumerate(sids):
+            def chapter(c: JobContext, sid=sid, i=i):
+                c.set_current(f"Repackaging chapter {i + 1} of {len(sids)}")
+                self._chapter(c, sid)
+            yield Step("package", f"repackage:{sid}", chapter, "none")
+
+        def book(c: JobContext):
+            c.set_current("Rebuilding the audiobook (.m4b)")
+            self._m4b(c, set(sids))
+        yield Step("package", "repackage:m4b", book, "none")
+
+    def _chapter(self, c: JobContext, sid: str) -> None:
+        book = self.s.store.book(c.job.book_id)
+        section = book.section(sid)
+        rendered = self.s.section_states(book.id)[0].get(sid)
+        if rendered is None:
+            c.emit(f"{sid}: no rendered file any more; nothing to repackage")
+            return
+        render = self.s.manager.job(rendered["job_id"])
+        if (self.s.package_record(render.id, sid) or {}).get("layout") == PAUSE_LAYOUT:
+            return
+        units, _cues, units_dir = self.s.render_plan(render, section, self.s.section_breaks(book.id, section))
+        missing = [u.key for u in units if not (units_dir / f"{u.file_stem}.flac").exists()]
+        if missing or not units:
+            c.emit(f"{sid}: {len(missing)} narrated paragraph(s) are missing, so its file is kept as it was "
+                   "(render the chapter again)")
+            return
+        path = Path(rendered["file"])
+        tags = probe_tags(path)
+        gaps = chapter_gaps(units)
+        audio, sr, _spans = assemble_units(units, units_dir, gaps=gaps)
+        duration = encode_m4a(audio, sr, path, title=tags.get("title") or section.spoken_title or section.title,
+                              album=tags.get("album") or book.title, artist=tags.get("artist") or book.author,
+                              track=_track(tags.get("track")))
+        self.s.write_package_record(render.id, sid, gaps, duration, c.job.id)
+        for ch in render.chapters:
+            if ch.get("section_id") == sid and ch.get("file") == str(path):
+                ch["duration_s"] = round(duration, 1)
+        replace(c, job=render).save()      # the render's record: the chapter's new length
+
+    def _m4b(self, c: JobContext, planned: set[str]) -> None:
+        book = self.s.store.book(c.job.book_id)
+        files, wanted = self.s.m4b_chapters(book.id, planned)
+        if not files:
+            return
+        output = self.s.store.book_meta(book.id).get("output") or {}
+        out = Path(output["m4b"]) if output.get("m4b") else (
+            self.s.output_folder(book.author, book.title) / (_safe_name(f"{book.author} – {book.title}") + ".m4b"))
+        cover = self.s.store.cover(book.id)
+        out = build_m4b(files, out, title=book.title, author=book.author, cover=cover[0] if cover else None,
+                        comment=None if len(files) == wanted else f"{len(files)} of {wanted} chapters rendered")
+        c.job.output = {"folder": output.get("folder") or str(out.parent), "m4b": str(out)}
 
 
 # ---- word timings for a rendered chapter (the reader) ---------------------------------------

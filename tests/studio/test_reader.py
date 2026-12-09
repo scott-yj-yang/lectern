@@ -179,16 +179,16 @@ def test_a_section_break_is_a_pause_in_the_chapter_file(studio):
 def _old_layout(services, job, section_id):
     """Make a chapter look packaged before 2026-12-09: no pause after its last unit, 0.9 s after a
     heading, no section breaks, and no package record."""
-    import shutil
-
     from lectern.studio.assemble import encode_m4a
     from lectern.studio.pipelines import legacy_gaps
 
     section = services.store.book(job.book_id).section(section_id)
     units, _cues, units_dir = services.render_plan(job, section)
     audio, sr, _spans = assemble_units(units, units_dir, gaps=legacy_gaps(units, 0.75))
-    encode_m4a(audio, sr, job.chapters[0]["file"], title="x", album="y", artist="z")
-    shutil.rmtree(services.store.root / "jobs" / job.id / "package", ignore_errors=True)
+    chapter = next(c for c in job.chapters if c["section_id"] == section_id)
+    encode_m4a(audio, sr, chapter["file"], title=section.spoken_title, album="Test Book", artist="A. Writer",
+               track=section.index)
+    (services.store.root / "jobs" / job.id / "package" / f"{section_id}.json").unlink(missing_ok=True)
     return audio, sr
 
 

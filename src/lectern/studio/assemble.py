@@ -41,6 +41,17 @@ def probe_duration(path: Path) -> float:
     return float(json.loads(r.stdout)["format"]["duration"])
 
 
+def probe_tags(path: Path) -> dict[str, str]:
+    """A file's container tags (title, album, artist, track…; keys lower-case); {} when it has none."""
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "json", str(path)],
+                       capture_output=True, text=True)
+    try:
+        tags = (json.loads(r.stdout or "{}").get("format") or {}).get("tags") or {}
+    except ValueError:
+        return {}
+    return {str(k).lower(): str(v) for k, v in tags.items()}
+
+
 def read_flac(path: Path) -> tuple[np.ndarray, int]:
     r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate",
                         "-of", "json", str(path)], capture_output=True, text=True)

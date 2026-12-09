@@ -537,6 +537,39 @@ def test_reading_a_chapter(api):
     assert r.status_code == 409 and "render it again" in r.json()["error"]["message"]
 
 
+def test_repackaging_a_rendered_book(api):
+    """POST repackage: the rendered chapters and the .m4b laid out again with the current pauses, from the
+    stored units (2026-12-09-chapter-pauses-design.md); reading follows the new files."""
+    from lectern.studio.assemble import probe_duration
+
+    from .test_reader import _old_layout
+
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    base = f"/studio/books/{book['id']}"
+    r = c.post(f"{base}/repackage")
+    assert r.status_code == 409 and "rendered" in r.json()["error"]["message"]
+    assert c.post("/studio/books/b_nope/repackage").status_code == 404
+    render = c.post(f"{base}/renders", json={"sections": ["s01"]}).json()
+    assert _wait_job(c, render["id"], timeout=60)["status"] == "done"
+    services = c.app.state.studio
+    _old_layout(services, services.manager.job(render["id"]), "s01")
+    before = c.get(f"{base}/sections/s01/reading").json()
+    assert before["segments"][-1]["end_s"] == before["audio"]["duration_s"]          # no pause at its end
+    r = c.post(f"{base}/repackage")
+    assert r.status_code == 200, r.text
+    job = r.json()
+    assert job["kind"] == "repackage" and job["book_id"] == book["id"] and job["status"] in ("queued", "running")
+    done = _wait_job(c, job["id"], timeout=60)
+    assert done["status"] == "done" and done["output"]["m4b"] == c.get(base).json()["output"]["m4b"]
+    after = c.get(f"{base}/sections/s01/reading").json()
+    assert after["audio"]["file"] == before["audio"]["file"] and after["audio"]["job_id"] == render["id"]
+    assert after["audio"]["duration_s"] == pytest.approx(probe_duration(after["audio"]["file"]), abs=0.05)
+    assert after["segments"][-1]["end_s"] == pytest.approx(after["audio"]["duration_s"] - 2.5, abs=0.001)
+    assert [s["text"] for s in after["segments"]] == [s["text"] for s in before["segments"]]
+    assert job["id"] not in [j["id"] for j in c.get("/studio/queue").json()["jobs"]]
+
+
 def test_aligning_a_rendered_chapter(api):
     from .test_pipelines import FakeAligner
 
