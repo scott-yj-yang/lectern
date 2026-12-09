@@ -605,6 +605,36 @@ class StudioServices:
                 "timing": timing, "aligning": self.chapter_aligning(book_id, section_id, job.id) is not None,
                 "segments": segments}
 
+    def transcripts(self, book_id: str, sections: list[str] | None = None) -> dict:
+        """The speech checks of the rendered chapters (`sections`, default all), one row per narrated unit
+        of each chapter's newest rendered file: the unit's book text, what Drama 3 was given (`tts_text`),
+        what Whisper heard (`heard`; None when the check was off) and how they differed. For the export
+        to a file the user names (`lectern studio transcripts`); never logged. `missing` counts units
+        whose stored record is gone. KeyError: no such book or section."""
+        book = self.store.book(book_id)
+        wanted = [book.section(sid) for sid in sections] if sections else list(book.sections)
+        rendered = self.section_states(book_id)[0]
+        rows, missing = [], 0
+        for section in wanted:
+            chapter = rendered.get(section.id)
+            if chapter is None:
+                continue
+            job = self.manager.job(chapter["job_id"])
+            units, _cues, units_dir = self.render_plan(job, section)
+            voice = (job.payload.get("settings") or {}).get("voice")
+            for u in units:
+                meta = self.store.read_json(units_dir.relative_to(self.store.root) / f"{u.file_stem}.json")
+                if meta is None:
+                    missing += 1
+                    continue
+                rows.append({"book_id": book_id, "section_id": section.id, "job_id": job.id, "unit": u.key,
+                             "paragraph_id": u.paragraph_id, "kind": u.kind, "voice": voice, "text": u.plain_text,
+                             "tts_text": meta.get("tts_text"), "heard": meta.get("heard"), "wer": meta.get("wer"),
+                             "errors": meta.get("errors"), "ok": meta.get("ok"), "problem": meta.get("problem"),
+                             "attempts": meta.get("attempts"), "duration_s": meta.get("duration_s"),
+                             "audio": str(units_dir / f"{u.file_stem}.flac")})
+        return {"book_id": book_id, "units": rows, "missing": missing}
+
     def book_updated_at(self, book_id: str) -> float:
         meta = self.store.book_meta(book_id)
         times = [float(meta.get("added_at", 0.0))]
