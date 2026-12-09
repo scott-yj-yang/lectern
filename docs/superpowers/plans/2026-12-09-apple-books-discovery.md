@@ -1027,7 +1027,7 @@ git commit -m "Library logic: reading status, tags and source filters, groups, s
     <path>` if that throws. Note in the PR that this path could not be exercised live, because there are no
     placeholders on this Mac today.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```swift
 @Suite("Opening a listed book") struct DiscoveredImporterTests {
@@ -1049,19 +1049,19 @@ git commit -m "Library logic: reading status, tags and source filters, groups, s
 
 Write each body in full. A test actor records the steps and calls.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `swift test --package-path apps/Lectern --filter "Opening a listed book"`
 Expected: FAIL to compile.
 
-- [ ] **Step 3: Implement `DiscoveredImporter` and the `AppState` additions**
+- [x] **Step 3: Implement `DiscoveredImporter` and the `AppState` additions**
 
-- [ ] **Step 4: Run the app suite**
+- [x] **Step 4: Run the app suite**
 
 Run: `swift test --package-path apps/Lectern`
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/Lectern

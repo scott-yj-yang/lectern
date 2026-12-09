@@ -25,6 +25,7 @@ extension AppState {
         guard let index = plan.index(of: ref) ?? plan.firstIndex(atOrAfter: ref.segment) else { return }
         if follow { readerFollow.follow() }
         readerItem = item
+        Task { await markPlaybackStarted(bookID: document.bookID) }   // no status / To read -> Reading
         readerEnded = nil
         let sentence = plan.pieces[index].contains(ref) ? ref.sentence : nil
         if var session = live, session.documentID == document.id {
