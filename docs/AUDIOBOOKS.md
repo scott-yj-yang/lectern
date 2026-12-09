@@ -286,6 +286,8 @@ Two imports work from another Mac:
 - `POST /studio/discovered/{id}/download`: asks the Studio's iCloud (`brctl download`) to fetch a listed
   book that is in iCloud. `{"requested": true}`, or `{"requested": false}` when the book is already on
   the Studio, 404 for an unknown entry, 409 `download_refused` when macOS didn't start it.
+- `GET /studio/books/{id}/source`: the stored copy of the book (`source.epub` as `application/epub+zip`, or `source.pdf`),
+  Range-capable; 404 for an unknown book, 404 "This book's stored copy is missing." when the file is gone.
 - `GET /studio/books/{id}/chapters/{section_id}/audio` and `GET /studio/takes/{id}/audio` answer `Range`
   requests (206 with `Content-Range`, `Accept-Ranges: bytes`; 416 past the end), locally and from a remote Mac.
 
