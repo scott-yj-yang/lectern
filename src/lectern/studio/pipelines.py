@@ -23,14 +23,15 @@ from pathlib import Path
 
 import numpy as np
 
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, Future
 
 from .. import audio as audiolib
 from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
 from .align import sentence_times
-from .assemble import audio_encoding, concat, encode_m4a, build_m4b, flac_samples, probe_tags, read_flac, silence, write_flac
+from .assemble import (audio_encoding, concat, encode_m4a, build_m4b, flac_samples, package_chapter_file, probe_tags,
+                       read_flac, silence, write_flac)
 from .checks import compare, speech_failed, word_error_rate
 from .cues import Cue, Palette, escape_book_text, load_palette, normalize_protected, render_tts_text
 from .enrich import Enricher, cue_density, make_windows
@@ -269,6 +270,10 @@ class StudioServices:
     def output_folder(self, author: str, title: str) -> Path:
         name = _safe_name(f"{author} – {title}")
         return expand_path(self.studio.get("output_dir", "~/Audiobooks")) / name
+
+    def m4b_path(self, book) -> Path:
+        """Where a render writes the book's .m4b; `str()` of it is the packaging pool's rebuild key."""
+        return self.output_folder(book.author, book.title) / (_safe_name(f"{book.author} – {book.title}") + ".m4b")
 
     # passages ------------------------------------------------------------------------
 
@@ -670,13 +675,16 @@ class StudioServices:
         return self.store.read_json(f"jobs/{job_id}/package/{section_id}.json")
 
     def write_package_record(self, job_id: str, section_id: str, gaps: list[float], duration_s: float,
-                             packaged_by: str) -> None:
+                             packaged_by: str, loudness: dict | None = None) -> None:
         """Record how a chapter file was laid out, once it is in place: the reader times the file with
-        these gaps (never with rules made later)."""
-        self.store.write_json(f"jobs/{job_id}/package/{section_id}.json",
-                              {"layout": PAUSE_LAYOUT, "gaps": [round(float(g), 6) for g in gaps],
-                               "duration_s": round(float(duration_s), 3), "packaged_at": time.time(),
-                               "packaged_by": packaged_by, "encoding": audio_encoding()})
+        these gaps (never with rules made later). `loudness` (what `package_chapter_file` measured or
+        reused) lets a later packaging of the same units skip measuring."""
+        record = {"layout": PAUSE_LAYOUT, "gaps": [round(float(g), 6) for g in gaps],
+                  "duration_s": round(float(duration_s), 3), "packaged_at": time.time(),
+                  "packaged_by": packaged_by, "encoding": audio_encoding()}
+        if loudness is not None:
+            record["loudness"] = loudness
+        self.store.write_json(f"jobs/{job_id}/package/{section_id}.json", record)
 
     def file_gaps(self, job: JobRecord, section_id: str, units: list[Unit]) -> list[float]:
         """The silence after each unit in a rendered chapter's file: what its package record says, or the
@@ -1281,10 +1289,14 @@ def _track(value) -> int | None:
 class RepackagePipeline:
     """A rendered book's chapter files and .m4b rebuilt from its stored narrated units with the current
     pauses (`chapter_gaps`, layout `PAUSE_LAYOUT`): one step per chapter (`repackage:{sid}`), then the
-    .m4b (`repackage:m4b`). Each chapter's newest rendered file is replaced in place (same path and tags,
-    written to a temporary file first), then its package record says how it is laid out, so the reader
-    times it right. A chapter already laid out this way is left alone, so a resumed or repeated job only
-    does what is left; one whose narrated units are gone is kept as it was. No model, no words changed."""
+    .m4b (`repackage:m4b`). The first chapter step of a run hands every chapter not done yet to the
+    packaging pool (`[studio] package_workers` at once); each step then waits for its own chapter. Each
+    chapter's newest rendered file is replaced in place (same path and tags, written to a temporary file
+    first), then its package record says how it is laid out (and the gain it was measured at, reused next
+    time), so the reader times it right. A chapter already laid out this way is left alone, so a resumed or
+    repeated job only does what is left; one whose narrated units are gone is kept as it was. A chapter not
+    started when the job is paused, cancelled or stopped does nothing; the next run hands it out again.
+    No model, no words changed."""
 
     def __init__(self, services: StudioServices):
         self.s = services
@@ -1294,10 +1306,30 @@ class RepackagePipeline:
 
     def steps(self, ctx: JobContext):
         sids = list(ctx.job.payload.get("sections") or [])
+        handed: dict[str, Future] = {}     # sid -> what this run handed to the pool
+
+        def task(c: JobContext, sid: str) -> None:
+            if c.job.cancel_requested or c.job.user_paused or c.job.status != "running":
+                raise StepInterrupted("the repackage stopped before this chapter started")
+            self._chapter(c, sid)
+
+        def hand_out(c: JobContext, sid: str) -> None:
+            # A task still pending from an earlier run of this job is returned instead of a second one.
+            handed[sid] = self.s.package_pool().submit(c.job.id, sid, lambda: task(c, sid))
+
         for i, sid in enumerate(sids):
             def chapter(c: JobContext, sid=sid, i=i):
-                c.set_current(f"Repackaging chapter {i + 1} of {len(sids)}")
-                self._chapter(c, sid)
+                if not handed:
+                    for x in sids:
+                        if f"repackage:{x}" not in c.job.done:
+                            hand_out(c, x)
+                c.set_current(f"Repackaging chapters · {i} of {len(sids)} done")
+                fut = handed.get(sid)
+                # Skipped while the job was paused, and resumed before this step ran: hand it out again
+                # (returning the same finished future would make the job re-run this step forever).
+                if fut is None or (fut.done() and isinstance(fut.exception(), StepInterrupted)):
+                    hand_out(c, sid)
+                handed[sid].result()
             yield Step("package", f"repackage:{sid}", chapter, "none")
 
         def book(c: JobContext):
@@ -1325,28 +1357,34 @@ class RepackagePipeline:
         path = Path(rendered["file"])
         tags = probe_tags(path)
         gaps = chapter_gaps(units)
-        audio, sr, _spans = assemble_units(units, units_dir, gaps=gaps)
-        duration = encode_m4a(audio, sr, path, title=tags.get("title") or section.spoken_title or section.title,
-                              album=tags.get("album") or book.title, artist=tags.get("artist") or book.author,
-                              track=_track(tags.get("track")))
-        self.s.write_package_record(render.id, sid, gaps, duration, c.job.id)
-        for ch in render.chapters:
+        packaged = package_chapter_file([units_dir / f"{u.file_stem}.flac" for u in units], gaps, path,
+                                        title=tags.get("title") or section.spoken_title or section.title,
+                                        album=tags.get("album") or book.title, artist=tags.get("artist") or book.author,
+                                        track=_track(tags.get("track")), previous=record)
+        self.s.write_package_record(render.id, sid, gaps, packaged.duration_s, c.job.id, loudness=packaged.loudness)
+        # A pool thread: replace the chapter's dict instead of adding to it while another thread serializes it.
+        for k, ch in enumerate(render.chapters):
             if ch.get("section_id") == sid and ch.get("file") == str(path):
-                ch["duration_s"] = round(duration, 1)
+                render.chapters[k] = {**ch, "duration_s": round(packaged.duration_s, 1)}
         replace(c, job=render).save()      # the render's record: the chapter's new length
 
     def _m4b(self, c: JobContext, planned: set[str]) -> None:
         book = self.s.store.book(c.job.book_id)
-        files, wanted = self.s.m4b_chapters(book.id, planned)
-        if not files:
-            return
         output = self.s.store.book_meta(book.id).get("output") or {}
-        out = Path(output["m4b"]) if output.get("m4b") else (
-            self.s.output_folder(book.author, book.title) / (_safe_name(f"{book.author} – {book.title}") + ".m4b"))
-        cover = self.s.store.cover(book.id)
-        out = build_m4b(files, out, title=book.title, author=book.author, cover=cover[0] if cover else None,
-                        comment=None if len(files) == wanted else f"{len(files)} of {wanted} chapters rendered")
-        c.job.output = {"folder": output.get("folder") or str(out.parent), "m4b": str(out)}
+        path = Path(output["m4b"]) if output.get("m4b") else self.s.m4b_path(book)
+
+        def build() -> Path | None:
+            files, wanted = self.s.m4b_chapters(book.id, planned)
+            if not files:
+                return None
+            cover = self.s.store.cover(book.id)
+            return build_m4b(files, path, title=book.title, author=book.author, cover=cover[0] if cover else None,
+                             comment=None if len(files) == wanted else f"{len(files)} of {wanted} chapters rendered")
+
+        # Never at the same time as another build of this file (a render's background rebuild).
+        out = self.s.package_pool().rebuild_now(str(path), build)
+        if out is not None:
+            c.job.output = {"folder": output.get("folder") or str(out.parent), "m4b": str(out)}
 
 
 # ---- word timings for a rendered chapter (the reader) ---------------------------------------

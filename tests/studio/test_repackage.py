@@ -7,6 +7,8 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ from conftest import FakeEngine
 from lectern.studio.assemble import audio_encoding, build_m4b, probe_duration
 
 from .conftest import make_epub
+from .test_assemble import _never
 from .test_pipelines import P1, P2, studio, wait_done  # noqa: F401 (fixture)
 from .test_reader import STYLE, _decoded, _old_layout, _silence_at
 
@@ -29,6 +32,21 @@ def _rendered_book(studio):
     render = wait_done(manager, services.start_render(book.id, STYLE, None, None).id, 60)
     assert render.status == "done", render.message
     for sid in ("s01", "s02"):
+        _old_layout(services, render, sid)
+    files = [(Path(c["file"]), c["title"]) for c in render.chapters]
+    build_m4b(files, Path(render.output["m4b"]), title="Test Book", author="A. Writer")
+    return book, render
+
+
+def _rendered_book3(studio):
+    """Three chapters packaged the old way, the .m4b built from them."""
+    services, manager, tmp_path = studio
+    path = make_epub(tmp_path, [("Chapter 1<br/>Snow", [P1, P2]), ("Chapter 2<br/>Rain", [P2]),
+                                ("Chapter 3<br/>Wind", [P1])], name="three.epub")
+    book = services.store.import_book(path)
+    render = wait_done(manager, services.start_render(book.id, STYLE, None, None).id, 60)
+    assert render.status == "done", render.message
+    for sid in ("s01", "s02", "s03"):
         _old_layout(services, render, sid)
     files = [(Path(c["file"]), c["title"]) for c in render.chapters]
     build_m4b(files, Path(render.output["m4b"]), title="Test Book", author="A. Writer")
@@ -143,26 +161,181 @@ def test_what_cannot_be_repackaged(studio):
 
 
 def test_asking_again_while_a_book_is_repackaged_returns_the_same_job(studio, monkeypatch):
-    import threading
-
     from lectern.studio import pipelines
 
     services, manager, _ = studio
     book, _render = _rendered_book(studio)
-    gate, started, real = threading.Event(), threading.Event(), pipelines.encode_m4a
+    gate, started, real = threading.Event(), threading.Event(), pipelines.package_chapter_file
 
     def held(*a, **kw):
         started.set()
         assert gate.wait(20)
         return real(*a, **kw)
 
-    monkeypatch.setattr(pipelines, "encode_m4a", held)
+    monkeypatch.setattr(pipelines, "package_chapter_file", held)
     job = services.start_repackage(book.id)
     assert started.wait(20)
     assert services.start_repackage(book.id).id == job.id
     gate.set()
     assert wait_done(manager, job.id, 60).status == "done"
     assert services.start_repackage(book.id).id != job.id      # finished: a new one
+
+
+def test_chapters_are_repackaged_in_parallel_up_to_package_workers(studio, monkeypatch):
+    from lectern.studio import pipelines
+
+    services, manager, _ = studio
+    services.settings.studio["package_workers"] = 2          # before anything creates the pool
+    book, render = _rendered_book3(studio)
+    lock, running, peak, real = threading.Lock(), [0], [0], pipelines.package_chapter_file
+
+    def spy(*a, **kw):
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        try:
+            time.sleep(0.3)
+            return real(*a, **kw)
+        finally:
+            with lock:
+                running[0] -= 1
+
+    monkeypatch.setattr(pipelines, "package_chapter_file", spy)
+    pool, keys = services.package_pool(), []
+    rebuild_now = pool.rebuild_now
+
+    def recorded(key, fn):
+        keys.append(key)
+        return rebuild_now(key, fn)
+
+    monkeypatch.setattr(pool, "rebuild_now", recorded)
+    job = wait_done(manager, services.start_repackage(book.id).id, 60)
+    assert job.status == "done", job.message
+    assert peak[0] == 2
+    assert job.done == ["repackage:s01", "repackage:s02", "repackage:s03", "repackage:m4b"]
+    for sid in ("s01", "s02", "s03"):
+        record = services.package_record(render.id, sid)
+        assert record["layout"] == 2 and record["encoding"] == audio_encoding()
+        assert record["loudness"]["method"] == "bs1770" and len(record["loudness"]["basis"]) == 64
+    assert services.m4b_path(book) == Path(render.output["m4b"])
+    assert keys == [render.output["m4b"]]                     # the .m4b is built under its per-file key
+
+
+def test_repackaging_again_reuses_the_measured_gain(studio, monkeypatch):
+    from lectern.studio import assemble
+
+    services, manager, _ = studio
+    book, render = _rendered_book(studio)
+    assert wait_done(manager, services.start_repackage(book.id).id, 60).status == "done"
+    first = services.package_record(render.id, "s01")
+    services.store.write_json(f"jobs/{render.id}/package/s01.json", {k: v for k, v in first.items() if k != "encoding"})
+    monkeypatch.setattr(assemble, "Loudness", _never)     # raises AssertionError("measured again")
+    again = wait_done(manager, services.start_repackage(book.id).id, 60)
+    assert again.status == "done", again.message
+    record = services.package_record(render.id, "s01")
+    assert record["encoding"] == audio_encoding() and record["loudness"] == first["loudness"]
+    assert record["packaged_by"] == again.id
+
+
+def test_a_paused_repackage_starts_no_more_chapters_and_resume_finishes(studio, monkeypatch):
+    from lectern.studio import pipelines
+
+    services, manager, _ = studio
+    services.settings.studio["package_workers"] = 1
+    book, render = _rendered_book3(studio)
+    calls, started, gate, real = [], threading.Event(), threading.Event(), pipelines.package_chapter_file
+
+    def spy(paths, gaps, out, **kw):
+        calls.append(Path(out).name)
+        if len(calls) == 1:
+            started.set()
+            if not gate.wait(20):
+                raise RuntimeError("the gate was never opened")
+        return real(paths, gaps, out, **kw)
+
+    monkeypatch.setattr(pipelines, "package_chapter_file", spy)
+    job = services.start_repackage(book.id)
+    assert started.wait(20)
+    manager.pause(job.id)
+    gate.set()
+    assert wait_done(manager, job.id, 60).status == "paused"
+    assert len(calls) == 1 and job.done == ["repackage:s01"]
+    manager.resume(job.id)
+    job = wait_done(manager, job.id, 60)
+    assert job.status == "done" and len(calls) == 3, (job.status, job.message, calls)
+    assert sorted(calls) == sorted(Path(c["file"]).name for c in render.chapters)
+    assert job.done == ["repackage:s01", "repackage:s02", "repackage:s03", "repackage:m4b"]
+
+
+def test_a_chapter_skipped_by_a_pause_resumed_before_its_step_is_handed_out_again(studio, monkeypatch):
+    """Paused and resumed while chapter 1 is packaged: chapter 3, skipped in between, is packaged when its
+    step comes (not re-run forever on its finished future)."""
+    from lectern.studio import pipelines
+    from lectern.studio.jobs import StepInterrupted
+
+    services, manager, _ = studio
+    services.settings.studio["package_workers"] = 2
+    book, render = _rendered_book3(studio)
+    calls, real = [], pipelines.package_chapter_file
+    started = {n: threading.Event() for n in ("01", "02")}
+    gates = {n: threading.Event() for n in ("01", "02")}
+
+    def spy(paths, gaps, out, **kw):
+        name = Path(out).name[:2]
+        calls.append(name)
+        if name in gates:
+            started[name].set()
+            if not gates[name].wait(20):
+                raise RuntimeError("the gate was never opened")
+        return real(paths, gaps, out, **kw)
+
+    monkeypatch.setattr(pipelines, "package_chapter_file", spy)
+    pool, futures = services.package_pool(), {}
+    submit = pool.submit
+
+    def recorded(job_id, key, fn):
+        futures[key] = submit(job_id, key, fn)
+        return futures[key]
+
+    monkeypatch.setattr(pool, "submit", recorded)
+    job = services.start_repackage(book.id)
+    assert started["01"].wait(20) and started["02"].wait(20)
+    manager.pause(job.id)                       # the job is still in its first step
+    gates["02"].set()                           # chapter 2 finishes; chapter 3 is skipped
+    deadline = time.monotonic() + 20
+    while not ("s03" in futures and futures["s03"].done()):
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    assert isinstance(futures["s03"].exception(), StepInterrupted) and sorted(calls) == ["01", "02"]
+    manager.resume(job.id)                      # before chapter 3's step runs
+    gates["01"].set()
+    job = wait_done(manager, job.id, 60)
+    assert job.status == "done", job.message
+    assert sorted(calls) == ["01", "02", "03"]
+    assert job.done == ["repackage:s01", "repackage:s02", "repackage:s03", "repackage:m4b"]
+    assert services.package_record(render.id, "s03")["encoding"] == audio_encoding()
+
+
+def test_a_failing_chapter_fails_the_repackage_and_resume_finishes_it(studio, monkeypatch):
+    from lectern.studio import pipelines
+
+    services, manager, _ = studio
+    book, render = _rendered_book(studio)
+    failed, real = [], pipelines.package_chapter_file
+
+    def spy(paths, gaps, out, **kw):
+        if Path(out).name == "02 – Rain.m4a" and not failed:
+            failed.append(out)
+            raise RuntimeError("ffmpeg failed: boom")
+        return real(paths, gaps, out, **kw)
+
+    monkeypatch.setattr(pipelines, "package_chapter_file", spy)
+    job = wait_done(manager, services.start_repackage(book.id).id, 60)
+    assert job.status == "failed" and "boom" in job.message and "repackage:s02" not in job.done
+    manager.resume(job.id)
+    job = wait_done(manager, job.id, 60)
+    assert job.status == "done", job.message
+    assert services.package_record(render.id, "s02")["encoding"] == audio_encoding()
 
 
 def test_repackaging_goes_after_renders_and_waits_paused_after_a_restart(studio):
