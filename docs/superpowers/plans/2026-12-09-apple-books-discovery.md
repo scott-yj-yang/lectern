@@ -925,7 +925,7 @@ git commit -m "App: library items, reading status, Apple Books settings and clie
     - `statusOnPlay(_ current: ReadingStatus?) -> ReadingStatus?` returns `.reading` for nil or `.toRead`, and nil
       (no change) otherwise.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```swift
 @Test func filtersByStatusTagsAndSource() {
@@ -958,12 +958,12 @@ git commit -m "App: library items, reading status, Apple Books settings and clie
 Write the two commented tests in full, with exact expected orders, using an `item(...)` helper that you add beside
 the existing `book(...)` helper.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `swift test --package-path apps/Lectern --filter Library`
 Expected: FAIL to compile.
 
-- [ ] **Step 3: Implement it, then update `LibraryView` and `AppState` call sites so the package builds**
+- [x] **Step 3: Implement it, then update `LibraryView` and `AppState` call sites so the package builds**
 
 - **`AppState`:**
   - `librarySearch`, `libraryFilter` and `librarySort` become `libraryQuery: LibraryQuery`;
@@ -971,12 +971,12 @@ Expected: FAIL to compile.
   - `librarySelection` holds item keys.
 - **The view:** passes `state.libraryInfo?.items ?? []`. It only compiles here; Task 9 does the UI.
 
-- [ ] **Step 4: Run the app suite**
+- [x] **Step 4: Run the app suite**
 
 Run: `swift test --package-path apps/Lectern`
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/Lectern

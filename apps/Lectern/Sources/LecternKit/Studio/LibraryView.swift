@@ -10,15 +10,16 @@ struct LibraryView: View {
 
     var body: some View {
         @Bindable var state = state
-        let all = LibraryModel.rows(books: state.books, jobs: Array(state.jobs.values), queue: state.liveQueue, takes: state.takes,
-                                    search: "", filter: .all, sort: state.librarySort)
-        let rows = LibraryModel.rows(books: state.books, jobs: Array(state.jobs.values), queue: state.liveQueue, takes: state.takes,
-                                     search: state.librarySearch, filter: state.libraryFilter, sort: state.librarySort)
+        let items = state.libraryInfo?.items ?? []
+        let all = LibraryModel.rows(items: items, books: state.books, jobs: Array(state.jobs.values), queue: state.liveQueue,
+                                    takes: state.takes, query: LibraryQuery(sort: state.libraryQuery.sort))
+        let rows = LibraryModel.rows(items: items, books: state.books, jobs: Array(state.jobs.values), queue: state.liveQueue,
+                                     takes: state.takes, query: state.libraryQuery)
         VStack(spacing: 0) {
             header(all: all, shown: rows)
             actionBar(rows)
             Divider()
-            if state.books.isEmpty {
+            if all.isEmpty {
                 ContentUnavailableView {
                     Label("No books yet", systemImage: "books.vertical")
                 } description: {
@@ -30,11 +31,10 @@ struct LibraryView: View {
                 ContentUnavailableView {
                     Label("No books match", systemImage: "line.3.horizontal.decrease.circle")
                 } description: {
-                    Text("Nothing in “\(state.libraryFilter.rawValue)”\(state.librarySearch.isEmpty ? "" : " matches “\(state.librarySearch)”").")
+                    Text("Nothing in “\(state.libraryQuery.render.rawValue)”\(state.libraryQuery.search.isEmpty ? "" : " matches “\(state.libraryQuery.search)”").")
                 } actions: {
                     Button("Show All Books") {
-                        state.libraryFilter = .all
-                        state.librarySearch = ""
+                        state.libraryQuery = LibraryQuery(sort: state.libraryQuery.sort)
                     }
                 }
             } else {
@@ -56,25 +56,25 @@ struct LibraryView: View {
             Spacer()
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Title or author", text: $state.librarySearch)
+                TextField("Title or author", text: $state.libraryQuery.search)
                     .textFieldStyle(.plain)
                     .frame(width: 170)
-                if !state.librarySearch.isEmpty {
-                    Button { state.librarySearch = "" } label: { Image(systemName: "xmark.circle.fill") }
+                if !state.libraryQuery.search.isEmpty {
+                    Button { state.libraryQuery.search = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
                         .accessibilityLabel("Clear the search")
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 5)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.06)))
-            Picker("Show", selection: $state.libraryFilter) {
+            Picker("Show", selection: $state.libraryQuery.render) {
                 ForEach(LibraryFilter.allCases) { f in
-                    Text("\(f.rawValue) (\(all.filter { f.includes($0.status) }.count))").tag(f)
+                    Text("\(f.rawValue) (\(all.filter { f == .all || $0.status.map(f.includes) == true }.count))").tag(f)
                 }
             }
             .fixedSize()
             .help("Show only books in this state")
-            Picker("Sort", selection: $state.librarySort) {
+            Picker("Sort", selection: $state.libraryQuery.sort) {
                 ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
             }
             .fixedSize()
@@ -86,16 +86,16 @@ struct LibraryView: View {
 
     private func countLine(all: [LibraryRow], shown: [LibraryRow]) -> String {
         var parts = ["\(all.count) book\(all.count == 1 ? "" : "s")"]
-        let active = all.filter { LibraryFilter.active.includes($0.status) }.count
+        let active = all.filter { $0.status.map(LibraryFilter.active.includes) == true }.count
         if active > 0 { parts.append("\(active) rendering or queued") }
-        let attention = all.filter { LibraryFilter.attention.includes($0.status) }.count
+        let attention = all.filter { $0.status.map(LibraryFilter.attention.includes) == true }.count
         if attention > 0 { parts.append("\(attention) need\(attention == 1 ? "s" : "") attention") }
         if shown.count != all.count { parts.append("\(shown.count) shown") }
         return parts.joined(separator: " · ")
     }
 
     private func actionBar(_ rows: [LibraryRow]) -> some View {
-        let selected = rows.filter { state.librarySelection.contains($0.id) }.map(\.book)
+        let selected = rows.filter { state.librarySelection.contains($0.id) }.compactMap(\.book)
         let one = selected.count == 1 ? selected.first : nil
         return HStack(spacing: 8) {
             Button { state.requestQueue(bookIDs: selected.map(\.id)) } label: {
@@ -138,17 +138,17 @@ struct LibraryView: View {
         @Bindable var state = state
         return Table(rows, selection: $state.librarySelection) {
             TableColumn("") { row in
-                BookCover(title: row.book.title, image: state.covers[row.id], width: 24).padding(.vertical, 3)
+                BookCover(title: row.title, image: state.covers[row.id], width: 24).padding(.vertical, 3)
             }
             .width(30)
             TableColumn("Title") { row in
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(row.book.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
-                    Text(row.book.author).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(row.title).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Text(row.author).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             .width(min: 200, ideal: 300)
-            TableColumn("Status") { row in LibraryStatusChip(status: row.status) }
+            TableColumn("Status") { row in if let status = row.status { LibraryStatusChip(status: status) } }
                 .width(min: 150, ideal: 196)
             TableColumn("Chapters") { row in ChaptersCell(row: row) }
                 .width(min: 100, ideal: 120)

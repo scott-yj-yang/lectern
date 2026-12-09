@@ -140,9 +140,12 @@ public final class AppState {
     public let gpu: GPUMonitor
 
     // Library page
-    public var librarySearch = ""
-    public var libraryFilter: LibraryFilter = .all
-    public var librarySort: LibrarySort = .recent
+    /// Search, filters, sort and grouping of the Library page.
+    public var libraryQuery = LibraryQuery()
+    /// Every library item (books and listed Apple Books books) with reading status and tags; nil until loaded
+    /// (or from a service older than Apple Books discovery).
+    public var libraryInfo: LibraryInfo?
+    /// Selected library items (their keys: book ids, or `d_…` for listed books).
     public var librarySelection: Set<String> = []
     /// Books "Add to Render Queue…" was chosen for (the sheet shows while set).
     public var queueSheetBookIDs: [String]?

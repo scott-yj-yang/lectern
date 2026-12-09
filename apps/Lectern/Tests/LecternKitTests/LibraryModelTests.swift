@@ -20,6 +20,12 @@ struct LibraryModelTests {
         Book(id: id, title: title, author: author, addedAt: added, status: status, sections: sections, updatedAt: updated)
     }
 
+    static func item(_ key: String, _ title: String, status: ReadingStatus? = nil, tags: [String] = [], auto: Bool = false,
+                     book: Bool = false, author: String? = nil, firstSeen: Double? = nil, opened: Double? = nil) -> LibraryItem {
+        LibraryItem(key: key, kind: book ? "book" : "discovered", title: title, author: author, status: status, tags: tags,
+                    autoDiscovered: auto || !book, firstSeen: book ? nil : firstSeen, lastOpenedAt: opened)
+    }
+
     static func job(_ id: String, book: String, status: JobStatus, reason: PauseReason? = nil, progress: Double = 0) -> JobSummary {
         JobSummary(id: id, kind: .render, bookId: book, bookTitle: nil, author: nil, status: status, pauseReason: reason,
                    phase: nil, phases: [:], progress: progress, createdAt: 0)
@@ -103,7 +109,7 @@ struct LibraryModelTests {
 
     @Test func rowsSortByRecentTitleOrStatus() {
         func ids(_ sort: LibrarySort) -> [String] {
-            LibraryModel.rows(books: Self.books, jobs: Self.jobs, queue: nil, takes: [:], search: "", filter: .all, sort: sort).map(\.id)
+            LibraryModel.rows(items: [], books: Self.books, jobs: Self.jobs, queue: nil, takes: [:], query: LibraryQuery(sort: sort)).map(\.id)
         }
         #expect(ids(.recent) == ["b1", "b2", "b4", "b3"])  // b3 falls back to when it was added
         #expect(ids(.title) == ["b2", "b4", "b1", "b3"])  // "The" is not skipped; plain title order
@@ -112,7 +118,8 @@ struct LibraryModelTests {
 
     @Test func rowsFilterAndSearch() {
         func ids(_ filter: LibraryFilter, _ search: String = "") -> [String] {
-            LibraryModel.rows(books: Self.books, jobs: Self.jobs, queue: nil, takes: [:], search: search, filter: filter, sort: .title).map(\.id)
+            LibraryModel.rows(items: [], books: Self.books, jobs: Self.jobs, queue: nil, takes: [:],
+                              query: LibraryQuery(search: search, render: filter, sort: .title)).map(\.id)
         }
         #expect(ids(.active) == ["b2", "b1"])
         #expect(ids(.done) == ["b3"])
@@ -123,13 +130,88 @@ struct LibraryModelTests {
     }
 
     @Test func rowFacts() {
-        let row = LibraryModel.rows(books: Self.books, jobs: [], queue: nil, takes: [:], search: "", filter: .all, sort: .title)
+        let row = LibraryModel.rows(items: [], books: Self.books, jobs: [], queue: nil, takes: [:], query: LibraryQuery(sort: .title))
             .first { $0.id == "b1" }!
         #expect(row.renderedCount == 1)
         #expect(row.includedCount == 2)
         #expect(row.renderedAudioS == 400)
         #expect(row.estimatedAudioS == 780)
         #expect(row.lastActivity == 500)
+    }
+
+    // MARK: Reading status, tags, source (Apple Books discovery)
+
+    @Test func filtersByStatusTagsAndSource() {
+        let items = [Self.item("d_1", "Snow", status: .toRead, tags: ["Winter"], auto: true),
+                     Self.item("b_1", "Rain", status: .finished, tags: ["winter", "Gift"], auto: false, book: true),
+                     Self.item("b_2", "Sun", status: nil, tags: [], auto: true, book: true)]
+        func keys(_ q: LibraryQuery) -> [String] {
+            LibraryModel.rows(items: items, books: [], jobs: [], queue: nil, takes: [:], query: q).map(\.id).sorted()
+        }
+        #expect(keys(LibraryQuery(reading: .toRead)) == ["d_1"])
+        #expect(keys(LibraryQuery(reading: .noStatus)) == ["b_2"])
+        #expect(keys(LibraryQuery(tags: ["Winter"])) == ["b_1", "d_1"])
+        #expect(keys(LibraryQuery(tags: ["Winter", "gift"])) == ["b_1"])
+        #expect(keys(LibraryQuery(tags: [LibraryModel.autoDiscoveredTag])) == ["b_2", "d_1"])
+        #expect(keys(LibraryQuery(source: .imported)) == ["b_1"])
+        #expect(keys(LibraryQuery(source: .appleBooks)) == ["b_2", "d_1"])
+        #expect(keys(LibraryQuery(render: .done)).allSatisfy { $0.hasPrefix("b_") })
+        #expect(keys(LibraryQuery(search: "sno")) == ["d_1"])
+    }
+
+    @Test func listedItemsAndBooksShareOneList() {
+        // A book the library list doesn't know yet (just imported) still shows, as a book.
+        let items = [Self.item("d_9", "Listed", firstSeen: 400), Self.item("b1", "The Yosemite", status: .reading, book: true)]
+        let rows = LibraryModel.rows(items: items, books: Self.books, jobs: [], queue: nil, takes: [:], query: LibraryQuery())
+        #expect(rows.map(\.id) == ["b1", "d_9", "b2", "b4", "b3"])   // recently added: listed by first seen, books by activity
+        #expect(rows.first?.book?.id == "b1" && rows.first?.item.status == .reading && rows.first?.status != nil)
+        let listed = rows[1]
+        #expect(listed.book == nil && listed.status == nil && listed.item.isListed)
+        #expect(LibraryModel.rows(items: items, books: Self.books, jobs: [], queue: nil, takes: [:],
+                                  query: LibraryQuery(render: .notStarted)).map(\.id) == ["b2", "b4"])   // render filters leave listed out
+    }
+
+    @Test func sortsByAuthorAndRecentlyOpened() {
+        let items = [Self.item("d_1", "Snow", author: "Zed", opened: 100),
+                     Self.item("b_1", "Rain", book: true, author: "Abe"),
+                     Self.item("b_2", "Sun", book: true, author: nil, opened: 300),
+                     Self.item("d_2", "Apple", author: "abe")]
+        func keys(_ sort: LibrarySort) -> [String] {
+            LibraryModel.rows(items: items, books: [], jobs: [], queue: nil, takes: [:], query: LibraryQuery(sort: sort)).map(\.id)
+        }
+        #expect(keys(.author) == ["d_2", "b_1", "d_1", "b_2"])   // by author then title; no author last
+        #expect(keys(.opened) == ["b_2", "d_1", "d_2", "b_1"])   // newest first; never opened last, by title
+        #expect(keys(.title) == ["d_2", "b_1", "d_1", "b_2"])
+    }
+
+    @Test func groupsByStatusInReadingOrder() {
+        let items = [Self.item("a", "A", status: .finished), Self.item("b", "B", status: .reading),
+                     Self.item("c", "C"), Self.item("d", "D", status: .toRead), Self.item("e", "E", status: .reading)]
+        let rows = LibraryModel.rows(items: items, books: [], jobs: [], queue: nil, takes: [:], query: LibraryQuery(sort: .title))
+        let groups = LibraryModel.groups(rows)
+        #expect(groups.map(\.status) == [.reading, .toRead, nil, .finished])   // no Abandoned: left out
+        #expect(groups.map { $0.rows.map(\.id) } == [["b", "e"], ["d"], ["c"], ["a"]])
+        #expect(LibraryModel.groupTitle(nil) == "No status" && LibraryModel.groupTitle(.toRead) == "To read")
+    }
+
+    @Test func sidebarHidesFinishedAndAbandonedUnlessBusy() {
+        let books = [Self.book("b_1", "A"), Self.book("b_2", "B"), Self.book("b_3", "C")]
+        let items = [Self.item("b_1", "A", status: .finished, book: true), Self.item("b_2", "B", status: .abandoned, book: true)]
+        #expect(LibraryModel.sidebarBooks(books: books, items: items, busyBookIDs: ["b_2"]).map(\.id) == ["b_2", "b_3"])
+        #expect(LibraryModel.sidebarBooks(books: books, items: [], busyBookIDs: []).map(\.id) == ["b_1", "b_2", "b_3"])
+    }
+
+    @Test func playbackMovesOnlyUnstartedBooksToReading() {
+        #expect(LibraryModel.statusOnPlay(nil) == .reading)
+        #expect(LibraryModel.statusOnPlay(.toRead) == .reading)
+        #expect(LibraryModel.statusOnPlay(.finished) == nil && LibraryModel.statusOnPlay(.reading) == nil)
+        #expect(LibraryModel.statusOnPlay(.abandoned) == nil)
+    }
+
+    @Test func filterTitlesUseTheFixedCopy() {
+        #expect(ReadingFilter.allCases.map(\.title) == ["All", "To read", "Reading", "Finished", "Abandoned", "No status"])
+        #expect(SourceFilter.allCases.map(\.title) == ["All", "Imported", "Apple Books"])
+        #expect(LibraryModel.autoDiscoveredTag == "Auto-discovered")
     }
 
     // MARK: Add to Render Queue
