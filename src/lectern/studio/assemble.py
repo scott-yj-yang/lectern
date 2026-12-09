@@ -6,16 +6,20 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import re
 import subprocess
 import tempfile
 from pathlib import Path
 
 import numpy as np
+from scipy.signal import sosfilt
 
 from ..audio import ffmpeg_path
 
-LOUDNORM = "I=-18:TP=-1.5:LRA=11"   # measurement pass only
+# The pre-2026-12-09 measurement (ffmpeg loudnorm); packaging measures in-process now (bench/aac_quality.py still uses it).
+LOUDNORM = "I=-18:TP=-1.5:LRA=11"
+LOUDNESS_METHOD = "bs1770"
 TARGET_LUFS = -18.0
 PEAK_DB = -1.5
 # Chapters: AAC at 128 kb/s. 64 kb/s left coding noise only 8.8 dB under the voice at 4-12 kHz on a
@@ -99,18 +103,85 @@ def audio_encoding() -> str:
     return f"{aac_encoder()}-{AAC_BITRATE}"
 
 
+def kweighting_sos(sr: int) -> np.ndarray:
+    """BS.1770 K-weighting (high shelf + high pass) for any rate, as libebur128 derives it; scipy `sos` layout."""
+    f0, gain, q = 1681.974450955533, 3.999843853973347, 0.7071752369554196
+    k = math.tan(math.pi * f0 / sr)
+    vh = 10 ** (gain / 20)
+    vb = vh ** 0.4996667741545416
+    a0 = 1 + k / q + k * k
+    shelf = [(vh + vb * k / q + k * k) / a0, 2 * (k * k - vh) / a0, (vh - vb * k / q + k * k) / a0,
+             1.0, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0]
+    f0, q = 38.13547087602444, 0.5003270373238773
+    k = math.tan(math.pi * f0 / sr)
+    a0 = 1 + k / q + k * k
+    highpass = [1.0, -2.0, 1.0, 1.0, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0]
+    return np.array([shelf, highpass], dtype=np.float64)
+
+
+def _lufs(energy: float) -> float:
+    return -0.691 + 10 * math.log10(energy)
+
+
+class Loudness:
+    """Streaming BS.1770 integrated loudness (400 ms blocks every 100 ms, absolute gate -70, relative gate -10).
+    Feed any number of pieces; the result equals feeding the whole signal at once."""
+
+    def __init__(self, sr: int):
+        self.sr = sr
+        self._hop = (sr + 5) // 10
+        self._sos = kweighting_sos(sr)
+        self._zi = np.zeros((self._sos.shape[0], 2))
+        self._carry = np.zeros(0)       # squared, filtered samples of the unfinished hop
+        self._hops: list[float] = []    # sum of squares of each complete 100 ms hop
+
+    def feed(self, samples: np.ndarray) -> None:
+        x = np.asarray(samples).reshape(-1)
+        if x.size == 0:
+            return
+        x = x.astype(np.float64) / 32768.0 if x.dtype == np.int16 else x.astype(np.float64)
+        y, self._zi = sosfilt(self._sos, x, zi=self._zi)
+        y = np.concatenate([self._carry, y * y])
+        n = y.size // self._hop
+        if n:
+            self._hops.extend(y[:n * self._hop].reshape(n, self._hop).sum(axis=1).tolist())
+        self._carry = y[n * self._hop:]
+
+    def integrated(self) -> float:
+        h = np.asarray(self._hops)
+        if h.size < 4:
+            return -math.inf
+        energy = (h[:-3] + h[1:-2] + h[2:-1] + h[3:]) / (4 * self._hop)
+        with np.errstate(divide="ignore"):
+            loud = -0.691 + 10 * np.log10(energy)
+        energy = energy[loud > -70.0]
+        if energy.size == 0:
+            return -math.inf
+        relative = _lufs(float(energy.mean())) - 10.0
+        with np.errstate(divide="ignore"):
+            kept = energy[-0.691 + 10 * np.log10(energy) > relative]
+        return _lufs(float(kept.mean())) if kept.size else -math.inf
+
+
+def integrated_loudness(audio: np.ndarray, sr: int) -> float:
+    meter = Loudness(sr)
+    meter.feed(audio)
+    return meter.integrated()
+
+
+def gain_for(lufs: float) -> float:
+    return 0.0 if lufs < -70 else min(30.0, max(-30.0, TARGET_LUFS - lufs))
+
+
 def encode_m4a(audio: np.ndarray, sr: int, out: Path, *, title: str, album: str, artist: str,
-               track: int | None = None) -> float:
-    """Loudness normalization to -18 LUFS: measure (EBU R128), apply one linear gain, then a
-    peak limiter at -1.5 dBFS (loudnorm's dynamic mode drifted 1.2 dB on wide-range input).
-    AAC 128 kb/s mono (`aac_encoder`)."""
+               track: int | None = None, gain_db: float | None = None) -> float:
+    """Loudness normalization to -18 LUFS: measure in-process (BS.1770, `integrated_loudness`) unless
+    `gain_db` is given, apply one linear gain, then a peak limiter at -1.5 dBFS (loudnorm's dynamic
+    mode drifted 1.2 dB on wide-range input). AAC 128 kb/s mono (`aac_encoder`)."""
     raw = np.ascontiguousarray(audio, dtype="<f4").tobytes()
     head = [ffmpeg_path(), "-hide_banner", "-nostats", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0"]
-    first = subprocess.run(head + ["-af", f"loudnorm={LOUDNORM}:print_format=json", "-f", "null", "-"],
-                           input=raw, capture_output=True)
-    stats = json.loads(re.findall(r"\{[^{}]*\"input_i\"[^{}]*\}", first.stderr.decode(errors="replace"))[-1])
-    integrated = float(stats["input_i"])
-    gain_db = 0.0 if integrated < -70 else max(-30.0, min(30.0, TARGET_LUFS - integrated))
+    if gain_db is None:
+        gain_db = gain_for(integrated_loudness(audio, sr))
     chain = f"volume={gain_db:.2f}dB,alimiter=limit={10 ** (PEAK_DB / 20):.4f}:attack=5:release=50:level=disabled"
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
