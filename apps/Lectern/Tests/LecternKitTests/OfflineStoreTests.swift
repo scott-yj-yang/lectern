@@ -92,6 +92,42 @@ import Testing
         #expect(store.resource(bookID: "b_off1", epubPath: "OEBPS/ch1.xhtml") == nil)  // pages come from pages/, not here
     }
 
+    @Test func aFolderCalledPagesDoesNotMakeAResourceHTML() throws {
+        let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: tempDir())
+        try store.write(Data("p{}".utf8), "source/OEBPS/pages/style.css", bookID: "b_off1")
+        try store.write(Data([1]), "source/OEBPS/pages/img.png", bookID: "b_off1")
+        #expect(store.resource(bookID: "b_off1", epubPath: "OEBPS/pages/style.css")?.1 == "text/css")
+        #expect(store.resource(bookID: "b_off1", epubPath: "OEBPS/pages/img.png")?.1 == "image/png")
+    }
+
+    @Test func anAbsolutePathIsRefusedEvenWhenItNamesARealFile() throws {
+        let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: tempDir())
+        let outside = tempDir().appending(path: "abs.css"); try Data("b{}".utf8).write(to: outside)
+        try store.write(Data("x".utf8), "cover", bookID: "b_off1")
+        #expect(FileManager.default.fileExists(atPath: outside.path))
+        #expect(store.resource(bookID: "b_off1", epubPath: outside.path) == nil)
+    }
+
+    @Test func differentPortsAreDifferentStores() {
+        #expect(OfflineStore.serverKey(for: URL(string: "http://127.0.0.1:8000")!)
+                != OfflineStore.serverKey(for: URL(string: "http://127.0.0.1:8001")!))
+    }
+
+    @Test func anExistingBaseFolderIsTightenedAndAStalePartIsReplacedPrivately() throws {
+        let base = tempDir()
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: base.path)
+        let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: base)
+        let book = store.root.appending(path: "b_off1")
+        try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
+        let stale = book.appending(path: "cover.part")
+        try Data("old".utf8).write(to: stale)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: stale.path)
+        try store.write(Data("new".utf8), "cover", bookID: "b_off1")
+        #expect(try FileManager.default.attributesOfItem(atPath: base.path)[.posixPermissions] as? Int == 0o700)
+        #expect(try FileManager.default.attributesOfItem(atPath: book.appending(path: "cover").path)[.posixPermissions] as? Int == 0o600)
+        #expect(store.cover(bookID: "b_off1") == Data("new".utf8))
+    }
+
     @Test func pagesTextCoverAndLibraryComeBackFromDisk() throws {
         let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: tempDir())
         try store.write(Data("<p data-pid=\"p1\">Hi</p>".utf8), "pages/s01.html", bookID: "b_off1")

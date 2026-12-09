@@ -106,6 +106,7 @@ public struct OfflineStore: Sendable {
     private func writeFile(_ data: Data, to file: URL) throws {
         try makeFolders(above: file)
         let part = URL(fileURLWithPath: file.path + ".part")
+        try? FileManager.default.removeItem(at: part)      // a crash's leftover keeps its old mode
         guard FileManager.default.createFile(atPath: part.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
             throw CocoaError(.fileWriteUnknown)
         }
@@ -120,7 +121,9 @@ public struct OfflineStore: Sendable {
     private func makeFolders(above file: URL) throws {
         let fm = FileManager.default
         let base = root.deletingLastPathComponent()
-        if !fm.fileExists(atPath: base.path) {
+        if fm.fileExists(atPath: base.path) {
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: base.path)
+        } else {
             try fm.createDirectory(at: base, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
         let below = file.deletingLastPathComponent().pathComponents.dropFirst(root.pathComponents.count)
@@ -179,11 +182,12 @@ public struct OfflineStore: Sendable {
     /// A stylesheet, image or font of the stored EPUB. The path is percent-decoded and resolved with symlinks followed;
     /// anything that ends up outside `source/`, or is not one of those types, is nil.
     public func resource(bookID: String, epubPath: String) -> (Data, String)? {
-        guard Self.isSafe(bookID), let decoded = epubPath.removingPercentEncoding, !decoded.contains("\0") else { return nil }
+        guard Self.isSafe(bookID), let decoded = epubPath.removingPercentEncoding, !decoded.contains("\0"), !decoded.hasPrefix("/") else { return nil }
         let source = bookDir(bookID).appending(path: "source").resolvingSymlinksInPath()
         let file = URL(fileURLWithPath: source.path + "/" + decoded).standardizedFileURL.resolvingSymlinksInPath()
         guard file.path.hasPrefix(source.path + "/") else { return nil }
-        let type = BookPageScheme.mimeType(forPath: file.path)
+        // By extension alone: the shared helper calls anything under a `/pages/` folder HTML.
+        let type = BookPageScheme.mimeType(forPath: "resource." + (decoded as NSString).pathExtension)
         guard type == "text/css" || type.hasPrefix("image/") || type.hasPrefix("font/"),
               let data = try? Data(contentsOf: file) else { return nil }
         return (data, type)
