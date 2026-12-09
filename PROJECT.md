@@ -46,9 +46,14 @@ take/render job (jobs.py JobManager, one at a time, resumable steps) runs a pipe
   narrate ─ plan_units (≤ 1,200-byte units) → synth.py generate_unit (Drama 3, preemptible,
             cross-paragraph history, sentence pauses at chunk joins) → checks.py (Whisper WER,
             one retry) → align.py (word timings: takes; renders if studio.align_renders)
-  package ─ assemble.py (FLAC units → AAC −18 LUFS .m4a per chapter → .m4b with chapters + cover)
+  package ─ assemble.py (FLAC units + the pause after each, the chapter's end included → AAC −18 LUFS
+            .m4a per chapter → .m4b with chapters + cover); how each chapter file is laid out is
+            recorded in jobs/<render>/package/<sid>.json (files from before 2026-12-09 have none)
+repackage job (RepackagePipeline) ─ a rendered book's chapter files and .m4b laid out again from the
+            stored units with the current pauses, in place; nothing narrated
 align job (AlignPipeline) ─ align.py over a rendered chapter's stored units, on demand from the Read page
-reading ─ render_units + unit_spans + take_segments: a rendered chapter's text timed on its .m4a
+reading ─ render_units + unit_layout (the chapter's package record, else the old layout) + take_segments:
+          a rendered chapter's text timed on its .m4a
 live ─ live.py: sentences of any chapter read now by Drama 3 on the interactive lane (no LLM, no job),
        each sentence its own chunk (synth pieces) so it is timed; cached in the OpenReader audio cache
 pages.py ─ the EPUB's original pages, paragraphs marked with data-pid, scripts stripped
@@ -58,8 +63,8 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 | Module | Role |
 |---|---|
 | `jobs.py` | `JobManager`: picks the next job (takes > chapter align > renders > calibration; renders by `queue_pos`), waits for Zotero, swaps LLM ↔ Drama 3, pause/resume/cancel, queue hold, resume after restart |
-| `pipelines.py` | `TakePipeline`, `RenderPipeline`, `CalibratePipeline`, `AlignPipeline`; `StudioServices` (what the API calls: takes, renders, queue view, section states, reading); `plan_units`, `render_units`, `narrate_unit`, `unit_spans`, `take_segments` |
-| `pages.py` | original EPUB pages for the Read page: `data-pid` on the elements ingest read, cleaning, manifest-only resources |
+| `pipelines.py` | `TakePipeline`, `RenderPipeline`, `CalibratePipeline`, `AlignPipeline`, `RepackagePipeline`; `StudioServices` (what the API calls: takes, renders, repackaging, queue view, section states, reading); `plan_units` (units and the pauses between them, `GAP_*`), `render_units`, `narrate_unit`, `chapter_gaps` / `legacy_gaps` (a chapter file's layout now / before 2026-12-09), `unit_layout`, `take_segments` |
+| `pages.py` | original EPUB pages for the Read page: `data-pid` on the elements ingest read, cleaning, manifest-only resources; `section_breaks` (paragraphs after an ornament or `<hr>`, for the pauses) |
 | `discover.py` | Apple Books discovery: `scan` lists the iCloud folder from metadata alone (incremental, read-only; `FolderPackage` + the OPF helpers in `ingest.py`), links entries to books; `Discovery` runs it in its own thread (`studio-discovery`) and keeps `discovery.json` |
 | `library.py` | reading status and tags per library key (`b_…` book, `d_…` listed entry) in `library.json`; tag rules, rename/merge, batch |
 | `library_api.py` | `/studio/library`, `/studio/discovery/scan`, `/studio/discovered/*`: one list of books and listed entries, import on open; included by `api.py`'s router |
@@ -78,7 +83,7 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/passages, books/{id}/transcripts,
 books/{id}/cover, books/{id}/takes, takes/{id}, takes/{id}/audio, books/{id}/chapters/{sid}/audio,
 queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover` ·
-`POST books, books/{id}/reingest, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/sections/{sid}/live, books/{id}/renders, queue/order, queue/hold,
+`POST books, books/{id}/reingest, books/{id}/repackage, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/sections/{sid}/live, books/{id}/renders, queue/order, queue/hold,
 queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy, library/batch, library/tags/rename, discovery/scan,
 discovered/{id}/import, discovered/unhide` ·
 `PATCH books/{id}/sections, takes/{id}, settings, library/{key}` ·
@@ -117,7 +122,7 @@ so it can be tested without UI.
 | What | Where |
 |---|---|
 | API token | `~/Library/Application Support/lectern/api.token` (0600) |
-| Studio data: books, takes, jobs, enrichment cache, `settings.json`, `queue.json`, `discovery.json` (Apple Books listing), `library.json` (reading status, tags) | `~/Library/Application Support/lectern/studio/` |
+| Studio data: books, takes, jobs (a render's narrated units in `jobs/<id>/units/<sid>/`, how each chapter file is laid out in `jobs/<id>/package/<sid>.json`), enrichment cache, `settings.json`, `queue.json`, `discovery.json` (Apple Books listing), `library.json` (reading status, tags) | `~/Library/Application Support/lectern/studio/` |
 | Apple Books' library (read only, never written) | `~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents/` |
 | Finished audiobooks | `~/Audiobooks/<Author> – <Title>/` |
 | Model weights (pinned) | `~/.cache/huggingface/hub/` |

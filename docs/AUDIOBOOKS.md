@@ -231,7 +231,9 @@ Logs of all this carry counts and ids only, never titles, authors or file names.
 Output: `~/Audiobooks/<Author> – <Title>/` with one `.m4a` per chapter and a single `.m4b` with
 chapter markers and the cover (opens in Apple Books; *Export → Open in Books*). The `.m4b` is
 rebuilt after every chapter, so a long book can be listened to while it renders; until every
-chapter is in, its comment tag says *Rendering: N of M chapters*.
+chapter is in, its comment tag says *Rendering: N of M chapters*. Each chapter file ends with the
+chapter-end pause (2.5 s), so in the `.m4b` the next chapter doesn't start right away (see *Pauses*
+below; books rendered before 2026-12-09 get it with `lectern studio repackage`).
 
 ### Remote access and error codes
 
@@ -308,6 +310,29 @@ a listed book linked to a book appears once, as the book. `GET/PATCH /settings` 
   from median 0.32 s (6 joins, 3 under 0.3 s; Take 10) to 0.59–0.61 s (Take 24), while boundaries
   inside a chunk stayed at about 0.8 s (9 each). Raise it if breaks still feel short.
   *Paragraph pause* (default 0.75 s) is the gap between paragraphs.
+* **Pauses around headings, section breaks and chapters** (fixed): 1.8 s after the chapter title,
+  1.2 s before a heading inside the chapter and 1.2 s after it, 1.2 s at a *section break* (an
+  ornament image or a rule, `<hr>`, between paragraphs: ingest skips them, the narration now pauses
+  for them), and 2.5 s at the end of each chapter — kept in the chapter file, so the `.m4b` has it
+  between chapters (ACX asks for 1–5 s at the end of a chapter file). Measured on *Ace* before this
+  (render of 2026-12-08): each chapter file ended 0.05–0.08 s after its last word and its `.m4b` went
+  from one chapter to the next in 0.10–0.20 s; the 83 section breaks inside its chapters measured
+  0.84 s like the other 876 paragraph joins; the pause after the chapter's name heading measured 0.99 s
+  ([design note](superpowers/specs/2026-12-09-chapter-pauses-design.md)). The Read page's live reading
+  uses the same pauses after titles and headings and at a chapter's end (not yet at section breaks).
+* **Repackaging a rendered book** — `lectern studio repackage BOOK [--wait]` (or
+  `POST /studio/books/{id}/repackage`) rebuilds the book's rendered chapter files and its `.m4b`
+  with the pauses above, from the narrated paragraphs the render stored: nothing is narrated again
+  and the words don't change. Each chapter file is replaced in place (same name, same tags; written to
+  a temporary file first), then the `.m4b` at the same path. A *repackage* job does it, one step per
+  chapter: a chapter already laid out this way is skipped, so running it again or resuming it only
+  does what is left; a chapter whose narrated paragraphs are gone is kept as it was (the job says
+  which). It runs after any queued renders (and pauses for one that is queued meanwhile); after a
+  restart it waits paused — `lectern studio resume` continues it. About 20 s per 26-minute chapter
+  on a copy of *Ace*'s chapter 10. **Read-along stays exact:** each chapter file packaged since
+  2026-12-09 has a record of the pause after every paragraph (`jobs/<render>/package/<sid>.json`), and
+  the Read page times it with that; a chapter packaged before keeps the timings of its old layout
+  until it is repackaged. Reopen a chapter on the Read page after repackaging it.
 * **Word timings.** After each paragraph of a take is narrated, a small forced aligner
   (Qwen3-ForcedAligner 0.6B 8-bit, 1.3 GB, Apache-2.0, pinned revision) times every word against the
   audio — about 0.5 s per minute of speech. The Studio highlights the word being spoken and plays from
@@ -354,6 +379,7 @@ lectern studio outputs BOOK                      # where the .m4b and the chapte
 lectern studio transcripts BOOK --out FILE.jsonl [--sections …] [--force]
                                               # speech-check transcripts (book text, what Whisper heard), 0600
 lectern studio reingest BOOK                    # read a book again from its stored copy (after a fix)
+lectern studio repackage BOOK [--wait]          # rebuild its chapter files and .m4b with the current pauses
 lectern studio sample BOOK --section s05 --paras 0:1 --expr 0,35,60,85 [--direction TEXT] [--voice V]
                                               # one take per value + results/audiobook-samples/<run>/index.html
 lectern studio status | calibrate [--wait]

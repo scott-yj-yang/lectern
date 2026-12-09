@@ -167,9 +167,16 @@ def test_the_pause_after_a_piece():
     assert live_piece(s, "s01.title", 0, None, **pause).pause_after_s == 1.8
     assert live_piece(s, "s01.p001", 0, 1, **pause).pause_after_s == 0.6       # more of the paragraph follows
     assert live_piece(s, "s01.p001", 1, None, **pause).pause_after_s == 1.2    # a subheading follows
-    assert live_piece(s, "s01.p002", 0, None, **pause).pause_after_s == 0.9    # after a subheading
+    assert live_piece(s, "s01.p002", 0, None, **pause).pause_after_s == 1.2    # after a subheading (as a render)
     assert live_piece(s, "s01.p003", 0, 1, **pause).pause_after_s == 0.6
     assert live_piece(s, "s01.p003", 0, None, **pause).pause_after_s == 2.5    # the chapter's end
+
+
+def test_live_pauses_are_the_pauses_a_render_leaves():
+    from lectern.studio import live, pipelines
+
+    for name in ("GAP_AFTER_TITLE", "GAP_BEFORE_HEADING", "GAP_AFTER_HEADING", "GAP_CHAPTER_END"):
+        assert getattr(live, name) == getattr(pipelines, name), name
 
 
 def test_a_piece_is_the_books_words():

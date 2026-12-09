@@ -14,8 +14,8 @@ from conftest import FakeEngine
 from lectern.runtime import Runtime
 from lectern.studio.cues import Cue
 from lectern.studio.jobs import JobManager
-from lectern.studio.pipelines import (AlignPipeline, CalibratePipeline, RenderPipeline, StudioServices,
-                                           TakePipeline, calibration_verdicts, plan_units)
+from lectern.studio.pipelines import (AlignPipeline, CalibratePipeline, RenderPipeline, RepackagePipeline,
+                                           StudioServices, TakePipeline, calibration_verdicts, plan_units)
 from lectern.studio.store import Store
 from lectern.studio.textmodel import Paragraph, Section
 
@@ -102,7 +102,8 @@ def studio(settings, tmp_path):
                               palette_path=FIXTURES / "cues.toml")
     manager = JobManager(store, rt, settings, llm, {"take": TakePipeline(services), "render": RenderPipeline(services),
                                                     "calibrate": CalibratePipeline(services),
-                                                    "align": AlignPipeline(services)}, keep_awake=False)
+                                                    "align": AlignPipeline(services),
+                                                    "repackage": RepackagePipeline(services)}, keep_awake=False)
     services.manager = manager
     manager.start()
     yield services, manager, tmp_path
@@ -349,6 +350,38 @@ def test_unit_parts_know_where_they_start_in_the_paragraph():
     assert len(units) > 1
     for u in units:
         assert text[u.char_start:u.char_start + len(u.plain_text)] == u.plain_text
+
+
+# ---- pauses between units (2026-12-09-chapter-pauses-design.md) ---------------------------------
+
+def _gaps(units) -> dict[str, float]:
+    return {u.key: u.gap_after_s for u in units}
+
+
+def test_a_heading_is_set_apart_from_the_paragraphs_around_it():
+    """Ace: the pause after a heading measured 0.99 s against 0.84 s between paragraphs, and the
+    owner asked for a pause between the sub-chapter header and the content."""
+    section = Section("s01", 1, "Chapter 1", "Ice", "chapter", True, None,
+                      [Paragraph("s01.p001", "text", P1), Paragraph("s01.p002", "subheading", "A Ride"),
+                       Paragraph("s01.p003", "text", P2)])
+    gaps = _gaps(plan_units(section, {}))
+    assert gaps == {"s01.title": 1.8, "s01.p001#0": 1.2, "s01.p002#0": 1.2, "s01.p003#0": 2.5}
+
+
+def test_a_section_break_pauses_like_a_heading():
+    """Ace marks the sections inside a chapter with an ornament image, which ingest skips: the
+    paragraph after it followed with the plain paragraph pause (0.84 s measured, as any other)."""
+    text = " ".join([P2] * 30)
+    section = Section("s01", 1, "Chapter 1", "Ice", "chapter", True, None,
+                      [Paragraph("s01.p001", "text", P1), Paragraph("s01.p002", "text", text),
+                       Paragraph("s01.p003", "text", P2)])
+    units = plan_units(section, {}, breaks={"s01.p002"})
+    gaps = _gaps(units)
+    assert gaps["s01.p001#0"] == 1.2                         # before the break
+    parts = [u for u in units if u.paragraph_id == "s01.p002"]
+    assert len(parts) > 1 and all(gaps[u.key] == 0.25 for u in parts[:-1])
+    assert gaps[parts[-1].key] == 0.75 and gaps["s01.p003#0"] == 2.5
+    assert _gaps(plan_units(section, {}))["s01.p001#0"] == 0.75   # no break, no longer pause
 
 
 def test_long_paragraph_words_map_onto_the_whole_paragraph(studio):

@@ -10,7 +10,7 @@ import pytest
 from lxml import html
 
 from lectern.studio.ingest import _text_of, ingest
-from lectern.studio.pages import epub_resource, section_page
+from lectern.studio.pages import epub_resource, section_breaks, section_page
 
 from .conftest import CONTAINER, YOSEMITE, make_epub
 
@@ -160,3 +160,26 @@ def test_original_pages_keep_curly_quotes_without_a_declared_encoding(tmp_path):
     path = make_epub(tmp_path, [("Chapter 1<br/>Snow", [text])], xml_decl="", name="nodecl.epub")
     page, _ = section_page(path, ingest(path).sections[0])
     assert text in page and "\u00e2\u0080" not in page
+
+
+# ---- section breaks: what the narration pauses for (2026-12-09-chapter-pauses-design.md) ----------
+
+def test_section_breaks_are_the_paragraphs_after_an_ornament_or_a_rule(tmp_path):
+    """Ace marks the sections inside its chapters with <p class="center"><img alt=""/></p>; other books
+    use <hr/>. Ingest skips both, so the narration had no pause there."""
+    paras = [LOREM, '<img src="orn.gif" alt=""/>', "After the ornament.", "Next paragraph.", "<hr/>",
+             "After the rule.", 'An <img src="x.gif" alt=""/> inline image.', "Last."]
+    path = make_epub(tmp_path, [('Chapter 1<br/><img src="c.gif" alt=""/>Snow', paras)], name="breaks.epub")
+    section = ingest(path).sections[0]
+    ids = {p.text: p.id for p in section.paragraphs}
+    assert len(section.paragraphs) == 6                   # the ornament and the rule are not paragraphs
+    assert section_breaks(path, section) == {ids["After the ornament."], ids["After the rule."]}
+
+
+def test_a_picture_before_a_subheading_is_a_break_and_one_before_the_title_is_not(tmp_path):
+    path = rich_epub(tmp_path)
+    s1, s2, s3 = ingest(path).sections
+    assert s1.paragraphs[3].kind == "subheading"
+    assert section_breaks(path, s1) == {s1.paragraphs[3].id}
+    assert section_breaks(path, s2) == set()
+    assert section_breaks(path, s3) == set()             # its <h2><img/></h2> comes before anything read

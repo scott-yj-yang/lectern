@@ -9,7 +9,7 @@
               | jobs | job JOB | wait JOB… | pause|resume|cancel [JOB…|--book B|--all] | queue [order|hold|release]
               | include|exclude BOOK SECTION… | takes BOOK [--export DIR] | delete ID… | outputs BOOK
               | transcripts BOOK --out FILE.jsonl | sample BOOK --section S --paras A:B --expr 0,35,60,85
-              | reingest BOOK | calibrate | status | align-takes          (every one takes --json)
+              | reingest BOOK | repackage BOOK [--wait] | calibrate | status | align-takes   (every one takes --json)
   lectern mcp            the same operations as an MCP server on stdin/stdout (docs/AGENTS.md)
 """
 

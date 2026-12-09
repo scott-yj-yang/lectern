@@ -39,7 +39,7 @@ LIVE_FORMAT = "mp3"
 # The pauses a render leaves (pipelines.plan_units), so a chapter read live sounds like one rendered.
 GAP_AFTER_TITLE = 1.8
 GAP_BEFORE_HEADING = 1.2
-GAP_AFTER_HEADING = 0.9
+GAP_AFTER_HEADING = 1.2
 GAP_CHAPTER_END = 2.5
 
 
