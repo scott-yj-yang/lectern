@@ -942,7 +942,8 @@ def unit_layout(units: list[Unit], units_dir: Path, gaps: list[float] | None = N
             info = (len(audio), sr)
         samples, sr = info
         spans.append((t, t + samples / sr))
-        t += samples / sr + len(silence(gap, sr)) / sr
+        t += samples / sr
+        t += len(silence(gap, sr)) / sr          # two sums, in assemble_units' order: the same floats
     return spans, t
 
 

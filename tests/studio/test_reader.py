@@ -55,6 +55,24 @@ def test_unit_spans_match_the_assembled_chapter(studio):
     assert spans[-1][1] == pytest.approx(len(audio) / sr)
 
 
+def test_unit_layout_is_the_assembled_chapter_to_the_last_float(tmp_path):
+    """The reader's times come from FLAC headers, the file from decoding: the sums must be the same
+    sums in the same order (Ace's s16 differed in the last bits when they were not). These lengths
+    and gaps tell the two orders apart."""
+    from lectern.studio.assemble import write_flac
+    from lectern.studio.pipelines import Unit, unit_layout
+
+    lengths = [188373, 46214, 68734, 184981, 97696, 51690, 107214]
+    gaps = [2.5, 1.8, 2.5, 0.75, 1.2, 1.2, 2.5]
+    units = [Unit(f"s01.p{i:03d}#0", f"s01.p{i:03d}", "text", "x", "x", 0.75) for i in range(len(lengths))]
+    for u, n in zip(units, lengths):
+        write_flac(tmp_path / f"{u.file_stem}.flac", np.full(n, 0.1, np.float32), 24000)
+    audio, sr, spans = assemble_units(units, tmp_path, gaps=gaps)
+    layout, length = unit_layout(units, tmp_path, gaps)
+    assert layout == spans
+    assert length == pytest.approx(len(audio) / sr, abs=1e-9)
+
+
 # ---- GET reading ------------------------------------------------------------------------------
 
 def test_reading_a_rendered_chapter_lines_up_with_its_audio(studio):
