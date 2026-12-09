@@ -11,7 +11,7 @@ here are in [CLAUDE.md](CLAUDE.md); the user-facing story is in [README.md](READ
 | Code | `src/lectern/` (Python 3.12, FastAPI, MLX) | `apps/Lectern/` (SwiftPM, Swift 6.2, SwiftUI, macOS 26) |
 | Runs as | launchd agent `local.lectern.gateway` → `.venv/bin/lectern-service -m lectern.server` (a copy of the venv's python) on `127.0.0.1:8000`, from **this working tree** | launchd agent `local.lectern.menubar` → `~/Applications/Lectern.app` (`--login`: menu bar only) |
 | Talks | `/v1/*` (OpenReader), `/admin/*` (menu/CLI), `/studio/*` (app) | `APIClient` (HTTP + bearer token) and `EventStream` (SSE `/studio/events`) |
-| Tests | `tests/` (pytest; fakes, no GPU) | `apps/Lectern/Tests/LecternKitTests` (Swift Testing; JSON fixtures) |
+| Tests | `tests/` (pytest; fakes, no GPU; `tests/fake_studio.py` fakes the `/studio` API for the CLI and MCP tests) | `apps/Lectern/Tests/LecternKitTests` (Swift Testing; JSON fixtures) |
 
 The contract between them is JSON in snake_case (the app decodes camelCase, leniently). Each round
 of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
@@ -29,6 +29,9 @@ of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
 | `cache.py` | bounded on-disk audio cache for OpenReader requests |
 | `config.py` | settings: `config/lectern.toml` + git-ignored `config/local.toml`; `STUDIO_DEFAULTS` |
 | `cli.py` | `lectern …` (service control, models, `studio …`, `menubar`, `migrate`, install helpers); `atts` is the same entry point <!-- lectern-rename: keep --> |
+| `studio_cli.py` | `lectern studio …` batch commands (books, sections, renders, jobs, queue, takes, outputs, transcripts): arguments and printing, `--json` everywhere |
+| `control.py` | the operations behind `lectern studio …` and `lectern mcp`: each takes `cli.api` and returns stable JSON shapes (no book text); `transcripts` writes the only text, to a 0600 file |
+| `mcp_server.py` | `lectern mcp`: stdio MCP server (stdlib JSON-RPC) whose tools are `control.py`'s operations; guide `docs/AGENTS.md` |
 | `doctor.py` | `lectern doctor` |
 | `legacy.py` | every name from before the rename, in one file the rename script skips: the model-id alias, `ATTS_*` env names, the old layout |
 | `migrate.py` | `lectern migrate` (also run by `lectern install`): moves a Mac from the old names, step by step, idempotent, `--dry-run`; see `docs/UPGRADING.md` |
@@ -66,7 +69,7 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 ### `/studio` API (see `api.py`)
 
 `GET status, events (SSE), books, books/{id}, books/{id}/sections/{sid}, books/{id}/sections/{sid}/reading,
-books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/passages,
+books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/passages, books/{id}/transcripts,
 books/{id}/cover, books/{id}/takes, takes/{id}, takes/{id}/audio, books/{id}/chapters/{sid}/audio,
 queue, jobs, jobs/{id}, palette, settings` ·
 `POST books, books/{id}/reingest, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/renders, queue/order, queue/hold,
@@ -126,13 +129,16 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 | `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, … |
 | `results/` | measured results (BENCHMARKS, PRIORITY, cue calibration, samples, app screenshots in `results/app/`) |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
-| `docs/` | user and design docs; `docs/superpowers/specs|plans/` hold each round's design and plan |
+| `docs/` | user and design docs (`AGENTS.md`: driving Lectern from an AI agent); `docs/superpowers/specs|plans/` hold each round's design and plan |
 
 ## Recipes
 
 - **New `/studio` field or endpoint:** `StudioServices` (+ `api.py` route) → pytest in
   `tests/studio/test_api_studio.py` → Swift model in `Models.swift` (lenient) + `APIClient` method
   → fixture + decoding test → UI → docs.
+- **New batch operation (CLI + MCP):** a function in `control.py` (stable shape, no book text) → a
+  command in `studio_cli.py` (with `--json`) → a tool in `mcp_server.py` (annotations; `confirm` if
+  destructive) → tests against `tests/fake_studio.py` → `docs/AGENTS.md`.
 - **New job step:** yield a `Step(phase, stable_key, run, needs)` from a pipeline; `needs` is
   `none | llm | tts` (the manager arranges memory and waits for Zotero before model steps).
 - **New cue:** add it as a candidate in `pipelines.CANDIDATES`, run `lectern studio calibrate`, and keep

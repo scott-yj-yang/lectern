@@ -639,3 +639,36 @@ def test_reingest_waits_for_the_books_jobs(api):
     finally:
         services.manager.jobs = real
     assert r.status_code == 409 and "job" in r.json()["error"]["message"]
+
+
+def test_transcripts_of_the_rendered_chapters(api):
+    """Per narrated unit of each chapter's newest rendered file: the book's words, what Drama 3 was
+    given and what Whisper heard (for `lectern studio transcripts`)."""
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    base = f"/studio/books/{book['id']}"
+    assert c.get(f"{base}/transcripts").json() == {"book_id": book["id"], "units": [], "missing": 0}
+    assert c.patch("/studio/settings", json={"asr_check": True}).status_code == 200   # FakeChecker hears ""
+    job = c.post(f"{base}/renders", json={"sections": ["s01"]}).json()
+    assert _wait_job(c, job["id"], timeout=60)["status"] == "done"
+    r = c.get(f"{base}/transcripts")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["book_id"] == book["id"] and body["missing"] == 0
+    rows = body["units"]
+    assert [x["paragraph_id"] for x in rows] == ["s01.title", "s01.p001", "s01.p002"]
+    assert set(rows[1]) == {"book_id", "section_id", "job_id", "unit", "paragraph_id", "kind", "voice", "text",
+                            "tts_text", "heard", "wer", "errors", "ok", "problem", "attempts", "duration_s", "audio"}
+    first = rows[1]
+    assert (first["section_id"], first["job_id"], first["kind"], first["voice"]) == ("s01", job["id"], "text",
+                                                                                     "drama3-narrator")
+    assert first["text"] == P1 and first["tts_text"] and first["heard"] == ""
+    assert first["ok"] is False and first["errors"] > 0 and first["attempts"] == 2
+    assert first["audio"].endswith(".flac") and Path(first["audio"]).exists()
+    assert c.get(f"{base}/transcripts", params={"sections": "s02"}).json()["units"] == []
+    assert len(c.get(f"{base}/transcripts", params={"sections": "s01,s02"}).json()["units"]) == 3
+    assert c.get(f"{base}/transcripts", params={"sections": "s99"}).status_code == 400
+    assert c.get("/studio/books/b_nope/transcripts").status_code == 404
+    next((tmp_path / "studio" / "jobs" / job["id"] / "units" / "s01").glob("s01.p002*.json")).unlink()
+    body = c.get(f"{base}/transcripts").json()
+    assert body["missing"] == 1 and len(body["units"]) == 2

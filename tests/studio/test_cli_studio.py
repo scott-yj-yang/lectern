@@ -90,3 +90,16 @@ def test_reingest_command(monkeypatch, capsys):
     assert "b_x" in capsys.readouterr().out
     assert cli.main(["studio", "reingest", "b_y"]) == 1
     assert "rendered" in capsys.readouterr().out
+
+
+def test_sample_json_prints_one_document(tmp_path, monkeypatch, capsys):
+    import json
+
+    monkeypatch.setattr(cli, "api", fake_api([]))
+    monkeypatch.setattr(cli, "SAMPLES_DIR", tmp_path / "samples")
+    monkeypatch.setattr(cli, "POLL_S", 0)
+    assert cli.main(["studio", "sample", "b_x", "--section", "s05", "--expr", "0,35", "--json"]) == 0
+    captured = capsys.readouterr()
+    body = json.loads(captured.out)
+    assert body["takes"] == ["t_x_001", "t_x_002"] and body["report"].endswith("index.html")
+    assert "t_x_001" in captured.err      # progress goes to stderr

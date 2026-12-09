@@ -205,18 +205,48 @@ measures pause length, loudness and duration against the no-cue takes. The passi
 palette in `config/cues.toml`; the report is in `results/cues/`. Cue syntax and sources:
 [DRAMA3-CUES.md](DRAMA3-CUES.md).
 
-## Command line
+## Command line and automation
+
+Everything the Studio does to many books or jobs at once can be done from a terminal, a script or an
+AI agent. Books, sections, jobs and takes are named by id (`b_…`, `s03`, `j_…`, `t_…`); section
+selections take ranges and lists (`s03-s07,s09`).
 
 ```
-lectern studio import PATH                       # EPUB or PDF
-lectern studio books
+lectern studio books                             # the library: rendered / to do / needs attention per book
+lectern studio import PATH… [-r]                 # EPUB/PDF files, .epub folders (Apple Books), folders of books
+lectern studio sections BOOK                     # each section: state, words, included, still to do
+lectern studio include|exclude BOOK s03-s07 …    # choose what a render covers
+lectern studio render BOOK… [--todo] [--sections s07,s08] [--from-take T | --expr N --voice V --direction TEXT]
+                         [--wait [--timeout S]]  # one render per book; --todo: only the sections still to do
+lectern studio jobs [--book B] [--status S,…] [--kind K,…] [--limit N]
+lectern studio job JOB                           # chapters, recent events, ETA
+lectern studio wait JOB… [--timeout S]           # until they finish (exit 1 if one fails, 124 on timeout)
+lectern studio pause|resume|cancel [JOB…|--book B|--all]     # cancel asks first (--yes)
+lectern studio queue [order JOB… | hold | release]           # the render queue: show, reorder, pause it
+lectern studio takes BOOK [--export DIR [--favorites] [--ids T,…]]
+lectern studio delete ID… [--yes]                # books and takes; asks first
+lectern studio outputs BOOK                      # where the .m4b and the chapter files are
+lectern studio transcripts BOOK --out FILE.jsonl [--sections …] [--force]
+                                              # speech-check transcripts (book text, what Whisper heard), 0600
 lectern studio reingest BOOK                    # read a book again from its stored copy (after a fix)
 lectern studio sample BOOK --section s05 --paras 0:1 --expr 0,35,60,85 [--direction TEXT] [--voice V]
                                               # one take per value + results/audiobook-samples/<run>/index.html
-lectern studio render BOOK [--from-take T | --expr N --direction TEXT] [--sections s07,s08] [--wait]
-lectern studio jobs | status | calibrate [--wait]
+lectern studio status | calibrate [--wait]
 lectern studio align-takes [--book BOOK]         # word timings for takes made before they existed
 ```
+
+**Still to do** (`--todo`, and the *to do* count) is the Render page's rule: included, never
+rendered, and not already in an unfinished render. Every book is checked before anything is queued,
+so a typo in a book or section id queues nothing.
+
+**Scripts and agents.** Every command takes `--json` and then prints one JSON document (progress goes
+to stderr); exit status 0 ok, 1 refused or failed, 2 usage, 124 `wait` timed out. `lectern mcp` serves
+the same operations to an AI agent as an MCP server (stdin/stdout): register it with
+`claude mcp add lectern -- lectern mcp`. Recipes, fields and the tools: [AGENTS.md](AGENTS.md).
+
+**Transcripts** are for dataset work: one JSONL row per narrated paragraph of each chapter's newest
+rendered file, with the book's words, what Drama 3 was given, what Whisper heard and the errors. They
+contain the book's text, so they go only to the file you name, readable by you alone (0600).
 
 ## Where things live
 
