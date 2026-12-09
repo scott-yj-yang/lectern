@@ -504,7 +504,7 @@ git commit -m "discover: list the Apple Books folder from metadata alone, increm
     going.
   - Logs only counts, e.g. `"discovery: %d entries (%d new, %d missing) in %.2fs"`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `tests/studio/test_discover.py`:
 
@@ -556,12 +556,12 @@ def test_tests_never_scan_the_real_apple_books_folder(api):
     assert "Mobile Documents" not in c.get("/studio/settings").json()["apple_books_dir"]
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run pytest -q tests/studio/test_discover.py tests/studio/test_api_studio.py -k "discover or scan or apple_books"`
 Expected: FAIL (`Discovery` is undefined; the settings keys are refused with 400).
 
-- [ ] **Step 3: Implement `Discovery`, the defaults, the wiring and the settings**
+- [x] **Step 3: Implement `Discovery`, the defaults, the wiring and the settings**
 
 - **Settings validation:**
   - `apple_books_dir` must resolve under `Path.home()`, as `output_dir` does (400 otherwise).
@@ -573,14 +573,14 @@ Expected: FAIL (`Discovery` is undefined; the settings keys are refused with 400
   - `StudioServices.delete_book` ends with `if self.library: self.library.drop(book_id)` and
     `if self.discovery: self.discovery.unlink_book(book_id)`.
 
-- [ ] **Step 4: Run the tests, then the whole suite**
+- [x] **Step 4: Run the tests, then the whole suite**
 
 Run: `uv run pytest -q tests/studio/test_discover.py tests/studio/test_api_studio.py -k "discover or scan or apple_books"`
 Expected: PASS.
 Run: `uv run pytest -q`
 Expected: all pass, including `tests/test_hermetic.py`.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add -A src/lectern tests config/lectern.toml

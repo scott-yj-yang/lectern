@@ -10,11 +10,16 @@ entry whose package file (or file) is unchanged since the last scan is not read 
 
 from __future__ import annotations
 
+import copy
 import hashlib
+import logging
+import mimetypes
 import os
 import plistlib
 import posixpath
 import re
+import threading
+import time
 import unicodedata
 import zipfile
 from pathlib import Path
@@ -23,6 +28,10 @@ from lxml import etree
 
 from .ingest import NS, FolderPackage, _norm, cover_member, encrypted_spine, epub_package, opf_metadata
 
+log = logging.getLogger("lectern.studio.discover")
+
+DEFAULT_DIR = "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"
+FILE = "discovery.json"
 AVAILABILITY = ("available", "in_icloud", "protected", "unreadable", "missing")
 ITUNES = "iTunesMetadata.plist"
 SCAN_ERRORS = {
@@ -306,3 +315,190 @@ def scan(folder: Path, previous: dict | None, *, books: list[dict], keep: set[st
     entries = {eid: e for eid, e in entries.items()
                if e["availability"] != "missing" or e.get("book_id") or eid in keep or e.get("removed")}
     return {"scanned_at": now, "scan_error": None, "entries": entries}
+
+
+# ---- the runner --------------------------------------------------------------------------
+
+def empty_index() -> dict:
+    return {"scanned_at": None, "scan_error": None, "entries": {}}
+
+
+class Discovery:
+    """Keeps `studio/discovery.json` current from a daemon thread of its own (`studio-discovery`): one scan
+    right after start, then every `discover_interval_s`, and whenever `wake()` is called (a settings change).
+    It never touches a model or the job worker. One lock covers every read-modify-write of the index and a
+    whole scan, so a scan and an import never interleave. Logs carry counts and ids only."""
+
+    def __init__(self, store, settings, library=None):
+        self.store, self.settings, self.library = store, settings, library
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._book_cache: dict[str, tuple[int, dict]] = {}
+
+    # ---- settings -----------------------------------------------------------------------
+
+    def enabled(self) -> bool:
+        return bool(self.settings.studio.get("discover_apple_books", True))
+
+    def folder(self) -> Path:
+        return Path(os.path.expanduser(str(self.settings.studio.get("apple_books_dir") or DEFAULT_DIR)))
+
+    def interval(self) -> float:
+        return max(5.0, float(self.settings.studio.get("discover_interval_s", 300) or 300))
+
+    # ---- lifecycle ----------------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="studio-discovery", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 5) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+            self._thread = None
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                if self.enabled():
+                    self.scan_now()
+            except Exception as exc:   # never let one bad scan end discovery
+                log.warning("discovery scan failed: %s", type(exc).__name__)
+            self._wake.wait(self.interval())
+            self._wake.clear()
+
+    # ---- scanning -----------------------------------------------------------------------
+
+    def _books(self) -> list[dict]:
+        """One dict per library book for linking: read from each book.json, cached by its mtime (a book's
+        file holds its whole text, so it is not re-read every scan)."""
+        out, root, seen = [], self.store.path("books"), set()
+        for d in sorted(root.iterdir()) if root.exists() else []:
+            path = d / "book.json"
+            try:
+                mtime = path.stat().st_mtime_ns
+            except OSError:
+                continue
+            seen.add(d.name)
+            cached = self._book_cache.get(d.name)
+            if cached is None or cached[0] != mtime:
+                data = self.store.read_json(f"books/{d.name}/book.json") or {}
+                cached = (mtime, {"id": d.name, "source_name": (data.get("meta") or {}).get("source_name"),
+                                  "title": data.get("title"), "author": data.get("author")})
+                self._book_cache[d.name] = cached
+            out.append(cached[1])
+        for gone in set(self._book_cache) - seen:
+            del self._book_cache[gone]
+        return out
+
+    def scan_now(self) -> dict:
+        """Scans the folder now (waits for a scan in progress) and returns the counts."""
+        if not self.enabled():
+            return {"enabled": False}
+        t0 = time.monotonic()
+        with self._lock:
+            previous = self._load()
+            keep = set(self.library.records()) if self.library is not None else set()
+            idx = scan(self.folder(), previous, books=self._books(), keep=keep, now=time.time())
+            self.store.write_json(FILE, idx)
+        counts = self.counts(idx)
+        new = len(set(idx["entries"]) - set(previous["entries"]))
+        log.info("discovery: %d entries (%d new, %d missing) in %.2fs%s", counts["entries"], new,
+                 counts["missing"], time.monotonic() - t0,
+                 f"; error {counts['error']}" if counts["error"] else "")
+        return counts
+
+    @staticmethod
+    def counts(idx: dict) -> dict:
+        shown = [e for e in idx["entries"].values() if not e.get("removed")]
+        out = {"scanned_at": idx.get("scanned_at"), "entries": len(shown)}
+        for a in AVAILABILITY:
+            out[a] = sum(1 for e in shown if e.get("availability") == a)
+        out["removed"] = len(idx["entries"]) - len(shown)
+        out["error"] = (idx.get("scan_error") or {}).get("code")
+        return out
+
+    # ---- reading the index --------------------------------------------------------------
+
+    def _load(self) -> dict:
+        data = self.store.read_json(FILE, default=None)
+        if not isinstance(data, dict) or not isinstance(data.get("entries"), dict):
+            return empty_index()
+        return {**empty_index(), **data}
+
+    def index(self) -> dict:
+        """A copy of the index (the file is replaced atomically, so this needs no lock)."""
+        return copy.deepcopy(self._load())
+
+    def entry(self, entry_id: str) -> dict:
+        return dict(self._load()["entries"][entry_id])
+
+    def path_of(self, entry_id: str) -> Path:
+        return self.folder() / self.entry(entry_id)["name"]
+
+    def cover(self, entry_id: str) -> tuple[bytes, str] | None:
+        """The cover image, read straight from the Apple Books folder and only from inside the entry."""
+        try:
+            e = self.entry(entry_id)
+        except KeyError:
+            return None
+        member = e.get("cover_path")
+        if not member or e.get("availability") not in ("available", "protected"):
+            return None
+        mime = mimetypes.guess_type(member)[0] or "application/octet-stream"
+        if not mime.startswith("image/"):
+            return None
+        path = self.folder() / e["name"]
+        try:
+            if e.get("kind") == "epub_folder":
+                return FolderPackage(path).read(member), mime
+            if e.get("kind") == "epub":
+                with zipfile.ZipFile(path) as z:
+                    return z.read(member), mime
+        except (KeyError, OSError, zipfile.BadZipFile):
+            return None
+        return None
+
+    # ---- changing the index ---------------------------------------------------------------
+
+    def _change(self, fn) -> object:
+        with self._lock:
+            idx = self._load()
+            result = fn(idx["entries"])
+            self.store.write_json(FILE, idx)
+            return result
+
+    def set_link(self, entry_id: str, book_id: str | None, link: str | None) -> None:
+        def change(entries):
+            entries[entry_id].update(book_id=book_id, link=link if book_id else None)
+        self._change(change)
+
+    def unlink_book(self, book_id: str) -> None:
+        def change(entries):
+            for e in entries.values():
+                if e.get("book_id") == book_id:
+                    e.update(book_id=None, link=None)
+        self._change(change)
+
+    def hide(self, entry_id: str) -> None:
+        def change(entries):
+            entries[entry_id]["removed"] = True
+        self._change(change)
+
+    def unhide_all(self) -> int:
+        def change(entries):
+            hidden = [e for e in entries.values() if e.get("removed")]
+            for e in hidden:
+                e["removed"] = False
+            return len(hidden)
+        return self._change(change)

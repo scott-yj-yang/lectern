@@ -74,3 +74,6 @@ llm_context = 16384
 llm_ttl_s = 900             # LM Studio frees an orphaned instance after this long
 # llm_lms_path = "~/.lmstudio/bin/lms"   # LM Studio's CLI, if it is installed somewhere else
 llm_parallel = 4            # enrichment windows in flight at once
+discover_apple_books = true # list the books in Apple Books' iCloud folder; a listed book is imported when opened
+apple_books_dir = "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"
+discover_interval_s = 300   # seconds between looks at that folder (it is only ever read)

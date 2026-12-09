@@ -3,6 +3,7 @@ whose engine produces synthetic audio, so API tests need no GPU or weights."""
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -96,6 +97,30 @@ def _no_real_lm_studio(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", _NoLMStudioPopen)
 
 
+APPLE_BOOKS_FOLDER = "iCloud~com~apple~iBooks"
+
+
+@pytest.fixture(autouse=True)
+def _no_real_apple_books(monkeypatch):
+    """Discovery lists Apple Books' iCloud folder: tests use temporary folders, never the real library."""
+    real_scandir, real_listdir = os.scandir, os.listdir
+
+    def guard(path):
+        if isinstance(path, (str, bytes, os.PathLike)) and APPLE_BOOKS_FOLDER in os.fsdecode(path):
+            raise PermissionError(f"tests must not list the real Apple Books folder ({APPLE_BOOKS_FOLDER})")
+
+    def scandir(path="."):
+        guard(path)
+        return real_scandir(path)
+
+    def listdir(path="."):
+        guard(path)
+        return real_listdir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+    monkeypatch.setattr(os, "listdir", listdir)
+
+
 @pytest.fixture(autouse=True)
 def _no_live_service(monkeypatch):
     """`lectern.cli.api` (the CLI and the MCP server) never reaches the service running on this Mac:
@@ -129,6 +154,8 @@ def settings(tmp_path: Path, monkeypatch):
         f'[studio]\ndata_dir = "{tmp_path / "studio"}"\noutput_dir = "{tmp_path / "Audiobooks"}"\n'
         # never the live LM Studio: nothing listens on port 9, and there is no CLI at this path
         f'llm_base_url = "http://127.0.0.1:9"\nllm_lms_path = "{tmp_path / "no-lms"}"\n'
+        # never the real Apple Books folder: discovery off, and pointed at a temporary folder
+        f'discover_apple_books = false\napple_books_dir = "{tmp_path / "AppleBooks"}"\n'
     )
     (cfg / "local.toml").write_text(local)
     monkeypatch.setattr(runtime_mod, "make_engine", lambda spec, path: FakeEngine(spec, path))

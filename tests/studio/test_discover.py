@@ -7,7 +7,9 @@ import shutil
 import time
 import unicodedata
 
-from lectern.studio.discover import entry_id, match_key, real_name, scan
+from lectern.studio.discover import Discovery, entry_id, match_key, real_name, scan
+from lectern.studio.library import Library
+from lectern.studio.store import Store
 
 from .conftest import make_apple_books, make_epub, make_epub_folder, make_placeholder
 
@@ -176,3 +178,60 @@ def test_a_scan_changes_nothing_in_the_folder(tmp_path):
     before = {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in ab.rglob("*")}
     _scan(ab); _scan(ab, _scan(ab))
     assert {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in ab.rglob("*")} == before
+
+
+# ---- the runner ------------------------------------------------------------------------
+
+def _discovery(tmp_path, enabled=True):
+    from types import SimpleNamespace
+    store = Store(tmp_path / "studio")
+    ab = make_apple_books(tmp_path)
+    settings = SimpleNamespace(studio={"discover_apple_books": enabled, "apple_books_dir": str(ab),
+                                       "discover_interval_s": 300})
+    return Discovery(store, settings, Library(store)), store, ab
+
+
+def test_scan_now_writes_a_private_index_and_counts(tmp_path):
+    d, store, ab = _discovery(tmp_path)
+    make_epub_folder(ab, [("C", ["x."])], name="A.epub"); make_placeholder(ab, "B.epub")
+    counts = d.scan_now()
+    assert (counts["entries"], counts["available"], counts["in_icloud"]) == (2, 1, 1)
+    assert counts["error"] is None and counts["removed"] == 0
+    assert (store.root / "discovery.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_disabled_discovery_scans_nothing(tmp_path):
+    d, store, ab = _discovery(tmp_path, enabled=False)
+    make_epub_folder(ab, [("C", ["x."])], name="A.epub")
+    assert d.scan_now() == {"enabled": False} and not (store.root / "discovery.json").exists()
+
+
+def test_the_thread_scans_after_start_without_blocking_it(tmp_path):
+    d, store, ab = _discovery(tmp_path)
+    make_epub_folder(ab, [("C", ["x."])], name="A.epub")
+    t0 = time.monotonic(); d.start()
+    assert time.monotonic() - t0 < 0.5
+    deadline = time.monotonic() + 5
+    while not d.index().get("entries") and time.monotonic() < deadline:
+        time.sleep(0.05)
+    d.stop()
+    assert len(d.index()["entries"]) == 1
+
+
+def test_links_hiding_and_covers(tmp_path):
+    d, store, ab = _discovery(tmp_path)
+    make_epub_folder(ab, [("C", ["x."])], name="A.epub", cover=True)
+    make_epub(ab, [("C", ["x."])], name="Z.epub", cover=True)
+    d.scan_now()
+    a, z = entry_id("A.epub"), entry_id("Z.epub")
+    assert d.path_of(a) == ab / "A.epub"
+    data, mime = d.cover(a)
+    assert mime == "image/jpeg" and data.startswith(b"\xff\xd8")
+    assert d.cover(z)[1] == "image/jpeg"
+    d.set_link(a, "b_1", "opened")
+    assert (d.entry(a)["book_id"], d.entry(a)["link"]) == ("b_1", "opened")
+    d.unlink_book("b_1")
+    assert d.entry(a)["book_id"] is None
+    d.hide(a); d.hide(z)
+    assert d.scan_now()["removed"] == 2 and d.entry(a)["removed"] is True
+    assert d.unhide_all() == 2 and not d.entry(a)["removed"]

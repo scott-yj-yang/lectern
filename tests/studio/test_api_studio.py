@@ -672,3 +672,16 @@ def test_transcripts_of_the_rendered_chapters(api):
     next((tmp_path / "studio" / "jobs" / job["id"] / "units" / "s01").glob("s01.p002*.json")).unlink()
     body = c.get(f"{base}/transcripts").json()
     assert body["missing"] == 1 and len(body["units"]) == 2
+
+
+def test_discovery_settings_round_trip_and_stay_under_home(api):
+    c, tmp_path = api
+    r = c.patch("/studio/settings", json={"discover_apple_books": False, "discover_interval_s": 600})
+    assert r.status_code == 200 and r.json()["discover_apple_books"] is False and r.json()["discover_interval_s"] == 600
+    assert c.patch("/studio/settings", json={"apple_books_dir": "/etc"}).status_code == 400
+    assert c.patch("/studio/settings", json={"discover_interval_s": 5}).status_code == 400
+
+
+def test_tests_never_scan_the_real_apple_books_folder(api):
+    c, tmp_path = api
+    assert "Mobile Documents" not in c.get("/studio/settings").json()["apple_books_dir"]

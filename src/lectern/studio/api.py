@@ -19,7 +19,9 @@ from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Queu
 from .pipelines import NotRendered, StudioServices
 
 VERSION = "0.2.0"
-SETTINGS_KEYS = ("batch_holdoff_s", "enrich_holdoff_s", "output_dir", "asr_check", "llm_model", "default_voice")
+SETTINGS_KEYS = ("batch_holdoff_s", "enrich_holdoff_s", "output_dir", "asr_check", "llm_model", "default_voice",
+                 "discover_apple_books", "apple_books_dir", "discover_interval_s")
+DISCOVERY_KEYS = ("discover_apple_books", "apple_books_dir", "discover_interval_s")
 
 
 class ImportBody(BaseModel):
@@ -99,6 +101,9 @@ class SettingsBody(BaseModel):
     asr_check: bool | None = None
     llm_model: str | None = None
     default_voice: str | None = None
+    discover_apple_books: bool | None = None
+    apple_books_dir: str | None = None
+    discover_interval_s: int | None = Field(default=None, ge=60, le=86400)
 
 
 def build_router(services: StudioServices, authorize, api_error, started: float) -> APIRouter:
@@ -549,6 +554,10 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             target = Path(changes["output_dir"]).expanduser().resolve()
             if not target.is_relative_to(Path.home().resolve()):
                 raise api_error(400, "The output folder must be inside your home folder.", param="output_dir")
+        if "apple_books_dir" in changes:
+            target = Path(changes["apple_books_dir"]).expanduser().resolve()
+            if not target.is_relative_to(Path.home().resolve()):
+                raise api_error(400, "The Apple Books folder must be inside your home folder.", param="apple_books_dir")
         if "default_voice" in changes and changes["default_voice"] not in settings.voices:
             raise api_error(400, f"Unknown voice '{changes['default_voice']}'.", param="default_voice")
         settings.studio.update(changes)
@@ -559,6 +568,8 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         saved = store.read_json("settings.json", default={}) or {}
         saved.update(changes)
         store.write_json("settings.json", saved)
+        if services.discovery is not None and any(k in changes for k in DISCOVERY_KEYS):
+            services.discovery.wake()   # a new folder or a switch turned on: look now
         return studio_settings()
 
     @router.post("/policy")
