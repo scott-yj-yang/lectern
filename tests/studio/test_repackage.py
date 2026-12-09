@@ -144,3 +144,27 @@ def test_asking_again_while_a_book_is_repackaged_returns_the_same_job(studio, mo
     gate.set()
     assert wait_done(manager, job.id, 60).status == "done"
     assert services.start_repackage(book.id).id != job.id      # finished: a new one
+
+
+def test_repackaging_goes_after_renders_and_waits_paused_after_a_restart(studio):
+    """What docs/AUDIOBOOKS.md says about when a repackage job runs (jobs.py gives an unlisted kind the
+    lowest priority and does not resume it by itself)."""
+    from lectern.studio.jobs import JobManager, JobRecord
+
+    services, manager, _ = studio
+    idle = JobManager(services.store, services.runtime, services.settings, services.llm, manager.pipelines,
+                      keep_awake=False)               # not started: nothing runs the jobs
+    repackage = JobRecord(id="j_rp", kind="repackage", book_id="b_x", payload={"sections": []}, status="running")
+    render = JobRecord(id="j_r", kind="render", book_id="b_y", payload={})
+    idle._jobs.update({repackage.id: repackage, render.id: render})
+    assert idle._interrupt_reason(repackage) == "take"          # a queued render goes first
+    repackage.status = "queued"
+    assert idle._pick().id == "j_r"
+    idle.hold()
+    assert idle._pick().id == "j_rp"                            # a held queue doesn't hold it
+    idle.release()
+    record = JobRecord(id="j_rp2", kind="repackage", book_id="b_x", payload={"sections": []}, status="running")
+    services.store.write_json("jobs/j_rp2/state.json", record.to_state())
+    again = JobManager(services.store, services.runtime, services.settings, services.llm, manager.pipelines,
+                       keep_awake=False)
+    assert (again.job("j_rp2").status, again.job("j_rp2").pause_reason) == ("paused", "user")

@@ -104,6 +104,7 @@ lectern studio import ~/Books -r --json      # failed paths come back with the r
 
 ```bash
 lectern studio outputs BOOK --json                              # the .m4b and each chapter's .m4a
+lectern studio repackage BOOK --wait --json                     # rebuild them with the current pauses (no narration)
 lectern studio takes BOOK --export ~/Desktop/takes --favorites  # take audio as <take_id>.m4a
 lectern studio transcripts BOOK --out ~/datasets/book.jsonl     # speech-check transcripts (book text!)
 ```
