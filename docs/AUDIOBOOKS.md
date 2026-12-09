@@ -295,7 +295,7 @@ code}}`; the app maps `code` to its message:
 | 401, no code | a missing or wrong key (`WWW-Authenticate: Bearer`) |
 
 `GET /status` and the SSE `status` events also say who is calling and how busy the GPU is: `caller`
-(`"local"` or `"remote"`) and `gpu_percent` (0 to 100, from `ioreg`, read at most every 2 s and only
+(`"local"` or `"remote"`) and `gpu_percent` (0 to 100, from `ioreg`, read at most every 5 s and only
 when a remote caller asks; always `null` for a local caller, whose app reads IOKit itself, and `null`
 when `ioreg` gives no value). The cost of sampling is unmeasured; a hypothesis to test with
 `bench/priority_test.py` with and without a remote app connected.

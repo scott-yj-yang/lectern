@@ -23,7 +23,7 @@ def parse_utilization(output: bytes) -> float | None:
 
 
 class GPUSampler:
-    def __init__(self, run=subprocess.run, interval: float = 2.0, clock=time.monotonic):
+    def __init__(self, run=subprocess.run, interval: float = 5.0, clock=time.monotonic):
         self._run, self._interval, self._clock = run, interval, clock
         self._at: float | None = None
         self._value: float | None = None

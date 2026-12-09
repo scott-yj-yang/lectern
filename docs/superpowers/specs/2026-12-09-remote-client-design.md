@@ -90,7 +90,7 @@ and some chapters, turn Wi-Fi off, and still read with sentence/word highlightin
 - Error JSON keeps the `{"error": {...}}` shape with a `code` the app maps to clear messages:
   `remote_key_required`, `remote_not_configured`, `local_only`, `browse_off`.
 - `GET /studio/status` gains `caller: "local" | "remote"` and `gpu_percent` (service-side
-  sampler: `ioreg -r -d 1 -c IOAccelerator` "Device Utilization %", every 2 s, cached; null if
+  sampler: `ioreg -r -d 1 -c IOAccelerator` "Device Utilization %", at most every 5 s, cached, only for remote callers (forking the ~100 GB service every 2 s while a client's event stream is open is an unmeasured cost); null if
   unreadable). Logs record `remote` as a boolean per refused request, never the login.
 - Invariant 4 becomes: "`/studio/*` is local, or remote through Tailscale Serve from an allowed
   login with the remote key; endpoints that take or change Studio paths stay local-only."
@@ -227,7 +227,7 @@ concurrency (sequential is fine), how the app detects "unreachable" (existing co
 - Switching connections clears every per-Studio state, and a Settings draft from the old Studio cannot be saved.
 - The remote key is not accepted locally.
 - 300 MB means 300 MiB.
-- GPU sampled only for remote callers, at most every 2 s (the spec's interval), with `close_fds=False` (cost
+- GPU sampled only for remote callers, at most every 5 s (owner's ruling; the spec first said 2 s), with `close_fds=False` (cost
   unmeasured until deploy).
 - Apple Books folders are zipped with `ditto` before upload.
 - The app has no service launch-at-login control to hide.

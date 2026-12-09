@@ -10,7 +10,7 @@ def test_parse_utilization_reads_the_busiest_accelerator():
     assert parse_utilization(b'"Device Utilization %"=250') == 100.0
 
 
-def test_sampler_reads_at_most_every_two_seconds_without_forking():
+def test_sampler_reads_at_most_every_five_seconds_without_forking():
     calls, now = [], [0.0]
 
     class R:
@@ -19,10 +19,10 @@ def test_sampler_reads_at_most_every_two_seconds_without_forking():
     sampler = GPUSampler(run=lambda *a, **k: calls.append((a, k)) or R(), clock=lambda: now[0])
     assert calls == []                                                  # nothing runs until asked
     assert sampler.percent() == 87.0
-    now[0] = 1.9
+    now[0] = 4.9
     sampler.percent()
     assert len(calls) == 1 and calls[0][1]["close_fds"] is False
-    now[0] = 2.1
+    now[0] = 5.1
     sampler.percent()
     assert len(calls) == 2
 

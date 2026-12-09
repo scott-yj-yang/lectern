@@ -33,7 +33,7 @@ of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
 | `control.py` | the operations behind `lectern studio …` and `lectern mcp`: each takes `cli.api` and returns stable JSON shapes (no book text); `transcripts` writes the only text, to a 0600 file |
 | `mcp_server.py` | `lectern mcp`: stdio MCP server (stdlib JSON-RPC) whose tools are `control.py`'s operations; guide `docs/AGENTS.md` |
 | `remote.py` | remote access: telling local from remote callers (headers), the remote key (`remote.token`, `lectern remote-key`), the auth decision and its refusal log (ids and booleans only) |
-| `gpu.py` | GPU utilization for remote callers' `/studio/status` (the local app reads IOKit itself); sampled at most every 2 s, `close_fds=False` |
+| `gpu.py` | GPU utilization for remote callers' `/studio/status` (the local app reads IOKit itself); sampled at most every 5 s, `close_fds=False` |
 | `doctor.py` | `lectern doctor` |
 | `legacy.py` | every name from before the rename, in one file the rename script skips: the model-id alias, `ATTS_*` env names, the old layout |
 | `migrate.py` | `lectern migrate` (also run by `lectern install`): moves a Mac from the old names, step by step, idempotent, `--dry-run`; see `docs/UPGRADING.md` |
