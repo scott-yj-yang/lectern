@@ -1,10 +1,15 @@
+import AppKit
 import SwiftUI
 
 /// The Read page's Text view: the chapter as Lectern extracted it (the words the narrator read),
-/// in a calm reading column. Built on Tune's timed text (`TimedParagraph`, `PlaybackCursor`,
-/// `TextFollow`): the sentence being read (and its word, when timed) is highlighted, a click on
-/// a sentence plays the chapter from it (a ▶ beside the hovered one), and the page follows the
-/// voice until you scroll yourself.
+/// in a calm reading column (`ChapterTextColumn`, shared with the passage picker). Built on Tune's
+/// timed text (`TimedParagraph`, `PlaybackCursor`, `TextFollow`): the sentence being read (and its
+/// word, when timed) is highlighted, a click on a sentence plays the chapter from it (a ▶ beside
+/// the hovered one), and the page follows the voice until you scroll yourself.
+///
+/// Dragging across the text (or ⇧-clicking) selects whole sentences; Tune This Passage (toolbar,
+/// context menu) makes them the book's passage. In a chapter with nothing to play, a click selects
+/// its sentence.
 ///
 /// Long chapters (10,000+ words) stay light: paragraphs are built lazily, each one's text once;
 /// while playing, a 30 Hz timeline only finds the word and redraws the playing paragraph.
@@ -16,9 +21,9 @@ struct ReaderTextView: View {
     var look: ReaderLook
 
     @State private var recorders = TextHitRecorders()
-    /// Each laid-out paragraph's height, for following the voice through tall ones (not view
-    /// state: measuring a paragraph doesn't redraw the page).
-    @State private var heights = RowHeights()
+    /// Each laid-out paragraph's frame and height, for selecting by dragging and following the
+    /// voice through tall ones (not view state: measuring a paragraph doesn't redraw the page).
+    @State private var layout = ChapterTextLayout()
     @State private var viewport: CGFloat = 0
     /// Set once the page is at the paragraph it opens at: until then what shows on top (the
     /// heading, first) isn't where you were reading, and isn't remembered.
@@ -29,39 +34,29 @@ struct ReaderTextView: View {
     var body: some View {
         let player = state.player
         let text = self.text
+        let selection = state.readerSelection(for: document)
         ScrollViewReader { proxy in
             ScrollView {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !(text.isLoaded(in: player) && player.isPlaying))) { _ in
                     let cursor = text.cursor(in: player)
-                    LazyVStack(alignment: .leading, spacing: look.paragraphSpacing) {
-                        ReaderChapterHeader(section: section, look: look, playable: document.titleIndex != nil,
-                                            playing: document.titleIndex != nil && cursor?.segment == document.titleIndex) {
-                            play(segment: 0, target: nil)
-                        }
-                        .id(document.titleIndex ?? -1)
+                    ChapterTextColumn(sourceID: document.id, section: section, segments: document.segments,
+                                      titleIndex: document.titleIndex, look: look, cursor: cursor,
+                                      click: document.isPlayable ? .play : .select, selection: selection?.range,
+                                      recorders: recorders, layout: layout, titlePlayable: document.titleIndex != nil,
+                                      tap: { i, target in click(segment: i, target: target) },
+                                      drag: { from, to in state.changeReaderSelection(document) { $0.drag(from: from, to: to) } },
+                                      playTitle: { play(segment: 0, target: nil) }) {
                         notes
-                        ForEach(bodyIndices, id: \.self) { i in
-                            let segment = document.segments[i]
-                            TimedParagraph(sourceID: document.id, index: i, segment: segment, mode: .plain, style: look.textStyle,
-                                           highlight: cursor?.highlight(forSegment: i) ?? .none, recorder: recorders[i],
-                                           playable: document.isPlayable) { target in
-                                play(segment: i, target: target)
-                            }
-                            .equatable()
-                            .foregroundStyle(look.ink)
-                            .padding(.top, segment.kind == .subheading || segment.kind == .heading ? look.paragraphSpacing * 0.8 : 0)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[i] = $0 }
-                            .id(i)
-                        }
+                    } footer: {
                         footer
                     }
-                    .scrollTargetLayout()
                     .padding(.trailing, ReaderLook.gutter)
                     .frame(maxWidth: ReaderLook.measure + 2 * ReaderLook.gutter)
                     .padding(.horizontal, 28)
                     .padding(.top, 28)
                     .padding(.bottom, 80)
                     .frame(maxWidth: .infinity)
+                    .contextMenu { selectionMenu(selection) }
                     .onChange(of: cursor.map(TextFollow.Key.init)) { old, new in
                         guard state.readerFollow.isFollowing, let new, let cursor else { return }
                         follow(cursor, newParagraph: new.segment != old?.segment, proxy: proxy)
@@ -85,10 +80,27 @@ struct ReaderTextView: View {
         }
     }
 
-    /// The paragraphs under the heading (the spoken title is the heading).
-    private var bodyIndices: [Int] {
-        let first = (document.titleIndex ?? -1) + 1
-        return Array(first..<document.segments.count)
+    /// A click plays from its sentence (and lets go of a selection); ⇧-click selects from the
+    /// selection's start to it. With nothing to play, a click selects its sentence.
+    private func click(segment i: Int, target: TextTarget?) {
+        let extend = NSEvent.modifierFlags.contains(.shift)
+        if extend || !document.isPlayable {
+            guard let ref = document.sentence(segment: i, target: target) else { return }
+            state.changeReaderSelection(document) { $0.click(ref, extend: extend) }
+            return
+        }
+        state.clearReaderSelection()
+        play(segment: i, target: target)
+    }
+
+    @ViewBuilder private func selectionMenu(_ selection: SentenceSelection?) -> some View {
+        Button("Tune This Passage") { Task { await state.tuneReaderSelection(bookID: book.id) } }
+            .disabled(selection?.range == nil)
+        if selection?.range != nil {
+            Button("Clear Selection") { state.clearReaderSelection() }
+        } else {
+            Text("Drag across sentences (or ⇧-click) to select a passage")
+        }
     }
 
     private func play(segment: Int, target: TextTarget?) {
@@ -99,7 +111,7 @@ struct ReaderTextView: View {
     private func follow(_ cursor: PlaybackCursor, newParagraph: Bool, proxy: ScrollViewProxy) {
         guard document.segments.indices.contains(cursor.segment) else { return }
         let segment = document.segments[cursor.segment]
-        guard let height = heights[cursor.segment] else {
+        guard let height = layout.heights[cursor.segment] else {
             // Not laid out yet (the lazy stack builds what is near the window): an animated
             // scroll doesn't get there, a jump does.
             guard let move = TextFollow.move(for: cursor, in: segment, height: 0, viewport: viewport, newParagraph: true) else { return }
@@ -169,64 +181,5 @@ struct ReaderTextView: View {
             .padding(.leading, ReaderLook.gutter)
             .padding(.top, 36)
         }
-    }
-}
-
-/// "CHAPTER 3" over "Snow-Storms". When the narrator read the title, it plays from it on a click
-/// and is tinted while it is read.
-private struct ReaderChapterHeader: View {
-    var section: BookSection
-    var look: ReaderLook
-    var playable: Bool
-    var playing: Bool
-    var play: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        let label = section.label.trimmingCharacters(in: .whitespaces)
-        VStack(spacing: 10) {
-            if !label.isEmpty, label != section.title {
-                Text(label.uppercased())
-                    .font(look.labelFont)
-                    .tracking(2)
-                    .foregroundStyle(look.secondaryInk)
-            }
-            Text(section.title)
-                .font(look.titleFont)
-                .foregroundStyle(look.ink)
-                .multilineTextAlignment(.center)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(playing ? look.palette.sentence : (hovered && playable ? look.palette.hover : .clear)))
-        .overlay(alignment: .leading) {
-            if hovered && playable && !playing {
-                Image(systemName: "play.circle.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(look.palette.marker)
-                    .offset(x: -26)
-            }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { if playable { play() } }
-        .onHover { hovered = $0 }
-        .help(playable ? "Play the chapter from its title" : "")
-        .frame(maxWidth: .infinity)
-        .padding(.leading, ReaderLook.gutter)
-        .padding(.top, 36)
-        .padding(.bottom, 22)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// Row heights a view reads when it needs them (a reference: writing one doesn't redraw).
-final class RowHeights {
-    private var byIndex: [Int: CGFloat] = [:]
-
-    subscript(index: Int) -> CGFloat? {
-        get { byIndex[index] }
-        set { byIndex[index] = newValue }
     }
 }

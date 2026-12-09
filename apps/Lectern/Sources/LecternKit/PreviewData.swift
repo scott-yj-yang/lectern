@@ -510,12 +510,6 @@ public enum PreviewData {
              created: started - 90_000, scale: 1, cues: nil, timed: .none, checks: nil),
     ]
 
-    public static let sectionText = SectionText(
-        id: "s05", title: "Snow-Storms",
-        paragraphs: [SectionParagraph(id: "s05.p000", kind: .heading, text: "Chapter 3. Snow-Storms"),
-                     SectionParagraph(id: "s05.p001", kind: .subheading, text: "A Ride On An Avalanche")]
-            + avalanche.enumerated().map { SectionParagraph(id: String(format: "s05.p%03d", $0.offset + 2), kind: .text, text: $0.element) })
-
     /// The sample take finished a few minutes before "now".
     public static let takeJob = JobSummary(
         id: "j_20261204_0937_t6", kind: .take, bookId: bookID, bookTitle: "The Yosemite", author: "John Muir", status: .done,
@@ -557,8 +551,7 @@ public enum PreviewData {
             for job in allJobs where !job.status.isActive { state.jobs[job.id] = job }
             state.queue = RenderQueue()
         }
-        state.sectionTexts["\(bookID)/s05"] = sectionText
-        state.sectionTexts["\(bookID)/s09"] = bigTreesText
+        for (id, text) in demoTexts { state.sectionTexts["\(bookID)/\(id)"] = text }
         state.selectedSectionID = "s05"
         state.readerPlaces[bookID] = ReaderPlace(sectionID: "s05")
         state.fixedNow = now

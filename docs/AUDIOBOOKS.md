@@ -17,7 +17,8 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
 1. **Import** — drop the file on Home or the sidebar (or *＋ Import*, or `lectern studio import PATH`).
    Front/back matter (e.g. the Project Gutenberg header and license), contents pages and table-only
    sections are switched off automatically; check the **Chapters** tab and override any row.
-2. **Tune** — pick a passage (*Choose…* or *Surprise me*), then set:
+2. **Tune** — pick a passage (*Choose…*, *Surprise me*, or *Tune This Passage* on the Read page;
+   see *Choosing a passage* below), then set:
    * **Voice** — any Drama 3 voice the service offers (the BF16 narrator by default);
    * **Expressiveness** — Monotone (0–15) · Natural (16–40) · Lively (41–70) · Theatrical (71–100):
      how many cues the LLM may add (0–4, 4–10, 10–20, 20–35 per 1,000 words) and which kinds;
@@ -29,6 +30,18 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
    gray: pause, blue underline: emphasis, orange: vocal events. While a take plays, the word being
    spoken is marked in yellow and its sentence tinted; **click any word to play from there**.
    Take 0-expressiveness is the plain read, your baseline.
+
+   **Choosing a passage.** *Choose…* opens the passage picker: the book's chapters on the left (with
+   their word counts), the chapter on the right set as on the Read page. Click a sentence to select
+   it, ⇧-click another to extend to it, or drag across sentences: the selection is always whole
+   sentences, from one sentence to several paragraphs. The footer says how many sentences and words
+   and roughly how long the audio will be; *Use Passage* (⏎) makes it the passage. The search field
+   searches the whole book (case, accents and curly quotes ignored): results are grouped by chapter,
+   each with a snippet; ↑↓ move through them and open each one (its chapter, scrolled to it, the
+   sentence selected), ⏎ opens the first, and ⏎ again uses it. The sheet can be resized. Tune names
+   the passage by its range: *¶ 3–5 · 212 words* for whole paragraphs, *¶ 3 · sentences 2–3 · 41
+   words* inside one paragraph, and *¶ 3.2–5.1 · 212 words* when it starts or ends inside one
+   (paragraph.sentence). A take reads exactly the sentences you selected.
 
    The **Takes** tab (next to *Style*) is the takes library: takes grouped by chapter and passage,
    newest first, each with its level, voice, direction, length, time, word errors and cue count.
@@ -106,6 +119,12 @@ chapter's `.m4a` from there. The sentence being read is highlighted — and the 
 chapter is timed — and the page follows the voice; scroll away and it stops following until you
 click **Back to playing**. At the end of a chapter it goes on to the next rendered one. It
 remembers, per book, the chapter and paragraph you were at, the view, the look and the text size.
+
+**Tune This Passage.** In the Text view, drag across sentences or ⇧-click one to select whole
+sentences (in a chapter that isn't rendered a click selects too; in a rendered one a plain click
+still plays and clears the selection). The toolbar then shows how many sentences are selected and
+**Tune This Passage**, which is also in the text's context menu: it makes the selection the book's
+passage and switches to Tune, ready for *Generate*.
 
 **Timing a chapter.** Renders don't time words by default (`studio.align_renders = false`), so the
 first time you open a rendered chapter the Read page asks the service to time it: an *align* job

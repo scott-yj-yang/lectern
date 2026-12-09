@@ -37,6 +37,7 @@ from .enrich import Enricher, cue_density, make_windows
 from .jobs import TERMINAL, JobContext, JobRecord, Step, StepInterrupted
 from .synth import Turn
 from .textmodel import WORDS_PER_MINUTE, Paragraph, Section
+from .textmodel import sentence_spans as _sentence_spans
 
 log = logging.getLogger("lectern.studio.pipelines")
 
@@ -76,15 +77,6 @@ class Unit:
     @property
     def file_stem(self) -> str:
         return re.sub(r"[^A-Za-z0-9_.-]", "-", self.key)
-
-
-def _sentence_spans(text: str, sentences: list[str]) -> list[tuple[int, int]]:
-    spans, offset = [], 0
-    for s in sentences:
-        start = text.index(s, offset)
-        spans.append((start, start + len(s)))
-        offset = start + len(s)
-    return spans
 
 
 def _word_chunks(text: str, a: int, b: int, max_bytes: int) -> list[tuple[int, int]]:
@@ -223,14 +215,20 @@ class StudioServices:
 
     # passages ------------------------------------------------------------------------
 
-    def passage(self, book_id: str, section_id: str, start: int, end: int) -> dict:
+    def passage(self, book_id: str, section_id: str, start: int, end: int, start_sentence: int = 0,
+                end_sentence: int | None = None) -> dict:
+        """A passage: paragraphs [start, end) of a section, the first from sentence `start_sentence`,
+        the last up to sentence `end_sentence` (exclusive; None: its end, also when it names the
+        last sentence). Words count what is read. ValueError for bounds outside the paragraphs."""
         section = self.store.book(book_id).section(section_id)
-        paras = section.paragraphs[start:end]
+        paras = section.excerpt(start, end, start_sentence, end_sentence)
+        if end_sentence is not None and end_sentence >= len(section.paragraphs[end - 1].sentence_spans):
+            end_sentence = None
         sub = next((p.text for p in reversed(section.paragraphs[:start + 1]) if p.kind != "text"), None)
         head = section.label.replace("Chapter ", "Ch. ") if section.label else section.title
         title = f"{head} · {sub or section.title}" if section.label else head
-        return {"section_id": section.id, "start": start, "end": end, "title": title,
-                "words": sum(p.words for p in paras if p.kind == "text")}
+        return {"section_id": section.id, "start": start, "end": end, "start_sentence": start_sentence,
+                "end_sentence": end_sentence, "title": title, "words": sum(p.words for p in paras if p.kind == "text")}
 
     def suggest_passages(self, book_id: str, mode: str = "suggest", count: int = 5) -> list[dict]:
         """Paragraphs that make good samples: 120-450 words; 'suggest' favours lively prose
@@ -261,17 +259,16 @@ class StudioServices:
         book = self.store.book(book_id)
         section = book.section(passage["section_id"])
         start, end = int(passage.get("start", 0)), int(passage.get("end", len(section.paragraphs)))
-        if not 0 <= start < end <= len(section.paragraphs):
-            raise ValueError("passage paragraph range is out of bounds")
+        end_sentence = passage.get("end_sentence")
+        passage = self.passage(book_id, section.id, start, end, int(passage.get("start_sentence") or 0),
+                               None if end_sentence is None else int(end_sentence))
         self.voice(settings.get("voice"))
         settings = self.with_pauses(settings)
-        paras = section.paragraphs[start:end]
         meta = self.store.book_meta(book_id)
         number = int(meta.get("takes", 0)) + 1
         self.store.update_book_meta(book_id, takes=number,
                                     status=meta.get("status") if meta.get("status") in ("rendering", "done") else "tuning")
         take_id = f"t_{book_id[2:]}_{number:03d}"
-        passage = self.passage(book_id, section.id, start, end)
         take = {"id": take_id, "book_id": book_id, "number": number, "name": None, "created_at": time.time(),
                 "status": "queued", "favorite": False, "settings": settings, "passage": passage, "duration_s": 0.0,
                 "audio_url": f"/studio/takes/{take_id}/audio", "segments": [], "checks": {}, "job_id": None}
@@ -355,9 +352,8 @@ class StudioServices:
         if self.aligner is None:
             raise ValueError("Word timing is turned off (studio.align_words).")
         book = self.store.book(take["book_id"])
-        passage = take["passage"]
-        section = book.section(passage["section_id"])
-        paras = section.paragraphs[passage["start"]:passage["end"]]
+        section = book.section(take["passage"]["section_id"])
+        paras = passage_paragraphs(section, take["passage"])
         tdir = self.store.take_dir(take_id)
         saved = self.store.read_json(tdir.relative_to(self.store.root) / "cues.json", default={"cues": {}}) or {"cues": {}}
         cues = {pid: [Cue.from_json(x) for x in v] for pid, v in saved.get("cues", {}).items()}
@@ -799,6 +795,13 @@ def fidelity_ok(text: str, cues: list[Cue]) -> bool:
 
 # ---- take ----------------------------------------------------------------------------------
 
+def passage_paragraphs(section: Section, passage: dict) -> list[Paragraph]:
+    """What a take reads: its passage's paragraphs, the first and last trimmed to its sentence
+    bounds (`Section.excerpt`). Passages from before sentence bounds are whole paragraphs."""
+    return section.excerpt(int(passage["start"]), int(passage["end"]), int(passage.get("start_sentence") or 0),
+                           passage.get("end_sentence"))
+
+
 def take_segments(paras: list[Paragraph], units: list[Unit], spans: list[tuple[float, float]], metas: list[dict],
                   cues: dict[str, list[Cue]]) -> list[dict]:
     """One segment per paragraph: its time span in the take, its cues, and the timings the app
@@ -815,12 +818,7 @@ def take_segments(paras: list[Paragraph], units: list[Unit], spans: list[tuple[f
             for s, e, t0, t1 in meta.get("word_times") or []:
                 words.append({"start": u.char_start + s, "end": u.char_start + e,
                               "t0": round(min(a + t0, b), 3), "t1": round(min(a + t1, b), 3)})
-        sentence_spans = [(0, len(para.text))]
-        if para.kind == "text" and para.sentences:
-            try:
-                sentence_spans = _sentence_spans(para.text, para.sentences)
-            except ValueError:  # highlight data must never fail a take
-                log.warning("paragraph %s: sentences not found in its text; timing it as one", pid)
+        sentence_spans = para.sentence_spans or [(0, len(para.text))]   # never fails (one sentence at worst)
         ranges = [(u.char_start, u.char_start + len(u.plain_text), a, b) for u, a, b, _ in group]
         segments.append({"paragraph_id": pid, "kind": para.kind, "start_s": round(group[0][1], 3),
                          "end_s": round(group[-1][2], 3), "text": para.text,
@@ -855,10 +853,8 @@ class TakePipeline:
     def _context(self, ctx: JobContext):
         job = ctx.job
         book = self.s.store.book(job.book_id)
-        passage = job.payload["passage"]
-        section = book.section(passage["section_id"])
-        paras = section.paragraphs[passage["start"]:passage["end"]]
-        return book, section, paras
+        section = book.section(job.payload["passage"]["section_id"])
+        return book, section, passage_paragraphs(section, job.payload["passage"])
 
     def phases(self, ctx: JobContext) -> dict[str, int]:
         _book, section, paras = self._context(ctx)

@@ -1,0 +1,44 @@
+{
+  "id": "s05",
+  "label": "Chapter 3",
+  "title": "Snow-Storms",
+  "paragraphs": [
+    {
+      "id": "s05.p001",
+      "kind": "subheading",
+      "text": "Avalanches",
+      "sentences": [
+        [0, 10]
+      ]
+    },
+    {
+      "id": "s05.p002",
+      "kind": "text",
+      "text": "Besides these common after-storm avalanches that are to be found not only in the Yosemite but in all the deep, sheer-walled cañon of the Range there are two other important kinds, which may be called annual and century avalanches, which still further enrich the scenery. The only place about the Valley where one may be sure to see the annual kind is on the north slope of Clouds’ Rest. They are composed of heavy, compacted snow, which has been subjected to frequent alternations of freezing and thawing. Those of Clouds’ Rest descend like thunderbolts for more than a mile.",
+      "sentences": [
+        [0, 270],
+        [271, 386],
+        [387, 505],
+        [506, 575]
+      ]
+    },
+    {
+      "id": "s05.p003",
+      "kind": "subheading",
+      "text": "A Ride On An Avalanche",
+      "sentences": [
+        [0, 22]
+      ]
+    },
+    {
+      "id": "s05.p004",
+      "kind": "text",
+      "text": "Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them. In all my mountaineering I have enjoyed only one avalanche ride, and the start was so sudden and the end came so soon I had but little time to think of the danger that attends this sort of travel, though at such times one thinks fast. The wallowing ascent had taken nearly all day, the descent only about a minute.",
+      "sentences": [
+        [0, 103],
+        [104, 338],
+        [339, 418]
+      ]
+    }
+  ]
+}

@@ -127,6 +127,7 @@ enum Snapshot {
                 await readShots(state: state, demo: demo, light: appearance == .aqua, shot: shot)
                 state.tab = .tune
                 await shot("studio-tune")
+                if demo { await pickerShots(state: state, window: window, suffix: suffix, to: dir) }
                 if demo, let take = state.selectedTake {
                     // Mid-playback: the player's time is faked, the word under it is highlighted.
                     state.player.showPreview(take: take, at: 33.0, playing: true)
@@ -215,6 +216,45 @@ enum Snapshot {
         write(host, to: url)
     }
 
+    /// The passage picker (Choose… on Tune) as the sheet it is: searching "valley" with two
+    /// sentences of Ch. 3 selected; and, in the light run, the chapter list with a passage that
+    /// starts and ends inside paragraphs. Also reports whether the sheet can be resized.
+    private static func pickerShots(state: AppState, window: NSWindow, suffix: String, to dir: URL) async {
+        guard let book = state.selectedBook, let text = state.sectionText(bookID: book.id, sectionID: "s05"),
+              let section = book.sections.first(where: { $0.id == "s05" }) else { return }
+        let (passage, search) = (state.passages[book.id], state.pickerSearch)
+        func open(_ range: SentenceRange, search: String, name: String) async {
+            state.passages[book.id] = PassageBuilder.passage(range, in: text, section: section)
+            state.pickerSearch = search
+            state.choosingPassage = true
+            try? await Task.sleep(for: .seconds(1.8))
+            guard let sheet = window.attachedSheet else {
+                FileHandle.standardError.write(Data("snapshot: no passage picker sheet\n".utf8))
+                return
+            }
+            FileHandle.standardError.write(Data("snapshot: picker sheet \(sheet.frame.size) resizable=\(sheet.styleMask.contains(.resizable)) min=\(sheet.contentMinSize) max=\(sheet.contentMaxSize)\n".utf8))
+            let view = sheet.contentView?.superview ?? sheet.contentView
+            view?.layoutSubtreeIfNeeded()
+            view?.display()
+            await write(view, withWebViews: false, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
+            // Resized by you, it keeps its size while what it shows changes.
+            sheet.setContentSize(NSSize(width: 1240, height: 820))
+            state.pickerSearch = search.isEmpty ? "snow" : ""
+            try? await Task.sleep(for: .seconds(0.8))
+            FileHandle.standardError.write(Data("snapshot: picker sheet after resizing and searching \(sheet.contentLayoutRect.size)\n".utf8))
+            state.choosingPassage = false
+            try? await Task.sleep(for: .seconds(0.8))
+        }
+        // ¶ 6, the sentence "…above the Valley" and the next one.
+        let ride = SentenceRef(segment: 5, sentence: 2)
+        await open(SentenceRange(ride, SentenceRef(segment: 5, sentence: 3)), search: "valley", name: "passage-picker-search")
+        if suffix == "light" {
+            await open(SentenceRange(SentenceRef(segment: 2, sentence: 3), SentenceRef(segment: 3, sentence: 1)), search: "",
+                       name: "passage-picker")
+        }
+        (state.passages[book.id], state.pickerSearch) = (passage, search)
+    }
+
     /// The Read page: Ch. 3 playing (word timings) as Text and as the EPUB's page; in the demo's
     /// light run also Ch. 1 in sepia (timed by paragraph, being aligned) and Ch. 7 (not rendered).
     private static func readShots(state: AppState, demo: Bool, light: Bool, shot: (String, Double) async -> Void) async {
@@ -230,6 +270,17 @@ enum Snapshot {
         state.changeReaderPlace(bookID: bookID) { $0.view = .original }
         await shot("studio-read-original", 3.5)
         state.changeReaderPlace(bookID: bookID) { $0.view = .text }
+        if demo {
+            // Three sentences of ¶ 3 selected: Tune This Passage in the toolbar. Back in Text while
+            // the chapter still plays, the page opens at the voice in ¶ 3; then it stops.
+            try? await Task.sleep(for: .seconds(0.8))
+            state.player.stop()
+            if let doc = state.readerDocument(bookID: bookID, sectionID: "s05") {
+                state.changeReaderSelection(doc) { $0.drag(from: SentenceRef(segment: 3, sentence: 1), to: SentenceRef(segment: 3, sentence: 3)) }
+            }
+            await shot("studio-read-selection", 1.4)
+            state.clearReaderSelection()
+        }
         if demo, light {
             state.changeReaderPlace(bookID: bookID) { $0.theme = .sepia; $0.textSize = 18 }
             await state.openReaderSection("s03", bookID: bookID)
