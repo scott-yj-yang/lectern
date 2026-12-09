@@ -185,6 +185,7 @@ macOS 26, [uv](https://docs.astral.sh/uv/), Xcode 26 (for the app), ffmpeg, and
 ```bash
 scripts/install.sh --int8   # locked deps (uv.lock), pinned weights, 8-bit build, service, CLI
 lectern menubar             # build and install the menu bar app (~/Applications/Lectern.app)
+lectern menubar --client    # on a second Mac that uses the Studio's service: only the app, no service
 lectern doctor              # check dependencies, GPU, weights, memory, API, Tailscale
 ```
 

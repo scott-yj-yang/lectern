@@ -223,8 +223,16 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def install_menubar(python: bool = False) -> None:
-    if not python and not build_app():
+def install_menubar(python: bool = False, client: bool = False) -> int:
+    """Build and start the menu bar app. `client`: a Mac that uses another Mac's service, so only the app and its login
+    agent (never the service, its launcher or its plist)."""
+    if client:
+        if not build_app():
+            print("building the app failed: `lectern menubar --client` needs Xcode's command line tools "
+                  "(`xcode-select --install`)")
+            return 1
+        python = False
+    elif not python and not build_app():
         python = True
     rendered = render_menubar_plist(python)
     MENU_PLIST.write_text(rendered)
@@ -240,6 +248,7 @@ def install_menubar(python: bool = False) -> None:
         print(f"installed {install_app()}  (open it to bring the menu bar item back after quitting it)")
     else:
         print(f"menu bar: {APP_BINARY.parents[2]}  (open it to bring the menu bar item back after quitting it)")
+    return 0
 
 
 def cmd_uninstall(a) -> int:
@@ -416,9 +425,10 @@ def cmd_idle(a) -> int:
 
 
 def cmd_menubar(a) -> int:
+    if getattr(a, "client", False):
+        return install_menubar(client=True)
     ensure_launcher()
-    install_menubar(python=getattr(a, "python", False))
-    return 0
+    return install_menubar(python=getattr(a, "python", False))
 
 
 def cmd_resident(a) -> int:
@@ -689,8 +699,10 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("idle", help="unload models after N minutes idle: `lectern idle 30`, `lectern idle 2h`, `lectern idle never`")
     sp.add_argument("minutes", nargs="?")
     sp.add_argument("--model")
-    sub.add_parser("menubar", help="(re)build and (re)start the menu bar app").add_argument(
-        "--python", action="store_true", help="use the PyObjC menu instead of the SwiftUI app")
+    sp = sub.add_parser("menubar", help="(re)build and (re)start the menu bar app")
+    sp.add_argument("--python", action="store_true", help="use the PyObjC menu instead of the SwiftUI app")
+    sp.add_argument("--client", action="store_true", help="build and install only the app and its login agent "
+                    "(a Mac that uses another Mac's service)")
     sub.add_parser("cache-clear")
     sp = sub.add_parser("token")
     sp.add_argument("--show", action="store_true")
