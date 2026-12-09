@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, ConfigDict, Field
 
 from .ingest import IngestError
+from .library_api import build_library_router
 from .pages import epub_resource, section_page
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, QueueFull
 from .pipelines import NotRendered, StudioServices
@@ -583,4 +584,6 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         runtime.idle_sweep()
         return {"policy": result}
 
+    # reading status, tags and the Apple Books listing (library_api.py), under the same guards
+    router.include_router(build_library_router(services, api_error, book_json))
     return router

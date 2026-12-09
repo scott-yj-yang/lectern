@@ -24,6 +24,10 @@ class IngestError(Exception):
     pass
 
 
+class InICloudError(IngestError):
+    """Some of a book's files are still in iCloud (placeholders), not on this Mac."""
+
+
 NS = {"opf": "http://www.idpf.org/2007/opf", "dc": "http://purl.org/dc/elements/1.1/",
       "c": "urn:oasis:names:tc:opendocument:xmlns:container", "ncx": "http://www.daisy.org/z3986/2005/ncx/",
       "enc": "http://www.w3.org/2001/04/xmlenc#"}
@@ -98,7 +102,7 @@ def pack_epub_folder(folder: Path, out: Path) -> Path:
     for p in folder.rglob("*"):
         rel = p.relative_to(folder)
         if p.name.startswith(".") and p.name.endswith(".icloud"):
-            raise IngestError("Some of this book's files are still in iCloud, not on this Mac. Open the book in "
+            raise InICloudError("Some of this book's files are still in iCloud, not on this Mac. Open the book in "
                               "Books once so it downloads, then import it again.")
         if any(part.startswith(".") for part in rel.parts) or p.is_symlink() or not p.is_file():
             continue

@@ -1,0 +1,291 @@
+"""/studio/library, /studio/discovery and /studio/discovered (spec: Apple Books discovery, §4).
+
+One list of library items: the books in the Studio (imported by hand, or opened from Apple Books) and the
+books listed from Apple Books' iCloud folder that have not been opened yet. Every item can carry a reading
+status and tags (`library.Library`). Opening a listed book imports it (`POST /discovered/{id}/import`).
+
+The router has no prefix: `build_router` includes it, so it inherits `/studio`, the token check and the
+this-Mac-only check.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+from typing import Literal
+
+from fastapi import APIRouter
+from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from .discover import empty_index
+from .ingest import InICloudError, IngestError
+from .library import KEEP, LibraryError
+from .store import COVER_EXT
+
+log = logging.getLogger("lectern.studio.library")
+
+Status = Literal["to_read", "reading", "finished", "abandoned"]
+REFUSALS = {
+    "in_icloud": (409, "This book is still in iCloud. Download it first."),
+    "protected": (422, "Apple Books protects this book, so Lectern can't read it."),
+    "unreadable": (422, "Lectern couldn't read this book's files."),
+    "missing": (422, "This book is no longer in Apple Books."),
+}
+
+
+class PatchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Status | None = None
+    tags: list[str] | None = Field(default=None, max_length=100)
+    opened: bool = False
+
+
+class BatchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keys: list[str] = Field(min_length=1, max_length=1000)
+    status: Status | None = None
+    add_tags: list[str] = Field(default_factory=list, max_length=100)
+    remove_tags: list[str] = Field(default_factory=list, max_length=100)
+
+
+class RenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    from_: str = Field(alias="from", min_length=1, max_length=200)
+    to: str = Field(min_length=1, max_length=200)
+
+
+class _Books:
+    """What the library list needs of each book (title, author, meta), read from book.json and cached by its
+    mtime: a book's file carries its whole text, so it is not parsed again on every request."""
+
+    def __init__(self, store):
+        self.store = store
+        self._cache: dict[str, tuple[int, dict]] = {}
+        self._lock = threading.Lock()
+
+    def all(self) -> list[dict]:
+        root = self.store.path("books")
+        out, seen = [], set()
+        with self._lock:
+            for d in sorted(root.iterdir()) if root.exists() else []:
+                try:
+                    mtime = (d / "book.json").stat().st_mtime_ns
+                except OSError:
+                    continue
+                seen.add(d.name)
+                cached = self._cache.get(d.name)
+                if cached is None or cached[0] != mtime:
+                    data = self.store.read_json(f"books/{d.name}/book.json")
+                    if not isinstance(data, dict):
+                        continue
+                    cached = (mtime, {"id": d.name, "title": data.get("title"), "author": data.get("author"),
+                                      "meta": data.get("meta") or {}})
+                    self._cache[d.name] = cached
+                book = dict(cached[1])
+                book["has_cover"] = any((d / f"cover.{ext}").exists() for ext in COVER_EXT.values())
+                out.append(book)
+            for gone in set(self._cache) - seen:
+                del self._cache[gone]
+        return out
+
+
+def build_library_router(services, api_error, book_json) -> APIRouter:
+    router = APIRouter()
+    store = services.store
+    books_index = _Books(store)
+    import_lock = threading.Lock()   # one import at a time: a double click opens one book, not two
+
+    def library():
+        return services.library
+
+    def discovery():
+        return services.discovery
+
+    def disc_enabled() -> bool:
+        return discovery() is not None and discovery().enabled()
+
+    def index() -> dict:
+        return discovery().index() if discovery() is not None else empty_index()
+
+    # ---- items -----------------------------------------------------------------------------
+
+    def items(*, hidden: bool = False) -> tuple[list[dict], dict]:
+        """Every item, books first. Entries linked to a book appear only as that book. `hidden`: also the
+        removed entries and, with discovery off, the unopened ones (for answering a change to them)."""
+        idx = index()
+        entries = idx["entries"]
+        records = library().records()
+        books = books_index.all()
+        book_ids = {b["id"] for b in books}
+        linked: dict[str, dict] = {}
+        for e in entries.values():
+            if e.get("book_id") in book_ids:
+                prior = linked.get(e["book_id"])
+                if prior is None or (e.get("link") == "opened" and prior.get("link") != "opened"):
+                    linked[e["book_id"]] = e
+        out = []
+        for b in books:
+            rec = records.get(b["id"]) or {}
+            e = linked.get(b["id"])
+            link = e.get("link") if e else None
+            out.append({"key": b["id"], "kind": "book", "book_id": b["id"], "name": None,
+                        "title": b["title"], "author": b["author"], "has_cover": b["has_cover"],
+                        "cover_url": f"/studio/books/{b['id']}/cover" if b["has_cover"] else None,
+                        "status": rec.get("status"), "tags": rec.get("tags") or [],
+                        "auto_discovered": link == "opened", "link": link,
+                        "availability": e.get("availability") if e else None,
+                        "added_at": b["meta"].get("added_at"), "first_seen": None,
+                        "last_opened_at": rec.get("last_opened_at"),
+                        "render_status": b["meta"].get("status", "new")})
+        show = disc_enabled() or hidden
+        for eid, e in entries.items():
+            if e.get("book_id") in book_ids or not show or (e.get("removed") and not hidden):
+                continue
+            rec = records.get(eid) or {}
+            has_cover = bool(e.get("cover_path")) and e.get("availability") in ("available", "protected")
+            out.append({"key": eid, "kind": "discovered", "book_id": None, "name": e.get("name"),
+                        "title": e.get("title"), "author": e.get("author"), "has_cover": has_cover,
+                        "cover_url": f"/studio/discovered/{eid}/cover" if has_cover else None,
+                        "status": rec.get("status"), "tags": rec.get("tags") or [],
+                        "auto_discovered": True, "link": None, "availability": e.get("availability"),
+                        "added_at": None, "first_seen": e.get("first_seen"),
+                        "last_opened_at": rec.get("last_opened_at"), "render_status": None})
+        return out, idx
+
+    def resolve(key: str) -> str:
+        """The key a change applies to: a book id, or a listed entry's id (an entry opened as a book: the book)."""
+        if not isinstance(key, str) or not key:
+            raise api_error(404, "No such library item.", param="key")
+        if key.startswith("b_") and (store.path("books") / key / "book.json").exists():
+            return key
+        if key.startswith("d_"):
+            entry = index()["entries"].get(key)
+            if entry is not None:
+                book_id = entry.get("book_id")
+                if book_id and (store.path("books") / book_id / "book.json").exists():
+                    return book_id
+                return key
+        raise api_error(404, f"No library item '{key}'.", param="key")
+
+    def items_for(keys: list[str]) -> list[dict]:
+        everything = {i["key"]: i for i in items(hidden=True)[0]}
+        return [everything[k] for k in keys if k in everything]
+
+    def entry_or_404(entry_id: str) -> dict:
+        if discovery() is None:
+            raise api_error(404, f"No Apple Books entry '{entry_id}'.", param="id")
+        try:
+            return discovery().entry(entry_id)
+        except KeyError:
+            raise api_error(404, f"No Apple Books entry '{entry_id}'.", param="id")
+
+    # ---- the list, status and tags ------------------------------------------------------------
+
+    @router.get("/library")
+    async def get_library():
+        listed, idx = await asyncio.to_thread(items)
+        entries = idx["entries"].values()
+        return {"scanned_at": idx.get("scanned_at"), "scan_error": idx.get("scan_error"),
+                "discover_enabled": disc_enabled(),
+                "entries": sum(1 for e in entries if not e.get("removed")),
+                "removed": sum(1 for e in entries if e.get("removed")),
+                "tags": library().tags(), "items": listed}
+
+    @router.patch("/library/{key}")
+    async def patch_item(key: str, body: PatchBody):
+        target = resolve(key)
+        status = body.status if "status" in body.model_fields_set else KEEP
+        try:
+            library().patch(target, status=status, tags=body.tags, opened=body.opened)
+        except LibraryError as exc:
+            raise api_error(400, str(exc), code="invalid_library_change")
+        found = await asyncio.to_thread(items_for, [target])
+        return found[0]
+
+    @router.post("/library/batch")
+    async def batch(body: BatchBody):
+        targets = list(dict.fromkeys(resolve(k) for k in body.keys))
+        status = body.status if "status" in body.model_fields_set else KEEP
+        try:
+            library().batch(targets, status=status, add_tags=body.add_tags, remove_tags=body.remove_tags)
+        except LibraryError as exc:
+            raise api_error(400, str(exc), code="invalid_library_change")
+        log.info("library: batch change on %d items", len(targets))
+        return {"items": await asyncio.to_thread(items_for, targets)}
+
+    @router.post("/library/tags/rename")
+    async def rename_tag(body: RenameBody):
+        try:
+            return {"changed": library().rename_tag(body.from_, body.to)}
+        except LibraryError as exc:
+            raise api_error(400, str(exc), code="invalid_library_change")
+
+    @router.delete("/library/tags/{name:path}")
+    async def delete_tag(name: str):
+        return {"changed": library().delete_tag(name)}
+
+    # ---- discovery ------------------------------------------------------------------------------
+
+    @router.post("/discovery/scan")
+    async def scan_now():
+        if discovery() is None:
+            return {"enabled": False}
+        return await asyncio.to_thread(discovery().scan_now)
+
+    @router.get("/discovered/{entry_id}/cover")
+    async def discovered_cover(entry_id: str):
+        entry_or_404(entry_id)
+        found = await asyncio.to_thread(discovery().cover, entry_id)
+        if found is None:
+            raise api_error(404, "This book has no cover image.")
+        data, mime = found
+        return Response(data, media_type=mime, headers={"Cache-Control": "max-age=3600"})
+
+    def import_entry(entry_id: str):
+        """Imports a listed book (packing its folder under the Studio's own folder; Apple Books' copy is only
+        read) and links the entry to it. Returns the book, or the refusal's code."""
+        with import_lock:
+            entry = discovery().entry(entry_id)
+            availability = entry.get("availability")
+            if availability in REFUSALS:
+                return None, availability
+            existing = {d.name for d in store.path("books").iterdir() if (d / "book.json").exists()}
+            try:
+                book = store.import_book(discovery().path_of(entry_id))
+            except InICloudError:
+                return None, "in_icloud"
+            except (IngestError, OSError):
+                return None, "unreadable"
+            if entry.get("book_id") == book.id and entry.get("link"):
+                link = entry["link"]             # opened again: not a hand import
+            else:
+                link = "matched" if book.id in existing else "opened"
+            discovery().set_link(entry_id, book.id, link)
+            library().merge(entry_id, book.id)
+            log.info("discovery: opened entry %s as book %s (%s)", entry_id, book.id, link)
+            return book, None
+
+    @router.post("/discovered/{entry_id}/import")
+    async def import_discovered(entry_id: str):
+        entry_or_404(entry_id)
+        book, refusal = await asyncio.to_thread(import_entry, entry_id)
+        if refusal is not None:
+            status, message = REFUSALS[refusal]
+            raise api_error(status, message, code=refusal, param="id")
+        return book_json(book)
+
+    @router.delete("/discovered/{entry_id}")
+    async def remove_discovered(entry_id: str):
+        entry_or_404(entry_id)
+        await asyncio.to_thread(discovery().hide, entry_id)
+        return {"removed": entry_id}
+
+    @router.post("/discovered/unhide")
+    async def unhide():
+        if discovery() is None:
+            return {"shown": 0}
+        return {"shown": await asyncio.to_thread(discovery().unhide_all)}
+
+    return router

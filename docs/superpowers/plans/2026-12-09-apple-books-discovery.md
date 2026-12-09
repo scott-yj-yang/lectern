@@ -646,7 +646,7 @@ git commit -m "Discovery runner: scans Apple Books in its own thread; settings t
      existed before, else `"opened"`.
   4. Return `book_json(book)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.fixture
@@ -762,21 +762,21 @@ def test_a_scan_and_an_import_leave_apple_books_untouched(lib_api):
     assert {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in ab.rglob("*")} == before
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run pytest -q tests/studio/test_api_library.py`
 Expected: FAIL (404 on `/studio/library`).
 
-- [ ] **Step 3: Implement `library_api.py` and include it from `build_router`**
+- [x] **Step 3: Implement `library_api.py` and include it from `build_router`**
 
-- [ ] **Step 4: Run the new tests, then the whole suite**
+- [x] **Step 4: Run the new tests, then the whole suite**
 
 Run: `uv run pytest -q tests/studio/test_api_library.py`
 Expected: 10 passed.
 Run: `uv run pytest -q`
 Expected: all pass.
 
-- [ ] **Step 5: Commit and push**
+- [x] **Step 5: Commit and push**
 
 ```bash
 git add src/lectern/studio/library_api.py src/lectern/studio/api.py tests/studio/test_api_library.py tests/studio/conftest.py
