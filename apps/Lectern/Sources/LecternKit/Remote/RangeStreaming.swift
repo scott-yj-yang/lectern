@@ -109,7 +109,7 @@ public struct RangeStreamer: Sendable {
     }
 
     /// Fetches the chunks in order and hands each to `deliver` (false stops quietly). A reply whose total differs
-    /// from `total`, or a 416 inside the length we were told, means the file was replaced: `.changed`.
+    /// from `total` (or is missing: nothing to compare), or a 416 inside the length we were told, means the file was replaced: `.changed`.
     public func read(offset: Int64, length: Int64?, total: Int64, chunk: Int64 = RangePlan.streamChunk,
                      deliver: @Sendable (Data) async -> Bool) async throws {
         for range in RangePlan.chunks(offset: offset, length: length, total: total, size: chunk) {
@@ -120,7 +120,7 @@ public struct RangeStreamer: Sendable {
             } catch APIClientError.http(status: 416, _) {
                 throw RangeStreamError.changed
             }
-            if let seen = reply.range?.total, seen != total { throw RangeStreamError.changed }
+            if reply.range?.total != total { throw RangeStreamError.changed }
             if !(await deliver(reply.data)) { return }
         }
     }

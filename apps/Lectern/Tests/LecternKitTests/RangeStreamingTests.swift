@@ -82,4 +82,13 @@ import Testing
             _ = try await remoteClient(server).fetchRange(path: "/a", range: ByteRange(start: 0, end: 1))
         }
     }
+
+    @Test func aReplyWithoutATotalDuringAReadIsReportedAsChanged() async throws {
+        for range in [nil, ContentRange(start: 0, end: 0, total: nil)] {
+            let streamer = RangeStreamer(path: "/x", fetch: { _ in RangedBytes(data: Data([1]), range: range, mimeType: nil) })
+            await #expect(throws: RangeStreamError.changed) {
+                try await streamer.read(offset: 0, length: nil, total: 10) { _ in true }
+            }
+        }
+    }
 }

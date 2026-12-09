@@ -86,7 +86,7 @@ public actor APIClient {
     public nonisolated var tokenURL: URL { tokenProvider.fileURL }
     /// True when this client talks to another Mac with the remote key.
     public nonisolated var isRemote: Bool { tokenProvider.isRemoteKey }
-    let transport: HTTPTransport
+    private let transport: HTTPTransport
 
     public init(baseURL: URL = APIClient.defaultBaseURL, token: TokenProvider, transport: HTTPTransport? = nil) {
         self.baseURL = baseURL
