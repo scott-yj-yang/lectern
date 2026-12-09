@@ -115,6 +115,8 @@ class _NoLMStudioPopen(subprocess.Popen):
             raise PermissionError(f"tests must not run LM Studio's CLI ({exe}): the live service shares it")
         if exe.name == "ioreg":
             raise PermissionError("tests must not read the GPU (inject a runner)")
+        if exe.name == "brctl":
+            raise PermissionError("tests must not ask iCloud to download")
         super().__init__(args, *a, **kw)
 
 

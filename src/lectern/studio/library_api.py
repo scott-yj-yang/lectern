@@ -304,6 +304,22 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
             raise api_error(status, message, code=refusal, param="id")
         return book_json(book)
 
+    @router.post("/discovered/{entry_id}/download")
+    async def download_discovered(entry_id: str):
+        """Asks the Studio's iCloud to download a listed book (it only asks; the scan sees the result)."""
+        def ask():
+            entry = entry_or_404(entry_id)
+            if entry.get("availability") != "in_icloud" and not _ingest.is_dataless(discovery().path_of(entry_id)):
+                return None
+            return discovery().request_download(entry_id)
+        asked = await asyncio.to_thread(ask)
+        if asked is None:
+            return {"requested": False}
+        if not asked:
+            raise api_error(409, "macOS on the Studio didn't start downloading this book from iCloud. Open it "
+                                 "once in Books on the Studio, then try again.", code="download_refused", param="id")
+        return {"requested": True}
+
     @router.delete("/discovered/{entry_id}")
     async def remove_discovered(entry_id: str):
         def hide():

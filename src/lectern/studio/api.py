@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import shutil
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -17,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..remote import is_remote, log_refusal
+from . import uploads
 from .ingest import IngestError
 from .library_api import build_library_router
 from .pages import epub_resource, section_page
@@ -28,6 +31,8 @@ SETTINGS_KEYS = ("batch_holdoff_s", "enrich_holdoff_s", "output_dir", "asr_check
                  "discover_apple_books", "apple_books_dir", "discover_interval_s")
 DISCOVERY_KEYS = ("discover_apple_books", "apple_books_dir", "discover_interval_s")
 LOCAL_ONLY_SETTINGS = ("output_dir", "apple_books_dir")   # the Studio's folders: changed only on the Studio
+
+log = logging.getLogger("lectern.studio.api")
 
 
 class ImportBody(BaseModel):
@@ -260,6 +265,31 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             raise api_error(422, str(exc), param="path")
         except OSError as exc:  # unreadable (permissions, iCloud): say so instead of a bare 500
             raise api_error(422, f"Couldn't read '{path.name}': {exc.strerror or exc}.", param="path")
+        return book_json(book)
+
+    @router.post("/books/upload")
+    async def upload_book(request: Request):
+        """Open to remote callers: the body is the book (raw), `X-Filename` its name."""
+        declared = request.headers.get("content-length", "")
+        path = None
+        try:
+            name = uploads.upload_name(request.headers.get("x-filename"))
+            if declared.isdigit() and int(declared) > uploads.MAX_UPLOAD_BYTES:
+                raise uploads.UploadError(413, "upload_too_large", uploads.TOO_LARGE)
+            path = await uploads.save_upload(request.stream(), store.path("uploads"), name)
+            size = path.stat().st_size
+            book = await asyncio.to_thread(store.import_book, path)
+        except uploads.UploadError as exc:
+            raise api_error(exc.status, str(exc), code=exc.code)
+        except IngestError as exc:
+            raise api_error(422, str(exc), code="import_failed")
+        except Exception as exc:   # the message could carry a title or a path: log the type only
+            log.warning("upload import failed: %s", type(exc).__name__)
+            raise api_error(422, "The Studio couldn't read this book.", code="import_failed")
+        finally:
+            if path is not None:
+                shutil.rmtree(path.parent, ignore_errors=True)
+        log.info("upload: %d bytes -> book %s", size, book.id)
         return book_json(book)
 
     @router.get("/books/{book_id}")

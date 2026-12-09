@@ -244,6 +244,17 @@ opens `/studio` from another Mac (there, `/v1` and `/admin` take either key). Im
 path (`POST /books` with `{path}`) and changing `output_dir` or `apple_books_dir` (`PATCH /settings`)
 work only on the Studio itself; a settings form that sends the folders back unchanged is fine.
 
+Two imports work from another Mac:
+
+- `POST /studio/books/upload`: the raw body is an EPUB or PDF (at most 300 MB) and `X-Filename` its
+  percent-encoded name (only its last part is used). Answers the book, like `POST /books`. Refusals:
+  400 `invalid_upload` (no name, hidden, control characters, over 255 bytes, other suffix), 413
+  `upload_too_large` (also at once when `Content-Length` is over the limit), 422 `import_failed`. The file
+  is kept in `uploads/` (0700) only while it is imported.
+- `POST /studio/discovered/{id}/download`: asks the Studio's iCloud (`brctl download`) to fetch a listed
+  book that is in iCloud. `{"requested": true}`, or `{"requested": false}` when the book is already on
+  the Studio, 404 for an unknown entry, 409 `download_refused` when macOS didn't start it.
+
 A request is remote when it carries `Tailscale-User-Login` or `X-Forwarded-For`, or a `Host` other
 than `127.0.0.1`, `localhost` or `[::1]` (any port). Refusals are `{"error": {message, type, param,
 code}}`; the app maps `code` to its message:

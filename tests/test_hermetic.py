@@ -56,3 +56,8 @@ def test_tests_never_touch_the_real_key_files(settings, tmp_path):
 def test_reading_the_gpu_is_refused():
     with pytest.raises(PermissionError, match="GPU"):
         subprocess.run(["/usr/sbin/ioreg", "-r", "-d", "1", "-c", "IOAccelerator"], capture_output=True)
+
+
+def test_asking_icloud_to_download_is_refused():
+    with pytest.raises(PermissionError, match="iCloud"):
+        subprocess.run(["/usr/bin/brctl", "download", "/nonexistent"], capture_output=True)
