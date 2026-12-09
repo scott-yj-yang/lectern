@@ -51,6 +51,10 @@ GAP_AFTER_HEADING = 1.2
 GAP_SECTION_BREAK = GAP_BEFORE_HEADING
 GAP_AFTER_TITLE = 1.8
 GAP_CHAPTER_END = 2.5
+# How a chapter file is laid out. 1: packaged before 2026-12-09 (no pause after the last unit, 0.9 s
+# after a heading, no section breaks); such a file has no package record and keeps those timings.
+# 2: the pauses above, the chapter's end included, recorded per unit in jobs/<job>/package/<sid>.json.
+PAUSE_LAYOUT = 2
 MAX_UNIT_BYTES = 1200
 SECONDS_PER_WORD_GUESS = 0.26   # GPU seconds per narrated word before measurements exist (RTF 0.58, 155 wpm, + checks)
 NARRATE_OVERHEAD = 1.07         # wall time / synthesis time with checks and packaging: 1.06-1.07 on four
@@ -160,12 +164,43 @@ def plan_units(section: Section, cues: dict[str, list[Cue]], *, read_titles: boo
     return units
 
 
-def render_units(section: Section, cues: dict[str, list[Cue]], settings: dict | None) -> list[Unit]:
+def render_units(section: Section, cues: dict[str, list[Cue]], settings: dict | None,
+                 breaks: set[str] | frozenset = frozenset()) -> list[Unit]:
     """The units a render narrates for a chapter with its settings. The reader and the chapter
-    align job plan them again the same way to find the render's stored unit files."""
+    align job plan them again the same way to find the render's stored unit files (section breaks
+    change only the pauses, never which units there are)."""
     advanced = (settings or {}).get("advanced") or {}
     return plan_units(section, cues, read_titles=advanced.get("read_titles", True),
-                      paragraph_pause_s=float(advanced.get("paragraph_pause_s", 0.75)))
+                      paragraph_pause_s=float(advanced.get("paragraph_pause_s", 0.75)), breaks=breaks)
+
+
+def chapter_gaps(units: list[Unit]) -> list[float]:
+    """The silence after each unit in a chapter file (layout 2): the planned pauses, the last one the
+    chapter's end, so the file ends with it and the next chapter of the .m4b does not start at once."""
+    return [u.gap_after_s for u in units]
+
+
+def legacy_gaps(units: list[Unit], paragraph_pause_s: float) -> list[float]:
+    """The silence after each unit in a chapter file packaged before 2026-12-09 (layout 1), with that
+    day's numbers frozen here: 1.8 s after the title, 0.9 s after a heading, 0.25 s between the parts
+    of a paragraph, the paragraph pause after one, at least 1.2 s before a heading, and nothing after
+    the last unit. Such files have no package record; their timings must not follow later rules."""
+    gaps = []
+    for i, u in enumerate(units):
+        if i == len(units) - 1:
+            gaps.append(0.0)
+            continue
+        nxt = units[i + 1]
+        if u.kind == "title":
+            gap = 1.8
+        elif u.kind == "heading":
+            gap = 0.9
+        elif nxt.paragraph_id == u.paragraph_id:
+            gap = 0.25
+        else:
+            gap = paragraph_pause_s
+        gaps.append(max(gap, 1.2) if nxt.kind == "heading" else gap)
+    return gaps
 
 
 def saved_cues(store, rel: str | Path) -> dict[str, list[Cue]]:
@@ -573,12 +608,51 @@ class StudioServices:
 
     # the reader ------------------------------------------------------------------------
 
-    def render_plan(self, job: JobRecord, section: Section) -> tuple[list[Unit], dict[str, list[Cue]], Path]:
+    def render_plan(self, job: JobRecord, section: Section,
+                    breaks: set[str] | frozenset = frozenset()) -> tuple[list[Unit], dict[str, list[Cue]], Path]:
         """A rendered chapter's units (planned again with that render's cues and settings, so
         they name its stored unit files), its cues, and the folder of those files."""
         cues = saved_cues(self.store, f"jobs/{job.id}/cues.json")
-        units = render_units(section, cues, job.payload.get("settings"))
+        units = render_units(section, cues, job.payload.get("settings"), breaks)
         return units, cues, self.store.path(f"jobs/{job.id}/units/{section.id}")
+
+    def section_breaks(self, book_id: str, section: Section) -> set[str]:
+        """The section's paragraphs that follow a section break in the book's stored EPUB (none for a PDF,
+        or when the EPUB can't be read: a missing break costs a pause, never the chapter)."""
+        from .pages import section_breaks
+
+        path = self.store.book_dir(book_id) / "source.epub"
+        if not path.exists():
+            return set()
+        try:
+            return section_breaks(path, section)
+        except Exception as exc:  # noqa: BLE001 - the pauses are a nicety; packaging goes on without them
+            log.warning("section breaks of %s/%s: %s", book_id, section.id, type(exc).__name__)
+            return set()
+
+    def package_record(self, job_id: str, section_id: str) -> dict | None:
+        """What packaging a render's chapter file used (`write_package_record`), or None for a file
+        packaged before records existed (layout 1)."""
+        return self.store.read_json(f"jobs/{job_id}/package/{section_id}.json")
+
+    def write_package_record(self, job_id: str, section_id: str, gaps: list[float], duration_s: float,
+                             packaged_by: str) -> None:
+        """Record how a chapter file was laid out, once it is in place: the reader times the file with
+        these gaps (never with rules made later)."""
+        self.store.write_json(f"jobs/{job_id}/package/{section_id}.json",
+                              {"layout": PAUSE_LAYOUT, "gaps": [round(float(g), 6) for g in gaps],
+                               "duration_s": round(float(duration_s), 3), "packaged_at": time.time(),
+                               "packaged_by": packaged_by})
+
+    def file_gaps(self, job: JobRecord, section_id: str, units: list[Unit]) -> list[float]:
+        """The silence after each unit in a rendered chapter's file: what its package record says, or the
+        layout every chapter had before records existed."""
+        record = self.package_record(job.id, section_id) or {}
+        gaps = record.get("gaps")
+        if isinstance(gaps, list) and len(gaps) == len(units):
+            return [float(g) for g in gaps]
+        advanced = (job.payload.get("settings") or {}).get("advanced") or {}
+        return legacy_gaps(units, float(advanced.get("paragraph_pause_s", 0.75)))
 
     def chapter_aligning(self, book_id: str, section_id: str, render_job_id: str) -> JobRecord | None:
         """The unfinished align job for this rendered chapter, if one is queued or running."""
@@ -625,11 +699,11 @@ class StudioServices:
             log.warning("reading %s/%s: %d of %d units missing in %s", book_id, section_id, len(missing), len(units),
                         job.id)
             raise ValueError("This chapter's narrated paragraphs are missing; render it again to read along.")
-        spans = unit_spans(units, units_dir)
+        spans, length = unit_layout(units, units_dir, self.file_gaps(job, section_id, units))
         segments, timing = reading_segments(section, units, spans, metas, cues)
         return {"section_id": section_id, "rendered": True,
                 "audio": {"file": rendered["file"], "url": f"/studio/books/{book_id}/chapters/{section_id}/audio",
-                          "duration_s": round(spans[-1][1], 3), "job_id": job.id},
+                          "duration_s": round(length, 3), "job_id": job.id},
                 "timing": timing, "aligning": self.chapter_aligning(book_id, section_id, job.id) is not None,
                 "segments": segments}
 
@@ -821,11 +895,22 @@ def _seconds_per_word(job: JobRecord) -> float:
     return job.stats["narrate_s"] / words if words >= 50 else SECONDS_PER_WORD_GUESS
 
 
-def unit_spans(units: list[Unit], units_dir: Path) -> list[tuple[float, float]]:
-    """Each unit's (start, end) in the audio `assemble_units` makes of them (a chapter's .m4a),
-    from the FLAC headers without decoding: the same sums, so the same numbers."""
+def _gaps(units: list[Unit], gaps: list[float] | None) -> list[float]:
+    """The silence after each unit: as given, or (None) the units' own pauses and none after the last
+    (a take, which is not a chapter)."""
+    if gaps is None:
+        return [u.gap_after_s for u in units[:-1]] + [0.0] if units else []
+    if len(gaps) != len(units):
+        raise ValueError(f"{len(gaps)} pauses for {len(units)} units")
+    return list(gaps)
+
+
+def unit_layout(units: list[Unit], units_dir: Path, gaps: list[float] | None = None) -> tuple[list, float]:
+    """Each unit's (start, end) in the audio `assemble_units` makes of them with these gaps (a chapter's
+    .m4a), and that audio's length, from the FLAC headers without decoding: the same sums, so the same
+    numbers."""
     spans, t = [], 0.0
-    for i, u in enumerate(units):
+    for u, gap in zip(units, _gaps(units, gaps)):
         path = units_dir / f"{u.file_stem}.flac"
         info = flac_samples(path)
         if info is None:
@@ -833,22 +918,26 @@ def unit_spans(units: list[Unit], units_dir: Path) -> list[tuple[float, float]]:
             info = (len(audio), sr)
         samples, sr = info
         spans.append((t, t + samples / sr))
-        t += samples / sr
-        if i < len(units) - 1:
-            t += len(silence(u.gap_after_s, sr)) / sr
-    return spans
+        t += samples / sr + len(silence(gap, sr)) / sr
+    return spans, t
 
 
-def assemble_units(units: list[Unit], units_dir: Path, *, trailing_gap: bool = False) -> tuple[np.ndarray, int, list]:
-    """Concatenate stored units with their gaps; returns audio, sr, per-unit (start, end)."""
+def unit_spans(units: list[Unit], units_dir: Path, gaps: list[float] | None = None) -> list[tuple[float, float]]:
+    """Each unit's (start, end) in the audio `assemble_units` makes of them (see `unit_layout`)."""
+    return unit_layout(units, units_dir, gaps)[0]
+
+
+def assemble_units(units: list[Unit], units_dir: Path, *, gaps: list[float] | None = None) -> tuple[np.ndarray, int, list]:
+    """Concatenate stored units, each followed by its gap (`gaps`, one per unit; None: the units'
+    own pauses and none after the last); returns audio, sr, per-unit (start, end)."""
     pieces, spans, t, sr = [], [], 0.0, 44100
-    for i, u in enumerate(units):
+    for u, gap_s in zip(units, _gaps(units, gaps)):
         audio, sr = read_flac(units_dir / f"{u.file_stem}.flac")
         spans.append((t, t + len(audio) / sr))
         pieces.append(audio)
         t += len(audio) / sr
-        if i < len(units) - 1 or trailing_gap:
-            gap = silence(u.gap_after_s, sr)
+        gap = silence(gap_s, sr)
+        if len(gap):
             pieces.append(gap)
             t += len(gap) / sr
     return concat(pieces), sr, spans
@@ -1072,7 +1161,7 @@ class RenderPipeline:
         sentence_pause = float(advanced.get("sentence_pause_s", self.s.studio.get("sentence_pause_s", 0.6)))
         # Word timings as it goes, for the reader (off by default until measured: bench/align_cost.py).
         align = bool(self.s.studio.get("align_renders", False))
-        plans = {s.id: render_units(s, cues, settings) for s in sections}
+        plans = {s.id: render_units(s, cues, settings, self.s.section_breaks(book.id, s)) for s in sections}
         folder = self.s.output_folder(book.author, book.title)
         chapter_files: list[tuple[Path, str]] = []
 
@@ -1129,9 +1218,11 @@ class RenderPipeline:
 
             def package_chapter(c: JobContext, section=section, n=n, path=path, units_dir=units_dir, number=number):
                 c.set_current(f"Packaging chapter {n + 1} of {len(sections)}")
-                audio, sr, _spans = assemble_units(plans[section.id], units_dir)
+                gaps = chapter_gaps(plans[section.id])
+                audio, sr, _spans = assemble_units(plans[section.id], units_dir, gaps=gaps)
                 duration = encode_m4a(audio, sr, path, title=section.spoken_title or section.title, album=book.title,
                                       artist=book.author, track=number)
+                self.s.write_package_record(job.id, section.id, gaps, duration, job.id)
                 c.job.chapters[n].update({"status": "done", "progress": 1.0, "duration_s": round(duration, 1),
                                           "file": str(path), "finished_at": time.time(),
                                           **chapter_checks(store, plans[section.id], units_dir)})

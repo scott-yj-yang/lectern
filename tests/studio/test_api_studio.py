@@ -528,7 +528,7 @@ def test_reading_a_chapter(api):
     assert set(first) == {"paragraph_id", "kind", "start_s", "end_s", "text", "cues", "words", "sentences"}
     assert first["paragraph_id"] == "s01.p001" and first["text"] == P1
     assert set(first["sentences"][0]) == {"start", "end", "t0", "t1"}
-    assert reading["segments"][-1]["end_s"] == audio["duration_s"]
+    assert reading["segments"][-1]["end_s"] == pytest.approx(audio["duration_s"] - 2.5, abs=0.001)  # the file ends with a pause
     assert c.get(f"{base}/sections/s99/reading").status_code == 404
     assert c.get("/studio/books/b_nope/sections/s01/reading").status_code == 404
     units = tmp_path / "studio" / "jobs" / job["id"] / "units" / "s01"
