@@ -24,18 +24,18 @@ from .textmodel import Paragraph
 
 log = logging.getLogger("lectern.studio.enrich")
 
-PROMPT_VERSION = 1
-# level: (slider from, slider to, cues per 1,000 words low, high)
-LEVELS = {"monotone": (0, 15, 0, 4), "natural": (16, 40, 4, 10), "lively": (41, 70, 10, 20),
-          "theatrical": (71, 100, 20, 35)}
+PROMPT_VERSION = 2
+# Timing-first (docs/superpowers/specs/2026-12-08-timing-first-expressiveness-design.md): the slider runs from
+# Monotone to Slightly lively, shaped by pauses and pace. Which cues a level may use comes from the palette, which
+# keeps every tone cue at "theatrical", a level the slider no longer reaches.
+# level: (slider from, slider to, cues per 1,000 words at "from", at "to"); in between the density rises linearly.
+LEVELS = {"monotone": (0, 20, 0, 3), "natural": (21, 60, 3, 8), "lively": (61, 100, 8, 12)}
 LEVEL_TEXT = {
-    "monotone": "Monotone: steady, even narration. Only rare short pauses at strong breaks in thought.",
-    "natural": "Natural: a calm, skilled human narrator. Occasional pauses, stress on a few key words, gentle "
-               "shifts of tone where the mood clearly changes.",
-    "lively": "Lively: an engaged storyteller. Clear mood shifts, excitement that builds in action and settles "
-              "after, emphasis and changes of pace where the prose invites them.",
-    "theatrical": "Theatrical: a dramatic performance. Strong emotion, audible reactions (sighs, soft laughs) "
-                  "where the text invites them, whispers for hushed or secret moments.",
+    "monotone": "Monotone: steady, even narration. Only a rare short pause at a strong break in thought.",
+    "natural": "Natural: a calm, skilled narrator who shapes the reading with timing alone: a short pause before a "
+               "turn in thought, a longer pause where the scene or the subject changes.",
+    "lively": "Slightly lively: still calm, with a little more shape from timing: pauses that let a striking image "
+              "or the end of a build-up land, and a slower pace for a few weighty phrases.",
 }
 POINT_HELP = {"pause": "a brief pause right before the phrase", "long pause": "a longer, dramatic pause before the phrase",
               "sighs": "an audible sigh before the phrase", "laughs softly": "a soft laugh before the phrase",
@@ -51,7 +51,14 @@ def level_for(expressiveness: int) -> str:
     for name, (lo, hi, _a, _b) in LEVELS.items():
         if lo <= x <= hi:
             return name
-    return "theatrical"
+    return "lively"
+
+
+def cues_per_1000(expressiveness: int) -> float:
+    """How many cues per 1,000 words the slider position allows: every position counts."""
+    x = max(0, min(100, int(expressiveness)))
+    lo, hi, low, high = LEVELS[level_for(x)]
+    return low + (high - low) * (x - lo) / max(hi - lo, 1)
 
 
 @dataclass
@@ -103,13 +110,14 @@ def _allowed(settings: dict, palette: Palette) -> tuple[str, dict]:
     return level, allowed
 
 
-def edit_cap(words: int, level: str) -> int:
-    return int(round(words * LEVELS[level][3] / 1000))
+def edit_cap(words: int, expressiveness: int) -> int:
+    return int(round(words * cues_per_1000(expressiveness) / 1000))
 
 
 def build_request(window: Window, settings: dict, palette: Palette) -> tuple[str, str, dict, int]:
     level, allowed = _allowed(settings, palette)
-    cap = edit_cap(window.words, level) if int(settings.get("expressiveness", 35)) > 0 else 0
+    expressiveness = int(settings.get("expressiveness", 35))
+    cap = edit_cap(window.words, expressiveness) if expressiveness > 0 else 0
     kinds = (["line"] if allowed["line"] else []) + allowed["point"] + allowed["span"]
     help_lines = []
     if allowed["line"]:
@@ -124,15 +132,17 @@ def build_request(window: Window, settings: dict, palette: Palette) -> tuple[str
                           "phrase = those 2-8 words.")
     system = (
         "You direct an audiobook narrator: the Fish Audio Drama 3 text-to-speech model, one voice for the whole book. "
-        "You mark where and how the narrator changes delivery by returning edits. You never change, add or remove "
-        "any word of the book.\n\nEdit kinds you may use:\n" + "\n".join(help_lines) + "\n\nRules:\n"
+        "You shape the reading with timing: you mark where the narrator pauses or slows down by returning edits. "
+        "You never change, add or remove any word of the book.\n\nEdit kinds you may use:\n" + "\n".join(help_lines)
+        + "\n\nRules:\n"
         "1. phrase must be copied exactly, character for character, from that numbered sentence.\n"
         f"2. Use at most {cap} edits in total; fewer, well-placed edits are better than many.\n"
-        "3. Put cues where a skilled human narrator would naturally change delivery: a turn in the story, a striking "
-        "image, a moment of danger or awe, the end of a build-up. Leave plain description plain.\n"
-        "4. No brackets, parentheses or quotation marks inside cue.\n"
-        f"5. Expressiveness: {LEVEL_TEXT[level]}\n"
-        "6. Follow the listener's direction when it does not conflict with these rules.\n"
+        "3. Put cues where a skilled narrator lets the reading breathe: a turn in thought, a change of scene, a "
+        "striking image, the end of a build-up. Leave plain description plain.\n"
+        "4. Never add emotion or change the tone of voice: the narrator stays calm and even; only the timing changes.\n"
+        "5. No brackets, parentheses or quotation marks inside cue.\n"
+        f"6. Expressiveness: {LEVEL_TEXT[level]}\n"
+        "7. Follow the listener's direction where these edit kinds can serve it.\n"
         "Return only the JSON object."
     )
     numbered = "\n".join(f"[{i}] {s}" for i, (_p, _o, s) in enumerate(window.sentences(), 1))
@@ -245,7 +255,7 @@ class Enricher:
             return []
         if int(settings.get("expressiveness", 35)) <= 0:
             return []  # 0 = the plain read: no cues, no LLM
-        return [w for w in windows if edit_cap(w.words, level) > 0
+        return [w for w in windows if edit_cap(w.words, int(settings.get("expressiveness", 35))) > 0
                 and not (self.cache_dir / f"{self._key(w, settings)}.json").exists()]
 
     def _one(self, window: Window, settings: dict) -> dict[str, list[Cue]]:

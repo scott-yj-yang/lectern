@@ -343,13 +343,14 @@ public enum PreviewData {
         policy: PolicyInfo(idleUnloadS: 1_800, pinned: false),
         job: nil)
 
+    /// Mirrors config/cues.toml: timing-first, so tone cues sit at theatrical, off the slider.
     public static let palette = Palette(
-        version: 1, calibrated: true,
+        version: 2, calibrated: true,
         point: [PaletteEntry(name: "pause"), PaletteEntry(name: "long pause", minLevel: .natural),
                 PaletteEntry(name: "sighs", minLevel: .theatrical), PaletteEntry(name: "laughs softly", minLevel: .theatrical)],
-        span: [PaletteEntry(name: "emphasis", minLevel: .natural), PaletteEntry(name: "slow", minLevel: .lively),
+        span: [PaletteEntry(name: "emphasis", minLevel: .theatrical), PaletteEntry(name: "slow", minLevel: .lively),
                PaletteEntry(name: "whisper", minLevel: .theatrical)],
-        line: PaletteLine(freeForm: true, minLevel: .natural,
+        line: PaletteLine(freeForm: true, minLevel: .theatrical,
                           examples: ["with quiet wonder", "calm and warm", "with rising excitement", "solemnly", "gently amused"]))
 
     public static let voices = [

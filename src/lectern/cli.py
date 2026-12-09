@@ -720,7 +720,7 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("book")
     x.add_argument("--section", required=True)
     x.add_argument("--paras", default="0:1", help="paragraph range A:B (end exclusive) within the section")
-    x.add_argument("--expr", default="0,35,60,85")
+    x.add_argument("--expr", default="0,30,60,100")
     x.add_argument("--voice")
     x.add_argument("--direction")
     x = ss.add_parser("render")

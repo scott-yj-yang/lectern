@@ -186,7 +186,7 @@ private struct TakeStyleChooser: View {
 
     private func cueTypes(_ kinds: [String]?) -> String {
         guard let kinds else { return "All the level allows" }
-        let names = ["line": "tone lines", "point": "pauses and vocal events", "span": "emphasis and pace"]
+        let names = ["line": "tone lines", "point": "pauses", "span": "pace"]
         let list = kinds.compactMap { names[$0] }
         return list.isEmpty ? "None" : list.joined(separator: ", ").capitalizedFirst
     }

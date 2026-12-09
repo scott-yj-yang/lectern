@@ -64,7 +64,7 @@ struct TakesLibraryTests {
     @Test func rowText() {
         let t = Self.take(7, Self.avalanche, created: 0, expressiveness: 55,
                           direction: "  Calm and unhurried, like a ranger telling a story by the fire.  ")
-        #expect(t.styleLine == "Lively 55")
+        #expect(t.styleLine == "Natural 55")
         #expect(t.directionExcerpt(limit: 30) == "“Calm and unhurried, like a…”")
         #expect(t.directionExcerpt(limit: 200) == "“Calm and unhurried, like a ranger telling a story by the fire.”")
         #expect(Self.take(8, Self.avalanche, created: 0).directionExcerpt() == nil)

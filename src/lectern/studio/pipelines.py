@@ -1162,13 +1162,16 @@ PROBES = [
     ("The wallowing ascent had taken nearly all day, the descent only about a minute.", "the descent", "only about a minute"),
     ("Then my hopes were reduced to getting up in time to see the sunset.", "to see the sunset", "to see the sunset"),
 ]
+# Lowest Expressiveness level for each cue. Timing-first: only cues that change timing are on the slider
+# (monotone 0-20 < natural 21-60 < lively 61-100); tone cues stay at "theatrical", which it no longer reaches.
 CANDIDATES = {
     "point": {"pause": "monotone", "long pause": "natural", "sighs": "theatrical", "laughs softly": "theatrical",
               "gasps": "theatrical", "clears throat": "theatrical"},
-    "span": {"emphasis": "natural", "slow": "lively", "whisper": "theatrical", "soft": "lively", "fast": "lively"},
+    "span": {"emphasis": "theatrical", "slow": "lively", "whisper": "theatrical", "soft": "theatrical", "fast": "lively"},
     "line": {"with quiet wonder": "natural", "with rising excitement": "lively", "solemnly": "natural",
              "calm and warm": "natural", "tense and urgent": "lively"},
 }
+LINE_MIN_LEVEL = "theatrical"   # tone-of-voice lines: tone, not timing
 BASELINE_TAKES, CUE_TAKES = 3, 2
 MEASURED = {"point:pause": ("max_gap_s", "up"), "point:long pause": ("max_gap_s", "up"),
             "span:slow": ("duration_s", "up"), "span:fast": ("duration_s", "down"),
@@ -1320,12 +1323,12 @@ def write_palette(path: Path, verdicts: dict[str, dict]) -> None:
     lines = ["# Drama 3 cue palette for the Audiobook Studio (see docs/DRAMA3-CUES.md).",
              "# Written by `lectern studio calibrate` on " + time.strftime("%Y-%m-%d %H:%M") + ": only cues that were never",
              "# read aloud and (where measurable) changed the audio are kept. Values = lowest Expressiveness level:",
-             "#   monotone (0-15) < natural (16-40) < lively (41-70) < theatrical (71-100).",
+             "#   monotone (0-20) < natural (21-60) < lively (61-100); theatrical is off the slider (tone cues).",
              "version = 2", "calibrated = true", "", "[point]"]
     lines += [f'"{n}" = "{lv}"' for n, lv in CANDIDATES["point"].items() if f"point:{n}" in passed]
     lines += ["", "[span]"] + [f'"{n}" = "{lv}"' for n, lv in CANDIDATES["span"].items() if f"span:{n}" in passed]
     lines_ok = [n for n in CANDIDATES["line"] if f"line:{n}" in passed]
-    lines += ["", "[line]", f"free_form = {'true' if len(lines_ok) >= 3 else 'false'}", 'min_level = "natural"',
+    lines += ["", "[line]", f"free_form = {'true' if len(lines_ok) >= 3 else 'false'}", f'min_level = "{LINE_MIN_LEVEL}"',
               "examples = [" + ", ".join(f'"{n}"' for n in lines_ok) + "]", "", "[notes]"]
     lines += [f'"{k}" = "{("pass" if v["pass"] else "fail")}: {v["reason"]}"' for k, v in sorted(verdicts.items())]
     path.write_text("\n".join(lines) + "\n")

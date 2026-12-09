@@ -51,10 +51,10 @@ book work waits until you've stopped reading.
 
 ## Audiobook Studio
 
-**Tune on a passage.** Pick a voice, an expressiveness level (Monotone → Natural → Lively →
-Theatrical) and a direction in plain English (*"Calm and unhurried, like a ranger telling a story
-by the fire"*). The LLM inserts cues as verified edits — the book's words never change — and Drama 3
-reads it. While a take plays, the spoken word is highlighted; click any word to play from there.
+**Tune on a passage.** Pick a voice, an expressiveness level (Monotone → Natural → Slightly lively)
+and a direction in plain English (*"Calm and unhurried, like a ranger telling a story by the fire"*).
+The LLM shapes the reading with timing alone — pauses and a slower pace, never a change of tone —
+inserting cues as verified edits (the book's words never change), and Drama 3 reads it. While a take plays, the spoken word is highlighted; click any word to play from there.
 Choose the passage in the chapter itself — search the whole book, then drag across the sentences you
 want, from one sentence to a few paragraphs — and the take reads exactly those.
 

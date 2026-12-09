@@ -22,14 +22,19 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
 2. **Tune** — pick a passage (*Choose…*, *Surprise me*, or *Tune This Passage* on the Read page;
    see *Choosing a passage* below), then set:
    * **Voice** — any Drama 3 voice the service offers (the BF16 narrator by default);
-   * **Expressiveness** — Monotone (0–15) · Natural (16–40) · Lively (41–70) · Theatrical (71–100):
-     how many cues the LLM may add (0–4, 4–10, 10–20, 20–35 per 1,000 words) and which kinds;
+   * **Expressiveness** — Monotone (0–20) · Natural (21–60) · Slightly lively (61–100). The reading is
+     shaped by **timing, not tone**: the LLM may only add pauses (Monotone and up), long pauses (Natural
+     and up) and a slower pace for a few phrases (Slightly lively); never tone-of-voice lines, stress,
+     soft or whispered phrases, or sighs and laughs, because Drama 3's emotional delivery can get strong
+     enough to distract. How many cues rises smoothly with the slider: none at 0, 3 per 1,000 words at
+     20, 8 at 60, 12 at 100. (Takes made before this change keep their audio; their number is now read
+     on the new scale.)
    * **Your direction** — plain English, e.g. *"Calm and unhurried, like a ranger telling a story by the
      fire. Let the excitement build during the avalanche, then settle."*
 
    *Generate* makes a numbered take (about 1½–2 minutes for a paragraph: the LLM adds cues, then
-   Drama 3 reads). The enriched text shows each cue where it landed — purple: tone for a sentence,
-   gray: pause, blue underline: emphasis, orange: vocal events. While a take plays, the word being
+   Drama 3 reads). The enriched text shows each cue where it landed — gray: a pause, underlined: a
+   phrase read more slowly (older takes may also show purple tone lines, emphasis and orange vocal events). While a take plays, the word being
    spoken is marked in yellow and its sentence tinted; **click any word to play from there**.
    Take 0-expressiveness is the plain read, your baseline.
 

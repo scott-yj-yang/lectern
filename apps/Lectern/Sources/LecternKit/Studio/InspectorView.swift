@@ -158,11 +158,11 @@ struct StyleControls: View {
                                       set: { settings.expressiveness = Int($0.rounded()) }), in: 0...100)
                     .accessibilityValue("\(settings.expressiveness), \(settings.level.title)")
                 HStack {
-                    ForEach(ExpressivenessLevel.allCases, id: \.self) { level in
+                    ForEach(ExpressivenessLevel.onSlider, id: \.self) { level in
                         Text(level.title)
                             .fontWeight(level == settings.level ? .semibold : .regular)
                             .foregroundStyle(level == settings.level ? .primary : .tertiary)
-                        if level != .theatrical { Spacer(minLength: 0) }
+                        if level != ExpressivenessLevel.onSlider.last { Spacer(minLength: 0) }
                     }
                 }
                 .font(.system(size: 10.5))
@@ -201,10 +201,9 @@ struct StyleControls: View {
     private var caption: String {
         if let palette { return palette.caption(for: settings.level) }
         switch settings.level {
-        case .monotone: return "A flat, even read: at most short pauses."
-        case .natural: return "Pauses, emphasis and mild emotion. No laughs, sighs or whispers."
-        case .lively: return "More variety: pace changes, stronger emphasis and tone."
-        case .theatrical: return "Everything that passed testing, including sighs, laughs and whispers."
+        case .monotone: return "A flat, even read: at most a rare short pause."
+        case .natural: return "Pauses where the thought turns. Timing only: the tone of voice is left alone."
+        case .lively, .theatrical: return "More pauses, and a slower pace for a few phrases. Timing only."
         }
     }
 
@@ -231,9 +230,9 @@ struct StyleControls: View {
                 .help("The pause between sentences where Drama 3's chunks join. Silence already there counts toward it; it is never shortened.")
                 Toggle("Read chapter titles", isOn: $settings.advanced.readTitles)
                 Text("Cue types").foregroundStyle(.secondary).padding(.top, 2)
-                kindToggle("Tone lines", "line", help: "A style for a whole sentence, e.g. “with quiet wonder”")
-                kindToggle("Pauses and vocal events", "point", help: "e.g. pause, long pause, sighs")
-                kindToggle("Emphasis and pace", "span", help: "e.g. emphasis, slow, whisper over a phrase")
+                ForEach(palette?.cueTypeChoices ?? CueTypeChoice.timingDefaults) { choice in
+                    kindToggle(choice.title, choice.kind, help: choice.help)
+                }
             }
             .font(.system(size: 12))
             .padding(.top, 6)

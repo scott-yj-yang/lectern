@@ -595,17 +595,26 @@ public enum ExpressivenessLevel: String, LenientStringEnum, CaseIterable, Compar
     case monotone, natural, lively, theatrical
     public static var fallback: ExpressivenessLevel { .monotone }
 
-    /// Spec §8: Monotone 0–15, Natural 16–40, Lively 41–70, Theatrical 71–100.
+    /// Timing-first (spec 2026-12-08-timing-first-expressiveness): Monotone 0–20, Natural 21–60,
+    /// Slightly lively 61–100. Theatrical is off the slider; palettes still name it for the tone cues
+    /// that are never offered.
     public init(expressiveness: Int) {
         switch expressiveness {
-        case ..<16: self = .monotone
-        case 16...40: self = .natural
-        case 41...70: self = .lively
-        default: self = .theatrical
+        case ..<21: self = .monotone
+        case 21...60: self = .natural
+        default: self = .lively
         }
     }
 
-    public var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    /// The levels the Expressiveness slider spans, left to right.
+    public static let onSlider: [ExpressivenessLevel] = [.monotone, .natural, .lively]
+
+    public var title: String {
+        switch self {
+        case .lively: return "Slightly lively"
+        default: return rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+        }
+    }
 
     private var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
     public static func < (a: ExpressivenessLevel, b: ExpressivenessLevel) -> Bool { a.rank < b.rank }
@@ -1342,18 +1351,42 @@ public struct Palette: Codable, Sendable, Equatable {
                     line: line.freeForm && line.minLevel <= level)
     }
 
-    /// Caption under the Expressiveness slider, e.g. "Pause, long pause, emphasis and tone-of-voice
-    /// lines. No sighs, laughs softly, slow or whisper."
+    /// Caption under the Expressiveness slider: the cues this position allows, what further right adds, and
+    /// (when no position offers tone lines) that only the timing changes, e.g. "Pause. Further right adds long
+    /// pause and slow. Timing only: the tone of voice is left alone."
     public func caption(for level: ExpressivenessLevel) -> String {
         let allowed = allowed(at: level)
         var yes = allowed.point + allowed.span
         if allowed.line { yes.append("tone-of-voice lines") }
-        var no = (point + span).map(\.name).filter { !yes.contains($0) }
-        if line.freeForm && !allowed.line { no.append("tone-of-voice lines") }
         if yes.isEmpty { return "A flat read: no cues at all." }
+        let top = self.allowed(at: ExpressivenessLevel.onSlider.last ?? level)
+        var later = (top.point + top.span).filter { !yes.contains($0) }
+        if top.line && !allowed.line { later.append("tone-of-voice lines") }
         var text = Self.list(yes, conjunction: "and").capitalizedFirst + "."
-        if !no.isEmpty { text += " No " + Self.list(no, conjunction: "or") + "." }
+        if !later.isEmpty { text += " Further right adds " + Self.list(later, conjunction: "and") + "." }
+        if !top.line { text += " Timing only: the tone of voice is left alone." }
         return text
+    }
+
+    /// The cue-type switches worth showing under Advanced: only kinds some slider position can use, named
+    /// for what they hold (timing-first: "Pauses" and "Pace"; no "Tone lines" when no position offers them).
+    public var cueTypeChoices: [CueTypeChoice] {
+        let top = allowed(at: ExpressivenessLevel.onSlider.last ?? .lively)
+        var out: [CueTypeChoice] = []
+        if top.line {
+            out.append(CueTypeChoice(kind: "line", title: "Tone lines", help: "A style for a whole sentence, e.g. “with quiet wonder”"))
+        }
+        if !top.point.isEmpty {
+            let pausesOnly = top.point.allSatisfy { $0.contains("pause") }
+            out.append(CueTypeChoice(kind: "point", title: pausesOnly ? "Pauses" : "Pauses and vocal events",
+                                     help: Self.list(top.point, conjunction: "and").capitalizedFirst))
+        }
+        if !top.span.isEmpty {
+            let paceOnly = top.span.allSatisfy { ["slow", "fast"].contains($0) }
+            out.append(CueTypeChoice(kind: "span", title: paceOnly ? "Pace" : "Emphasis and pace",
+                                     help: Self.list(top.span, conjunction: "and").capitalizedFirst))
+        }
+        return out
     }
 
     static func list(_ items: [String], conjunction: String) -> String {
@@ -1363,6 +1396,22 @@ public struct Palette: Codable, Sendable, Equatable {
         default: return items.dropLast().joined(separator: ", ") + " \(conjunction) " + items.last!
         }
     }
+}
+
+/// One switch under Advanced → Cue types: a kind of cue the LLM may use ("line", "point" or "span").
+public struct CueTypeChoice: Equatable, Sendable, Identifiable {
+    public var kind: String
+    public var title: String
+    public var help: String
+    public var id: String { kind }
+    public init(kind: String, title: String, help: String) {
+        self.kind = kind
+        self.title = title
+        self.help = help
+    }
+    /// Before the palette has loaded: the timing-first kinds.
+    public static let timingDefaults = [CueTypeChoice(kind: "point", title: "Pauses", help: "Pause and long pause"),
+                                        CueTypeChoice(kind: "span", title: "Pace", help: "Slow")]
 }
 
 extension String {

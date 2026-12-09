@@ -1,7 +1,7 @@
 # Drama 3 cue palette for the Audiobook Studio (see docs/DRAMA3-CUES.md).
 # Written by `lectern studio calibrate` on 2026-12-04 00:11: only cues that were never
 # read aloud and (where measurable) changed the audio are kept. Values = lowest Expressiveness level:
-#   monotone (0-15) < natural (16-40) < lively (41-70) < theatrical (71-100).
+#   monotone (0-20) < natural (21-60) < lively (61-100); theatrical is off the slider (tone cues).
 version = 2
 calibrated = true
 
@@ -14,14 +14,14 @@ calibrated = true
 "clears throat" = "theatrical"
 
 [span]
-"emphasis" = "natural"
+"emphasis" = "theatrical"
 "slow" = "lively"
 "whisper" = "theatrical"
-"soft" = "lively"
+"soft" = "theatrical"
 
 [line]
 free_form = true
-min_level = "natural"
+min_level = "theatrical"
 examples = ["with quiet wonder", "with rising excitement", "solemnly", "calm and warm", "tense and urgent"]
 
 [notes]

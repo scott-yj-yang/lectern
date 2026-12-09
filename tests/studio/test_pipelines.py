@@ -129,8 +129,8 @@ def test_take_pipeline_produces_take_json(studio):
     services, manager, tmp_path = studio
     book = book_with(tmp_path, services.store)
     take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 2},
-                                     {"voice": "drama3-narrator", "expressiveness": 85, "direction": "Calm."})
-    job = wait_done(manager, job.id)  # theatrical: cap = round(50 words * 35/1000) = 2 edits
+                                     {"voice": "drama3-narrator", "expressiveness": 100, "direction": "Calm."})
+    job = wait_done(manager, job.id)  # top of the slider: cap = round(~50 words * 12/1000) = 1 edit (the first)
     assert job.status == "done", job.message
     data = services.take(take["id"])
     assert set(data) >= {"id", "book_id", "number", "status", "settings", "passage", "duration_s", "audio_url",
@@ -141,7 +141,7 @@ def test_take_pipeline_produces_take_json(studio):
     assert seg[0]["start_s"] == 0.0 and seg[1]["start_s"] > seg[0]["end_s"] > 0
     assert abs(seg[-1]["end_s"] - data["duration_s"]) < 0.5
     assert {"kind": "line", "name": "with quiet wonder", "start": 0, "end": 0} in seg[0]["cues"]
-    assert data["checks"]["fidelity_ok"] is True and data["checks"]["cues"] == 2
+    assert data["checks"]["fidelity_ok"] is True and data["checks"]["cues"] == 1
     assert (services.store.take_dir(take["id"]) / "take.m4a").exists()
     assert "[with quiet wonder]" in FakeEngine.unit_calls[0]["text"]
 

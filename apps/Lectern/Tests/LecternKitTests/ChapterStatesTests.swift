@@ -113,7 +113,7 @@ struct ChapterStatesTests {
         let locale = Locale(identifier: "en_GB")
         let detail = ChapterStateText.detail(Self.s("s3"), now: now, calendar: cal, locale: locale)
         // The length has its own column; the detail says the style and when.
-        #expect(detail == "Lively 55 · Today 13:41")
+        #expect(detail == "Natural 55 · Today 13:41")
         // No style known (older services): when.
         #expect(ChapterStateText.detail(Self.s("s4"), now: now, calendar: cal, locale: locale) == "Today 13:41")
         #expect(ChapterStateText.detail(Self.s("s9"), now: now, calendar: cal, locale: locale) == "Drama 3 ran out of memory")
