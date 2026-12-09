@@ -125,7 +125,17 @@ In a rendered chapter, click a sentence (a ▶ shows beside the one under the po
 chapter's `.m4a` from there. The sentence being read is highlighted — and the word, once the
 chapter is timed — and the page follows the voice; scroll away and it stops following until you
 click **Back to playing**. It remembers, per book, the chapter and paragraph you were at, the
-view, the look and the text size.
+view, the layout, the look and the text size.
+
+**Scroll or Pages.** The toolbar's second switch lays the Text view out as one long column
+(**Scroll**) or in **Pages** the size of the window, like Books: two side by side when the window is
+wide enough (each at least about 21 characters' width of the text size, so larger text shows one
+page sooner). Turn pages with ← / → (also ↑ / ↓, Page Up / Down, Space), a swipe on the trackpad,
+the mouse wheel, or a click in the margin left or right of the pages; past the last page comes the
+next chapter, before the first the previous chapter's end. The page numbers are under the pages,
+and on the last spread a *Next* link. While the voice reads, the page turns when the highlighted
+sentence moves off it; turn pages yourself and it stays where you are until *Back to Playing*.
+Selecting sentences for *Tune This Passage* is done in Scroll; the Original view always scrolls.
 
 **Chapter to chapter.** At the end of a chapter the voice goes on into the next one: its rendered
 audio, or read live when it isn't rendered (sections left out of the audiobook, like front matter

@@ -93,7 +93,8 @@ Answer `200`:
 - **Continue to Next Chapter** (on by default; the reader's ⋯ menu, remembered) turns it off; then
   playback stops at the chapter's end and *Next: ‹chapter›* shows over the page.
 - The end of the chapter shows *Next: ‹chapter›* as a button (in both modes), with whether it is
-  rendered or will be read live; while the last paragraph plays, the player shows what comes next.
+  rendered or will be read live; in the last 20 s of a rendered chapter (the last piece of a live
+  one) the player shows *Next: ‹chapter›* when going on is on.
 - **⌘]** / **⌘[** go to the next / previous chapter (Go menu, enabled on the Read page). The
   toolbar's arrows do the same.
 - Sections switched off for the audiobook (front matter, tables) are skipped by auto-advance; the
@@ -105,17 +106,39 @@ Answer `200`:
   last used for a new book).
 - **Scroll**: the chapter as one column (as before), plus going on to the next chapter.
 - **Pages** (Text view): the chapter laid out in pages the size of the window, like Apple Books; two
-  pages side by side when the window is wide enough (each page ≥ 400 pt at the text size, else one).
-  ← / → (and Page Up / Down, Space), a horizontal trackpad swipe, or a click in the left / right
-  margin turn pages; past the last page goes to the next chapter, before the first to the previous
-  one's last page. While the voice reads, the page turns when the sentence being read moves off it
-  (unless you turned pages yourself: *Back to Playing* then brings you back). A click on a sentence
-  plays from it, as in Scroll. Selecting sentences for *Tune This Passage* is done in Scroll.
+  pages side by side when each can be at least max(340 pt, 21 × text size) wide (17 pt text: 357 pt;
+  a page never grows past the 680 pt reading measure). With the app's sidebar and the reader's
+  contents shown that takes a window of about 1360 pt; hiding the contents gives two pages sooner.
+  ← / → (also ↑ / ↓, Page Up / Down, Space / ⇧Space), a trackpad swipe sideways or up and down (one
+  page per gesture, the glide ignored), a mouse-wheel notch, or a click left of the first page /
+  right of the last turn pages; past the last page goes to the next chapter, before the first to the
+  previous one's last page. While the voice reads, the page turns when the sentence being read moves
+  off the spread (unless you turned pages yourself: *Back to Playing* then brings you back). A click
+  on a sentence plays from it, as in Scroll (rendered or live). Page numbers (*5–6 of 10*) sit under
+  the pages, with *Next: ‹chapter›* on the last spread. Selecting sentences for *Tune This Passage* is
+  done in Scroll. The paragraph at the top of the first page shown is remembered as your place.
 - Pages are laid out with TextKit (one layout manager, one text container per page), so a page always
   breaks between lines; the look (Iowan Old Style, size, spacing, themes) is the Scroll view's.
 - **Original view**: Scroll only. Paginating the EPUB's own pages with CSS columns fights the books'
   own CSS (fixed heights, floats, page-break rules, wide images) and needs the page script to follow
   the voice across columns; left for a later round. In Original the switch is disabled with a tooltip.
+
+## As built: choices beyond the brief
+
+- Live pieces: ≤ 200 bytes of whole sentences per piece, two requests in flight, prefetch to the end
+  of the next paragraph (2–8 pieces ahead); the audio comes back as base64 MP3 inside the JSON (one
+  round trip, sentence timings alongside).
+- Near the end of a live chapter (≤ 2 pieces left) the next chapter's first piece is asked for, so
+  going on into an unrendered chapter doesn't wait; going from a rendered chapter into a live one is
+  not pre-warmed (first piece waits).
+- A voice menu in the player for live chapters (*The Book's Voice* + the Drama 3 voices), remembered
+  per book; changing it restarts the sentence playing in the new voice.
+- Auto-advance skips sections switched off for the audiobook and sections without words; the page
+  moves with the voice even if you had scrolled within the chapter that ended.
+- The reader's ⋯ menu holds *Continue to Next Chapter*; ⌘[ / ⌘] live in the Go menu.
+- Pages: Back to Playing and the stopped-at-end *Next* capsule sit above the page numbers; the
+  contents column's visibility moved into `AppState` (`readerShowsContents`, not remembered) so the
+  demo snapshot can show two pages.
 
 ## Non-goals
 
@@ -138,3 +161,8 @@ Answer `200`:
 - A render running: does it pause within a frame and resume 60 s after the last piece? Zotero while
   a chapter is read live (FIFO wait).
 - `bench/priority_test.py` was not re-run; `runtime.py` and `jobs.py` are unchanged.
+- Live audio level next to rendered chapters (renders are normalized to −18 LUFS; live pieces get
+  the voice's gain and the peak limit only).
+- Pages by hand (window snapshots only were possible here): swipe and wheel direction with natural
+  scrolling on and off, three-finger swipes, keyboard focus after clicking the toolbar, relayout speed
+  while resizing a long chapter, and turning back into the previous chapter's last page.
