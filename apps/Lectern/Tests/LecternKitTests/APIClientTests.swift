@@ -1,0 +1,246 @@
+import Foundation
+import Testing
+@testable import LecternKit
+
+/// Records every request and answers from a table keyed by "METHOD /path".
+actor StubServer {
+    struct Reply: Sendable { var status: Int = 200; var body: Data = Data("{}".utf8); var contentType = "application/json" }
+    private(set) var requests: [URLRequest] = []
+    private var replies: [String: Reply] = [:]
+    private var failure: URLError?
+
+    func on(_ key: String, status: Int = 200, json: String) { replies[key] = Reply(status: status, body: Data(json.utf8)) }
+    func on(_ key: String, status: Int = 200, fixture name: String) throws { replies[key] = Reply(status: status, body: try fixture(name)) }
+    func on(_ key: String, bytes: Data, contentType: String) { replies[key] = Reply(body: bytes, contentType: contentType) }
+    func failAll(_ error: URLError) { failure = error }
+
+    func handle(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        requests.append(request)
+        if let failure { throw failure }
+        let key = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+        let reply = replies[key] ?? Reply(status: 404, body: Data(#"{"detail":"Not Found"}"#.utf8))
+        let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": reply.contentType])!
+        return (reply.body, response)
+    }
+
+    var last: URLRequest? { requests.last }
+}
+
+private func tokenFile(_ contents: String?) throws -> URL {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("atts-tests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let url = dir.appendingPathComponent("api.token")
+    if let contents { try contents.write(to: url, atomically: true, encoding: .utf8) }
+    return url
+}
+
+private func client(_ server: StubServer, token: String? = "secret-123\n") throws -> APIClient {
+    APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: try tokenFile(token),
+              transport: { request in try await server.handle(request) })
+}
+
+private func bodyJSON(_ request: URLRequest?) -> [String: Any]? {
+    guard let data = request?.httpBody else { return nil }
+    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+}
+
+@Suite("API client")
+struct APIClientTests {
+
+    @Test func sendsBearerTokenFromTheTokenFile() async throws {
+        let server = StubServer()
+        try await server.on("GET /studio/status", fixture: "status")
+        let status = try await client(server).status()
+        #expect(status.job?.id == "j_20261204_0941_ab12")
+        let req = try #require(await server.last)
+        #expect(req.url?.absoluteString == "http://127.0.0.1:8000/studio/status")
+        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer secret-123")
+        #expect(req.url?.query == nil)
+    }
+
+    @Test func defaultsMatchTheService() {
+        #expect(APIClient.defaultBaseURL.absoluteString == "http://127.0.0.1:8000")
+        #expect(APIClient.defaultTokenURL.path.hasSuffix("Library/Application Support/lectern/api.token"))
+    }
+
+    @Test func missingTokenSendsNoHeaderAndReports401Clearly() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books", status: 401, json: #"{"error":{"message":"Missing or invalid API key","type":"authentication_error"}}"#)
+        await #expect(throws: APIClientError.unauthorized) {
+            _ = try await client(server, token: nil).books()
+        }
+        #expect(await server.last?.value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
+    @Test func createTakePostsPassageAndSettings() async throws {
+        let server = StubServer()
+        try await server.on("POST /studio/books/b_ab12cd34/takes", fixture: "job_paused_take")
+        let passage = Passage(sectionId: "s05", start: 0, end: 1, title: "Ch. 3 · A Ride on an Avalanche", words: 468)
+        let settings = StyleSettings(voice: "drama3-narrator", expressiveness: 55, direction: "Calm.",
+                                     advanced: AdvancedSettings(paragraphPauseS: 0.75, readTitles: true, allowedKinds: nil))
+        let job = try await client(server).createTake(bookID: "b_ab12cd34", passage: passage, settings: settings)
+        #expect(job.kind == .take)
+        let req = await server.last
+        #expect(req?.httpMethod == "POST")
+        #expect(req?.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        let body = try #require(bodyJSON(req))
+        let p = try #require(body["passage"] as? [String: Any])
+        #expect(p["section_id"] as? String == "s05")
+        #expect(p["end"] as? Int == 1)
+        let s = try #require(body["settings"] as? [String: Any])
+        #expect(s["expressiveness"] as? Int == 55)
+        let adv = try #require(s["advanced"] as? [String: Any])
+        #expect(adv["paragraph_pause_s"] as? Double == 0.75)
+        #expect(adv["read_titles"] as? Bool == true)
+        #expect(adv["allowed_kinds"] is NSNull)
+    }
+
+    @Test func setIncludedPatchesSections() async throws {
+        let server = StubServer()
+        try await server.on("PATCH /studio/books/b_ab12cd34/sections", fixture: "book")
+        let book = try await client(server).setIncluded(bookID: "b_ab12cd34", ["s02": true, "s22": false])
+        #expect(book.id == "b_ab12cd34")
+        let include = try #require(bodyJSON(await server.last)?["include"] as? [String: Bool])
+        #expect(include == ["s02": true, "s22": false])
+    }
+
+    @Test func startRenderSendsExplicitNulls() async throws {
+        let server = StubServer()
+        try await server.on("POST /studio/books/b_ab12cd34/renders", fixture: "job")
+        let settings = StyleSettings.defaults(voice: "drama3-narrator")
+        _ = try await client(server).startRender(bookID: "b_ab12cd34", settings: settings, sections: nil, fromTake: "t_0004")
+        let body = try #require(bodyJSON(await server.last))
+        #expect(body["sections"] is NSNull)
+        #expect(body["from_take"] as? String == "t_0004")
+        #expect((body["settings"] as? [String: Any])?["voice"] as? String == "drama3-narrator")
+    }
+
+    @Test func routesAndMethods() async throws {
+        let server = StubServer()
+        try await server.on("GET /studio/books", fixture: "books")
+        try await server.on("POST /studio/books", fixture: "book")
+        try await server.on("GET /studio/books/b_ab12cd34", fixture: "book")
+        try await server.on("GET /studio/books/b_ab12cd34/sections/s05", fixture: "section")
+        try await server.on("GET /studio/books/b_ab12cd34/passages", fixture: "passages")
+        try await server.on("GET /studio/books/b_ab12cd34/takes", fixture: "takes")
+        try await server.on("GET /studio/takes/t_0004", fixture: "take")
+        try await server.on("PATCH /studio/takes/t_0004", fixture: "take")
+        try await server.on("GET /studio/jobs", fixture: "jobs")
+        try await server.on("POST /studio/jobs/j1/pause", fixture: "job")
+        try await server.on("POST /studio/jobs/j1/resume", fixture: "job")
+        try await server.on("POST /studio/jobs/j1/cancel", fixture: "job")
+        try await server.on("GET /studio/palette", fixture: "palette")
+        try await server.on("GET /studio/settings", fixture: "settings")
+        try await server.on("PATCH /studio/settings", fixture: "settings")
+        try await server.on("GET /v1/audio/voices", fixture: "voices")
+        await server.on("POST /studio/policy", json: #"{"policy":[]}"#)
+        await server.on("POST /admin/warmup", json: #"{"voice":"drama3-narrator"}"#)
+        await server.on("POST /admin/unload", json: #"{"unloaded":["drama3-bf16"]}"#)
+        await server.on("DELETE /studio/books/b_ab12cd34", json: #"{"deleted":true}"#)
+
+        let c = try client(server)
+        #expect(try await c.books().count == 2)
+        _ = try await c.importBook(path: "/Users/scottyang/Developer/books/The Yosemite - John Muir.epub")
+        #expect(bodyJSON(await server.last)?["path"] as? String == "/Users/scottyang/Developer/books/The Yosemite - John Muir.epub")
+        _ = try await c.book(id: "b_ab12cd34")
+        #expect(try await c.section(bookID: "b_ab12cd34", sectionID: "s05").paragraphs.count == 3)
+        #expect(try await c.passages(bookID: "b_ab12cd34", mode: .random).count == 3)
+        #expect(await server.last?.url?.query == "mode=random")
+        #expect(try await c.takes(bookID: "b_ab12cd34").count == 2)
+        _ = try await c.take(id: "t_0004")
+        _ = try await c.setFavorite(takeID: "t_0004", true)
+        #expect(bodyJSON(await server.last)?["favorite"] as? Bool == true)
+        #expect(try await c.jobs().count == 2)
+        _ = try await c.pause(jobID: "j1")
+        _ = try await c.resume(jobID: "j1")
+        _ = try await c.cancel(jobID: "j1")
+        #expect(await server.last?.url?.path == "/studio/jobs/j1/cancel")
+        #expect(try await c.palette().calibrated)
+        var prefs = try await c.prefs()
+        prefs.asrCheck = false
+        _ = try await c.updatePrefs(prefs)
+        #expect(bodyJSON(await server.last)?["asr_check"] as? Bool == false)
+        #expect(try await c.voices().first?.id == "drama3-narrator")
+        try await c.setIdlePolicy(seconds: 1800)
+        #expect(bodyJSON(await server.last)?["idle_unload_s"] as? Int == 1800)
+        try await c.warmup()
+        #expect(await server.last?.url?.path == "/admin/warmup")
+        #expect(bodyJSON(await server.last)?.isEmpty == true)
+        try await c.unloadModels()
+        #expect(await server.last?.url?.path == "/admin/unload")
+        #expect(bodyJSON(await server.last)?.isEmpty == true)
+        try await c.deleteBook(id: "b_ab12cd34")
+        #expect(await server.last?.httpMethod == "DELETE")
+
+        let methods = await server.requests.map { "\($0.httpMethod ?? "?") \($0.url?.path ?? "")" }
+        #expect(methods.contains("PATCH /studio/takes/t_0004"))
+        #expect(methods.contains("PATCH /studio/settings"))
+        #expect(await server.requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer secret-123" })
+    }
+
+    @Test func errorMessagesFromTheServiceSurface() async throws {
+        let server = StubServer()
+        await server.on("POST /studio/books", status: 422, json: #"{"detail":"This EPUB is DRM-protected"}"#)
+        await server.on("GET /studio/books", status: 503, json: #"{"error":{"message":"Queue full","type":"server_error"}}"#)
+        let c = try client(server)
+        await #expect(throws: APIClientError.http(status: 422, message: "This EPUB is DRM-protected")) {
+            _ = try await c.importBook(path: "/tmp/locked.epub")
+        }
+        await #expect(throws: APIClientError.http(status: 503, message: "Queue full")) {
+            _ = try await c.books()
+        }
+    }
+
+    @Test func unreachableServiceIsDistinguished() async throws {
+        let server = StubServer()
+        await server.failAll(URLError(.cannotConnectToHost))
+        do {
+            _ = try await client(server).status()
+            Issue.record("expected an error")
+        } catch let error as APIClientError {
+            guard case .unreachable = error else { Issue.record("got \(error)"); return }
+        }
+    }
+
+    @Test func audioIsDownloadedWithTheHeaderIntoATempFile() async throws {
+        let server = StubServer()
+        let bytes = Data((0..<4096).map { UInt8($0 % 251) })
+        await server.on("GET /studio/takes/t_0004/audio", bytes: bytes, contentType: "audio/mp4")
+        let file = try await client(server).downloadAudio(path: "/studio/takes/t_0004/audio")
+        #expect(file.isFileURL)
+        #expect(file.pathExtension == "m4a")
+        #expect(try Data(contentsOf: file) == bytes)
+        let req = try #require(await server.last)
+        #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer secret-123")
+        #expect(req.url?.absoluteString.contains("token") == false)
+        #expect(req.url?.absoluteString.contains("secret") == false)
+    }
+
+    @Test func statusFallsBackToTheLegacyAdminStatus() async throws {
+        let server = StubServer()
+        try await server.on("GET /admin/status", fixture: "admin_status_legacy")
+        let status = try await client(server).status()
+        #expect(status.isLegacy)
+        #expect(status.models.loaded.first?.key == "drama3-bf16")
+        let paths = await server.requests.map { $0.url?.path ?? "" }
+        #expect(paths == ["/studio/status", "/admin/status"])
+    }
+}
+
+@Suite("Service control")
+struct ServiceControlTests {
+    @Test func projectRootComesFromInfoPlist() {
+        let url = ServiceControl.lecternExecutable(infoDictionary: ["LecternProjectRoot": "/opt/lectern"])
+        #expect(url.path == "/opt/lectern/.venv/bin/lectern")
+    }
+
+    @Test func projectRootFallsBackForSwiftRun() {
+        let url = ServiceControl.lecternExecutable(infoDictionary: [:])
+        #expect(url.path == "/Users/scottyang/Developer/tts/.venv/bin/lectern")
+    }
+
+    @Test func logLocation() {
+        #expect(ServiceControl.logURL.path.hasSuffix("Library/Logs/lectern/lectern.log"))
+    }
+}

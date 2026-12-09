@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import stat
 
-from academic_tts.studio.store import Store
+from lectern.studio.store import Store
 
 from .conftest import make_epub
 

@@ -10,10 +10,10 @@ import re
 
 import pytest
 
-from academic_tts.config import PROJECT_ROOT
-from academic_tts.studio.cues import escape_book_text, load_palette, render_tts_text
-from academic_tts.studio.enrich import Enricher, apply_edits, build_request, level_for, make_windows
-from academic_tts.studio.textmodel import Paragraph
+from lectern.config import PROJECT_ROOT
+from lectern.studio.cues import escape_book_text, load_palette, render_tts_text
+from lectern.studio.enrich import Enricher, apply_edits, build_request, level_for, make_windows
+from lectern.studio.textmodel import Paragraph
 
 P1 = ("Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them. "
       "In all my mountaineering I have enjoyed only one avalanche ride, and the start was so sudden I had but "
@@ -137,7 +137,7 @@ def test_cache_hit_skips_llm(tmp_path):
 
 
 def test_bad_output_retried_then_empty(tmp_path):
-    from academic_tts.studio.llm import LLMError
+    from lectern.studio.llm import LLMError
 
     class Broken(FakeLLM):
         def chat_json(self, system, user, schema, **kw):

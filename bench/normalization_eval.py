@@ -18,7 +18,7 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "bench"))
-from academic_tts.config import load_settings  # noqa: E402
+from lectern.config import load_settings  # noqa: E402
 from analyze import term_found  # noqa: E402
 
 # Each expected item lists acceptable spoken forms separated by "|".
@@ -50,7 +50,7 @@ def main() -> None:
         for voice in a.voices:
             for i, (text, expected) in enumerate(CASES):
                 for mode in ("off", "on"):
-                    r = client.post("/v1/audio/speech", json={"model": "academic-tts", "voice": voice, "input": text},
+                    r = client.post("/v1/audio/speech", json={"model": "lectern", "voice": voice, "input": text},
                                     headers={"X-ATTS-Normalize": mode, "X-ATTS-No-Cache": "1"})
                     r.raise_for_status()
                     path = Path(tmp) / f"{voice}-{i}-{mode}.mp3"

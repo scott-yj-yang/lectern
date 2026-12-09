@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from academic_tts import runtime as runtime_mod
-from academic_tts.config import PROJECT_ROOT, load_settings
-from academic_tts.engines import Engine
+from lectern import runtime as runtime_mod
+from lectern.config import PROJECT_ROOT, load_settings
+from lectern.engines import Engine
 
 TOKEN = "test-token-123"
 
@@ -30,8 +30,8 @@ class FakeEngine(Engine):
 
     def synthesize_unit(self, text, voice, *, pinned=None, previous=None, should_stop=lambda: False,
                         sentence_pause_s=0.0):
-        from academic_tts.runtime import Preempted
-        from academic_tts.studio.synth import Turn, UnitAudio
+        from lectern.runtime import Preempted
+        from lectern.studio.synth import Turn, UnitAudio
 
         if should_stop():
             raise Preempted("interactive request waiting")
@@ -91,7 +91,7 @@ def settings(tmp_path: Path, monkeypatch):
 def client(settings):
     from fastapi.testclient import TestClient
 
-    from academic_tts.app import create_app
+    from lectern.app import create_app
 
     with TestClient(create_app(settings)) as c:
         c.headers.update({"Authorization": f"Bearer {TOKEN}"})

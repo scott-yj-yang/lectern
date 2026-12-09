@@ -6,7 +6,7 @@ from __future__ import annotations
 import pymupdf
 import pytest
 
-from academic_tts.studio.ingest import IngestError, ingest
+from lectern.studio.ingest import IngestError, ingest
 
 BODY = ("The river ran clear and cold beneath the granite walls of the valley, and the light came down "
         "in long bright bands across the water. ")

@@ -7,8 +7,8 @@ import re
 
 import pytest
 
-from academic_tts.config import PROJECT_ROOT
-from academic_tts.normalize import normalize
+from lectern.config import PROJECT_ROOT
+from lectern.normalize import normalize
 
 OPTS = {"unicode_cleanup": True, "hyphenation": True, "greek": True, "math_symbols": True, "units": True,
         "scientific_notation": True, "abbreviations": True, "citations": False, "pronunciations": True}

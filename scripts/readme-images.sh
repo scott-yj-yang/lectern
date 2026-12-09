@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # README screenshots: crop the app's window captures (results/app/, written by
-# `AcademicTTS --demo --snapshot DIR`) to their content, round the corners and add a soft shadow.
+# `Lectern --demo --snapshot DIR`) to their content, round the corners and add a soft shadow.
 # Window captures can't draw the sidebar or the toolbar's selected tab, so those are cropped off.
 #   scripts/readme-images.sh            -> docs/images/*.png
 set -euo pipefail

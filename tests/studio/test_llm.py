@@ -9,7 +9,7 @@ import subprocess
 import httpx
 import pytest
 
-from academic_tts.studio.llm import LLMError, LMStudio
+from lectern.studio.llm import LLMError, LMStudio
 
 
 def _models(loaded: list[str]) -> dict:

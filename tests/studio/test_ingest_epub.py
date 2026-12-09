@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from academic_tts.studio.ingest import IngestError, ingest
-from academic_tts.studio.textmodel import Book
+from lectern.studio.ingest import IngestError, ingest
+from lectern.studio.textmodel import Book
 
 from .conftest import YOSEMITE
 

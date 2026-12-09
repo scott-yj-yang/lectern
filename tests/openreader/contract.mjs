@@ -1,5 +1,5 @@
 // OpenReader contract test: drives the plugin's real OpenAI Compatible provider
-// (src/core/providers/compatible.ts) against a running academic-tts server,
+// (src/core/providers/compatible.ts) against a running Lectern server,
 // exactly as Zotero would: Test connection, voice discovery, synthesis,
 // prefetch-style concurrency, >4096-character segments and error messages.
 //
@@ -18,7 +18,7 @@ const { SPEECH_INPUT_MAX } = await import(pathToFileURL(join(src, 'src/core/prov
 const out = mkdtempSync(join(tmpdir(), 'openreader-contract-'));
 const results = [];
 let failures = 0;
-const make = (over = {}) => createCompatibleProvider({ baseURL, apiKey, model: 'academic-tts', voices: '', headers: {}, ...over }, { fetch });
+const make = (over = {}) => createCompatibleProvider({ baseURL, apiKey, model: 'lectern', voices: '', headers: {}, ...over }, { fetch });
 
 function duration(blob, name) {
   return blob.arrayBuffer().then((buf) => {
@@ -46,7 +46,7 @@ const signal = new AbortController().signal;
 
 await check('Test connection: listModels (connection probe)', async () => {
   const models = await provider.listModels();
-  if (!models.includes('academic-tts')) throw new Error(`models: ${models}`);
+  if (!models.includes('lectern')) throw new Error(`models: ${models}`);
   await provider.checkConnection();
   return models;
 });

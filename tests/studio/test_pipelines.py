@@ -11,13 +11,13 @@ import time
 import pytest
 from conftest import FakeEngine
 
-from academic_tts.runtime import Runtime
-from academic_tts.studio.cues import Cue
-from academic_tts.studio.jobs import JobManager
-from academic_tts.studio.pipelines import (CalibratePipeline, RenderPipeline, StudioServices, TakePipeline,
+from lectern.runtime import Runtime
+from lectern.studio.cues import Cue
+from lectern.studio.jobs import JobManager
+from lectern.studio.pipelines import (CalibratePipeline, RenderPipeline, StudioServices, TakePipeline,
                                            calibration_verdicts, plan_units)
-from academic_tts.studio.store import Store
-from academic_tts.studio.textmodel import Paragraph, Section
+from lectern.studio.store import Store
+from lectern.studio.textmodel import Paragraph, Section
 
 from .conftest import make_epub
 
@@ -75,7 +75,7 @@ class FakeAligner:
         self.unloaded = 0
 
     def align(self, audio, sr, text, language=None):
-        from academic_tts.studio.align import map_alignment, word_spans
+        from lectern.studio.align import map_alignment, word_spans
 
         self.calls.append(text)
         if self.fail:
@@ -256,7 +256,7 @@ def test_spaceless_text_keeps_every_character():
 
 def test_render_uses_its_plan_after_resume(studio):
     """I1: once extract ran, include flags changed later must not change the render's sections."""
-    from academic_tts.studio.jobs import JobContext, JobRecord
+    from lectern.studio.jobs import JobContext, JobRecord
 
     services, manager, tmp_path = studio
     book = book_with(tmp_path, services.store)
@@ -426,7 +426,7 @@ def test_a_misheard_word_in_a_short_line_passes_and_units_keep_what_was_heard(st
 def test_the_m4b_grows_after_every_chapter(studio, monkeypatch):
     """A long book is listened to while it renders: the .m4b (title, author, cover, chapter marks)
     is rebuilt as soon as each chapter is packaged, and says it is incomplete until it isn't."""
-    from academic_tts.studio import pipelines
+    from lectern.studio import pipelines
 
     calls = []
     real = pipelines.build_m4b
@@ -455,7 +455,7 @@ def test_the_m4b_never_takes_another_chapters_file_with_the_same_number(studio):
     "05 – The Trees of the Valley.m4a", and 05 is now Snow Banners. The .m4b uses the file each
     render recorded for each chapter, not whatever file carries the chapter's number."""
     import numpy as np
-    from academic_tts.studio.assemble import encode_m4a
+    from lectern.studio.assemble import encode_m4a
 
     services, manager, tmp_path = studio
     book = book_with(tmp_path, services.store)

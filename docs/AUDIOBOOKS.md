@@ -2,7 +2,7 @@
 
 Turn your own DRM-free books (EPUB, or PDF with a text layer) into audiobooks read by the same
 Drama 3 voice the service uses for Zotero, with an on-device LLM adding delivery cues (pauses,
-emphasis, tone). Everything runs on this Mac: Drama 3 in the academic-tts service, the LLM in
+emphasis, tone). Everything runs on this Mac: Drama 3 in the Lectern service, the LLM in
 LM Studio (`qwen3.8-27b-mlx`). Personal, non-commercial use (Fish Audio Community License).
 
 Built with Fish Audio.
@@ -14,7 +14,7 @@ your library, a drop area for new books, what is running, and whether Drama 3, t
 busy. While a render runs or waits, it opens on **Rendering** instead (below). *Go* menu: ⇧⌘H Home,
 ⇧⌘R Rendering, ⇧⌘L Library, ⌘1–3 Chapters / Tune / Render.
 
-1. **Import** — drop the file on Home or the sidebar (or *＋ Import*, or `atts studio import PATH`).
+1. **Import** — drop the file on Home or the sidebar (or *＋ Import*, or `lectern studio import PATH`).
    Front/back matter (e.g. the Project Gutenberg header and license), contents pages and table-only
    sections are switched off automatically; check the **Chapters** tab and override any row.
 2. **Tune** — pick a passage (*Choose…* or *Surprise me*), then set:
@@ -135,7 +135,7 @@ chapter markers and the cover (opens in Apple Books; *Export → Open in Books*)
   audio — about 0.5 s per minute of speech. The Studio highlights the word being spoken and plays from
   any word you click. Validation: on three takes, all 22 aligned sentence boundaries fell within
   120 ms of a silence. If alignment fails, the take is still made and highlights by sentence.
-  Takes made before word timings existed: `atts studio align-takes` (reads their stored audio).
+  Takes made before word timings existed: `lectern studio align-takes` (reads their stored audio).
 
 ## How the cues are made (and why the text cannot change)
 
@@ -146,7 +146,7 @@ at this expressiveness, overlapping cues, over the density cap). The book's own 
 text, never as cues. Every paragraph is also checked after narration with Whisper (word error rate);
 a paragraph above 12 % is regenerated once.
 
-Which cues Drama 3 honours on *this* Mac was measured, not assumed: `atts studio calibrate` reads probe
+Which cues Drama 3 honours on *this* Mac was measured, not assumed: `lectern studio calibrate` reads probe
 sentences with every candidate cue and without, checks with Whisper that no cue is read aloud, and
 measures pause length, loudness and duration against the no-cue takes. The passing cues are the
 palette in `config/cues.toml`; the report is in `results/cues/`. Cue syntax and sources:
@@ -155,24 +155,24 @@ palette in `config/cues.toml`; the report is in `results/cues/`. Cue syntax and 
 ## Command line
 
 ```
-atts studio import PATH                       # EPUB or PDF
-atts studio books
-atts studio sample BOOK --section s05 --paras 0:1 --expr 0,35,60,85 [--direction TEXT] [--voice V]
+lectern studio import PATH                       # EPUB or PDF
+lectern studio books
+lectern studio sample BOOK --section s05 --paras 0:1 --expr 0,35,60,85 [--direction TEXT] [--voice V]
                                               # one take per value + results/audiobook-samples/<run>/index.html
-atts studio render BOOK [--from-take T | --expr N --direction TEXT] [--sections s07,s08] [--wait]
-atts studio jobs | status | calibrate [--wait]
-atts studio align-takes [--book BOOK]         # word timings for takes made before they existed
+lectern studio render BOOK [--from-take T | --expr N --direction TEXT] [--sections s07,s08] [--wait]
+lectern studio jobs | status | calibrate [--wait]
+lectern studio align-takes [--book BOOK]         # word timings for takes made before they existed
 ```
 
 ## Where things live
 
 | What | Where |
 |---|---|
-| Books, takes, jobs, enrichment cache | `~/Library/Application Support/academic-tts/studio/` (private, 0700) |
+| Books, takes, jobs, enrichment cache | `~/Library/Application Support/lectern/studio/` (private, 0700) |
 | Finished audiobooks | `~/Audiobooks/` (setting: *output folder*) |
 | Cue palette / calibration report | `config/cues.toml` / `results/cues/<run>/` |
 | Sample comparisons | `results/audiobook-samples/<run>/index.html` (older runs in `_archive/`) |
-| Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/academic-tts.toml`) |
+| Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/lectern.toml`) |
 | Word-timing model | `~/.cache/huggingface/hub/models--mlx-community--Qwen3-ForcedAligner-0.6B-8bit` (`studio.aligner_*`) |
 
 ## Troubleshooting
@@ -185,6 +185,6 @@ atts studio align-takes [--book BOOK]         # word timings for takes made befo
 * **"This EPUB is DRM-protected"** — only DRM-free books can be read.
 * **A paragraph sounds wrong** — chapters with paragraphs that failed the Whisper check twice show
   under **Needs Attention** on the Render page (ⓘ lists them; the job report too); listen, and
-  re-render the chapter if needed (or `atts studio render BOOK --sections sNN`).
+  re-render the chapter if needed (or `lectern studio render BOOK --sections sNN`).
 * **A chapter says "File missing"** — its `.m4a` was deleted or moved out of the book's folder; put
   it back, or render the chapter again.

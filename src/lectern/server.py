@@ -1,0 +1,54 @@
+"""Service entry point: `python -m lectern.server` (what launchd runs)."""
+
+from __future__ import annotations
+
+import logging
+import logging.handlers
+import os
+import sys
+
+# Weights are pinned and already on disk; inference must never touch the network.
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+
+LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+
+def configure_logging(log_dir) -> None:
+    log_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(log_dir, 0o700)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    rotating = logging.handlers.RotatingFileHandler(log_dir / "lectern.log", maxBytes=10_000_000, backupCount=5)
+    rotating.setFormatter(fmt)
+    console = logging.StreamHandler(sys.stderr)
+    console.setLevel(logging.WARNING)  # launchd's stderr file stays small
+    console.setFormatter(fmt)
+    root = logging.getLogger()
+    root.handlers[:] = [rotating, console]
+    root.setLevel(logging.INFO)
+    for noisy in ("httpx", "huggingface_hub", "transformers", "uvicorn.access"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def main() -> None:
+    from .migrate import blocked_by_old_data
+
+    if reason := blocked_by_old_data():   # never start beside unmigrated data (a second folder, a new token)
+        sys.exit(reason)
+    import uvicorn
+
+    from .app import create_app
+    from .config import LOG_DIR, env, load_settings
+
+    configure_logging(LOG_DIR)
+    settings = load_settings()
+    host, port = settings.server["host"], int(settings.server["port"])
+    if host not in LOOPBACK and env("ALLOW_NONLOCAL") != "1":
+        sys.exit(f"refusing to bind to {host}: expose the API through Tailscale Serve, not the LAN")
+    uvicorn.run(create_app(settings), host=host, port=port, log_config=None, access_log=False,
+                timeout_graceful_shutdown=30, workers=1)
+
+
+if __name__ == "__main__":
+    main()

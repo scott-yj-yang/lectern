@@ -1,7 +1,7 @@
 # Drama 3 cue palette for the Audiobook Studio (see docs/DRAMA3-CUES.md).
 # Each cue maps to the lowest Expressiveness level that may use it:
 #   monotone (0-15) < natural (16-40) < lively (41-70) < theatrical (71-100).
-# `atts studio calibrate` measures every candidate on this Mac and rewrites this file with
+# `lectern studio calibrate` measures every candidate on this Mac and rewrites this file with
 # calibrated = true, keeping only cues that are never read aloud and have an effect.
 version = 1
 calibrated = false
