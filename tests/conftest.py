@@ -4,6 +4,7 @@ whose engine produces synthetic audio, so API tests need no GPU or weights."""
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -54,6 +55,22 @@ class FakeEngine(Engine):
         return np.concatenate([pad, tone.astype(np.float32), pad])
 
 
+class _NoLMStudioPopen(subprocess.Popen):
+    """subprocess.Popen that refuses LM Studio's CLI (tests/test_hermetic.py says why)."""
+
+    def __init__(self, args, *a, **kw):
+        argv = [args] if isinstance(args, (str, bytes, Path)) else list(args)
+        exe = Path(str(argv[0]).split()[0]) if argv else Path()
+        if exe.name == "lms" or ".lmstudio" in exe.parts:
+            raise PermissionError(f"tests must not run LM Studio's CLI ({exe}): the live service shares it")
+        super().__init__(args, *a, **kw)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_lm_studio(monkeypatch):
+    monkeypatch.setattr(subprocess, "Popen", _NoLMStudioPopen)
+
+
 @pytest.fixture
 def settings(tmp_path: Path, monkeypatch):
     cfg = tmp_path / "config"
@@ -76,6 +93,8 @@ def settings(tmp_path: Path, monkeypatch):
         f'[auth]\ntoken_file = "{tmp_path / "token"}"\nallowed_tailscale_logins = ["owner@example.com"]\n'
         f'[cache]\ndir = "{tmp_path / "cache"}"\n'
         f'[studio]\ndata_dir = "{tmp_path / "studio"}"\noutput_dir = "{tmp_path / "Audiobooks"}"\n'
+        # never the live LM Studio: nothing listens on port 9, and there is no CLI at this path
+        f'llm_base_url = "http://127.0.0.1:9"\nllm_lms_path = "{tmp_path / "no-lms"}"\n'
     )
     (cfg / "local.toml").write_text(local)
     monkeypatch.setattr(runtime_mod, "make_engine", lambda spec, path: FakeEngine(spec, path))

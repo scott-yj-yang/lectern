@@ -50,8 +50,10 @@ class LMStudio:
 
     @classmethod
     def from_settings(cls, studio: dict) -> "LMStudio":
+        lms = studio.get("llm_lms_path")
         return cls(studio["llm_base_url"], studio["llm_model"], studio["llm_identifier"], studio["llm_context"],
-                   studio["llm_ttl_s"], min_free_gb=float(studio.get("llm_min_free_gb", 32.0)))
+                   studio["llm_ttl_s"], min_free_gb=float(studio.get("llm_min_free_gb", 32.0)),
+                   lms_path=Path(lms).expanduser() if lms else None)
 
     def _client(self, timeout: float) -> httpx.Client:
         return httpx.Client(base_url=self.base_url, transport=self.transport, timeout=timeout)

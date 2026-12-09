@@ -72,4 +72,5 @@ llm_model = "qwen3.8-27b-mlx"   # LM Studio model key
 llm_identifier = "atts-enricher" # the only LM Studio instance the Studio loads or unloads
 llm_context = 16384
 llm_ttl_s = 900             # LM Studio frees an orphaned instance after this long
+# llm_lms_path = "~/.lmstudio/bin/lms"   # LM Studio's CLI, if it is installed somewhere else
 llm_parallel = 4            # enrichment windows in flight at once
