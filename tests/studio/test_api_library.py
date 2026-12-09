@@ -209,3 +209,16 @@ def test_a_batch_reads_the_listing_once_whatever_its_size(lib_api, monkeypatch):
     r = c.post("/studio/library/batch", json={"keys": keys, "status": "reading"})
     assert r.status_code == 200 and len(r.json()["items"]) == 6
     assert len(calls) <= 2      # one to resolve the keys, one for the answer: not one per key
+
+
+def test_a_listed_book_imported_by_hand_keeps_its_status_and_tags(lib_api):
+    c, tmp_path, ab = lib_api
+    folder = make_epub_folder(ab, [("C", [P1])], name="Snow.epub", title="Snow")
+    c.post("/studio/discovery/scan")
+    key = c.get("/studio/library").json()["items"][0]["key"]
+    c.patch(f"/studio/library/{key}", json={"status": "to_read", "tags": ["Winter"]})
+    book = c.post("/studio/books", json={"path": str(folder)}).json()     # the same book, by hand
+    c.post("/studio/discovery/scan")                                       # the scan links the entry to it
+    items = c.get("/studio/library").json()["items"]
+    assert [(i["key"], i["status"], i["tags"], i["link"]) for i in items] == [(book["id"], "to_read", ["Winter"], "matched")]
+    assert key not in c.app.state.studio.library.records()

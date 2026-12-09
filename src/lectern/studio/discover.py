@@ -442,6 +442,13 @@ class Discovery:
             keep = set(self.library.records()) if self.library is not None else set()
             idx = scan(self.folder(), previous, books=self._books(), keep=keep, now=time.time())
             self.store.write_json(FILE, idx)
+            # An entry the scan linked to a book (the same book, imported by hand) shows as that book from now
+            # on: its status and tags go with it, as when it is opened.
+            if self.library is not None:
+                for eid, entry in idx["entries"].items():
+                    book_id = entry.get("book_id")
+                    if book_id and eid in keep and (previous["entries"].get(eid) or {}).get("book_id") != book_id:
+                        self.library.merge(eid, book_id)
         counts = self.counts(idx)
         new = len(set(idx["entries"]) - set(previous["entries"]))
         log.info("discovery: %d entries (%d new, %d missing) in %.2fs%s", counts["entries"], new,
