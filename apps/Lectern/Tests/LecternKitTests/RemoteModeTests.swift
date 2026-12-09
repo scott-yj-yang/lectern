@@ -341,11 +341,3 @@ private func uploadZips(named name: String) -> [URL] {
         .filter { FileManager.default.fileExists(atPath: $0.path) }
 }
 
-/// A remote client whose requests to `path` wait for `gate` (an answer on its way back while the app switches).
-private func gatedClient(_ server: StubServer, holding path: String, gate: RequestGate) -> APIClient {
-    APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
-              transport: { request in
-                  if request.url?.path == path { await gate.hold() }
-                  return try await server.handle(request)
-              })
-}

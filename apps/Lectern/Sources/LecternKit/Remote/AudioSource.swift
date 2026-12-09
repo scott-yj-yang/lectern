@@ -36,6 +36,7 @@ extension AppState {
                      autoplay: Bool = true, waveform: Bool = false,
                      onChanged: (@MainActor @Sendable () -> Void)? = nil,
                      confirm: (@MainActor @Sendable () async -> Bool)? = nil) async throws {
+        readerRender = nil   // `playReader` says which render it loaded, after this
         switch source {
         case .file(let file):
             player.load(file: file, item: item, title: title, startAt: startAt, autoplay: autoplay, waveform: waveform)

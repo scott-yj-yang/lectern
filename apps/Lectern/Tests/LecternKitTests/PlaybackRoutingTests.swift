@@ -169,6 +169,102 @@ import Testing
         #expect(state.player.source == .stream(path: route))
     }
 
+    /// The render check asks the service the stream started on, about the chapter the player still streams: before the
+    /// player holds that stream, after it moved on, or after a switch to another service, it asks nothing (it would ask
+    /// about the wrong chapter, or another service).
+    @Test func aStreamsRenderCheckAsksOnlyWhileItsStreamPlaysOnItsService() async throws {
+        let route = "/studio/books/b_1/chapters/s01/audio", reading = "GET /studio/books/b_1/sections/s01/reading"
+        let server = StubServer()
+        await server.on("GET \(route)", ranged: try m4a(seconds: 1, amplitude: 0), contentType: "audio/mp4")
+        await server.on(reading, json: try Self.json(Self.reading(jobID: "j_2", starts: [0, 0.5, 1.0])))
+        let state = AppState(client: remoteClient(server), readerMemory: ReaderMemory(defaults: nil))
+        let item = AudioPlayer.Item.chapter(bookID: "b_1", sectionID: "s01"), source = AudioSource.stream(path: route)
+        let confirm = state.streamConfirmation(for: ReaderDocument(bookID: "b_1", reading: Self.reading(jobID: "j_1", starts: [0, 0.4, 0.8])),
+                                               item: item, source: source)
+
+        #expect(await confirm())                                // the player doesn't hold the stream
+        #expect(await server.calls(reading) == 0)
+
+        try await state.play(source, item: item, title: "Ch. 1", autoplay: false)
+        #expect(await confirm() == false)                       // its stream: asked, and the render changed
+        #expect(await server.calls(reading) == 1)
+
+        let here = StubServer()
+        await here.on("GET \(route)", ranged: try m4a(seconds: 1, amplitude: 0), contentType: "audio/mp4")
+        state.adopt(localClient(here))
+        try await state.play(source, item: item, title: "Ch. 1", autoplay: false)   // the same route, another service
+        #expect(await confirm())
+        #expect(await here.calls(reading) == 0)
+        #expect(await server.calls(reading) == 1)
+    }
+
+    /// A render's end refreshes the reading while the old render plays: a click on the page then picks a time in the new
+    /// render, which must not be a seek in the old one's audio. Another render loads its own file (here, as remotely).
+    @Test func aClickInAnotherRenderOfThePlayingChapterLoadsThatRender() async throws {
+        let (fileA, fileB) = (tempDir().appending(path: "a.m4a"), tempDir().appending(path: "b.m4a"))
+        try m4a(seconds: 1, amplitude: 0).write(to: fileA)
+        try m4a(seconds: 1, amplitude: 0).write(to: fileB)
+        var a = Self.reading(jobID: "j_1", starts: [0, 0.2, 0.4]); a.audio?.file = fileA.path
+        var b = Self.reading(jobID: "j_2", starts: [0, 0.3, 0.6]); b.audio?.file = fileB.path
+        let state = AppState(client: localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+        await state.playReader(ReaderDocument(bookID: "b_1", reading: a), at: 0)
+        #expect(state.player.source == .file(fileA))
+        #expect(await eventually { state.player.duration > 0 })
+        await state.playReader(ReaderDocument(bookID: "b_1", reading: a), at: 0.2)   // the same render: a seek
+        #expect(state.player.source == .file(fileA) && state.player.duration > 0)
+        await state.playReader(ReaderDocument(bookID: "b_1", reading: b), at: 0.3)
+        #expect(state.player.source == .file(fileB))
+        #expect(state.player.currentTime == 0.3)
+    }
+
+    /// Paused when the stream saw the change: the new render is loaded at the same sentence, still paused.
+    @Test func aReloadKeepsAPausedChapterPaused() async throws {
+        let route = "/studio/books/b_1/chapters/s01/audio", readingPath = "/studio/books/b_1/sections/s01/reading"
+        let old = Self.reading(jobID: "j_1", starts: [0, 0.4, 0.8]), new = Self.reading(jobID: "j_2", starts: [0, 0.5, 1.0])
+        let server = StubServer()
+        await server.on("GET \(route)", ranged: try m4a(seconds: 2, amplitude: 0), contentType: "audio/mp4")
+        await server.on("GET \(readingPath)", json: try Self.json(new))
+        let gate = RequestGate()
+        let state = AppState(client: gatedClient(server, holding: readingPath, gate: gate), readerMemory: ReaderMemory(defaults: nil))
+        state.readings["b_1/s01"] = old
+        await state.playReader(ReaderDocument(bookID: "b_1", reading: old), at: 0)
+        #expect(await eventually { await gate.held == 1 })      // the stream's render check is on its way
+        state.player.pause()
+        await gate.open()
+        // The check, the reload, and the new stream's check.
+        #expect(await eventually { await server.calls("GET \(readingPath)") == 3 })
+        #expect(state.readings["b_1/s01"]?.audio?.jobId == "j_2")
+        #expect(state.player.item == .chapter(bookID: "b_1", sectionID: "s01"))
+        #expect(!state.player.isPlaying)
+    }
+
+    /// Pins: a file on this Mac that can't be played says so, and is unloaded so the next Play loads it again.
+    @Test func aLocalFileThatCantBePlayedSaysSoAndIsUnloaded() async throws {
+        let take = try decodeFixture(Take.self, "take")
+        let garbage = tempDir().appending(path: "t_0004.m4a")
+        try Data("not audio".utf8).write(to: garbage)
+        let state = AppState(client: localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+        state.audioFiles[take.id] = garbage
+        await state.play(take: take)
+        #expect(state.player.source == .file(garbage))
+        #expect(await eventually { state.alert != nil && state.player.item == nil })
+    }
+
+    /// Pins: on this Mac the reader plays the rendered file from disk and asks the service nothing about it (no stream,
+    /// so no render check).
+    @Test func aLocalReaderPlaysTheRenderedFileWithoutAskingTheService() async throws {
+        let here = tempDir().appending(path: "chapter.m4a")
+        try m4a(seconds: 1, amplitude: 0).write(to: here)
+        var reading = Self.reading(jobID: "j_1", starts: [0, 0.2, 0.4]); reading.audio?.file = here.path
+        let server = StubServer()
+        let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
+        await state.playReader(ReaderDocument(bookID: "b_1", reading: reading), at: 0)
+        #expect(state.player.source == .file(here))
+        #expect(await eventually { state.player.duration > 0 })   // loaded: well past where a stream would have asked
+        #expect(await server.calls("GET /studio/books/b_1/chapters/s01/audio") == 0)
+        #expect(await server.calls("GET /studio/books/b_1/sections/s01/reading") == 0)
+    }
+
     @Test func theSameRenderIsTheSameJobAndLength() {
         let audio = ReadingAudio(file: "/a.m4a", durationS: 10, jobId: "j_1")
         #expect(audio.isSameRender(as: ReadingAudio(file: "/b.m4a", url: "/x", durationS: 10, jobId: "j_1")))

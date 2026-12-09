@@ -259,11 +259,12 @@ gone, because the files are on the Studio.
   GPU isn't measured.
 - **Listening.** Chapters and takes stream from the Studio (Range requests with the remote key in the header, never in
   a URL), so playback starts without downloading the whole file and you can seek anywhere; the aim is to start within
-  about 2 s, not yet measured over Tailscale. Read-along and live reading work as on the Studio. A chapter re-rendered
-  or repackaged while you listen is loaded again and goes on at the same sentence (also when the render finished just
-  before you pressed play: the app checks the chapter's reading once the stream has started). A stream the Studio
-  refuses says why (a remote key rotated on the Studio gets "paste it again" copy), and a lost connection says the
-  Studio isn't answering.
+  about 2 s, not yet measured over Tailscale. Read-along and live reading work as on the Studio. On the **Read** page,
+  a chapter re-rendered or repackaged while you listen is loaded again and goes on at the same sentence, playing or
+  paused as it was (also when the render finished just before you pressed play: the app checks the chapter's reading
+  once the stream has started). A chapter played from a chapter list has no text to place you by: it stops, and a
+  message says it changed on the Studio. A stream the Studio refuses says why (a remote key rotated on the Studio gets
+  "paste it again" copy), and a lost connection says the Studio isn't answering.
 - **When the Studio doesn't answer** the app says so by name and offers **Retry**.
 
 ### Remote access and error codes

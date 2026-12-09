@@ -191,6 +191,9 @@ public final class AppState {
     @ObservationIgnored public let readerMemory: ReaderMemory
     /// The chapter the Read page played last: at its end playback goes on to the next one.
     var readerItem: AudioPlayer.Item?
+    /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
+    /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking.
+    @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio)?
     /// At a chapter's end, go on into the next one (the reader's ⋯ menu; saved in `readerMemory`).
     public internal(set) var readerContinues = true
     /// The chapter ("book/section") whose playback ended without going on: "Next: …" shows over it.
@@ -331,6 +334,7 @@ public final class AppState {
         readings = [:]
         readingProblems = [:]
         readerItem = nil
+        readerRender = nil
         readerEnded = nil
         readerSelection = nil
         readerOpensAtEnd = nil

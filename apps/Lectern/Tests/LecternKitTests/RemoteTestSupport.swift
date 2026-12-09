@@ -52,6 +52,15 @@ func remoteClient(_ server: StubServer, key: String = "k-123",
               transport: { try await server.handle($0) })
 }
 
+/// A remote client whose requests to `path` wait for `gate` (an answer on its way back while the app switches).
+func gatedClient(_ server: StubServer, holding path: String, gate: RequestGate) -> APIClient {
+    APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
+              transport: { request in
+                  if request.url?.path == path { await gate.hold() }
+                  return try await server.handle(request)
+              })
+}
+
 func localClient(_ server: StubServer) -> APIClient {
     APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!,
               tokenURL: tempDir().appending(path: "api.token"),

@@ -59,7 +59,7 @@ public enum RangeStreamError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .noLength: return "The Studio sent this audio without its length, so it can't be streamed."
-        case .changed: return "This chapter was rendered again while it played. Play it again to hear the new version."
+        case .changed: return "This audio changed on the Studio while it played. Play it again to hear the new version."
         }
     }
 }
