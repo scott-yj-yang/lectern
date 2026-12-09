@@ -90,8 +90,8 @@ struct PanelHeader: View {
     private var line: String {
         if let note = state.actionNote { return note }
         switch state.connection {
-        case .connecting: return "Connecting to the service…"
-        case .unreachable: return "Service not running"
+        case .connecting: return state.isRemote ? "Connecting to the Studio…" : "Connecting to the service…"
+        case .unreachable: return ConnectionCopy.serviceDownTitle(remote: state.isRemote)
         case .live, .polling: break
         }
         guard let s = state.status else { return "Connecting to the service…" }
@@ -110,15 +110,17 @@ struct ServiceMenu<Label: View>: View {
 
     var body: some View {
         Menu {
-            let up = state.serviceUp
-            let busy = state.actionNote != nil
-            Button("Start Service") { Task { await state.runService(.start) } }.disabled(up || busy)
-            Button("Restart Service") { Task { await state.runService(.restart) } }.disabled(!up || busy)
-            Button("Stop Service (frees all memory)") { Task { await state.runService(.stop) } }.disabled(!up || busy)
-            Divider()
-            Button("Copy API Key") { ServiceControl.copyAPIKey(tokenURL: state.client.tokenURL) }
-            Button("Open Log") { ServiceControl.openLog() }
-            Divider()
+            if state.controls.serviceControls {
+                let up = state.serviceUp
+                let busy = state.actionNote != nil
+                Button("Start Service") { Task { await state.runService(.start) } }.disabled(up || busy)
+                Button("Restart Service") { Task { await state.runService(.restart) } }.disabled(!up || busy)
+                Button("Stop Service (frees all memory)") { Task { await state.runService(.stop) } }.disabled(!up || busy)
+                Divider()
+                Button("Copy API Key") { ServiceControl.copyAPIKey(tokenURL: state.client.tokenURL) }
+                Button("Open Log") { ServiceControl.openLog() }
+                Divider()
+            }
             Button("Quit Lectern") { NSApp.terminate(nil) }
                 .help("The service keeps running. Open “Lectern” again from Spotlight or ~/Applications.")
         } label: {
@@ -160,32 +162,43 @@ struct ServiceDownCard: View {
                     }
                 }
                 HStack(spacing: 7) {
-                    Button(state.actionNote ?? "Restart Service") { Task { await state.runService(.restart) } }
-                        .buttonStyle(PanelButtonStyle(prominent: true))
-                        .disabled(state.actionNote != nil)
-                    Button("Open Log") { ServiceControl.openLog() }
-                        .buttonStyle(PanelButtonStyle())
+                    if state.controls.serviceControls {
+                        Button(state.actionNote ?? "Restart Service") { Task { await state.runService(.restart) } }
+                            .buttonStyle(PanelButtonStyle(prominent: true))
+                            .disabled(state.actionNote != nil)
+                        Button("Open Log") { ServiceControl.openLog() }
+                            .buttonStyle(PanelButtonStyle())
+                    } else {
+                        Button("Retry") { Task { await state.refreshStatus() } }
+                            .buttonStyle(PanelButtonStyle(prominent: true))
+                    }
                 }
                 .padding(.top, 10)
             } else {
+                let remote = state.isRemote
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "power.circle")
+                    Image(systemName: remote ? "network.slash" : "power.circle")
                         .font(.system(size: 26, weight: .light))
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Service not running").font(.system(size: 13, weight: .semibold))
-                        Text("Zotero read-aloud and audiobooks need the Lectern service. Starting it uses no memory until a voice is needed.")
+                        Text(ConnectionCopy.serviceDownTitle(remote: remote)).font(.system(size: 13, weight: .semibold))
+                        Text(ConnectionCopy.serviceDownDetail(remote: remote, host: state.client.baseURL.host))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 HStack(spacing: 7) {
-                    Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                        .buttonStyle(PanelButtonStyle(prominent: true))
-                        .disabled(state.actionNote != nil)
-                    Button("Open Log") { ServiceControl.openLog() }
-                        .buttonStyle(PanelButtonStyle())
+                    if remote {
+                        Button("Retry") { Task { await state.refreshStatus() } }
+                            .buttonStyle(PanelButtonStyle(prominent: true))
+                    } else {
+                        Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
+                            .buttonStyle(PanelButtonStyle(prominent: true))
+                            .disabled(state.actionNote != nil)
+                        Button("Open Log") { ServiceControl.openLog() }
+                            .buttonStyle(PanelButtonStyle())
+                    }
                 }
                 .padding(.top, 10)
             }
@@ -238,8 +251,10 @@ struct PanelFooter: View {
     }
 
     private var serviceText: String {
-        guard state.serviceUp, let s = state.status else { return "Service: stopped · ⋯ start" }
+        let remote = state.isRemote
+        guard state.serviceUp, let s = state.status else { return remote ? "Studio: not answering" : "Service: stopped · ⋯ start" }
         let version = s.isLegacy ? "" : " \(s.service.version)"
+        if remote { return "Studio\(version): connected" }
         return "Service\(version): running · ⋯ restart / stop"
     }
 }

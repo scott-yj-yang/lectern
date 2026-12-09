@@ -157,7 +157,7 @@ private struct SidebarStatus: View {
     private var first: String {
         guard state.serviceUp, let s = state.status else {
             if case .connecting = state.connection { return "Connecting…" }
-            return "Service not running"
+            return ConnectionCopy.serviceDownTitle(remote: state.isRemote)
         }
         return s.models.loaded.isEmpty ? "Nothing in memory" : "Drama 3 in memory"
     }

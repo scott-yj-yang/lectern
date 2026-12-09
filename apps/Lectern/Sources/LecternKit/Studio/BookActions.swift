@@ -28,11 +28,13 @@ struct BookActionsMenu: View {
             ForEach(StudioTab.allCases) { tab in
                 Button("Open on \(tab.rawValue)") { Task { await state.open(bookID: book.id, tab: tab) } }
             }
-            Divider()
-            Button("Show in Finder") { BookFiles.reveal(book) }
-                .disabled(BookFiles.folder(book) == nil)
-            Button("Open in Books") { BookFiles.openInBooks(book) }
-                .disabled(BookFiles.m4b(book) == nil)
+            if state.controls.finderActions {
+                Divider()
+                Button("Show in Finder") { BookFiles.reveal(book) }
+                    .disabled(BookFiles.folder(book) == nil)
+                Button("Open in Books") { BookFiles.openInBooks(book) }
+                    .disabled(BookFiles.m4b(book) == nil)
+            }
         }
         if state.libraryInfo != nil {
             Divider()

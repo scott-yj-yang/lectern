@@ -48,12 +48,18 @@ struct LecternApp: App {
 private struct LaunchActions: ViewModifier {
     var state: AppState
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var done = false
 
     func body(content: Content) -> some View {
         content.onAppear {
             guard !done else { return }
             done = true
+            // A Mac with no local service and no saved choice: Settings › Connection first.
+            if !CommandLine.arguments.contains("--demo"), ConnectionSettings.needsSetup(.standard, localTokenExists: FileManager.default.fileExists(atPath: APIClient.defaultTokenURL.path)) {
+                AppActivation.bringToFront()
+                openSettings()
+            }
             if LaunchIntent.opensStudioAtLaunch(arguments: CommandLine.arguments) {
                 StudioRequests.open(reason: "launch")
             }
@@ -69,8 +75,7 @@ private struct LaunchActions: ViewModifier {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let state: AppState = {
         if CommandLine.arguments.contains("--demo") { return PreviewData.appState(tab: .tune) }
-        let stored = UserDefaults.standard.string(forKey: "serviceURL").flatMap(URL.init(string:))
-        return AppState(client: APIClient(baseURL: stored ?? APIClient.defaultBaseURL))
+        return AppState(client: ConnectionSettings.load(.standard).client(), remoteKeyStore: .standard)
     }()
 
     /// Only one copy runs: a newer one steps aside (see `SecondLaunch`) before it adds a menu bar item.

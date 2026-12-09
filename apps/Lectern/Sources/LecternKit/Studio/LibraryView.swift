@@ -183,11 +183,13 @@ struct LibraryView: View {
                 ReadingStatusMenu(keys: keys).fixedSize()
                 TagsMenu(keys: keys).fixedSize()
             }
-            Button { if let oneBook { BookFiles.reveal(oneBook) } } label: { Label("Show in Finder", systemImage: "folder") }
-                .disabled(oneBook.flatMap(BookFiles.folder) == nil)
-            Button { if let oneBook { BookFiles.openInBooks(oneBook) } } label: { Label("Open in Books", systemImage: "book") }
-                .disabled(oneBook.flatMap(BookFiles.m4b) == nil)
-                .help("Available once the whole book has been rendered")
+            if state.controls.finderActions {
+                Button { if let oneBook { BookFiles.reveal(oneBook) } } label: { Label("Show in Finder", systemImage: "folder") }
+                    .disabled(oneBook.flatMap(BookFiles.folder) == nil)
+                Button { if let oneBook { BookFiles.openInBooks(oneBook) } } label: { Label("Open in Books", systemImage: "book") }
+                    .disabled(oneBook.flatMap(BookFiles.m4b) == nil)
+                    .help("Available once the whole book has been rendered")
+            }
             Spacer()
             if !chosen.isEmpty {
                 Text("\(chosen.count) selected").font(.system(size: 11.5)).foregroundStyle(.secondary)

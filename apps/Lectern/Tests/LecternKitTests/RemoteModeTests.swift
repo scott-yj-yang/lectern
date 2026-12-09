@@ -301,6 +301,30 @@ import Testing
         #expect(remote.message(APIClientError.unreachable("x")) == ConnectionCopy.unreachable(remote: true))
         #expect(local.message(APIClientError.unreachable("x")) == "The Lectern service is not running.")
     }
+
+    @Test func theAppStatesKeyStoreFollowsTheClient() {
+        let given = RemoteKeyStore(url: tempDir().appending(path: "given.key"))
+        let local = AppState(client: localClient(StubServer()), preview: true, remoteKeyStore: given)
+        #expect(local.remoteKeyStore.url == given.url)
+        let client = remoteClient(StubServer())
+        let remote = AppState(client: client, preview: true, remoteKeyStore: given)
+        #expect(remote.remoteKeyStore.url == client.tokenProvider.fileURL)
+        #expect(given.read() == nil)   // creating the state read and wrote nothing
+    }
+
+    @Test func theRemotePreviewHasItsOwnSavedKey() {
+        let s = PreviewData.appState(remote: true)
+        #expect(s.isRemote && s.status?.caller == .remote && !s.controls.finderActions)
+        #expect(s.remoteKeyStore.read() == "demo-remote-key")
+        #expect(s.remoteKeyStore.url != RemoteKeyStore.standard.url)
+        #expect(s.client.baseURL.absoluteString == "https://mac-studio.example.ts.net")
+        #expect(!PreviewData.appState().isRemote)
+    }
+
+    @Test func aLiveReadingProblemNamesTheStudioWhenRemote() {
+        #expect(AppState.liveProblem(APIClientError.unreachable("x"), remote: true) == ConnectionCopy.unreachable(remote: true))
+        #expect(AppState.liveProblem(APIClientError.unreachable("x")) == "The Lectern service is not running.")
+    }
 }
 
 /// The `lectern-upload-*` zips named `name` in the temporary directory (the one an upload is sending).

@@ -157,7 +157,7 @@ extension AppState {
                 live = session
                 return
             }
-            session.failure = Self.liveProblem(error)
+            session.failure = Self.liveProblem(error, remote: isRemote)
             live = session
         }
     }
@@ -220,12 +220,12 @@ extension AppState {
     }
 
     /// What the player says when a piece couldn't be read.
-    static func liveProblem(_ error: any Error) -> String {
+    static func liveProblem(_ error: any Error, remote: Bool = false) -> String {
         switch error as? APIClientError {
         case .refused(let refusal)?: return refusal.message
         case .http(404, _)?: return "This service can't read live yet: restart it after updating Lectern."
         case .http(_, let message)?: return message
-        case .unreachable?: return "The Lectern service is not running."
+        case .unreachable?: return ConnectionCopy.unreachable(remote: remote)
         case .unauthorized?: return "The service rejected the API key."
         default: return error.localizedDescription
         }

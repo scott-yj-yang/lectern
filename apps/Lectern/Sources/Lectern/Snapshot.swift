@@ -70,6 +70,10 @@ enum Snapshot {
             // Settings, with the Apple Books group.
             host(SettingsView(draft: state.prefs).environment(state), to: dir.appendingPathComponent("settings-\(suffix).png"))
             state.showsHome = showedHome
+            // Another Mac: the connection with a saved key and read-only folders, and the panel without service items.
+            let remote = PreviewData.appState(remote: true)
+            host(SettingsView(draft: remote.prefs).environment(remote), to: dir.appendingPathComponent("settings-remote-\(suffix).png"))
+            host(PanelView().environment(remote), to: dir.appendingPathComponent("panel-remote-\(suffix).png"))
             if let book = state.selectedBook {
                 state.inspectorTab = .style
                 state.tuneAdvancedExpanded = true  // shows the paragraph and sentence pauses

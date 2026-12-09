@@ -54,6 +54,17 @@ public struct DiscoveredImporter: Sendable {
         self.timeout = timeout
     }
 
+    /// Why a download didn't start: the Studio's own words when it answered (`download_refused` names the Studio's
+    /// Books), else this Mac's wording.
+    static func downloadFailure(_ error: any Error) -> String {
+        switch error as? APIClientError {
+        case .http(_, let message)?: return message
+        case .refused(let refusal)?: return refusal.message
+        case .unreachable?, .unauthorized?: return (error as? LocalizedError)?.errorDescription ?? downloadRefused
+        default: return downloadRefused
+        }
+    }
+
     public func run(_ item: LibraryItem, progress: @Sendable (ImportStep) async -> Void) async -> Result<Book, ImportFailure> {
         // The service's view is the truth (the list may be older than a download): always try the import first.
         if item.availability != .inIcloud { await progress(.preparing) }
@@ -65,7 +76,7 @@ public struct DiscoveredImporter: Sendable {
             } catch APIClientError.http(status: 409, _) {
                 if !asked {
                     await progress(.downloading)
-                    do { try await requestDownload(item) } catch { return .failure(ImportFailure(message: Self.downloadRefused)) }
+                    do { try await requestDownload(item) } catch { return .failure(ImportFailure(message: Self.downloadFailure(error))) }
                     asked = true
                 }
                 // Wait for a scan to see the book on this Mac.

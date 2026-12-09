@@ -235,6 +235,30 @@ chapter is in, its comment tag says *Rendering: N of M chapters*. Each chapter f
 chapter-end pause (2.5 s), so in the `.m4b` the next chapter doesn't start right away (see *Pauses*
 below; books rendered before 2026-12-09 get it with `lectern studio repackage`).
 
+### Using the Studio from another Mac
+
+Install the same Lectern app on the other Mac (a MacBook, say) and open **Settings › Connection**. Pick
+**Another Mac**, enter the Studio's address (for example `https://mac-studio.tailnet.ts.net`, the Tailscale Serve
+name from [TAILSCALE.md](TAILSCALE.md)), paste the remote key printed by `lectern remote-key` on the Studio, and
+press **Connect**. The key is kept in a private file on this Mac (`~/Library/Application Support/Lectern/remote.key`,
+0600), never in the settings, logs or URLs; once it is saved the field says "Saved: paste a new one to replace it".
+Your Tailscale login must be in the Studio's `allowed_tailscale_logins`. A first launch on a Mac with no local
+service opens Settings by itself. **This Mac** goes back to the local service.
+
+What the app hides or locks when it is connected to another Mac, and why: the service belongs to the Studio, so
+Start/Stop/Restart Service, Copy API Key and Open Log are gone (the panel's service-down card offers **Retry**
+instead); the output and Apple Books folders show the Studio's paths but are read-only ("Change these on the
+Studio"), because they name folders on the Studio's disk; Show in Finder, Open in Books and the Export menu are
+gone, because the files are on the Studio.
+
+- **Uploads.** *Import* sends the book file (an EPUB or PDF, at most 300 MB; an Apple Books package is zipped
+  first) to the Studio, which imports it and deletes the upload.
+- **iCloud books.** A book listed from Apple Books is the Studio's: when it is only in iCloud, the Studio's own Mac
+  downloads it (the app asks the Studio, not this Mac's Apple Books folder), and the app waits for the next scans.
+- **GPU graph.** The graph in the Rendering page comes from the Studio (its status carries `gpu_percent`); this Mac's
+  GPU isn't measured.
+- **When the Studio doesn't answer** the app says so by name and offers **Retry**.
+
 ### Remote access and error codes
 
 The Studio's API (`/studio`) answers this Mac with the API token, and another Mac only through

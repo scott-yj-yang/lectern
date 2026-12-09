@@ -117,6 +117,11 @@ EPUB's original pages — and click any sentence of a rendered chapter to hear t
 there, with the sentence and word highlighted and the page following the voice. A chapter that
 isn't rendered yet plays too: Drama 3 reads it live, like OpenReader in Zotero (no LLM, no job;
 renders pause while you listen). At a chapter's end it goes on into the next one. Scroll, or turn
+**Use the Studio from another Mac.** Install the same app on a MacBook, choose *Settings › Connection ›
+Another Mac*, enter the Studio's Tailscale address and paste the remote key: browse, read along, tune
+and render there; the books, voices and GPU stay on the Studio. See
+[docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#using-the-studio-from-another-mac).
+
 **Pages** like in Books — two side by side on a wide window, turned with the arrow keys, a swipe or
 a click in the margin, and turned for you as the voice reads. Select a few sentences and *Tune
 This Passage* takes them straight to Tune.
@@ -154,7 +159,7 @@ remote access: [docs/TAILSCALE.md](docs/TAILSCALE.md).
 ```mermaid
 flowchart LR
     Z["Zotero + OpenReader"] -- "/v1/audio/speech<br/>interactive lane: always first" --> RT
-    APP["Menu bar app +<br/>Audiobook Studio (SwiftUI)"] -- "/studio/* (this Mac only)" --> API
+    APP["Menu bar app +<br/>Audiobook Studio (SwiftUI)"] -- "/studio/* (this Mac, or another Mac<br/>through Tailscale with the remote key)" --> API
     subgraph SVC ["Lectern service · 127.0.0.1:8000 (FastAPI)"]
         API["Studio API"] --> JM["Job manager<br/>takes · render queue"]
         JM -- "batch lane: waits for Zotero" --> RT["GPU runtime<br/>one model owner"]
@@ -263,7 +268,10 @@ measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MO
 
 - The API listens on `127.0.0.1:8000` only; other devices reach it through Tailscale Serve
   (tailnet only, no Funnel), with a bearer token **and** a Tailscale identity allowlist.
-- The Studio API answers this Mac only, and only writes under your home folder.
+- The Studio API answers this Mac, or another Mac through Tailscale Serve from an allowed login
+  with a second key (the remote key, `lectern remote-key`; the Zotero key doesn't open it). Endpoints
+  that take or change folders on the Studio stay local-only. It only writes under your home folder.
+  On the other Mac the remote key lives in a private file (0600), never in logs or URLs.
 - Logs record a hash of each text, never the text. Token, cache, voices and Studio data are
   private to your user (0600/0700). Runs offline from pinned weights (`HF_HUB_OFFLINE=1`).
 

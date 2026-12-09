@@ -68,6 +68,12 @@ public enum TakesFilter: String, CaseIterable, Identifiable, Sendable {
 @MainActor @Observable
 public final class AppState {
     public private(set) var client: APIClient
+    @ObservationIgnored private let givenKeyStore: RemoteKeyStore
+    /// Where the remote key lives: for a remote client, the file its own token provider reads, otherwise the store
+    /// given at init. Nothing is read from it until Settings or a request asks.
+    public var remoteKeyStore: RemoteKeyStore {
+        client.isRemote ? RemoteKeyStore(url: client.tokenProvider.fileURL) : givenKeyStore
+    }
     /// Bumped every time the app switches to another service (`adopt`): a Settings draft read from the old one can't
     /// be saved to the new one.
     public private(set) var connectionGeneration = 0
@@ -234,8 +240,10 @@ public final class AppState {
     /// `readerMemory`: where the Read page keeps your place (UserDefaults unless given; memory
     /// only in previews).
     public init(client: APIClient = APIClient(), preview: Bool = false, gpuSource: (any GPUUtilizationSource)? = nil,
-                gpuHistory: [Double] = [], readerMemory: ReaderMemory? = nil) {
+                gpuHistory: [Double] = [], readerMemory: ReaderMemory? = nil,
+                remoteKeyStore: RemoteKeyStore = .standard) {
         self.client = client
+        self.givenKeyStore = remoteKeyStore
         self.isPreview = preview
         self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : Self.gpuSource(for: client, statusGPU: statusGPU)),
                               history: gpuHistory)

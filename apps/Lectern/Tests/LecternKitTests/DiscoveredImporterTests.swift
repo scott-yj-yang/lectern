@@ -93,6 +93,15 @@ private func importer(_ log: Log, importEntry: @escaping @Sendable (String) asyn
         let result = await failing.run(inCloud) { _ in }
         #expect(result == .failure(ImportFailure(message: DiscoveredImporter.downloadRefused)))
     }
+
+    @Test func aDownloadTheStudioRefusesKeepsTheStudiosMessage() async {
+        let studio = "macOS on the Studio didn't start downloading this book; open it once in Books on the Studio, then try again."
+        let failing = DiscoveredImporter(importEntry: { _ in throw APIClientError.http(status: 409, message: "in iCloud") },
+                                         requestDownload: { _ in throw APIClientError.http(status: 502, message: studio) },
+                                         refresh: { [] }, sleep: { _ in })
+        let result = await failing.run(inCloud) { _ in }
+        #expect(result == .failure(ImportFailure(message: studio)))
+    }
 }
 
 private func stubClient(_ server: StubServer) -> APIClient {
