@@ -20,6 +20,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .discover import empty_index
+from . import ingest as _ingest
 from .ingest import InICloudError, IngestError
 from .library import KEEP, LibraryError
 from .store import COVER_EXT
@@ -257,8 +258,11 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
             if availability in REFUSALS:
                 return None, availability
             existing = {d.name for d in store.path("books").iterdir() if (d / "book.json").exists()}
+            path = discovery().path_of(entry_id)
+            if _ingest.is_dataless(path):   # evicted since the last scan: reading it would download it here
+                return None, "in_icloud"
             try:
-                book = store.import_book(discovery().path_of(entry_id))
+                book = store.import_book(path)
             except InICloudError:
                 return None, "in_icloud"
             except (IngestError, OSError):

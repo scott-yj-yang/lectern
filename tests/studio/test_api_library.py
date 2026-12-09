@@ -3,6 +3,8 @@ entries, reading status and tags, and importing a listed book when it is opened.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from .conftest import make_apple_books, make_epub_folder, make_placeholder
@@ -178,3 +180,17 @@ def test_a_failed_scan_answers_plainly_and_logs_no_path(lib_api, monkeypatch, ca
     r = c.post("/studio/discovery/scan")
     assert r.status_code == 500 and "Secret" not in r.text and r.json()["error"]["code"] == "scan_failed"
     assert "Secret Title" not in caplog.text
+
+
+def test_an_evicted_book_answers_in_icloud_when_opened(lib_api, monkeypatch):
+    import lectern.studio.ingest as ingest_mod
+    c, tmp_path, ab = lib_api
+    folder = make_epub_folder(ab, [("C", [P1])], name="Snow.epub", title="Snow")
+    c.post("/studio/discovery/scan")                     # listed as available
+    key = c.get("/studio/library").json()["items"][0]["key"]
+    chapter = folder / "OEBPS" / "ch1.xhtml"
+    monkeypatch.setattr(ingest_mod, "is_dataless", lambda p: Path(p).resolve() == chapter.resolve())
+    r = c.post(f"/studio/discovered/{key}/import")       # evicted since the scan: one file is dataless
+    assert r.status_code == 409 and r.json()["error"]["code"] == "in_icloud"
+    monkeypatch.setattr(ingest_mod, "is_dataless", lambda p: Path(p).resolve() == folder.resolve())
+    assert c.post(f"/studio/discovered/{key}/import").status_code == 409

@@ -26,6 +26,7 @@ from pathlib import Path
 
 from lxml import etree
 
+from . import ingest as _ingest
 from .ingest import NS, FolderPackage, _norm, cover_member, encrypted_spine, epub_package, opf_metadata
 
 log = logging.getLogger("lectern.studio.discover")
@@ -81,11 +82,24 @@ def _stem(name: str) -> str:
 # ---- reading one entry -----------------------------------------------------------------
 
 def _stat_key(path: Path) -> list[int] | None:
+    """mtime, size and whether iCloud has evicted it: a download changes only the last."""
     try:
         st = path.stat()
     except OSError:
         return None
-    return [st.st_mtime_ns, st.st_size]
+    return [st.st_mtime_ns, st.st_size, int(_ingest.is_dataless(path))]
+
+
+class _Evicted(Exception):
+    """A file the scan would read is in iCloud: reading it would download it, so the book is listed as in iCloud."""
+
+
+def _guarded(read):
+    def guarded(path):
+        if _ingest.is_dataless(path):
+            raise _Evicted()
+        return read(path)
+    return guarded
 
 
 def _container_opf(pkg) -> str:
@@ -147,11 +161,11 @@ def _folder_stamp(path: Path, opf_member: str) -> list[int] | None:
         return None
     opf = _stat_key(path / opf_member)
     plist = _stat_key(path / ITUNES)
-    return None if opf is None else [opf[0], opf[1], plist[0] if plist else 0]
+    return None if opf is None else [opf[0], opf[1], plist[0] if plist else 0, opf[2]]
 
 
 def _parse_folder(path: Path, name: str, read) -> dict:
-    pkg = FolderPackage(path, read=read)
+    pkg = FolderPackage(path, read=_guarded(read))
     opf_member = posixpath.normpath(_container_opf(pkg))
     fields = _from_package(pkg, name, sinf=(path / "META-INF" / "sinf.xml").is_file(),
                            itunes=_maybe(pkg, ITUNES), cover_ok=lambda m: _inside(path, m))
@@ -234,8 +248,14 @@ def _listing(folder: Path) -> list[tuple[str, str, Path]]:
     return sorted(real + [p for p in placeholders if entry_id(p[0]) not in seen])
 
 
+def _evicted(kind: str, name: str) -> dict:
+    return {**_unreadable(kind, name), "availability": "in_icloud"}
+
+
 def _parse(path: Path, name: str, kind: str, read) -> dict:
     try:
+        if kind != "placeholder" and _ingest.is_dataless(path):
+            return _evicted(kind, name)   # the file or folder itself is in iCloud: read nothing
         if kind == "epub_folder":
             return _parse_folder(path, name, read)
         if kind == "epub":
@@ -243,6 +263,8 @@ def _parse(path: Path, name: str, kind: str, read) -> dict:
         if kind == "pdf":
             return _parse_pdf(path, name)
         return _parse_placeholder(path, name, read)
+    except _Evicted:
+        return _evicted(kind, name)
     except Exception:
         # Mid-sync, damaged or odd: listed as unreadable with no stamp, so the next scan reads it again.
         return _unreadable("epub" if kind == "placeholder" else kind, name)

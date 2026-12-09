@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import os
 import posixpath
 import re
 import zipfile
@@ -25,7 +26,19 @@ class IngestError(Exception):
 
 
 class InICloudError(IngestError):
-    """Some of a book's files are still in iCloud (placeholders), not on this Mac."""
+    """Some of a book's files are still in iCloud (placeholders, or evicted "dataless" files), not on this Mac."""
+
+
+SF_DATALESS = 0x40000000   # <sys/stat.h>: the file's contents are in iCloud; reading it makes macOS download it
+
+
+def is_dataless(path) -> bool:
+    """True for a file or folder iCloud has evicted ("Optimize Mac Storage" on current macOS keeps the name and
+    flags it dataless instead of leaving a `.X.icloud` placeholder). lstat only: asking doesn't download it."""
+    try:
+        return bool(os.lstat(path).st_flags & SF_DATALESS)
+    except (OSError, AttributeError):
+        return False
 
 
 NS = {"opf": "http://www.idpf.org/2007/opf", "dc": "http://purl.org/dc/elements/1.1/",
@@ -101,7 +114,7 @@ def pack_epub_folder(folder: Path, out: Path) -> Path:
     files: list[tuple[str, Path]] = []
     for p in folder.rglob("*"):
         rel = p.relative_to(folder)
-        if p.name.startswith(".") and p.name.endswith(".icloud"):
+        if (p.name.startswith(".") and p.name.endswith(".icloud")) or is_dataless(p):
             raise InICloudError("Some of this book's files are still in iCloud, not on this Mac. Open the book in "
                               "Books once so it downloads, then import it again.")
         if any(part.startswith(".") for part in rel.parts) or p.is_symlink() or not p.is_file():

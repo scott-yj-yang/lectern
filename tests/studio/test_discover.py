@@ -7,6 +7,7 @@ import re
 import shutil
 import time
 import unicodedata
+from pathlib import Path
 
 from lectern.studio.discover import Discovery, entry_id, match_key, real_name, scan
 from lectern.studio.library import Library
@@ -162,6 +163,41 @@ def test_one_book_that_cannot_be_stat_ed_does_not_stop_the_scan(tmp_path):
     assert second["entries"][entry_id("A.epub")]["availability"] == "unreadable"
     assert second["entries"][entry_id("B.epub")]["availability"] == "available"
     assert _scan(ab, second)["entries"][entry_id("A.epub")]["availability"] == "available"   # and it recovers
+
+
+def _evict(monkeypatch, paths):
+    """iCloud's "Optimize Mac Storage" on current macOS leaves an evicted file where it was, flagged dataless (no
+    `.icloud` placeholder); a test can't set the flag, so it says which paths have it."""
+    import lectern.studio.ingest as ingest_mod
+    monkeypatch.setattr(ingest_mod, "is_dataless", lambda p: Path(p).resolve() in {q.resolve() for q in paths})
+
+
+def test_an_evicted_file_is_in_icloud_until_downloaded(tmp_path, monkeypatch):
+    ab = make_apple_books(tmp_path)
+    (ab / "Paper.pdf").write_bytes(b"%PDF-1.4")
+    evicted = {ab / "Paper.pdf"}
+    _evict(monkeypatch, evicted)
+    first = _scan(ab)
+    assert first["entries"][entry_id("Paper.pdf")]["availability"] == "in_icloud"
+    evicted.clear()                      # downloaded: same mtime and size, only the flag changed
+    second = _scan(ab, first)
+    assert second["entries"][entry_id("Paper.pdf")]["availability"] == "available"
+    evicted.add(ab / "Paper.pdf")        # evicted again later
+    assert _scan(ab, second)["entries"][entry_id("Paper.pdf")]["availability"] == "in_icloud"
+
+
+def test_an_evicted_book_folder_is_not_read(tmp_path, monkeypatch):
+    ab = make_apple_books(tmp_path)
+    book = make_epub_folder(ab, [("C", ["x."])], name="A.epub", title="A")
+    opf = book / "OEBPS" / "content.opf"
+    evicted = {opf}
+    _evict(monkeypatch, evicted)
+    reads = []
+    first = _scan(ab, read=lambda p: reads.append(Path(p).resolve()) or p.read_bytes())
+    assert first["entries"][entry_id("A.epub")]["availability"] == "in_icloud"
+    assert opf.resolve() not in reads    # reading it would make iCloud download it, inside the scan
+    evicted.clear()
+    assert _scan(ab, first)["entries"][entry_id("A.epub")]["availability"] == "available"
 
 
 def test_a_cover_outside_the_book_is_ignored(tmp_path):
