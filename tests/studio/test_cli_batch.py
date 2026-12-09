@@ -125,6 +125,24 @@ def test_render_wait_follows_the_jobs_to_the_end(studio, capsys):
     assert "running" in captured.err and "j_new_6" in captured.out
 
 
+def test_repackage_queues_a_job_that_lays_the_book_out_again(studio, capsys):
+    rc, body = run_json(capsys, "repackage", "b_aaaa1111")
+    assert rc == 0 and body["kind"] == "repackage" and body["book_id"] == "b_aaaa1111"
+    assert studio.posts("/studio/books/b_aaaa1111/repackage") == [("/studio/books/b_aaaa1111/repackage", None)]
+    rc, body = run_json(capsys, "repackage", "b_bbbb2222")
+    assert rc == 1 and "rendered" in body["error"]["message"]
+    assert cli.main(["studio", "repackage", "b_nope"]) == 1
+    assert "No book" in capsys.readouterr().out
+
+
+def test_repackage_wait_follows_the_job_to_the_end(studio, capsys):
+    studio.script["j_new_6"] = ["running", "done"]
+    assert cli.main(["studio", "repackage", "b_aaaa1111", "--wait"]) == 0
+    captured = capsys.readouterr()
+    assert "repackage job j_new_6 queued" in captured.out and "running" in captured.err
+    assert "Ace of Spades.m4b" in captured.out or "done" in captured.out
+
+
 # ---- import --------------------------------------------------------------------------------
 
 def test_import_several_paths_and_folders(studio, tmp_path, capsys):

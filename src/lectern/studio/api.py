@@ -381,6 +381,16 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             raise api_error(400, str(exc).strip("'"))
         return job.to_summary()
 
+    @router.post("/books/{book_id}/repackage")
+    async def repackage(book_id: str):
+        """Rebuild the rendered chapter files and the .m4b with the current pauses (a `repackage` job)."""
+        get_book(book_id)
+        try:
+            job = await asyncio.to_thread(services.start_repackage, book_id)
+        except NotRendered as exc:
+            raise api_error(409, str(exc))
+        return job.to_summary()
+
     @router.get("/books/{book_id}/chapters/{section_id}/audio")
     async def chapter_audio(book_id: str, section_id: str):
         get_book(book_id)

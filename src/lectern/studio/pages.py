@@ -97,6 +97,40 @@ def section_page(epub_path: Path, section: Section) -> tuple[str, str]:
     return _serialize(root), path
 
 
+BREAK_TAGS = ("hr", "img", "svg", "image")
+
+
+def section_breaks(epub_path: Path, section: Section) -> set[str]:
+    """The paragraphs of a section that follow a section break in its EPUB: an `<hr>`, or an image (an
+    ornament like Ace's `<p class="center"><img alt=""/></p>`, or a picture) between two things that
+    are read. Ingest skips both, so the narration learns of them only here. An image inside a paragraph
+    or inside the title is not a break; nor is one before anything is read. The words are untouched;
+    a paragraph whose element can't be matched is never marked. KeyError: no such spine document."""
+    with zipfile.ZipFile(epub_path) as z:
+        _opf, _manifest, spine = epub_package(z)
+        if not 1 <= section.index <= len(spine):
+            raise KeyError(section.id)
+        body = spine_body(z, spine[section.index - 1])
+    if body is None:
+        raise KeyError(section.id)
+    _label, _title, title_el, blocks, _table_words = section_blocks(body)
+    starts = {el for _kind, _text, el in blocks}
+    read = [el for _kind, _text, el in blocks] + ([title_el] if title_el is not None else [])
+    inside = {node for el in read for node in el.iter()}
+    after_break, seen, pending = set(), False, False
+    for el in body.iter():
+        if el in starts or el is title_el:
+            if pending and el in starts:
+                after_break.add(el)
+            seen, pending = True, False
+            continue
+        if el in inside or not isinstance(el.tag, str):
+            continue
+        if seen and el.tag.split("}")[-1].lower() in BREAK_TAGS:
+            pending = True
+    return {p.id for p, el in _match(section.paragraphs, blocks) if el in after_break}
+
+
 def epub_resource(epub_path: Path, path: str) -> tuple[bytes, str]:
     """(bytes, media type) of a file the EPUB's manifest lists, by its path from the EPUB's root
     (e.g. "OEBPS/css/style.css"). KeyError for anything else. HTML documents are served with

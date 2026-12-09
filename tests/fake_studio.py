@@ -192,6 +192,14 @@ class FakeStudio:
                 return 200, copy.deepcopy(self.jobs[jid])
             case ["books", bid, "reingest"]:
                 return (200, copy.deepcopy(self.books[bid])) if bid in self.books else self._missing(f"book '{bid}'")
+            case ["books", bid, "repackage"]:
+                if bid not in self.books:
+                    return self._missing(f"book '{bid}'")
+                if not any(sec.get("rendered") for sec in self.books[bid]["sections"]):
+                    return 409, {"error": {"message": "Nothing of this book has been rendered yet."}}
+                jid = f"j_new_{len(self.jobs) + 1}"
+                self.jobs[jid] = _job(jid, "repackage", bid, self.books[bid]["title"], "queued", phase="package")
+                return 200, copy.deepcopy(self.jobs[jid])
             case ["jobs", jid, action]:
                 job = self.jobs.get(jid)
                 if job is None:

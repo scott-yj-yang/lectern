@@ -5,13 +5,17 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import threading
+from pathlib import Path
 
+import numpy as np
 import pytest
 
 from lectern.studio.assemble import flac_samples, probe_duration, read_flac
 from lectern.studio.pipelines import assemble_units, unit_spans
 
+from .conftest import make_epub
 from .test_pipelines import P1, P2, FakeAligner, book_with, studio, wait_done  # noqa: F401 (fixture)
 
 STYLE = {"voice": "drama3-narrator", "expressiveness": 0, "direction": ""}
@@ -51,6 +55,24 @@ def test_unit_spans_match_the_assembled_chapter(studio):
     assert spans[-1][1] == pytest.approx(len(audio) / sr)
 
 
+def test_unit_layout_is_the_assembled_chapter_to_the_last_float(tmp_path):
+    """The reader's times come from FLAC headers, the file from decoding: the sums must be the same
+    sums in the same order (Ace's s16 differed in the last bits when they were not). These lengths
+    and gaps tell the two orders apart."""
+    from lectern.studio.assemble import write_flac
+    from lectern.studio.pipelines import Unit, unit_layout
+
+    lengths = [188373, 46214, 68734, 184981, 97696, 51690, 107214]
+    gaps = [2.5, 1.8, 2.5, 0.75, 1.2, 1.2, 2.5]
+    units = [Unit(f"s01.p{i:03d}#0", f"s01.p{i:03d}", "text", "x", "x", 0.75) for i in range(len(lengths))]
+    for u, n in zip(units, lengths):
+        write_flac(tmp_path / f"{u.file_stem}.flac", np.full(n, 0.1, np.float32), 24000)
+    audio, sr, spans = assemble_units(units, tmp_path, gaps=gaps)
+    layout, length = unit_layout(units, tmp_path, gaps)
+    assert layout == spans
+    assert length == pytest.approx(len(audio) / sr, abs=1e-9)
+
+
 # ---- GET reading ------------------------------------------------------------------------------
 
 def test_reading_a_rendered_chapter_lines_up_with_its_audio(studio):
@@ -68,7 +90,7 @@ def test_reading_a_rendered_chapter_lines_up_with_its_audio(studio):
     assert [s["paragraph_id"] for s in segs] == ["s01.title", "s01.p001", "s01.p002"]
     title = segs[0]
     assert title["kind"] == "heading" and title["text"] == "Chapter 1. Snow." and title["start_s"] == 0.0
-    assert segs[-1]["end_s"] == audio["duration_s"]
+    assert segs[-1]["end_s"] == pytest.approx(audio["duration_s"] - 2.5, abs=0.001)   # then the chapter's end
     assert all(a["end_s"] < b["start_s"] for a, b in zip(segs, segs[1:]))         # gaps between units
     assert {"paragraph_id", "kind", "start_s", "end_s", "text", "cues", "words", "sentences"} <= set(segs[1])
     assert segs[1]["text"] == P1 and segs[2]["text"] == P2
@@ -110,6 +132,100 @@ def test_reading_says_when_a_chapters_units_are_gone(studio):
     next((services.store.root / "jobs" / job.id / "units" / "s01").glob("s01.p002*.flac")).unlink()
     with pytest.raises(ValueError, match="narrated paragraphs"):
         services.reading(book.id, "s01")
+
+
+# ---- pauses in a chapter's file (2026-12-09-chapter-pauses-design.md) --------------------------
+
+def _decoded(path):
+    audio, sr = read_flac(Path(path))          # ffmpeg decodes any file, the .m4a and .m4b too
+    return audio, sr
+
+
+def _silence_at(audio, sr, t: float) -> float:
+    """Seconds of silence (10 ms frames below -50 dBFS) in the run around time t."""
+    frame = sr // 100
+    n = len(audio) // frame
+    db = 20 * np.log10(np.sqrt(np.mean(audio[: n * frame].reshape(n, frame) ** 2, axis=1)) + 1e-10)
+    i = min(int(t * 100), n - 1)
+    if db[i] >= -50:
+        return 0.0
+    a, b = i, i
+    while a > 0 and db[a - 1] < -50:
+        a -= 1
+    while b < n - 1 and db[b + 1] < -50:
+        b += 1
+    return (b - a + 1) / 100
+
+
+def test_a_chapter_file_ends_with_the_chapter_end_pause(studio):
+    """Ace: every chapter file ended 0.05-0.08 s after its last word, so the next chapter followed at once."""
+    services = studio[0]
+    book, job = _render(studio)
+    path = job.chapters[0]["file"]
+    audio, sr = _decoded(path)
+    assert 2.5 <= _silence_at(audio, sr, len(audio) / sr - 0.01) <= 2.7
+    r = services.reading(book.id, "s01")
+    assert r["audio"]["duration_s"] == pytest.approx(probe_duration(path), abs=0.05)
+    assert r["segments"][-1]["end_s"] == pytest.approx(r["audio"]["duration_s"] - 2.5, abs=0.001)
+
+
+def test_the_m4b_pauses_between_chapters(studio):
+    """Ace's .m4b: 0.10-0.20 s of silence where one chapter ends and the next begins."""
+    services = studio[0]
+    _book, job = _render(studio, sections=("s01", "s02"))
+    m4b = job.output["m4b"]
+    chapters = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "json", m4b],
+                                         capture_output=True, text=True).stdout)["chapters"]
+    audio, sr = _decoded(m4b)
+    assert _silence_at(audio, sr, float(chapters[1]["start_time"]) - 0.05) >= 2.5
+
+
+def test_a_section_break_is_a_pause_in_the_chapter_file(studio):
+    services, manager, tmp_path = studio
+    path = make_epub(tmp_path, [("Chapter 1<br/>Snow", [P1, P2, '<img src="orn.gif" alt=""/>', P1, P2])],
+                     name="ornament.epub")
+    book = services.store.import_book(path)
+    job = wait_done(manager, services.start_render(book.id, STYLE, ["s01"], None).id, 60)
+    assert job.status == "done", job.message
+    segs = services.reading(book.id, "s01")["segments"]
+    gaps = [round(b["start_s"] - a["end_s"], 2) for a, b in zip(segs, segs[1:])]
+    assert gaps == [1.8, 0.75, 1.2, 0.75]                 # title, paragraph, the break, paragraph
+    audio, sr = _decoded(job.chapters[0]["file"])
+    assert 1.2 <= _silence_at(audio, sr, (segs[2]["end_s"] + segs[3]["start_s"]) / 2) <= 1.4
+
+
+def _old_layout(services, job, section_id):
+    """Make a chapter look packaged before 2026-12-09: no pause after its last unit, 0.9 s after a
+    heading, no section breaks, and no package record."""
+    from lectern.studio.assemble import encode_m4a
+    from lectern.studio.pipelines import legacy_gaps
+
+    section = services.store.book(job.book_id).section(section_id)
+    units, _cues, units_dir = services.render_plan(job, section)
+    audio, sr, _spans = assemble_units(units, units_dir, gaps=legacy_gaps(units, 0.75))
+    chapter = next(c for c in job.chapters if c["section_id"] == section_id)
+    encode_m4a(audio, sr, chapter["file"], title=section.spoken_title, album="Test Book", artist="A. Writer",
+               track=section.index)
+    (services.store.root / "jobs" / job.id / "package" / f"{section_id}.json").unlink(missing_ok=True)
+    return audio, sr
+
+
+def test_a_chapter_packaged_before_the_pause_fix_keeps_its_timings(studio):
+    services, manager, tmp_path = studio
+    path = make_epub(tmp_path, [("Chapter 1<br/>Snow", [P1, "<h3>A Ride</h3>", P2])], name="heading.epub")
+    book = services.store.import_book(path)
+    job = wait_done(manager, services.start_render(book.id, STYLE, ["s01"], None).id, 60)
+    assert job.status == "done", job.message
+    segs = services.reading(book.id, "s01")["segments"]
+    assert [round(b["start_s"] - a["end_s"], 2) for a, b in zip(segs, segs[1:])] == [1.8, 1.2, 1.2]
+    _old_layout(services, job, "s01")
+    r = services.reading(book.id, "s01")
+    segs = r["segments"]
+    assert [round(b["start_s"] - a["end_s"], 2) for a, b in zip(segs, segs[1:])] == [1.8, 1.2, 0.9]
+    assert r["audio"]["duration_s"] == pytest.approx(probe_duration(job.chapters[0]["file"]), abs=0.05)
+    assert segs[-1]["end_s"] == r["audio"]["duration_s"]
+    audio, sr = _decoded(job.chapters[0]["file"])
+    assert 0.9 <= _silence_at(audio, sr, (segs[2]["end_s"] + segs[3]["start_s"]) / 2) <= 1.05
 
 
 # ---- renders that align as they go (studio.align_renders) --------------------------------------
