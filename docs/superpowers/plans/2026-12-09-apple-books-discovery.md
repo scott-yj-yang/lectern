@@ -836,7 +836,7 @@ git push -u origin feature/apple-books-discovery
     - `removeDiscovered(_ key: String)`, `unhideDiscovered() -> Int`;
     - `discoveredCoverData(_ key: String) -> Data`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```swift
 @Suite("Library items") struct LibraryItemTests {
@@ -867,19 +867,19 @@ In `APIClientTests.swift`, write one test per encoding rule. Each checks the req
 
 If no prefs fixture exists, create `prefs.json` from a current `GET /studio/settings` shape without the three new keys.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `swift test --package-path apps/Lectern --filter "Library items|APIClient"`
 Expected: FAIL to compile (types missing).
 
-- [ ] **Step 3: Implement the models and client methods**
+- [x] **Step 3: Implement the models and client methods**
 
-- [ ] **Step 4: Run the app suite**
+- [x] **Step 4: Run the app suite**
 
 Run: `swift test --package-path apps/Lectern`
 Expected: all pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add apps/Lectern

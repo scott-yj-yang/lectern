@@ -1,0 +1,75 @@
+{
+  "scanned_at": 1796808344.380173,
+  "scan_error": null,
+  "discover_enabled": true,
+  "entries": 3,
+  "removed": 0,
+  "tags": [
+    "Book club",
+    "winter"
+  ],
+  "items": [
+    {
+      "key": "b_72ef338b",
+      "kind": "book",
+      "book_id": "b_72ef338b",
+      "name": null,
+      "title": "Rain",
+      "author": "B. Writer",
+      "has_cover": false,
+      "cover_url": null,
+      "status": "finished",
+      "tags": [
+        "Book club",
+        "winter"
+      ],
+      "auto_discovered": false,
+      "link": "matched",
+      "availability": "available",
+      "added_at": 1796808344.376801,
+      "first_seen": null,
+      "last_opened_at": null,
+      "render_status": "new"
+    },
+    {
+      "key": "b_8757d15f",
+      "kind": "book",
+      "book_id": "b_8757d15f",
+      "name": null,
+      "title": "Sun",
+      "author": "C. Writer",
+      "has_cover": false,
+      "cover_url": null,
+      "status": "reading",
+      "tags": [],
+      "auto_discovered": true,
+      "link": "opened",
+      "availability": "available",
+      "added_at": 1796808344.3855748,
+      "first_seen": null,
+      "last_opened_at": 1796808344.390379,
+      "render_status": "new"
+    },
+    {
+      "key": "d_622acee592",
+      "kind": "discovered",
+      "book_id": null,
+      "name": "Snow.epub",
+      "title": "Snow",
+      "author": "A. Writer",
+      "has_cover": true,
+      "cover_url": "/studio/discovered/d_622acee592/cover",
+      "status": "to_read",
+      "tags": [
+        "Winter"
+      ],
+      "auto_discovered": true,
+      "link": null,
+      "availability": "available",
+      "added_at": null,
+      "first_seen": 1796808344.380173,
+      "last_opened_at": null,
+      "render_status": null
+    }
+  ]
+}

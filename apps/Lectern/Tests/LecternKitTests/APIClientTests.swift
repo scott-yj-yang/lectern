@@ -245,6 +245,69 @@ struct ServiceControlTests {
         #expect(url.path == "/Users/scottyang/Developer/tts/.venv/bin/lectern")
     }
 
+    @Test func setStatusAlwaysSendsTheStatusNullIncluded() async throws {
+        let server = StubServer()
+        await server.on("PATCH /studio/library/b_1", json: #"{"key":"b_1","kind":"book","title":"T"}"#)
+        let item = try await client(server).setStatus("b_1", nil)
+        #expect(item.key == "b_1")
+        let body = try #require(bodyJSON(await server.last))
+        #expect(body.keys.sorted() == ["status"] && body["status"] is NSNull)
+        _ = try await client(server).setStatus("b_1", .toRead)
+        #expect(bodyJSON(await server.last)?["status"] as? String == "to_read")
+    }
+
+    @Test func batchLeavesOutAStatusItWasNotGiven() async throws {
+        let server = StubServer()
+        await server.on("POST /studio/library/batch", json: #"{"items":[{"key":"a","kind":"book","title":"A"}]}"#)
+        let items = try await client(server).batchLibrary(keys: ["a"], status: .none, addTags: ["x"], removeTags: [])
+        #expect(items.map(\.key) == ["a"])
+        let body = try #require(bodyJSON(await server.last))
+        #expect(body["status"] == nil && body["add_tags"] as? [String] == ["x"] && body["keys"] as? [String] == ["a"])
+        _ = try await client(server).batchLibrary(keys: ["a"], status: .some(nil), addTags: [], removeTags: ["y"])
+        #expect(bodyJSON(await server.last)?["status"] is NSNull)
+        _ = try await client(server).batchLibrary(keys: ["a"], status: .some(.finished), addTags: [], removeTags: [])
+        #expect(bodyJSON(await server.last)?["status"] as? String == "finished")
+    }
+
+    @Test func importingABookStillInICloudSaysSo() async throws {
+        let server = StubServer()
+        await server.on("POST /studio/discovered/d_1/import", status: 409,
+                        json: #"{"error":{"message":"This book is still in iCloud. Download it first.","code":"in_icloud"}}"#)
+        await #expect(throws: APIClientError.http(status: 409, message: "This book is still in iCloud. Download it first.")) {
+            _ = try await client(server).importDiscovered("d_1")
+        }
+    }
+
+    @Test func libraryRoutesAndMethods() async throws {
+        let server = StubServer()
+        try await server.on("GET /studio/library", fixture: "library")
+        await server.on("PATCH /studio/library/d_1", json: #"{"key":"d_1","kind":"discovered","title":"T"}"#)
+        await server.on("POST /studio/library/tags/rename", json: #"{"changed":2}"#)
+        await server.on("DELETE /studio/library/tags/Book club", json: #"{"changed":1}"#)
+        await server.on("POST /studio/discovery/scan", json: #"{"entries":3}"#)
+        try await server.on("POST /studio/discovered/d_1/import", fixture: "book")
+        await server.on("DELETE /studio/discovered/d_1", json: #"{"removed":"d_1"}"#)
+        await server.on("POST /studio/discovered/unhide", json: #"{"shown":4}"#)
+        await server.on("GET /studio/discovered/d_1/cover", bytes: Data([0xff, 0xd8]), contentType: "image/jpeg")
+        let c = try client(server)
+        #expect(try await c.library().items.count == 3)
+        _ = try await c.setTags("d_1", ["A", "B"])
+        #expect(bodyJSON(await server.last)?["tags"] as? [String] == ["A", "B"])
+        _ = try await c.markOpened("d_1")
+        let opened = bodyJSON(await server.last)
+        #expect(opened?["opened"] as? Bool == true && opened?["status"] == nil)
+        #expect(try await c.renameTag(from: "later", to: "Soon") == 2)
+        let rename = bodyJSON(await server.last)
+        #expect(rename?["from"] as? String == "later" && rename?["to"] as? String == "Soon")
+        #expect(try await c.deleteTag("Book club") == 1)
+        try await c.scanAppleBooks()
+        #expect(try await c.importDiscovered("d_1").id == "b_ab12cd34")
+        #expect(await server.last?.timeoutInterval == 300)
+        try await c.removeDiscovered("d_1")
+        #expect(try await c.unhideDiscovered() == 4)
+        #expect(try await c.discoveredCoverData("d_1") == Data([0xff, 0xd8]))
+    }
+
     @Test func logLocation() {
         #expect(ServiceControl.logURL.path.hasSuffix("Library/Logs/lectern/lectern.log"))
     }

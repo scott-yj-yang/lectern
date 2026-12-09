@@ -688,6 +688,159 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     public var includedSections: [BookSection] { sections.filter(\.include) }
 }
 
+// MARK: - Library: reading status, tags, Apple Books (spec 2026-12-08-apple-books-discovery)
+
+/// A library item's reading status. None ("No status") is `nil`, not a case.
+public enum ReadingStatus: String, LenientStringEnum, CaseIterable {
+    case toRead = "to_read", reading, finished, abandoned, unknown
+    public static var fallback: ReadingStatus { .unknown }
+    /// The statuses a person can choose, in reading order.
+    public static let choices: [ReadingStatus] = [.toRead, .reading, .finished, .abandoned]
+    public var title: String {
+        switch self {
+        case .toRead: return "To read"
+        case .reading: return "Reading"
+        case .finished: return "Finished"
+        case .abandoned: return "Abandoned"
+        case .unknown: return ""
+        }
+    }
+}
+
+/// Whether a listed Apple Books book can be opened now.
+public enum Availability: String, LenientStringEnum, CaseIterable {
+    case available, inIcloud = "in_icloud", protected, unreadable, missing, unknown
+    public static var fallback: Availability { .unknown }
+    /// The note a row shows; nil when there is nothing to say.
+    public var note: String? {
+        switch self {
+        case .inIcloud: return "In iCloud"
+        case .protected: return "Protected"
+        case .missing: return "No longer in Apple Books"
+        case .unreadable: return "Can't be read"
+        case .available, .unknown: return nil
+        }
+    }
+}
+
+/// One row of the library: a book in the Studio (`kind == "book"`) or a book listed from Apple Books
+/// that hasn't been opened yet (`kind == "discovered"`, keyed by its entry id `d_…`).
+public struct LibraryItem: Codable, Sendable, Equatable, Identifiable, Hashable {
+    public var key: String
+    public var kind: String
+    public var bookId: String?
+    /// The entry's name in the Apple Books folder (listed items only).
+    public var name: String?
+    public var title: String
+    public var author: String?
+    public var hasCover: Bool
+    public var coverUrl: String?
+    public var status: ReadingStatus?
+    public var tags: [String]
+    public var autoDiscovered: Bool
+    /// `opened` (Lectern imported it from Apple Books), `matched` (imported by hand, also in Apple Books), nil.
+    public var link: String?
+    public var availability: Availability?
+    public var addedAt: Double?
+    public var firstSeen: Double?
+    public var lastOpenedAt: Double?
+    public var renderStatus: BookStatus?
+
+    public var id: String { key }
+    /// Listed from Apple Books and not opened yet: opening it imports it first.
+    public var isListed: Bool { kind == "discovered" }
+
+    public init(key: String, kind: String = "book", bookId: String? = nil, name: String? = nil, title: String,
+                author: String? = nil, hasCover: Bool = false, coverUrl: String? = nil, status: ReadingStatus? = nil,
+                tags: [String] = [], autoDiscovered: Bool = false, link: String? = nil,
+                availability: Availability? = nil, addedAt: Double? = nil, firstSeen: Double? = nil,
+                lastOpenedAt: Double? = nil, renderStatus: BookStatus? = nil) {
+        self.key = key
+        self.kind = kind
+        self.bookId = bookId ?? (kind == "book" ? key : nil)
+        self.name = name
+        self.title = title
+        self.author = author
+        self.hasCover = hasCover
+        self.coverUrl = coverUrl
+        self.status = status
+        self.tags = tags
+        self.autoDiscovered = autoDiscovered
+        self.link = link
+        self.availability = availability
+        self.addedAt = addedAt
+        self.firstSeen = firstSeen
+        self.lastOpenedAt = lastOpenedAt
+        self.renderStatus = renderStatus
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        kind = ((try? c.decodeIfPresent(String.self, forKey: .kind)) ?? nil) ?? "book"
+        bookId = (try? c.decodeIfPresent(String.self, forKey: .bookId)) ?? nil
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? nil
+        title = ((try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil) ?? "Untitled"
+        author = (try? c.decodeIfPresent(String.self, forKey: .author)) ?? nil
+        hasCover = ((try? c.decodeIfPresent(Bool.self, forKey: .hasCover)) ?? nil) ?? false
+        coverUrl = (try? c.decodeIfPresent(String.self, forKey: .coverUrl)) ?? nil
+        status = (try? c.decodeIfPresent(ReadingStatus.self, forKey: .status)) ?? nil
+        tags = c.lenientList(String.self, forKey: .tags)
+        autoDiscovered = ((try? c.decodeIfPresent(Bool.self, forKey: .autoDiscovered)) ?? nil) ?? (kind == "discovered")
+        link = (try? c.decodeIfPresent(String.self, forKey: .link)) ?? nil
+        availability = (try? c.decodeIfPresent(Availability.self, forKey: .availability)) ?? nil
+        addedAt = (try? c.decodeIfPresent(Double.self, forKey: .addedAt)) ?? nil
+        firstSeen = (try? c.decodeIfPresent(Double.self, forKey: .firstSeen)) ?? nil
+        lastOpenedAt = (try? c.decodeIfPresent(Double.self, forKey: .lastOpenedAt)) ?? nil
+        renderStatus = (try? c.decodeIfPresent(BookStatus.self, forKey: .renderStatus)) ?? nil
+    }
+}
+
+/// Why the last scan of the Apple Books folder failed (`not_found`, `not_allowed`, `unreadable`).
+public struct ScanError: Codable, Sendable, Equatable, Hashable {
+    public var code: String
+    public var message: String
+    public init(code: String, message: String) {
+        self.code = code
+        self.message = message
+    }
+}
+
+/// `GET /studio/library`: every library item plus the state of Apple Books discovery.
+public struct LibraryInfo: Codable, Sendable, Equatable {
+    public var scannedAt: Double?
+    public var scanError: ScanError?
+    public var discoverEnabled: Bool
+    /// Listed Apple Books entries (not counting removed ones).
+    public var entries: Int
+    /// Entries removed from the library ("Show Again" brings them back).
+    public var removed: Int
+    public var tags: [String]
+    public var items: [LibraryItem]
+
+    public init(scannedAt: Double? = nil, scanError: ScanError? = nil, discoverEnabled: Bool = false, entries: Int = 0,
+                removed: Int = 0, tags: [String] = [], items: [LibraryItem] = []) {
+        self.scannedAt = scannedAt
+        self.scanError = scanError
+        self.discoverEnabled = discoverEnabled
+        self.entries = entries
+        self.removed = removed
+        self.tags = tags
+        self.items = items
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        scannedAt = (try? c.decodeIfPresent(Double.self, forKey: .scannedAt)) ?? nil
+        scanError = (try? c.decodeIfPresent(ScanError.self, forKey: .scanError)) ?? nil
+        discoverEnabled = ((try? c.decodeIfPresent(Bool.self, forKey: .discoverEnabled)) ?? nil) ?? false
+        entries = ((try? c.decodeIfPresent(Int.self, forKey: .entries)) ?? nil) ?? 0
+        removed = ((try? c.decodeIfPresent(Int.self, forKey: .removed)) ?? nil) ?? 0
+        tags = c.lenientList(String.self, forKey: .tags)
+        items = c.lenientList(LibraryItem.self, forKey: .items)
+    }
+}
+
 /// The newest rendered chapter file of a section that still exists (round 2), with how it went
 /// and the style it was read in (render queue round).
 public struct RenderedChapter: Codable, Sendable, Equatable, Hashable {
@@ -1421,20 +1574,44 @@ extension String {
 // MARK: - Studio settings, voices, wrappers
 
 public struct StudioPrefs: Codable, Sendable, Equatable {
+    public static let defaultAppleBooksDir = "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"
+
     public var batchHoldoffS: Double
     public var enrichHoldoffS: Double
     public var outputDir: String
     public var asrCheck: Bool
     public var llmModel: String
     public var defaultVoice: String
+    /// List the books in Apple Books' iCloud folder (read only; a listed book is imported when opened).
+    public var discoverAppleBooks: Bool
+    public var appleBooksDir: String
+    public var discoverIntervalS: Double
     public init(batchHoldoffS: Double, enrichHoldoffS: Double, outputDir: String, asrCheck: Bool,
-                llmModel: String, defaultVoice: String) {
+                llmModel: String, defaultVoice: String, discoverAppleBooks: Bool = true,
+                appleBooksDir: String = StudioPrefs.defaultAppleBooksDir, discoverIntervalS: Double = 300) {
         self.batchHoldoffS = batchHoldoffS
         self.enrichHoldoffS = enrichHoldoffS
         self.outputDir = outputDir
         self.asrCheck = asrCheck
         self.llmModel = llmModel
         self.defaultVoice = defaultVoice
+        self.discoverAppleBooks = discoverAppleBooks
+        self.appleBooksDir = appleBooksDir
+        self.discoverIntervalS = discoverIntervalS
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        batchHoldoffS = try c.decode(Double.self, forKey: .batchHoldoffS)
+        enrichHoldoffS = try c.decode(Double.self, forKey: .enrichHoldoffS)
+        outputDir = try c.decode(String.self, forKey: .outputDir)
+        asrCheck = try c.decode(Bool.self, forKey: .asrCheck)
+        llmModel = try c.decode(String.self, forKey: .llmModel)
+        defaultVoice = try c.decode(String.self, forKey: .defaultVoice)
+        // a service from before Apple Books discovery has none of these
+        discoverAppleBooks = ((try? c.decodeIfPresent(Bool.self, forKey: .discoverAppleBooks)) ?? nil) ?? true
+        appleBooksDir = ((try? c.decodeIfPresent(String.self, forKey: .appleBooksDir)) ?? nil) ?? Self.defaultAppleBooksDir
+        discoverIntervalS = ((try? c.decodeIfPresent(Double.self, forKey: .discoverIntervalS)) ?? nil) ?? 300
     }
 }
 

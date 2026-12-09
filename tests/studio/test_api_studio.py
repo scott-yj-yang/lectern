@@ -685,3 +685,14 @@ def test_discovery_settings_round_trip_and_stay_under_home(api):
 def test_tests_never_scan_the_real_apple_books_folder(api):
     c, tmp_path = api
     assert "Mobile Documents" not in c.get("/studio/settings").json()["apple_books_dir"]
+
+
+def test_only_a_changed_discovery_setting_wakes_the_scanner(api, monkeypatch):
+    c, tmp_path = api
+    woken = []
+    monkeypatch.setattr(c.app.state.studio.discovery, "wake", lambda: woken.append(1))
+    same = c.get("/studio/settings").json()
+    assert c.patch("/studio/settings", json={k: same[k] for k in ("discover_apple_books", "discover_interval_s")}).status_code == 200
+    assert woken == []                       # the app sends every setting back on each change
+    c.patch("/studio/settings", json={"discover_interval_s": 900})
+    assert woken == [1]

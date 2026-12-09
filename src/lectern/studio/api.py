@@ -561,6 +561,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                 raise api_error(400, "The Apple Books folder must be inside your home folder.", param="apple_books_dir")
         if "default_voice" in changes and changes["default_voice"] not in settings.voices:
             raise api_error(400, f"Unknown voice '{changes['default_voice']}'.", param="default_voice")
+        woke = any(k in changes and changes[k] != settings.studio.get(k) for k in DISCOVERY_KEYS)
         settings.studio.update(changes)
         if "batch_holdoff_s" in changes:
             runtime.batch_holdoff_s = float(changes["batch_holdoff_s"])
@@ -569,7 +570,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         saved = store.read_json("settings.json", default={}) or {}
         saved.update(changes)
         store.write_json("settings.json", saved)
-        if services.discovery is not None and any(k in changes for k in DISCOVERY_KEYS):
+        if services.discovery is not None and woke:
             services.discovery.wake()   # a new folder or a switch turned on: look now
         return studio_settings()
 

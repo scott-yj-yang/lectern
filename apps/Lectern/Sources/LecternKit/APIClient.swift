@@ -205,6 +205,66 @@ public actor APIClient {
         try await perform(request("GET", "/studio/books/\(bookID)/cover", accept: "image/*"))
     }
 
+    // MARK: Library (reading status, tags, Apple Books)
+
+    public func library() async throws -> LibraryInfo {
+        try await get(LibraryInfo.self, "/studio/library")
+    }
+
+    /// Sets (or, with nil, clears) an item's reading status.
+    public func setStatus(_ key: String, _ status: ReadingStatus?) async throws -> LibraryItem {
+        try await send(LibraryItem.self, "PATCH", "/studio/library/\(key)", json: StatusBody(status: status))
+    }
+
+    public func setTags(_ key: String, _ tags: [String]) async throws -> LibraryItem {
+        try await send(LibraryItem.self, "PATCH", "/studio/library/\(key)", json: TagsBody(tags: tags))
+    }
+
+    /// Records that the book was opened now (Library › sort by Recently Opened).
+    public func markOpened(_ key: String) async throws -> LibraryItem {
+        try await send(LibraryItem.self, "PATCH", "/studio/library/\(key)", json: OpenedBody(opened: true))
+    }
+
+    /// `status`: `.none` leaves each status as it is, `.some(nil)` clears it, `.some(x)` sets it.
+    public func batchLibrary(keys: [String], status: ReadingStatus??, addTags: [String], removeTags: [String]) async throws -> [LibraryItem] {
+        try await send(LibraryItemsResponse.self, "POST", "/studio/library/batch",
+                       json: LibraryBatchBody(keys: keys, status: status, addTags: addTags, removeTags: removeTags)).items
+    }
+
+    /// Renames a tag on every item (merging into `to` where it exists); the number of items changed.
+    public func renameTag(from: String, to: String) async throws -> Int {
+        try await send(ChangedResponse.self, "POST", "/studio/library/tags/rename", json: TagRenameBody(from: from, to: to)).changed
+    }
+
+    public func deleteTag(_ name: String) async throws -> Int {
+        try decode(ChangedResponse.self, try await perform(request("DELETE", "/studio/library/tags/\(name)")),
+                   "/studio/library/tags").changed
+    }
+
+    /// Scans the Apple Books folder now (the service answers when the scan is done).
+    public func scanAppleBooks() async throws {
+        try await sendIgnoringBody("POST", "/studio/discovery/scan", json: Empty(), timeout: 120)
+    }
+
+    /// Imports a listed Apple Books book (opening it); the same book on a second call.
+    public func importDiscovered(_ key: String) async throws -> Book {
+        try await send(Book.self, "POST", "/studio/discovered/\(key)/import", json: Empty(), timeout: 300)
+    }
+
+    /// Removes a listed book from the library (Apple Books keeps it; scans don't bring it back).
+    public func removeDiscovered(_ key: String) async throws {
+        _ = try await perform(request("DELETE", "/studio/discovered/\(key)"))
+    }
+
+    /// Shows every removed listed book again; how many.
+    public func unhideDiscovered() async throws -> Int {
+        try await send(ShownResponse.self, "POST", "/studio/discovered/unhide", json: Empty()).shown
+    }
+
+    public func discoveredCoverData(_ key: String) async throws -> Data {
+        try await perform(request("GET", "/studio/discovered/\(key)/cover", accept: "image/*"))
+    }
+
     // MARK: Reader
 
     /// A chapter as the Read page plays it: its newest rendered file and the timed segments, or
@@ -412,6 +472,42 @@ private struct RenameBody: Encodable {
     }
 }
 private struct PolicyBody: Encodable { let idleUnloadS: Int }
+
+private struct StatusBody: Encodable {
+    let status: ReadingStatus?
+    enum CodingKeys: String, CodingKey { case status }
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(status, forKey: .status)  // explicit null: "No status"
+    }
+}
+private struct TagsBody: Encodable { let tags: [String] }
+private struct OpenedBody: Encodable { let opened: Bool }
+private struct TagRenameBody: Encodable { let from: String; let to: String }
+private struct ChangedResponse: Decodable { let changed: Int }
+private struct ShownResponse: Decodable { let shown: Int }
+private struct LibraryItemsResponse: Decodable {
+    let items: [LibraryItem]
+    init(from decoder: any Decoder) throws {
+        items = try decoder.container(keyedBy: CodingKeys.self).lenientList(LibraryItem.self, forKey: .items)
+    }
+    enum CodingKeys: String, CodingKey { case items }
+}
+
+private struct LibraryBatchBody: Encodable {
+    let keys: [String]
+    let status: ReadingStatus??
+    let addTags: [String]
+    let removeTags: [String]
+    enum CodingKeys: String, CodingKey { case keys, status, addTags, removeTags }
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(keys, forKey: .keys)
+        if case .some(let status) = status { try c.encode(status, forKey: .status) }  // left out: keep each status
+        try c.encode(addTags, forKey: .addTags)
+        try c.encode(removeTags, forKey: .removeTags)
+    }
+}
 private struct OrderBody: Encodable { let jobIds: [String] }
 
 private struct RenderBody: Encodable {
