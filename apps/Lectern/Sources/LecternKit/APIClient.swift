@@ -23,6 +23,25 @@ public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
 /// Sends one HTTP request. The default uses URLSession; tests inject a stub.
 public typealias HTTPTransport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
 
+/// Where the Bearer token comes from: the local service's api.token, or the remote key file. Read on every request.
+public struct TokenProvider: Sendable {
+    public let fileURL: URL
+    public let isRemoteKey: Bool
+
+    public static func apiToken(_ url: URL = APIClient.defaultTokenURL) -> TokenProvider {
+        TokenProvider(fileURL: url, isRemoteKey: false)
+    }
+    public static func remoteKey(_ store: RemoteKeyStore = .standard) -> TokenProvider {
+        TokenProvider(fileURL: store.url, isRemoteKey: true)
+    }
+
+    public func read() -> String? {
+        guard let raw = try? String(contentsOf: fileURL, encoding: .utf8) else { return nil }
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? nil : token
+    }
+}
+
 /// Talks to the Lectern service (plan: API contract). Every request carries the Bearer token
 /// read from the service's token file; the token never goes into a URL (audio is downloaded with
 /// the header into a temp file and then played from disk).
@@ -34,14 +53,22 @@ public actor APIClient {
     }
 
     public nonisolated let baseURL: URL
-    public nonisolated let tokenURL: URL
+    public nonisolated let tokenProvider: TokenProvider
+    /// The file the token is read from (api.token, or remote.key for a remote client).
+    public nonisolated var tokenURL: URL { tokenProvider.fileURL }
+    /// True when this client talks to another Mac with the remote key.
+    public nonisolated var isRemote: Bool { tokenProvider.isRemoteKey }
     private let transport: HTTPTransport
+
+    public init(baseURL: URL = APIClient.defaultBaseURL, token: TokenProvider, transport: HTTPTransport? = nil) {
+        self.baseURL = baseURL
+        self.tokenProvider = token
+        self.transport = transport ?? Self.urlSessionTransport()
+    }
 
     public init(baseURL: URL = APIClient.defaultBaseURL, tokenURL: URL = APIClient.defaultTokenURL,
                 transport: HTTPTransport? = nil) {
-        self.baseURL = baseURL
-        self.tokenURL = tokenURL
-        self.transport = transport ?? Self.urlSessionTransport()
+        self.init(baseURL: baseURL, token: .apiToken(tokenURL), transport: transport)
     }
 
     private static func urlSessionTransport() -> HTTPTransport {
@@ -59,11 +86,7 @@ public actor APIClient {
     // MARK: Requests
 
     /// The token, re-read every time so a rotated key is picked up without restarting the app.
-    public nonisolated func token() -> String? {
-        guard let raw = try? String(contentsOf: tokenURL, encoding: .utf8) else { return nil }
-        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return token.isEmpty ? nil : token
-    }
+    public nonisolated func token() -> String? { tokenProvider.read() }
 
     /// Absolute URL of a route (no credentials in it).
     public nonisolated func url(path: String, query: [URLQueryItem] = []) -> URL {

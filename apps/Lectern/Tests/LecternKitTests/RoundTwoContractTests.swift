@@ -2,11 +2,6 @@ import Foundation
 import Testing
 @testable import LecternKit
 
-private func bodyJSON(_ request: URLRequest?) -> [String: Any]? {
-    guard let data = request?.httpBody else { return nil }
-    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-}
-
 private func stubClient(_ server: StubServer) -> APIClient {
     APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
               transport: { try await server.handle($0) })

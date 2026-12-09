@@ -100,11 +100,6 @@ private func stubClient(_ server: StubServer) -> APIClient {
               transport: { try await server.handle($0) })
 }
 
-private func bodyJSON(_ request: URLRequest?) -> [String: Any]? {
-    guard let data = request?.httpBody else { return nil }
-    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-}
-
 @MainActor @Suite("Library state") struct LibraryStateTests {
     private func state(_ server: StubServer, items: [LibraryItem]) -> AppState {
         let state = AppState(client: stubClient(server), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
