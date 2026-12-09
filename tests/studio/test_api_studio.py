@@ -9,7 +9,7 @@ import time
 import pytest
 from conftest import TOKEN
 
-from .conftest import make_epub
+from .conftest import make_epub, make_epub_folder
 from .test_pipelines import FakeChecker, FakeLLM
 
 P1 = ("Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them. "
@@ -80,6 +80,30 @@ def test_import_and_list_books(api):
     bad.write_text("not a zip")
     r = c.post("/studio/books", json={"path": str(bad)})
     assert r.status_code == 422 and "EPUB" in r.json()["error"]["message"]
+
+
+def test_import_a_book_from_the_apple_books_library(api):
+    """Books keeps its EPUBs as folders; dropping one used to fail with a bare 500."""
+    c, tmp_path = api
+    folder = make_epub_folder(tmp_path, [("Chapter 1<br/>Snow", [P1, P2])])
+    r = c.post("/studio/books", json={"path": str(folder)})
+    assert r.status_code == 200, r.text
+    assert (r.json()["sections"][0]["label"], r.json()["sections"][0]["title"]) == ("Chapter 1", "Snow")
+
+
+def test_unreadable_imports_are_explained_not_500(api):
+    c, tmp_path = api
+    folder_pdf = tmp_path / "Scan.pdf"
+    folder_pdf.mkdir()
+    r = c.post("/studio/books", json={"path": str(folder_pdf)})
+    assert r.status_code == 400 and "folder" in r.json()["error"]["message"]
+    locked = make_epub(tmp_path, [("Chapter 1", ["Words."])], name="locked.epub")
+    locked.chmod(0)
+    try:
+        r = c.post("/studio/books", json={"path": str(locked)})
+    finally:
+        locked.chmod(0o600)
+    assert r.status_code == 422 and "read" in r.json()["error"]["message"]
 
 
 def test_sections_patch_and_text(api):
@@ -226,6 +250,28 @@ def test_delete_book_removes_its_takes_and_jobs(api):
     assert take_dir.exists()
     assert c.delete(f"/studio/books/{book['id']}").status_code == 200
     assert not take_dir.exists() and not (tmp_path / "studio" / "jobs" / job["id"]).exists()
+    assert all(j["book_id"] != book["id"] for j in c.get("/studio/jobs").json()["jobs"])
+
+
+def test_deleting_a_book_right_after_its_job_finishes_leaves_nothing(api, monkeypatch):
+    """A job reads "done" before the worker writes its last record; a delete in that gap used to remove the
+    job's folder and then see the worker write it again (CI flake in test_delete_book_removes_its_takes_and_jobs)."""
+    c, tmp_path = api
+    manager = c.app.state.studio.manager
+    release = manager._release_llm
+
+    def slow_release():   # widen the gap between "done" and the worker's final save
+        time.sleep(0.5)
+        release()
+
+    monkeypatch.setattr(manager, "_release_llm", slow_release)
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/takes", json={
+        "passage": {"section_id": "s01", "start": 0, "end": 1}, "settings": {"expressiveness": 0}})
+    job = _wait_job(c, r.json()["id"])
+    assert c.delete(f"/studio/books/{book['id']}").status_code == 200
+    time.sleep(0.8)        # long enough for a late write to land
+    assert not (tmp_path / "studio" / "jobs" / job["id"]).exists()
     assert all(j["book_id"] != book["id"] for j in c.get("/studio/jobs").json()["jobs"])
 
 
@@ -525,3 +571,37 @@ def test_pdf_books_have_no_original_pages(api):
     r = c.get(f"/studio/books/{book['id']}/pages/{sid}")
     assert r.status_code == 404 and "EPUB" in r.json()["error"]["message"]
     assert c.get(f"/studio/books/{book['id']}/epub/anything.css").status_code == 404
+
+
+def test_reingest_a_book(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/reingest")
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == book["id"] and r.json()["sections"] == book["sections"]
+    assert c.post("/studio/books/b_nope/reingest").status_code == 404
+
+
+def test_reingest_refuses_a_book_with_rendered_chapters(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/renders", json={
+        "settings": {"voice": "drama3-narrator", "expressiveness": 35, "direction": ""}, "sections": ["s01"], "from_take": None})
+    assert _wait_job(c, r.json()["id"], timeout=60)["status"] == "done"
+    r = c.post(f"/studio/books/{book['id']}/reingest")
+    assert r.status_code == 409 and "rendered" in r.json()["error"]["message"]
+
+
+def test_reingest_waits_for_the_books_jobs(api):
+    from lectern.studio.jobs import JobRecord
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    services = c.app.state.studio
+    paused = JobRecord(id="j_test", kind="take", book_id=book["id"], payload={}, status="paused")
+    real = services.manager.jobs
+    services.manager.jobs = lambda: [*real(), paused]
+    try:
+        r = c.post(f"/studio/books/{book['id']}/reingest")
+    finally:
+        services.manager.jobs = real
+    assert r.status_code == 409 and "job" in r.json()["error"]["message"]

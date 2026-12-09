@@ -571,6 +571,13 @@ def cmd_studio(a) -> int:
             print(f"  {mark} {s['id']} {(s['label'] + ' · ') if s['label'] else ''}{s['title'][:60]:60} "
                   f"{s['words']:>6} words {'' if s['include'] else '(' + (s['reason'] or 'off') + ')'}")
         return 0
+    if a.studio_cmd == "reingest":
+        code, book = api("POST", f"/studio/books/{a.book}/reingest", timeout=120)
+        if code != 200:
+            print(f"reingest refused: {_err(book)}")
+            return 1
+        print(f"{book['id']}  {book['title']} — {book['author']}: read again ({len(book['sections'])} sections)")
+        return 0
     if a.studio_cmd == "books":
         code, body = api("GET", "/studio/books")
         for b in body.get("books", []) if code == 200 else []:
@@ -707,11 +714,13 @@ def main(argv: list[str] | None = None) -> int:
     ss = sp.add_subparsers(dest="studio_cmd", required=True)
     ss.add_parser("import").add_argument("path")
     ss.add_parser("books")
+    ss.add_parser("reingest", help="read a book again from its stored copy (after a fix to how books are read)"
+                  ).add_argument("book")
     x = ss.add_parser("sample", help="one take per expressiveness value + an HTML comparison page")
     x.add_argument("book")
     x.add_argument("--section", required=True)
     x.add_argument("--paras", default="0:1", help="paragraph range A:B (end exclusive) within the section")
-    x.add_argument("--expr", default="0,35,60,85")
+    x.add_argument("--expr", default="0,30,60,100")
     x.add_argument("--voice")
     x.add_argument("--direction")
     x = ss.add_parser("render")

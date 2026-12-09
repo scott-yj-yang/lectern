@@ -15,19 +15,26 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
 ⇧⌘R Rendering, ⇧⌘L Library, ⌘1–3 Chapters / Tune / Render.
 
 1. **Import** — drop the file on Home or the sidebar (or *＋ Import*, or `lectern studio import PATH`).
+   Books from your Apple Books library work too: Books keeps each EPUB as a folder, which Lectern packs
+   into a normal EPUB file when you import it.
    Front/back matter (e.g. the Project Gutenberg header and license), contents pages and table-only
    sections are switched off automatically; check the **Chapters** tab and override any row.
 2. **Tune** — pick a passage (*Choose…*, *Surprise me*, or *Tune This Passage* on the Read page;
    see *Choosing a passage* below), then set:
    * **Voice** — any Drama 3 voice the service offers (the BF16 narrator by default);
-   * **Expressiveness** — Monotone (0–15) · Natural (16–40) · Lively (41–70) · Theatrical (71–100):
-     how many cues the LLM may add (0–4, 4–10, 10–20, 20–35 per 1,000 words) and which kinds;
+   * **Expressiveness** — Monotone (0–20) · Natural (21–60) · Slightly lively (61–100). The reading is
+     shaped by **timing, not tone**: the LLM may only add pauses (Monotone and up), long pauses (Natural
+     and up) and a slower pace for a few phrases (Slightly lively); never tone-of-voice lines, stress,
+     soft or whispered phrases, or sighs and laughs, because Drama 3's emotional delivery can get strong
+     enough to distract. How many cues rises smoothly with the slider: none at 0, 3 per 1,000 words at
+     20, 8 at 60, 12 at 100. (Takes made before this change keep their audio; their number is now read
+     on the new scale.)
    * **Your direction** — plain English, e.g. *"Calm and unhurried, like a ranger telling a story by the
      fire. Let the excitement build during the avalanche, then settle."*
 
    *Generate* makes a numbered take (about 1½–2 minutes for a paragraph: the LLM adds cues, then
-   Drama 3 reads). The enriched text shows each cue where it landed — purple: tone for a sentence,
-   gray: pause, blue underline: emphasis, orange: vocal events. While a take plays, the word being
+   Drama 3 reads). The enriched text shows each cue where it landed — gray: a pause, underlined: a
+   phrase read more slowly (older takes may also show purple tone lines, emphasis and orange vocal events). While a take plays, the word being
    spoken is marked in yellow and its sentence tinted; **click any word to play from there**.
    Take 0-expressiveness is the plain read, your baseline.
 
@@ -53,7 +60,10 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
    Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words)
    → Package. Finished chapters can be played immediately; the rest keeps going in the background.
 
-   Each section in the picker shows its **state**:
+   **What to render** offers the jobs you come for: *the chapters still to do* (included, never
+   rendered, in no render yet — the default), *the chapters that need attention* (the problem states
+   below), or *Choose chapters*. Each choice says which chapters and how long; one only appears when
+   it has chapters. Below, the book's sections show their **state**:
 
    | State | Means |
    |---|---|
@@ -64,14 +74,11 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
    | Rendering *n* % / Queued / Paused | a render that hasn't finished includes it; it can't be selected again |
    | Not rendered / Excluded | to do / switched off on the Chapters tab |
 
-   The chips filter and count them: **To Do** (included, no file, not in a render), **Needs
-   Attention** (the three problem states), **Rendered**, **In Progress**, **Excluded** — they overlap
-   on purpose (a failed chapter with no file is both to do and needs attention). Select with click,
-   ⇧-click a range, ⌘-click one, ↑↓ and space, *To Do (n)*, *Needs Attention (n)*, *All*, *None*,
-   *Invert*, or a range typed like `3-7, 10`; search by title or number; front matter, chapters and
-   back matter are groups you can fold. The ⓘ on a chapter that needs attention lists the failed
+   Ticking a box switches to *Choose chapters* and keeps what was ticked (⇧-click ticks a range; ↑↓
+   and space work too; *Clear* unticks all). Sections left out on the Chapters tab are folded away at
+   the end; long books get a search field. The ⓘ on a chapter that needs attention lists the failed
    paragraphs (¶ number, what was wrong, word-error rate) and selects it to render again. The
-   summary says words, audio length, rough time, the output folder, which rendered chapters will
+   summary says the chapters, audio length, rough time, the output folder, which rendered chapters will
    be replaced (and how many of those need attention), and when it would start and finish behind
    what is already queued.
 
@@ -203,6 +210,7 @@ palette in `config/cues.toml`; the report is in `results/cues/`. Cue syntax and 
 ```
 lectern studio import PATH                       # EPUB or PDF
 lectern studio books
+lectern studio reingest BOOK                    # read a book again from its stored copy (after a fix)
 lectern studio sample BOOK --section s05 --paras 0:1 --expr 0,35,60,85 [--direction TEXT] [--voice V]
                                               # one take per value + results/audiobook-samples/<run>/index.html
 lectern studio render BOOK [--from-take T | --expr N --direction TEXT] [--sections s07,s08] [--wait]
@@ -229,6 +237,12 @@ lectern studio align-takes [--book BOOK]         # word timings for takes made b
   models; the Studio needs ≈ 32 GB free for the LLM.
 * **"This PDF has no text layer"** — scanned PDFs are not supported (no OCR).
 * **"This EPUB is DRM-protected"** — only DRM-free books can be read.
+* **Punctuation shows as "â€™" or "wasnât"** — a book imported before Lectern read undeclared chapter
+  files as UTF-8 (some publishers' EPUBs name no encoding). Run `lectern studio reingest BOOK`: it reads
+  the book again from its stored copy and keeps your chapter choices. A book with rendered chapters is
+  left as it is (its audio follows the old text); import it again as a new copy instead.
+* **"Some of this book's files are still in iCloud"** — the Apple Books copy isn't fully on this Mac;
+  open the book in Books once so it downloads, then import it again.
 * **A paragraph sounds wrong** — chapters with paragraphs that failed the Whisper check twice show
   under **Needs Attention** on the Render page (ⓘ lists them; the job report too); listen, and
   re-render the chapter if needed (or `lectern studio render BOOK --sections sNN`).

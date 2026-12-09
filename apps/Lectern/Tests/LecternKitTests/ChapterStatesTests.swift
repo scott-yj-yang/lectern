@@ -113,7 +113,7 @@ struct ChapterStatesTests {
         let locale = Locale(identifier: "en_GB")
         let detail = ChapterStateText.detail(Self.s("s3"), now: now, calendar: cal, locale: locale)
         // The length has its own column; the detail says the style and when.
-        #expect(detail == "Lively 55 · Today 13:41")
+        #expect(detail == "Natural 55 · Today 13:41")
         // No style known (older services): when.
         #expect(ChapterStateText.detail(Self.s("s4"), now: now, calendar: cal, locale: locale) == "Today 13:41")
         #expect(ChapterStateText.detail(Self.s("s9"), now: now, calendar: cal, locale: locale) == "Drama 3 ran out of memory")
@@ -180,19 +180,6 @@ struct ChapterStatesTests {
         #expect(model.toDoIDs == ["s2", "s9", "s10", "s11"])
         #expect(model.attentionIDs == ["s4", "s9"])
         #expect(model.lockedIDs == ["s5", "s6", "s7", "s8"])
-    }
-
-    @Test func rangesUseTheNumbersShown() {
-        let sections = Self.book.sections
-        #expect(ChapterRange.parse("3-5, 8", in: sections) == ChapterRange.Result(ids: ["s5", "s6", "s7", "s10"], unmatched: []))
-        #expect(ChapterRange.parse("3 – 5;8", in: sections).ids == ["s5", "s6", "s7", "s10"])
-        #expect(ChapterRange.parse("5-3", in: sections).ids == ["s5", "s6", "s7"])
-        #expect(ChapterRange.parse("a, B", in: sections).ids == ["s11", "s12"])
-        #expect(ChapterRange.parse("A-B", in: sections).ids == ["s11", "s12"])
-        #expect(ChapterRange.parse("7-", in: sections).ids == ["s9", "s10"])
-        #expect(ChapterRange.parse("-2", in: sections).ids == ["s3", "s4"])
-        #expect(ChapterRange.parse("1, 40, x-y", in: sections) == ChapterRange.Result(ids: ["s3"], unmatched: ["40", "x-y"]))
-        #expect(ChapterRange.parse("  ", in: sections) == ChapterRange.Result(ids: [], unmatched: []))
     }
 
     @Test func lockedSectionsCannotBeSelected() {

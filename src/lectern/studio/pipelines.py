@@ -612,15 +612,30 @@ class StudioServices:
         times += [j.finished_at for j in self.manager.jobs() if j.book_id == book_id and j.finished_at]
         return max(times)
 
+    def reingest_book(self, book_id: str):
+        """`Store.reingest_book`, refused (ValueError) while a job of the book is unfinished or once a chapter
+        is rendered: rendered audio and its timing follow the text as it was. Takes keep their own copy."""
+        busy = [j for j in self.manager.jobs() if j.book_id == book_id and j.status not in TERMINAL]
+        if busy:
+            raise ValueError(f"This book has an unfinished {busy[0].kind} job: let it finish or cancel it first.")
+        rendered, _states = self.section_states(book_id)
+        if rendered:
+            raise ValueError(f"{len(rendered)} chapter(s) of this book are rendered, and their audio follows the "
+                             "current text, so it is kept. Import the book again as a new copy instead.")
+        return self.store.reingest_book(book_id)
+
     def delete_book(self, book_id: str, wait_s: float = 30.0) -> None:
         """Cancel the book's jobs and remove the book with its takes, jobs and narrated units
         (finished audiobooks in the output folder are left alone)."""
         jobs = [j for j in self.manager.jobs() if j.book_id == book_id]
         for j in jobs:
             self.manager.cancel(j.id)
+        # Wait until the worker has let go of them: a job reads "done" (or stops) before the worker writes
+        # its last record, and that write would bring back the folder removed below.
+        ids = {j.id for j in jobs}
         deadline = time.monotonic() + wait_s
-        while any(self.manager.job(j.id).status in ("running", "waiting") for j in jobs) and time.monotonic() < deadline:
-            time.sleep(0.1)
+        while (active := self.manager.active()) is not None and active.id in ids and time.monotonic() < deadline:
+            time.sleep(0.05)
         for j in jobs:
             self.manager.forget(j.id)
             shutil.rmtree(self.store.path(f"jobs/{j.id}"), ignore_errors=True)
@@ -1150,13 +1165,16 @@ PROBES = [
     ("The wallowing ascent had taken nearly all day, the descent only about a minute.", "the descent", "only about a minute"),
     ("Then my hopes were reduced to getting up in time to see the sunset.", "to see the sunset", "to see the sunset"),
 ]
+# Lowest Expressiveness level for each cue. Timing-first: only cues that change timing are on the slider
+# (monotone 0-20 < natural 21-60 < lively 61-100); tone cues stay at "theatrical", which it no longer reaches.
 CANDIDATES = {
     "point": {"pause": "monotone", "long pause": "natural", "sighs": "theatrical", "laughs softly": "theatrical",
               "gasps": "theatrical", "clears throat": "theatrical"},
-    "span": {"emphasis": "natural", "slow": "lively", "whisper": "theatrical", "soft": "lively", "fast": "lively"},
+    "span": {"emphasis": "theatrical", "slow": "lively", "whisper": "theatrical", "soft": "theatrical", "fast": "lively"},
     "line": {"with quiet wonder": "natural", "with rising excitement": "lively", "solemnly": "natural",
              "calm and warm": "natural", "tense and urgent": "lively"},
 }
+LINE_MIN_LEVEL = "theatrical"   # tone-of-voice lines: tone, not timing
 BASELINE_TAKES, CUE_TAKES = 3, 2
 MEASURED = {"point:pause": ("max_gap_s", "up"), "point:long pause": ("max_gap_s", "up"),
             "span:slow": ("duration_s", "up"), "span:fast": ("duration_s", "down"),
@@ -1308,12 +1326,12 @@ def write_palette(path: Path, verdicts: dict[str, dict]) -> None:
     lines = ["# Drama 3 cue palette for the Audiobook Studio (see docs/DRAMA3-CUES.md).",
              "# Written by `lectern studio calibrate` on " + time.strftime("%Y-%m-%d %H:%M") + ": only cues that were never",
              "# read aloud and (where measurable) changed the audio are kept. Values = lowest Expressiveness level:",
-             "#   monotone (0-15) < natural (16-40) < lively (41-70) < theatrical (71-100).",
+             "#   monotone (0-20) < natural (21-60) < lively (61-100); theatrical is off the slider (tone cues).",
              "version = 2", "calibrated = true", "", "[point]"]
     lines += [f'"{n}" = "{lv}"' for n, lv in CANDIDATES["point"].items() if f"point:{n}" in passed]
     lines += ["", "[span]"] + [f'"{n}" = "{lv}"' for n, lv in CANDIDATES["span"].items() if f"span:{n}" in passed]
     lines_ok = [n for n in CANDIDATES["line"] if f"line:{n}" in passed]
-    lines += ["", "[line]", f"free_form = {'true' if len(lines_ok) >= 3 else 'false'}", 'min_level = "natural"',
+    lines += ["", "[line]", f"free_form = {'true' if len(lines_ok) >= 3 else 'false'}", f'min_level = "{LINE_MIN_LEVEL}"',
               "examples = [" + ", ".join(f'"{n}"' for n in lines_ok) + "]", "", "[notes]"]
     lines += [f'"{k}" = "{("pass" if v["pass"] else "fail")}: {v["reason"]}"' for k, v in sorted(verdicts.items())]
     path.write_text("\n".join(lines) + "\n")

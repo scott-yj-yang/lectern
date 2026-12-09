@@ -73,3 +73,20 @@ def test_align_takes_picks_finished_takes_without_words():
              {"id": "c", "status": "running", "segments": []},
              {"id": "d", "status": "done", "segments": [{"words": [{"start": 0}]}, {}]}]
     assert [t["id"] for t in takes_missing_words(takes)] == ["a", "d"]
+
+
+def test_reingest_command(monkeypatch, capsys):
+    calls = []
+
+    def api(method, path, body=None, timeout=30):
+        calls.append((method, path))
+        if path == "/studio/books/b_x/reingest":
+            return 200, {"id": "b_x", "title": "Ace", "author": "A. Chen", "sections": [{"id": "s01"}, {"id": "s02"}]}
+        return 409, {"error": {"message": "2 chapter(s) of this book are rendered"}}
+
+    monkeypatch.setattr(cli, "api", api)
+    assert cli.main(["studio", "reingest", "b_x"]) == 0
+    assert calls == [("POST", "/studio/books/b_x/reingest")]
+    assert "b_x" in capsys.readouterr().out
+    assert cli.main(["studio", "reingest", "b_y"]) == 1
+    assert "rendered" in capsys.readouterr().out

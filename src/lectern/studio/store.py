@@ -16,7 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .ingest import ingest
+from .ingest import IngestError, ingest, pack_epub_folder
 from .textmodel import Book
 
 COVER_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp"}
@@ -77,6 +77,16 @@ class Store:
 
     def import_book(self, path: Path) -> Book:
         path = Path(path)
+        if path.is_dir():
+            if path.suffix.lower() != ".epub":
+                raise IngestError(f"'{path.name}' is a folder: choose an EPUB or a PDF file.")
+            # An unpacked EPUB (how Apple Books keeps its library): pack it under the store, which is private
+            # and in $HOME, keeping the folder's name so a book without a title is still called by it.
+            with tempfile.TemporaryDirectory(dir=self.root, prefix="import-") as tmp:
+                return self._import_file(pack_epub_folder(path, Path(tmp) / path.name), source_name=path.name)
+        return self._import_file(path, source_name=path.name)
+
+    def _import_file(self, path: Path, *, source_name: str) -> Book:
         book = ingest(path)
         d = self.book_dir(book.id)
         if (d / "book.json").exists():
@@ -90,8 +100,28 @@ class Store:
             cover.write_bytes(book.cover)
             os.chmod(cover, 0o600)
         self.save_book(book, meta={"added_at": time.time(), "status": "new", "output": {"folder": None, "m4b": None},
-                                   "takes": 0, "source_name": path.name})
+                                   "takes": 0, "source_name": source_name})
         return book
+
+    def reingest_book(self, book_id: str) -> Book:
+        """Read a book again from its stored source, after a fix to how books are read (e.g. text decoded
+        with the wrong encoding). Keeps the id, the metadata, the title and author (the stored copy has lost
+        the file name a book without them was named by) and which sections are on or off."""
+        old = self.book(book_id)
+        d = self.book_dir(book_id)
+        source = next((p for p in (d / "source.epub", d / "source.pdf") if p.exists()), None)
+        if source is None:
+            raise IngestError("This book's stored copy is missing: import the file again.")
+        fresh = ingest(source)
+        if fresh.id != book_id:
+            raise IngestError("This book's stored copy has changed since it was imported.")
+        fresh.title, fresh.author = old.title, old.author
+        prior = {s.id: s for s in old.sections}
+        for s in fresh.sections:
+            if s.id in prior:
+                s.include, s.reason = prior[s.id].include, prior[s.id].reason
+        self.save_book(fresh)
+        return fresh
 
     def save_book(self, book: Book, meta: dict | None = None) -> None:
         current = self.read_json(f"books/{book.id}/book.json", default={}) or {}

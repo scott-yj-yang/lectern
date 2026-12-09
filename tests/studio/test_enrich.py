@@ -12,7 +12,8 @@ import pytest
 
 from lectern.config import PROJECT_ROOT
 from lectern.studio.cues import escape_book_text, load_palette, render_tts_text
-from lectern.studio.enrich import Enricher, apply_edits, build_request, level_for, make_windows
+from lectern.studio.enrich import (Enricher, _allowed, apply_edits, build_request, cues_per_1000, edit_cap,
+                                   level_for, make_windows)
 from lectern.studio.textmodel import Paragraph
 
 P1 = ("Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them. "
@@ -43,8 +44,32 @@ class FakeLLM:
 
 
 def test_level_boundaries():
-    assert [level_for(x) for x in (0, 15, 16, 40, 41, 70, 71, 100)] == [
-        "monotone", "monotone", "natural", "natural", "lively", "lively", "theatrical", "theatrical"]
+    """Timing-first: the slider runs Monotone to Slightly lively; Theatrical is not on it."""
+    assert [level_for(x) for x in (0, 20, 21, 60, 61, 100, 150)] == [
+        "monotone", "monotone", "natural", "natural", "lively", "lively", "lively"]
+
+
+def test_every_slider_position_counts():
+    assert [round(cues_per_1000(x), 2) for x in (0, 10, 20, 40, 60, 80, 100)] == [0, 1.5, 3, 5.44, 8, 9.95, 12]
+    assert [edit_cap(1000, x) for x in (0, 10, 20, 60, 100)] == [0, 2, 3, 8, 12]
+    assert edit_cap(1000, 45) < edit_cap(1000, 55)       # inside one level, still more cues further right
+
+
+def test_only_timing_cues_are_ever_offered():
+    """The calibrated palette on this Mac: no tone lines, stress, soft/whisper or vocal events at any position."""
+    palette = load_palette(Path(__file__).parents[2] / "config" / "cues.toml")
+    timing = {"pause", "long pause", "slow"}
+    for x in range(0, 101):
+        level, allowed = _allowed({"expressiveness": x}, palette)
+        assert set(allowed["point"]) | set(allowed["span"]) <= timing and allowed["line"] is False, (x, allowed)
+    assert _allowed({"expressiveness": 100}, palette)[1] == {"point": ["pause", "long pause"], "span": ["slow"],
+                                                              "line": False}
+
+
+def test_the_prompt_asks_for_timing_not_tone():
+    system, _user, _schema, cap = build_request(make_windows(paras())[0], {"expressiveness": 100, "direction": ""}, PALETTE)
+    assert "timing" in system and "Never add emotion" in system
+    assert "Theatrical" not in system and "Slightly lively" in system
 
 
 def test_windows_respect_paragraphs():
@@ -64,9 +89,10 @@ def test_build_request_numbers_sentences_and_caps():
     assert "Calm, like a ranger by the fire." in user
     assert "never change" in system.lower()
     kinds = schema["properties"]["edits"]["items"]["properties"]["kind"]["enum"]
-    assert kinds[0] == "line" and "pause" in kinds and "emphasis" in kinds and "slow" in kinds and "whisper" not in kinds
+    # 55 is Natural: the kinds this (sample, uncalibrated) palette allows there; slow starts at Lively
+    assert kinds[0] == "line" and "pause" in kinds and "emphasis" in kinds and "slow" not in kinds and "whisper" not in kinds
     words = len(P1.split()) + len(P2.split())
-    assert cap == round(words * 20 / 1000)
+    assert cap == round(words * cues_per_1000(55) / 1000)
 
 
 def test_apply_edits_offsets():

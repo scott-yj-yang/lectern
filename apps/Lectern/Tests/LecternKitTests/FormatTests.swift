@@ -69,14 +69,46 @@ struct FormatTests {
     }
 
     @Test func expressivenessLevelBoundaries() {
+        // Timing-first: Monotone 0–20, Natural 21–60, Slightly lively 61–100; Theatrical is off the slider.
         #expect(ExpressivenessLevel(expressiveness: 0) == .monotone)
-        #expect(ExpressivenessLevel(expressiveness: 15) == .monotone)
-        #expect(ExpressivenessLevel(expressiveness: 16) == .natural)
-        #expect(ExpressivenessLevel(expressiveness: 40) == .natural)
-        #expect(ExpressivenessLevel(expressiveness: 41) == .lively)
-        #expect(ExpressivenessLevel(expressiveness: 70) == .lively)
-        #expect(ExpressivenessLevel(expressiveness: 71) == .theatrical)
-        #expect(ExpressivenessLevel(expressiveness: 100) == .theatrical)
+        #expect(ExpressivenessLevel(expressiveness: 20) == .monotone)
+        #expect(ExpressivenessLevel(expressiveness: 21) == .natural)
+        #expect(ExpressivenessLevel(expressiveness: 60) == .natural)
+        #expect(ExpressivenessLevel(expressiveness: 61) == .lively)
+        #expect(ExpressivenessLevel(expressiveness: 100) == .lively)
+        #expect(ExpressivenessLevel.onSlider == [.monotone, .natural, .lively])
+        #expect(ExpressivenessLevel.onSlider.map(\.title) == ["Monotone", "Natural", "Slightly lively"])
+    }
+
+    @Test func sliderCaptionIsAboutTiming() {
+        let palette = Palette(
+            version: 2, calibrated: true,
+            point: [PaletteEntry(name: "pause", minLevel: .monotone), PaletteEntry(name: "long pause", minLevel: .natural),
+                    PaletteEntry(name: "sighs", minLevel: .theatrical)],
+            span: [PaletteEntry(name: "slow", minLevel: .lively), PaletteEntry(name: "emphasis", minLevel: .theatrical)],
+            line: PaletteLine(freeForm: true, minLevel: .theatrical))
+        #expect(palette.caption(for: .monotone)
+                == "Pause. Further right adds long pause and slow. Timing only: the tone of voice is left alone.")
+        #expect(palette.caption(for: .lively) == "Pause, long pause and slow. Timing only: the tone of voice is left alone.")
+    }
+
+    @Test func cueTypeSwitchesShowOnlyWhatTheSliderCanUse() {
+        let timing = Palette(
+            version: 2, calibrated: true,
+            point: [PaletteEntry(name: "pause", minLevel: .monotone), PaletteEntry(name: "long pause", minLevel: .natural),
+                    PaletteEntry(name: "sighs", minLevel: .theatrical)],
+            span: [PaletteEntry(name: "slow", minLevel: .lively), PaletteEntry(name: "whisper", minLevel: .theatrical)],
+            line: PaletteLine(freeForm: true, minLevel: .theatrical))
+        #expect(timing.cueTypeChoices.map(\.kind) == ["point", "span"])
+        #expect(timing.cueTypeChoices.map(\.title) == ["Pauses", "Pace"])
+        #expect(timing.cueTypeChoices.map(\.help) == ["Pause and long pause", "Slow"])
+        let older = Palette(
+            version: 1, calibrated: true,
+            point: [PaletteEntry(name: "pause"), PaletteEntry(name: "sighs", minLevel: .lively)],
+            span: [PaletteEntry(name: "emphasis", minLevel: .natural)],
+            line: PaletteLine(freeForm: true, minLevel: .natural))
+        #expect(older.cueTypeChoices.map(\.title) == ["Tone lines", "Pauses and vocal events", "Emphasis and pace"])
+        #expect(PreviewData.palette.cueTypeChoices.map(\.title) == ["Pauses", "Pace"])   // the demo mirrors this Mac's palette
     }
 
     @Test func installedMemoryIsShownInGiB() {

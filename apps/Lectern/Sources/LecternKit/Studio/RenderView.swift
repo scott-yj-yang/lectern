@@ -136,6 +136,7 @@ private struct RenderStylePanel: View {
 private struct TakeStyleChooser: View {
     @Environment(AppState.self) private var state
     var book: Book
+    @State private var detailsExpanded = false
 
     var body: some View {
         let choices = RenderPlan.takeChoices(state.takes(for: book.id))
@@ -151,11 +152,18 @@ private struct TakeStyleChooser: View {
                     setting("Voice", state.voiceName(take.settings.voice))
                     setting("Expressiveness", take.styleLine)
                     setting("Direction", take.settings.direction.isEmpty ? "None" : "“\(take.settings.direction)”")
-                    setting("Pauses", String(format: "paragraph %.2f s · sentence %.2f s",
-                                             take.settings.advanced.paragraphPauseS, take.settings.advanced.sentencePauseS))
-                    setting("Chapter titles", take.settings.advanced.readTitles ? "Read aloud" : "Not read")
-                    setting("Cue types", cueTypes(take.settings.advanced.allowedKinds))
-                    setting("Tuned on", "\(take.passage.title) · \(take.passage.rangeText)")
+                    DisclosureGroup(isExpanded: $detailsExpanded) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            setting("Pauses", String(format: "paragraph %.2f s · sentence %.2f s",
+                                                     take.settings.advanced.paragraphPauseS, take.settings.advanced.sentencePauseS))
+                            setting("Chapter titles", take.settings.advanced.readTitles ? "Read aloud" : "Not read")
+                            setting("Cue types", cueTypes(take.settings.advanced.allowedKinds))
+                            setting("Tuned on", "\(take.passage.title) · \(take.passage.rangeText)")
+                        }
+                        .padding(.top, 5)
+                    } label: {
+                        Text("Details").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    }
                 }
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.05)))
@@ -186,7 +194,7 @@ private struct TakeStyleChooser: View {
 
     private func cueTypes(_ kinds: [String]?) -> String {
         guard let kinds else { return "All the level allows" }
-        let names = ["line": "tone lines", "point": "pauses and vocal events", "span": "emphasis and pace"]
+        let names = ["line": "tone lines", "point": "pauses", "span": "pace"]
         let list = kinds.compactMap { names[$0] }
         return list.isEmpty ? "None" : list.joined(separator: ", ").capitalizedFirst
     }
@@ -207,8 +215,7 @@ private struct RenderSummary: View {
         let queued = !queue.jobs.isEmpty
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 5) {
-                row("Chapters", plan.isEmpty ? "None selected" : "\(plan.sections.count) of \(book.sections.count)")
-                row("Words", Format.count(plan.words))
+                row("Chapters", plan.isEmpty ? "None chosen" : "\(plan.sections.count) of \(book.sections.count)")
                 row("Audio", "≈ \(Format.duration(plan.audioS))")
                 row("Time", "≈ \(Format.duration(plan.renderS(secondsPerWord: queue.secondsPerWord)))")
                     .help(plan.enrich ? "LLM ≈ \(Format.duration(plan.enrichS)) + Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))); pauses while you read in Zotero"
@@ -244,8 +251,7 @@ private struct RenderSummary: View {
             .disabled(!canStart(plan, settings))
             .opacity(canStart(plan, settings) ? 1 : 0.45)
             .help(queued ? "Joins the end of the render queue (reorder it on the Rendering page)" : "Sends exactly the selected sections")
-            Text(queued ? "Renders run one after another; reorder them on the Rendering page. Zotero always goes first."
-                        : "Runs in the background and survives restarts. Zotero always goes first: the render pauses while you read and resumes after a quiet minute.")
+            Text(queued ? "Joins the queue; reorder it on the Rendering page." : "Runs in the background. Zotero always goes first.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -266,7 +272,7 @@ private struct RenderSummary: View {
 
     /// "Render Now" when the queue is empty, "Add to Queue" otherwise.
     private func startTitle(_ plan: RenderPlan, queued: Bool) -> String {
-        guard !plan.isEmpty else { return "Select Sections to Render" }
+        guard !plan.isEmpty else { return "Choose Chapters to Render" }
         return queued ? "Add to Queue" : "Render Now"
     }
 

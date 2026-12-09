@@ -221,10 +221,14 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             raise api_error(400, f"No such file: {path}", param="path")
         if path.suffix.lower() not in (".epub", ".pdf"):
             raise api_error(400, "Only EPUB and PDF files can be imported.", param="path")
+        if path.is_dir() and path.suffix.lower() != ".epub":
+            raise api_error(400, f"'{path.name}' is a folder: choose an EPUB or a PDF file.", param="path")
         try:
             book = await asyncio.to_thread(store.import_book, path)
         except IngestError as exc:
             raise api_error(422, str(exc), param="path")
+        except OSError as exc:  # unreadable (permissions, iCloud): say so instead of a bare 500
+            raise api_error(422, f"Couldn't read '{path.name}': {exc.strerror or exc}.", param="path")
         return book_json(book)
 
     @router.get("/books/{book_id}")
@@ -236,6 +240,18 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         get_book(book_id)
         await asyncio.to_thread(services.delete_book, book_id)
         return {"deleted": book_id}
+
+    @router.post("/books/{book_id}/reingest")
+    async def reingest_book(book_id: str):
+        """Read the book again from its stored copy (after a fix to how books are read)."""
+        get_book(book_id)
+        try:
+            book = await asyncio.to_thread(services.reingest_book, book_id)
+        except IngestError as exc:
+            raise api_error(422, str(exc), param="book_id")
+        except ValueError as exc:
+            raise api_error(409, str(exc))
+        return book_json(book)
 
     @router.patch("/books/{book_id}/sections")
     async def set_sections(book_id: str, body: SectionsBody):

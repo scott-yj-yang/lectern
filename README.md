@@ -51,10 +51,10 @@ book work waits until you've stopped reading.
 
 ## Audiobook Studio
 
-**Tune on a passage.** Pick a voice, an expressiveness level (Monotone → Natural → Lively →
-Theatrical) and a direction in plain English (*"Calm and unhurried, like a ranger telling a story
-by the fire"*). The LLM inserts cues as verified edits — the book's words never change — and Drama 3
-reads it. While a take plays, the spoken word is highlighted; click any word to play from there.
+**Tune on a passage.** Pick a voice, an expressiveness level (Monotone → Natural → Slightly lively)
+and a direction in plain English (*"Calm and unhurried, like a ranger telling a story by the fire"*).
+The LLM shapes the reading with timing alone — pauses and a slower pace, never a change of tone —
+inserting cues as verified edits (the book's words never change), and Drama 3 reads it. While a take plays, the spoken word is highlighted; click any word to play from there.
 Choose the passage in the chapter itself — search the whole book, then drag across the sentences you
 want, from one sentence to a few paragraphs — and the take reads exactly those.
 
@@ -83,14 +83,14 @@ memory pressure; pause the render, play the last finished chapter, or open the S
 </tr>
 </table>
 
-**Pick the chapters.** Every section shows its state — rendered (with the style and when),
-rendering, queued, paused, *2 paragraphs failed*, *last render failed*, *file missing* — and the
-filter chips count them: **To Do**, **Needs Attention**, **Rendered**, **In Progress**. Select with
-click, ⇧-click, a range like `3-7, 10`, or one click on *To Do* / *Needs Attention*; the ⓘ next to a
-chapter that needs attention says which paragraphs failed and why. Before you add it, the summary
+**Pick the chapters.** *What to render* starts with what you came for: the chapters still to do,
+the ones that need attention, or *Choose chapters*, each with which chapters and how long. Every
+section shows its state — rendered (with the style and when), rendering, queued, paused, *2
+paragraphs failed*, *last render failed*, *file missing* — and the ⓘ next to a chapter that needs
+attention says which paragraphs failed and why. Before you add it, the summary
 says which rendered chapters it replaces and when it would start and finish in the queue.
 
-<p align="center"><img src="docs/images/render.png" width="860" alt="Render: the chapter picker with each chapter's state, filter chips, the style from a take, and where the render lands in the queue"></p>
+<p align="center"><img src="docs/images/render.png" width="860" alt="Render: What to render (still to do, needs attention, choose), each chapter's state, the style from a take, and where the render lands in the queue"></p>
 
 **Queue books and watch them render.** Renders run one after another. The **Rendering** page shows
 the one running now — phase, chapters done and in progress, audio narrated, speed against real

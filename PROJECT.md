@@ -69,7 +69,7 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/passages,
 books/{id}/cover, books/{id}/takes, takes/{id}, takes/{id}/audio, books/{id}/chapters/{sid}/audio,
 queue, jobs, jobs/{id}, palette, settings` ·
-`POST books, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/renders, queue/order, queue/hold,
+`POST books, books/{id}/reingest, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/renders, queue/order, queue/hold,
 queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy` ·
 `PATCH books/{id}/sections, takes/{id}, settings` · `DELETE books/{id}, takes/{id}`
 
@@ -87,7 +87,7 @@ queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy` ·
 | `…/Panel/` | menu bar panel cards and the menu bar icon (`MenuBarIcon` draws a template image) |
 | `…/Studio/` | Home, Rendering (queue + status), Library, Chapters, Tune (enriched text, timing, player), takes library, Render (chapter picker, plan), settings, commands |
 | `…/Studio/RenderingView.swift`, `QueueModel.swift` | the Rendering page: now rendering, System (GPU, memory, models), Up Next (reorder, hold), History; queue order, start/finish times, speed |
-| `…/Studio/ChapterPicker.swift`, `ChapterStates.swift` | the Render page's chapter picker: per-chapter state, filters and counts, search, groups, ranges, keyboard; why a chapter needs attention |
+| `…/Studio/ChapterPicker.swift`, `RenderScope.swift`, `ChapterStates.swift` | the Render page's *What to render* (still to do / needs attention / choose) and chapter list: per-chapter state, search, keyboard; why a chapter needs attention |
 | `…/Studio/LibraryView.swift`, `LibraryModel.swift`, `BookActions.swift` | the Library table (status, search, filter, sort, multi-select), Add to Render Queue, the book menu shared by Home, sidebar and Library |
 | `…/Studio/Reader*.swift` | the Read page: `ReaderModel` (pure: what plays, what's highlighted, follow, next chapter, remembered place), `ReaderTextView` (timed text), `ReaderOriginalView` + `ReaderPage`/`ReaderPageScript` (EPUB pages in a WKWebView, `lectern-book://`, offline), `ReaderPlayerBar` |
 | `…/Studio/Timing.swift`, `EnrichedTextView.swift`, `CueLayout.swift` | timed text shared by Tune and Read: `TimedText`, `TimedParagraph` + `TimedTextStyle`, `PlaybackCursor`, `TextHitMap`, `TextFollow` |

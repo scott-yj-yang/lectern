@@ -1,8 +1,8 @@
 import Foundation
 
-// The Render page's chapter picker (render queue round): each section's state, the filter
-// chips, search, grouping, quick selections and ranges. Pure, so it can be tested;
-// `RenderView`'s picker shows it.
+// The Render page's chapter list (render queue round; simplified 2026-12-08, see RenderScope.swift):
+// each section's state, the "to do" rule, search, grouping, keyboard moves. Pure, so it can be tested;
+// `ChapterPicker` shows it.
 
 /// What a section is up to, from its `render_state` and `rendered` file. An unfinished render
 /// wins over everything (it is what happens next); then a failed last render; then whether
@@ -215,53 +215,6 @@ public enum ChapterGrouping {
             let members = sections.filter { (kinds[$0.id] ?? .chapters) == kind }
             return members.isEmpty ? nil : ChapterGroup(kind: kind, sections: members)
         }
-    }
-}
-
-// MARK: - Ranges
-
-public enum ChapterRange {
-    public struct Result: Equatable, Sendable {
-        public var ids: [String]
-        /// The parts that matched no section ("40", "x-y").
-        public var unmatched: [String]
-    }
-
-    /// "3-7, 10" against the numbers the picker shows: numeric ranges ("3-7", "7-", "-2"),
-    /// single numbers or letters ("10", "A"), and ranges between two shown numbers ("A-C").
-    /// Commas, semicolons or spaces separate; en and em dashes work as hyphens. Ids come back
-    /// in book order.
-    public static func parse(_ text: String, in sections: [BookSection]) -> Result {
-        var normalized = text.replacingOccurrences(of: "–", with: "-").replacingOccurrences(of: "—", with: "-")
-        normalized = normalized.replacingOccurrences(of: #"\s*-\s*"#, with: "-", options: .regularExpression)
-        let tokens = normalized.split(whereSeparator: { $0 == "," || $0 == ";" || $0.isWhitespace }).map(String.init)
-        var chosen = Set<String>()
-        var unmatched: [String] = []
-        for token in tokens {
-            let ids = match(token, in: sections)
-            if ids.isEmpty { unmatched.append(token) } else { chosen.formUnion(ids) }
-        }
-        return Result(ids: sections.map(\.id).filter(chosen.contains), unmatched: unmatched)
-    }
-
-    private static func match(_ token: String, in sections: [BookSection]) -> [String] {
-        guard let dash = token.firstIndex(of: "-") else {
-            return sections.filter { $0.number != "—" && $0.number.caseInsensitiveCompare(token) == .orderedSame }.map(\.id)
-        }
-        let lo = String(token[..<dash]), hi = String(token[token.index(after: dash)...])
-        if lo.isEmpty && hi.isEmpty { return [] }
-        let numbered = sections.compactMap { s in Int(s.number).map { (s.id, $0) } }
-        if (lo.isEmpty || Int(lo) != nil) && (hi.isEmpty || Int(hi) != nil) {
-            let a = Int(lo) ?? Int.min, b = Int(hi) ?? Int.max
-            let (from, to) = (min(a, b), max(a, b))
-            return numbered.filter { $0.1 >= from && $0.1 <= to }.map(\.0)
-        }
-        // Between two shown numbers, in book order ("A-C").
-        func index(_ n: String) -> Int? {
-            sections.firstIndex { $0.number != "—" && $0.number.caseInsensitiveCompare(n) == .orderedSame }
-        }
-        guard !lo.isEmpty, !hi.isEmpty, let i = index(lo), let j = index(hi) else { return [] }
-        return sections[min(i, j)...max(i, j)].filter { $0.number != "—" }.map(\.id)
     }
 }
 

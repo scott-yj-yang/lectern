@@ -449,7 +449,7 @@ private struct ImportDropZone: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .strokeBorder(targeted ? Tint.blue : .secondary.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
         .dropDestination(for: URL.self) { urls, _ in
-            let books = urls.filter { ["epub", "pdf"].contains($0.pathExtension.lowercased()) }
+            let books = BookImport.books(in: urls)
             guard !books.isEmpty else { return false }
             Task { for url in books { await state.importBook(at: url) } }
             return true

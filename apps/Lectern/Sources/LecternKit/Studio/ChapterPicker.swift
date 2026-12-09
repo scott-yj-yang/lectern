@@ -1,177 +1,118 @@
 import AppKit
 import SwiftUI
 
-/// Render's chapter picker: every section with its state (rendered, rendering, queued, paused,
-/// needs attention, not rendered, excluded), filter chips with counts, search, collapsible
-/// Front matter / Chapters / Back matter groups, quick selections, a "3-7, 10" range, and the
-/// keyboard (↑↓ move, space toggles). Sections an unfinished render includes can't be selected.
+/// Render's "What to render" (spec 2026-12-08-render-page-simplified-design): the chapters still to do,
+/// the ones that need attention, or a free choice; then the book's sections with their state (▶ plays a
+/// rendered one, ⓘ says what went wrong), the ones left out on Chapters last. Ticking a box switches to
+/// "Choose chapters". ⇧-click ticks a range; ↑↓ move, space toggles. Sections an unfinished render
+/// includes can't be ticked.
 struct ChapterPicker: View {
     @Environment(AppState.self) private var state
     var book: Book
-    @State private var rangeText = ""
-    @State private var rangeNote: String?
     @State private var focusedRow: String?
     @FocusState private var listFocused: Bool
 
     var body: some View {
-        @Bindable var state = state
-        let model = ChapterPickerModel(book: book)
+        let model = RenderScopeModel(book: book)
         let selection = state.renderSelection(for: book)
-        let groups = model.groups(filter: state.chapterFilter, search: state.chapterSearch)
+        let scope = model.scope(of: selection, choosing: state.renderChoosing.contains(book.id))
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Sections to render").font(.system(size: 15, weight: .semibold))
-                        Text("Click to select · ⇧-click a range · ⌘-click one · ↑↓ move, space toggles")
-                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 10)
-                    searchField
-                }
-                FlowLayout(spacing: 6, lineSpacing: 6) {
-                    ForEach(ChapterFilter.allCases) { filter in
-                        FilterChip(title: filter.rawValue, count: model.count(filter), selected: state.chapterFilter == filter,
-                                   tint: filter == .attention && model.count(.attention) > 0 ? Tint.orange : Tint.blue) {
-                            state.chapterFilter = filter
-                        }
-                    }
-                }
-                quickSelections(model, selection: selection)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-            columnHeader
+            whatToRender(model, scope: scope)
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
             Divider()
-            list(groups: groups, model: model, selection: selection)
+            listHeader(scope: scope, selection: selection)
             Divider()
-            footer(selection)
+            chapterList(model.list(search: state.chapterSearch), selection: selection)
         }
         .onChange(of: book.id) {
-            // Another book: its own chapters, so start from all of them.
-            state.chapterFilter = .all
             state.chapterSearch = ""
-            rangeText = ""
-            rangeNote = nil
             focusedRow = nil
         }
-        .onChange(of: rangeText) { rangeNote = nil }
     }
 
-    // MARK: Controls
+    // MARK: What to render
 
-    private var searchField: some View {
-        @Bindable var state = state
-        return HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 11))
-            TextField("Title or number", text: $state.chapterSearch)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .frame(width: 130)
-            if !state.chapterSearch.isEmpty {
-                Button { state.chapterSearch = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
-                    .accessibilityLabel("Clear the search")
+    private func whatToRender(_ model: RenderScopeModel, scope: RenderScope) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("What to render").font(.system(size: 15, weight: .semibold))
+            if model.allDone {
+                Text("Every chapter is rendered and passed its checks. Choose the ones to render again.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-        }
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.06)))
-    }
-
-    private func quickSelections(_ model: ChapterPickerModel, selection: SectionSelection) -> some View {
-        let toDo = model.toDoIDs
-        let attention = model.attentionIDs
-        return HStack(spacing: 6) {
-            Text("Select").font(.system(size: 11.5)).foregroundStyle(.secondary)
-            Button("To Do (\(toDo.count))") { change { $0.select(toDo) } }
-                .disabled(toDo.isEmpty)
-                .help("Included sections with no chapter file that no render includes yet")
-            Button("Needs Attention (\(attention.count))") { change { $0.select(attention) } }
-                .disabled(attention.isEmpty)
-                .help("Chapters whose last render failed or had paragraphs fail the speech check")
-            Button("All") { change { $0.selectAll() } }.help("Every section that isn't already in a render")
-            Button("None") { change { $0.selectNone() } }
-            Button("Invert") { change { $0.invert() } }
-            Spacer(minLength: 8)
-            TextField("3-7, 10", text: $rangeText)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 86)
-                .onSubmit { applyRange() }
-                .help("Chapter numbers as shown: ranges and single numbers or letters, e.g. 3-7, 10, A")
-                .accessibilityLabel("Select chapters by number")
-            Button("Select", action: applyRange).disabled(rangeText.trimmingCharacters(in: .whitespaces).isEmpty)
-        }
-        .controlSize(.small)
-        .overlay(alignment: .bottomTrailing) {
-            if let rangeNote {
-                Text(rangeNote).font(.system(size: 10.5)).foregroundStyle(Tint.orange).offset(y: 15)
+            VStack(spacing: 4) {
+                ForEach(model.options) { option in
+                    ScopeRow(option: option, on: option.scope == scope) { pick(option) }
+                }
             }
+            .padding(.top, 2)
         }
     }
 
-    private func applyRange() {
-        let result = ChapterRange.parse(rangeText, in: book.sections)
-        let locked = ChapterPickerModel(book: book).lockedIDs
-        let skipped = result.ids.filter(locked.contains).count
-        var notes: [String] = []
-        if !result.unmatched.isEmpty { notes.append("No section \(result.unmatched.joined(separator: ", "))") }
-        if skipped > 0 { notes.append("\(skipped) already in a render") }
-        rangeNote = notes.isEmpty ? nil : notes.joined(separator: " · ")
-        guard !result.ids.isEmpty else { return }
-        change { $0.select(result.ids) }
-        state.chapterFilter = .all
-        state.chapterSearch = ""
-    }
-
-    private func change(_ edit: @escaping (inout SectionSelection) -> Void) {
-        state.changeRenderSelection(for: book, edit)
-    }
-
-    private var columnHeader: some View {
-        HStack(spacing: 10) {
-            Color.clear.frame(width: 16, height: 1)
-            Text("#").frame(width: 24, alignment: .trailing)
-            Text("Section").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Words").frame(width: 54, alignment: .trailing)
-            Text("Length").frame(width: 54, alignment: .trailing)
-            Text("State").frame(width: ChapterRow.stateWidth, alignment: .leading)
+    private func pick(_ option: RenderScopeOption) {
+        switch option.scope {
+        case .toDo, .attention:
+            state.changeRenderSelection(for: book) { $0.select(option.ids) }
+            state.renderChoosing.remove(book.id)
+        case .choose:
+            state.renderChoosing.insert(book.id)
         }
-        .font(.system(size: 11, weight: .medium))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 5)
-        .accessibilityHidden(true)
     }
 
     // MARK: List
 
-    private func list(groups: [ChapterGroup], model: ChapterPickerModel, selection: SectionSelection) -> some View {
-        let visibleIDs = groups.filter { !state.collapsedGroups.contains($0.kind) }.flatMap { $0.sections.map(\.id) }
+    private func listHeader(scope: RenderScope, selection: SectionSelection) -> some View {
+        @Bindable var state = state
+        return HStack(spacing: 8) {
+            Text(scope == .choose ? "Tick the chapters to render · ⇧-click ticks a range" : "Chapters")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if scope == .choose, selection.count > 0 {
+                Button("Clear") { state.changeRenderSelection(for: book) { $0.selectNone() } }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .help("Untick every chapter")
+            }
+            if RenderScopeModel.showsSearch(sectionCount: book.sections.count) {
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 11))
+                    TextField("Find a chapter", text: $state.chapterSearch)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .frame(width: 120)
+                    if !state.chapterSearch.isEmpty {
+                        Button { state.chapterSearch = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .accessibilityLabel("Clear the search")
+                    }
+                }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.06)))
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 7)
+    }
+
+    private func chapterList(_ list: (included: [BookSection], leftOut: [BookSection]), selection: SectionSelection) -> some View {
+        let expanded = state.renderLeftOutExpanded || !state.chapterSearch.isEmpty
+        let visibleIDs = list.included.map(\.id) + (expanded ? list.leftOut.map(\.id) : [])
         return ScrollViewReader { proxy in
             ScrollView {
-                if groups.isEmpty {
-                    Text(state.chapterSearch.isEmpty ? "No sections are “\(state.chapterFilter.rawValue)”."
-                                                     : "No section matches “\(state.chapterSearch)”.")
+                if list.included.isEmpty && list.leftOut.isEmpty {
+                    Text("No chapter matches “\(state.chapterSearch)”.")
                         .font(.system(size: 12)).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.vertical, 30)
                 }
-                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    ForEach(groups) { group in
-                        Section {
-                            if !state.collapsedGroups.contains(group.kind) {
-                                ForEach(group.sections) { section in
-                                    ChapterRow(book: book, section: section, state: liveState(section),
-                                               selected: selection.contains(section.id), focused: listFocused && focusedRow == section.id) {
-                                        focusedRow = section.id
-                                        listFocused = true
-                                    }
-                                    .id(section.id)
-                                }
-                            }
-                        } header: {
-                            groupHeader(group, selection: selection, locked: model.lockedIDs)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(list.included) { row($0, selection: selection) }
+                    if !list.leftOut.isEmpty {
+                        leftOutHeader(count: list.leftOut.count, expanded: expanded)
+                        if expanded {
+                            ForEach(list.leftOut) { row($0, selection: selection) }
                         }
                     }
                 }
@@ -184,11 +125,44 @@ struct ChapterPicker: View {
             .onKeyPress(.upArrow) { moveFocus(-1, in: visibleIDs, proxy: proxy) }
             .onKeyPress(.space) {
                 guard let id = focusedRow, visibleIDs.contains(id) else { return .ignored }
-                change { $0.toggle(id) }
+                state.renderChoosing.insert(book.id)
+                state.changeRenderSelection(for: book) { $0.toggle(id) }
                 return .handled
             }
-            .accessibilityLabel("Sections")
+            .accessibilityLabel("Chapters")
         }
+    }
+
+    private func row(_ section: BookSection, selection: SectionSelection) -> some View {
+        ChapterRow(book: book, section: section, state: liveState(section),
+                   selected: selection.contains(section.id), focused: listFocused && focusedRow == section.id) {
+            focusedRow = section.id
+            listFocused = true
+        }
+        .id(section.id)
+    }
+
+    private func leftOutHeader(count: Int, expanded: Bool) -> some View {
+        Button {
+            state.renderLeftOutExpanded.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .frame(width: 10)
+                Text("Left out on the Chapters tab").font(.system(size: 12, weight: .medium))
+                Text("\(count)").font(.system(size: 11)).foregroundStyle(.secondary)
+                Spacer()
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .top) { Divider().opacity(0.5) }
+        .accessibilityLabel("Left out on the Chapters tab, \(count) sections, \(expanded ? "shown" : "hidden")")
     }
 
     private func moveFocus(_ step: Int, in ids: [String], proxy: ScrollViewProxy) -> KeyPress.Result {
@@ -205,95 +179,42 @@ struct ChapterPicker: View {
               let chapter = state.jobs[jobID]?.chapters.first(where: { $0.sectionId == section.id }) else { return base }
         return .rendering(progress: chapter.progress)
     }
-
-    private func groupHeader(_ group: ChapterGroup, selection: SectionSelection, locked: Set<String>) -> some View {
-        let collapsed = state.collapsedGroups.contains(group.kind)
-        let selectable = group.sections.map(\.id).filter { !locked.contains($0) }
-        let chosen = selectable.filter(selection.contains).count
-        let all = !selectable.isEmpty && chosen == selectable.count
-        return HStack(spacing: 6) {
-            Button {
-                if collapsed { state.collapsedGroups.remove(group.kind) } else { state.collapsedGroups.insert(group.kind) }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .bold))
-                        .rotationEffect(.degrees(collapsed ? 0 : 90))
-                        .frame(width: 10)
-                    Text(group.kind.rawValue).font(.system(size: 12, weight: .semibold))
-                    Text("\(group.sections.count)\(chosen > 0 ? " · \(chosen) selected" : "")")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(group.kind.rawValue), \(group.sections.count) sections, \(collapsed ? "collapsed" : "expanded")")
-            Spacer()
-            if !selectable.isEmpty {
-                Button(all ? "Deselect All" : "Select All") {
-                    change { sel in
-                        if all { sel.select(sel.ordered.filter { !selectable.contains($0) }) } else { sel.add(selectable) }
-                    }
-                }
-                .buttonStyle(.borderless)
-                .controlSize(.small)
-                .font(.system(size: 11))
-                .help("\(all ? "Clear" : "Select") every \(group.kind.rawValue.lowercased()) section shown")
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 5)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider().opacity(0.5) }
-    }
-
-    private func footer(_ selection: SectionSelection) -> some View {
-        let chosen = book.sections.filter { selection.contains($0.id) }
-        let words = chosen.reduce(0) { $0 + $1.words }
-        let audio = chosen.reduce(0) { $0 + $1.estimatedAudioS }
-        let locked = selection.locked.count
-        return HStack {
-            Text("\(chosen.count) of \(book.sections.count) selected · \(Format.count(words)) words")
-            if locked > 0 { Text("· \(locked) already in a render").foregroundStyle(.tertiary) }
-            Spacer()
-            Text("≈ \(Format.duration(audio)) of audio")
-        }
-        .font(.system(size: 11.5))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 9)
-    }
 }
 
-/// "To Do 4" — a filter chip.
-private struct FilterChip: View {
-    var title: String
-    var count: Int
-    var selected: Bool
-    var tint: Color
+/// One choice under "What to render": a radio button, its title, which chapters and how long.
+private struct ScopeRow: View {
+    var option: RenderScopeOption
+    var on: Bool
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Text(title)
-                Text("\(count)")
-                    .monospacedDigit()
-                    .foregroundStyle(selected ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(tint == Tint.orange ? Tint.orange : .secondary))
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Image(systemName: on ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: 13))
+                    .foregroundStyle(on ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(.secondary))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.title).font(.system(size: 13, weight: on ? .semibold : .regular))
+                    if !option.detail.isEmpty {
+                        Text(option.detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: 0)
             }
-            .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
-            .padding(.horizontal, 9).padding(.vertical, 3)
-            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .background(Capsule().fill(selected ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(.primary.opacity(0.07))))
-            .contentShape(Capsule())
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(on ? AnyShapeStyle(Tint.blue.opacity(0.09)) : AnyShapeStyle(Color.clear)))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(title), \(count)")
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityLabel(option.detail.isEmpty ? option.title : "\(option.title), \(option.detail)")
+        .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 }
 
-/// One section: checkbox (or why it can't be chosen), number, title, words, length, state.
+/// One section: checkbox (or a lock: already in a render), number, title, length, state.
 private struct ChapterRow: View {
     static let stateWidth: CGFloat = 206
 
@@ -329,17 +250,13 @@ private struct ChapterRow: View {
                         .frame(width: 24, alignment: .trailing)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(section.title).lineLimit(1)
-                        if !section.include {
-                            Text("Not included on Chapters\(section.reason.map { " · \($0)" } ?? "")")
+                        if !section.include, let reason = section.reason {
+                            Text(reason.capitalizedFirst)
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(Format.count(section.words))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(width: 54, alignment: .trailing)
                     // The file's length once rendered (primary), else the estimate (secondary).
                     Text(Format.compact(section.rendered?.durationS ?? section.estimatedAudioS))
                         .monospacedDigit()
@@ -377,6 +294,7 @@ private struct ChapterRow: View {
         focus()
         let flags = NSEvent.modifierFlags
         let kind: ClickKind = flags.contains(.shift) ? .shift : (flags.contains(.command) ? .command : .plain)
+        state.renderChoosing.insert(book.id)   // ticking a box is choosing
         state.changeRenderSelection(for: book) { $0.click(section.id, kind) }
     }
 
