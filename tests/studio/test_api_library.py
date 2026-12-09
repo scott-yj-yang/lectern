@@ -156,7 +156,7 @@ def test_disabled_discovery_lists_only_books(lib_api):
     assert c.post("/studio/discovery/scan").json() == {"enabled": False}
 
 
-def test_library_routes_are_local_only_and_need_the_token(lib_api):
+def test_library_routes_need_the_token_and_an_allowed_login(lib_api):
     c, tmp_path, ab = lib_api
     assert c.get("/studio/library", headers={"Authorization": ""}).status_code == 401
     assert c.get("/studio/library", headers={"tailscale-user-login": "a@b"}).status_code == 403
@@ -222,3 +222,28 @@ def test_a_listed_book_imported_by_hand_keeps_its_status_and_tags(lib_api):
     items = c.get("/studio/library").json()["items"]
     assert [(i["key"], i["status"], i["tags"], i["link"]) for i in items] == [(book["id"], "to_read", ["Winter"], "matched")]
     assert key not in c.app.state.studio.library.records()
+
+
+def test_the_studio_asks_icloud_for_a_listed_book(lib_api):
+    from conftest import remote_headers
+    c, tmp_path, ab = lib_api
+    make_placeholder(ab, "Cloud.epub")
+    c.post("/studio/discovery/scan")
+    key = next(i["key"] for i in c.get("/studio/library").json()["items"])
+    asked = []
+    c.app.state.studio.discovery.downloader = lambda path: asked.append(path) or True
+    r = c.post(f"/studio/discovered/{key}/download", headers=remote_headers())
+    assert r.json() == {"requested": True} and asked == [ab / "Cloud.epub"]
+    c.app.state.studio.discovery.downloader = lambda path: False
+    r = c.post(f"/studio/discovered/{key}/download")
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "download_refused")
+    assert c.post("/studio/discovered/d_nope/download").status_code == 404
+
+
+def test_a_book_already_here_needs_no_download(lib_api):
+    c, tmp_path, ab = lib_api
+    make_epub_folder(ab, [("C", [P1])], name="Snow.epub", title="Snow")
+    c.post("/studio/discovery/scan")
+    key = next(i["key"] for i in c.get("/studio/library").json()["items"])
+    c.app.state.studio.discovery.downloader = lambda path: pytest.fail("asked iCloud for a local book")
+    assert c.post(f"/studio/discovered/{key}/download").json() == {"requested": False}

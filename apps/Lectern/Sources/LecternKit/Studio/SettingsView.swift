@@ -5,21 +5,31 @@ import SwiftUI
 /// default voice; plus the service address this app talks to.
 public struct SettingsView: View {
     @Environment(AppState.self) private var state
-    @State private var draft: StudioPrefs?
-    @AppStorage("serviceURL") private var serviceURL = APIClient.defaultBaseURL.absoluteString
+    @State private var draft = SettingsDraft(prefs: nil, generation: 0)
     @State private var urlDraft = ""
+    /// The connection editor; nil until the first edit or `onAppear`, shown from `initialForm` meanwhile (a snapshot
+    /// can't wait for `onAppear`).
+    @State private var editedForm: ConnectionForm?
+    @State private var connectionError: String?
+    /// Whether a remote key is saved: read when the view appears or the connection changes, not on every redraw.
+    @State private var hasSavedKey = false
+    /// Where the connection setting is kept (previews get a throwaway suite, never this Mac's settings).
+    private let defaults: UserDefaults
     @State private var scanning = false
 
-    public init() {}
+    public init() { defaults = .standard }
 
-    /// Opens with these settings already in the form (snapshots, which can't wait for `onAppear`).
-    public init(draft: StudioPrefs?) {
-        _draft = State(initialValue: draft)
+    /// Opens with these settings already in the form (snapshots, which can't wait for `onAppear`); they read neither
+    /// this Mac's connection settings nor its remote key: `hasSavedKey` is what the preview says.
+    public init(draft: StudioPrefs?, hasSavedKey: Bool = false) {
+        _draft = State(initialValue: SettingsDraft(prefs: draft, generation: 0))
+        _hasSavedKey = State(initialValue: hasSavedKey)
+        defaults = UserDefaults(suiteName: "lectern-preview-\(UUID().uuidString)") ?? .standard
     }
 
     public var body: some View {
         Form {
-            if let binding = Binding($draft) {
+            if let binding = Binding($draft.prefs) {
                 Section("Zotero goes first") {
                     holdOff("Wait after Zotero before narrating", value: binding.batchHoldoffS,
                             help: "Seconds without a Zotero request before a take or render uses the GPU again.")
@@ -29,8 +39,10 @@ public struct SettingsView: View {
                 Section("Output") {
                     HStack {
                         TextField("Audiobooks folder", text: binding.outputDir)
-                        Button("Choose…") { chooseFolder(binding.outputDir) }
+                            .disabled(!folders)
+                        if folders { Button("Choose…") { chooseFolder(binding.outputDir) } }
                     }
+                    if !folders { studioFolderNote }
                     Toggle(isOn: binding.asrCheck) {
                         Text("Check every paragraph with Whisper")
                         Text("Redoes a paragraph once if words are missing or wrong.")
@@ -47,28 +59,24 @@ public struct SettingsView: View {
                 Section {
                     Text(state.serviceUp
                          ? "This service doesn't offer Studio settings yet (it needs Lectern 0.2). Restart the service after updating."
-                         : "The service isn't running, so its settings can't be read.")
+                         : (state.isRemote ? "The Studio isn't answering, so its settings can't be read."
+                                           : "The service isn't running, so its settings can't be read."))
                         .foregroundStyle(.secondary)
                 }
             }
-            Section("Connection") {
-                HStack {
-                    TextField("Service address", text: $urlDraft)
-                        .onSubmit(applyURL)
-                    Button("Apply", action: applyURL)
-                        .disabled(URL(string: urlDraft)?.scheme == nil || urlDraft == state.client.baseURL.absoluteString)
-                }
-                LabeledContent("API key file") {
-                    Text(abbreviateHome(state.client.tokenURL.path)).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-            }
-            if draft != nil {
+            connectionSection
+            if draft.prefs != nil {
                 HStack {
                     Spacer()
-                    Button("Revert") { draft = state.prefs }.disabled(draft == state.prefs)
-                    Button("Save") { if let draft { Task { await state.updatePrefs(draft) } } }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(draft == state.prefs)
+                    Button("Revert") { draft.prefs = state.prefs }.disabled(draft.prefs == state.prefs)
+                    Button("Save") {
+                        if let prefs = draft.prefs {
+                            let generation = draft.generation
+                            Task { await state.updatePrefs(prefs, generation: generation) }
+                        }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!draft.canSave(current: state.prefs, generation: state.connectionGeneration))
                 }
             }
         }
@@ -76,8 +84,8 @@ public struct SettingsView: View {
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
-            draft = state.prefs
-            urlDraft = state.client.baseURL.absoluteString
+            draft = SettingsDraft(prefs: state.prefs, generation: state.connectionGeneration)
+            resetConnection()
         }
         .onDisappear {
             Task {
@@ -85,7 +93,11 @@ public struct SettingsView: View {
                 AppActivation.returnToMenuBarIfNoWindows()
             }
         }
-        .onChange(of: state.prefs) { _, new in if draft == nil || draft == state.prefs { draft = new } }
+        .onChange(of: state.prefs) { draft.sync(prefs: state.prefs, generation: state.connectionGeneration) }
+        .onChange(of: state.connectionGeneration) {
+            draft.sync(prefs: state.prefs, generation: state.connectionGeneration)
+            resetConnection()
+        }
         .task { await state.refreshLibrary() }
         .navigationTitle("Audiobook Studio Settings")
     }
@@ -101,9 +113,11 @@ public struct SettingsView: View {
             }
             HStack {
                 TextField("Apple Books folder", text: prefs.appleBooksDir)
-                Button("Choose…") { chooseFolder(prefs.appleBooksDir) }
+                    .disabled(!folders)
+                if folders { Button("Choose…") { chooseFolder(prefs.appleBooksDir) } }
             }
             .disabled(!prefs.wrappedValue.discoverAppleBooks)
+            if !folders { studioFolderNote }
             HStack {
                 Text(scanLine(info)).foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
@@ -166,10 +180,98 @@ public struct SettingsView: View {
         if panel.runModal() == .OK, let url = panel.url { path.wrappedValue = abbreviateHome(url.path) }
     }
 
-    private func applyURL() {
-        guard let url = URL(string: urlDraft.trimmingCharacters(in: .whitespaces)), url.scheme != nil else { return }
-        serviceURL = url.absoluteString
-        state.reconnect(baseURL: url)
+    // MARK: - Connection
+
+    private var folders: Bool { state.controls.folderSettingsEditable }
+
+    private var studioFolderNote: some View {
+        Text("Change these on the Studio")
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+    }
+
+    /// The settings as saved, with what the app is connected to now taking precedence over a stale mode.
+    private var savedSettings: ConnectionSettings {
+        var settings = ConnectionSettings.load(defaults)
+        if state.client.isRemote {
+            settings.mode = .anotherMac
+            settings.remoteAddress = state.client.baseURL
+        } else {
+            settings.mode = .thisMac
+            settings.localURL = state.client.baseURL
+        }
+        return settings
+    }
+
+    private var initialForm: ConnectionForm {
+        ConnectionForm(settings: savedSettings, hasSavedKey: hasSavedKey)
+    }
+
+    private var form: Binding<ConnectionForm> {
+        Binding(get: { editedForm ?? initialForm }, set: { editedForm = $0 })
+    }
+
+    private func resetConnection() {
+        hasSavedKey = state.remoteKeyStore.read() != nil
+        editedForm = initialForm
+        urlDraft = savedSettings.localURL.absoluteString
+        connectionError = nil
+    }
+
+    private var localURLDraft: URL? {
+        URL(string: urlDraft.trimmingCharacters(in: .whitespaces)).flatMap { $0.scheme == nil ? nil : $0 }
+    }
+
+    private var connectionSection: some View {
+        let current = form.wrappedValue
+        return Section("Connection") {
+            Picker("Service", selection: form.mode) {
+                ForEach(ConnectionMode.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            if current.mode == .anotherMac {
+                TextField("Studio address", text: form.address,
+                          prompt: Text("https://mac-studio.tailnet.ts.net"))
+                    .onSubmit(connect)
+                SecureField("Remote key", text: form.key,
+                            prompt: Text(current.hasSavedKey ? "Saved: paste a new one to replace it" : "Paste the key from `lectern remote-key`"))
+                    .onSubmit(connect)
+                if let problem = connectionError ?? current.problem {
+                    Text(problem).foregroundStyle(.red).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                TextField("Service address", text: $urlDraft)
+                    .onSubmit(connect)
+                LabeledContent("API key file") {
+                    Text(abbreviateHome(APIClient.defaultTokenURL.path)).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if let connectionError {
+                    Text(connectionError).foregroundStyle(.red).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Connect", action: connect).disabled(!canConnect(current))
+            }
+        }
+    }
+
+    private func canConnect(_ current: ConnectionForm) -> Bool {
+        switch current.mode {
+        case .anotherMac: return current.problem == nil
+        case .thisMac: return localURLDraft != nil && (state.client.isRemote || urlDraft != state.client.baseURL.absoluteString)
+        }
+    }
+
+    /// Saves the key (if one was typed) and the setting, then talks to that service from now on.
+    private func connect() {
+        let current = form.wrappedValue
+        guard canConnect(current) else { return }
+        if let error = ConnectionApply.run(form: current, localURL: localURLDraft, defaults: defaults, state: state) {
+            connectionError = error
+            return
+        }
+        // `connect` bumps the generation (which resets the form); this also clears the key typed here.
+        resetConnection()
     }
 }
 

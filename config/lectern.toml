@@ -15,6 +15,8 @@ log_text = false            # never log paper text unless debugging locally
 [auth]
 require_token = true
 token_file = "~/Library/Application Support/lectern/api.token"
+# key for the Lectern app on your other Macs (`lectern remote-key`)
+remote_token_file = "~/Library/Application Support/lectern/remote.token"
 # If non-empty, requests that arrive through Tailscale Serve (which sets the
 # Tailscale-User-Login header) must come from one of these logins.
 allowed_tailscale_logins = []

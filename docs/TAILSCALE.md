@@ -34,6 +34,34 @@ Optional, tailnet-wide (not changed): an ACL grant that lets only your own devic
 ```
 (only meaningful if you also remove the default allow-all rule; review your other devices first).
 
+## The Studio from another Mac
+The Lectern app on another Mac (your MacBook) can use this Mac's Studio over Tailscale Serve. It
+needs a second key, the **remote key**, which is not the Zotero API token.
+* `lectern remote-key` creates the key (shown once, with the Studio's `https://…ts.net` address);
+  `lectern remote-key --show` prints it again (no trailing newline when piped, e.g. into `pbcopy`);
+  `lectern remote-key --rotate` replaces it, and the old key stops working at its next request.
+  The key lives in `~/Library/Application Support/lectern/remote.token` (0600). On the other Mac,
+  paste the address and the key into Lectern › Settings › Connection › Another Mac.
+* While a remote key exists the service refuses to start with a non-loopback `[server] host`, even
+  with `LECTERN_ALLOW_NONLOCAL=1`: keep it on 127.0.0.1, so other Macs reach it only through
+  Tailscale Serve.
+* `allowed_tailscale_logins` must be non-empty: an empty list means remote Studio access is off.
+  Only a request through Serve from a listed login with the remote key reaches `/studio/*`; the API
+  token (the Zotero key) is refused there (403 `remote_key_required`). Importing by path and changing
+  the Studio's folders work only on this Mac. Error codes: [AUDIOBOOKS.md](AUDIOBOOKS.md#remote-access-and-error-codes).
+* Tagged devices (no user login) are refused.
+
+## Install the app on the other Mac
+The other Mac runs only the app (and its login agent), never the service.
+* With the repo there: `uv sync`, install Xcode's command line tools (`xcode-select --install`), then
+  `lectern menubar --client`. It builds `~/Applications/Lectern.app` and starts the menu bar agent; it does not
+  install the service.
+* Or build the app once on the Studio and carry it over: `scripts/package-app.sh` writes `dist/Lectern-app.zip`.
+  Copy it with `scp` over Tailscale or AirDrop, unzip it into `~/Applications`, then clear the download flag:
+  `xattr -dr com.apple.quarantine ~/Applications/Lectern.app`.
+* Then paste the address and the remote key into Settings › Connection › Another Mac. The key is kept in a file
+  (`remote.key`), not the Keychain, so updating the app never prompts for it.
+
 ## Removing the route
 ```bash
 tailscale serve --http=80 off

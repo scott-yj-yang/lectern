@@ -7,11 +7,6 @@ private func stubClient(_ server: StubServer) -> APIClient {
               transport: { try await server.handle($0) })
 }
 
-private func bodyJSON(_ request: URLRequest?) -> [String: Any]? {
-    guard let data = request?.httpBody else { return nil }
-    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-}
-
 /// Render queue round (spec 2026-12-08, "Contract additions"): the queue, section render states,
 /// chapter issues and job stats. Every new field is optional: old answers keep decoding.
 @Suite("Render queue contract")

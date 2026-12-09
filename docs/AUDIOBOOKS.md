@@ -236,9 +236,74 @@ chapter is in, its comment tag says *Rendering: N of M chapters*. Each chapter f
 chapter-end pause (2.5 s), so in the `.m4b` the next chapter doesn't start right away (see *Pauses*
 below; books rendered before 2026-12-09 get it with `lectern studio repackage`).
 
+### Using the Studio from another Mac
+
+Install the same Lectern app on the other Mac (a MacBook, say) and open **Settings › Connection**. Pick
+**Another Mac**, enter the Studio's address (for example `https://mac-studio.tailnet.ts.net`, the Tailscale Serve
+name from [TAILSCALE.md](TAILSCALE.md)), paste the remote key printed by `lectern remote-key` on the Studio, and
+press **Connect**. The key is kept in a private file on this Mac (`~/Library/Application Support/Lectern/remote.key`,
+0600), never in the settings, logs or URLs; once it is saved the field says "Saved: paste a new one to replace it".
+Your Tailscale login must be in the Studio's `allowed_tailscale_logins`. A first launch on a Mac with no local
+service opens Settings by itself. **This Mac** goes back to the local service.
+
+What the app hides or locks when it is connected to another Mac, and why: the service belongs to the Studio, so
+Start/Stop/Restart Service, Copy API Key and Open Log are gone (the panel's service-down card offers **Retry**
+instead); the output and Apple Books folders show the Studio's paths but are read-only ("Change these on the
+Studio"), because they name folders on the Studio's disk; Show in Finder, Open in Books and the Export menu are
+gone, because the files are on the Studio.
+
+- **Uploads.** *Import* sends the book file (an EPUB or PDF, at most 300 MB; an Apple Books package is zipped
+  first) to the Studio, which imports it and deletes the upload.
+- **iCloud books.** A book listed from Apple Books is the Studio's: when it is only in iCloud, the Studio's own Mac
+  downloads it (the app asks the Studio, not this Mac's Apple Books folder), and the app waits for the next scans.
+- **GPU graph.** The graph in the Rendering page comes from the Studio (its status carries `gpu_percent`); this Mac's
+  GPU isn't measured.
+- **When the Studio doesn't answer** the app says so by name and offers **Retry**.
+
+### Remote access and error codes
+
+The Studio's API (`/studio`) answers this Mac with the API token, and another Mac only through
+Tailscale Serve, from a login in `[auth] allowed_tailscale_logins`, with the **remote key**
+(`lectern remote-key`; see [TAILSCALE.md](TAILSCALE.md)). The API token is the Zotero key: it never
+opens `/studio` from another Mac (there, `/v1` and `/admin` take either key). Importing a book by its
+path (`POST /books` with `{path}`) and changing `output_dir` or `apple_books_dir` (`PATCH /settings`)
+work only on the Studio itself; a settings form that sends the folders back unchanged is fine.
+
+Two imports work from another Mac:
+
+- `POST /studio/books/upload`: the raw body is an EPUB or PDF (at most 300 MB) and `X-Filename` its
+  percent-encoded name (only its last part is used). Answers the book, like `POST /books`. Refusals:
+  400 `invalid_upload` (no name, hidden, control characters, over 255 bytes, other suffix), 413
+  `upload_too_large` (also at once when `Content-Length` is over the limit), 422 `import_failed`. The file
+  is kept in `uploads/` (0700) only while it is imported.
+- `POST /studio/discovered/{id}/download`: asks the Studio's iCloud (`brctl download`) to fetch a listed
+  book that is in iCloud. `{"requested": true}`, or `{"requested": false}` when the book is already on
+  the Studio, 404 for an unknown entry, 409 `download_refused` when macOS didn't start it.
+
+A request is remote when it carries `Tailscale-User-Login` or `X-Forwarded-For`, or a `Host` other
+than `127.0.0.1`, `localhost` or `[::1]` (any port). Refusals are `{"error": {message, type, param,
+code}}`; the app maps `code` to its message:
+
+| Status and code | Means |
+|---|---|
+| 403 `remote_not_configured` | remote access is off: the allowed-logins list is empty, the request did not come through Serve from your own (untagged) device, or the Studio has no remote key yet |
+| 403 `remote_key_required` | the request carried the API token (the Zotero key); the Studio needs the remote key |
+| 403 `local_only` | only the Studio itself can do this (import by path, change its folders) |
+| 403 `browse_off` | Browse on Studio is switched off on the Studio (`remote_browse`, changeable only there); not sent yet: Browse on Studio comes in a later update |
+| 403, no code | this Tailscale login is not in the allowed list |
+| 401, no code | a missing or wrong key (`WWW-Authenticate: Bearer`) |
+
+`GET /status` and the SSE `status` events also say who is calling and how busy the GPU is: `caller`
+(`"local"` or `"remote"`) and `gpu_percent` (0 to 100, from `ioreg`, read at most every 2 s and only
+when a remote caller asks; always `null` for a local caller, whose app reads IOKit itself, and `null`
+when `ioreg` gives no value). The cost of sampling is unmeasured; a hypothesis to test with
+`bench/priority_test.py` with and without a remote app connected.
+
+The log records each refusal as `remote=True|False`, the status and the code; never the login or a key.
+
 ### The library API
 
-All under `/studio` (this Mac only, with the API token, like the rest of the Studio):
+All under `/studio`, with the API token on this Mac or the remote key from another Mac (see above):
 
 | Method and path | Does |
 |---|---|

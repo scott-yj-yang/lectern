@@ -1,0 +1,37 @@
+import Foundation
+
+/// Which Studio-only controls the app shows. From another Mac they are hidden (or read-only): the service, its log
+/// and its folders belong to the Studio.
+public struct ControlsShown: Equatable, Sendable {
+    /// Start, Stop and Restart Service, Open Log, Copy API Key.
+    public var serviceControls: Bool
+    /// Show in Finder, Open in Books, the Export menu.
+    public var finderActions: Bool
+    /// The output and Apple Books folders in Settings.
+    public var folderSettingsEditable: Bool
+}
+
+extension ControlsShown {
+    public init(remote: Bool) {
+        self.init(serviceControls: !remote, finderActions: !remote, folderSettingsEditable: !remote)
+    }
+}
+
+/// What the app says when the service doesn't answer: this Mac's service, or the Studio over Tailscale.
+public enum ConnectionCopy {
+    public static func serviceDownTitle(remote: Bool) -> String {
+        remote ? "Can't reach the Studio" : "Service not running"
+    }
+
+    public static func serviceDownDetail(remote: Bool, host: String?) -> String {
+        guard remote else {
+            return "Zotero read-aloud and audiobooks need the Lectern service. Starting it uses no memory until a voice is needed."
+        }
+        return "Lectern on \(host ?? "the Studio") isn't answering. Check that the Studio is awake and connected to Tailscale."
+    }
+
+    public static func unreachable(remote: Bool) -> String {
+        remote ? "The Studio isn't answering. Check that it is awake and connected to Tailscale."
+               : "The Lectern service is not running."
+    }
+}

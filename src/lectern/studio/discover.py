@@ -18,6 +18,7 @@ import os
 import plistlib
 import posixpath
 import re
+import subprocess
 import threading
 import time
 import unicodedata
@@ -33,6 +34,7 @@ log = logging.getLogger("lectern.studio.discover")
 
 DEFAULT_DIR = "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"
 FILE = "discovery.json"
+BRCTL = "/usr/bin/brctl"
 AVAILABILITY = ("available", "in_icloud", "protected", "unreadable", "missing")
 ITUNES = "iTunesMetadata.plist"
 SCAN_ERRORS = {
@@ -350,6 +352,15 @@ def scan(folder: Path, previous: dict | None, *, books: list[dict], keep: set[st
 
 # ---- the runner --------------------------------------------------------------------------
 
+def request_icloud_download(path: Path, run=subprocess.run) -> bool:
+    """Asks macOS to download an evicted book from iCloud (`brctl download`). It only asks: the folder is never
+    written, and the download itself happens in the background."""
+    try:
+        return run([BRCTL, "download", str(path)], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def empty_index() -> dict:
     return {"scanned_at": None, "scan_error": None, "entries": {}}
 
@@ -360,8 +371,9 @@ class Discovery:
     It never touches a model or the job worker. One lock covers every read-modify-write of the index and a
     whole scan, so a scan and an import never interleave. Logs carry counts and ids only."""
 
-    def __init__(self, store, settings, library=None):
+    def __init__(self, store, settings, library=None, downloader=request_icloud_download):
         self.store, self.settings, self.library = store, settings, library
+        self.downloader = downloader
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -483,6 +495,12 @@ class Discovery:
 
     def path_of(self, entry_id: str) -> Path:
         return self.folder() / self.entry(entry_id)["name"]
+
+    def request_download(self, entry_id: str) -> bool:
+        """Asks iCloud (through `downloader`) to download a listed book to this Mac."""
+        ok = bool(self.downloader(self.path_of(entry_id)))
+        log.info("discovery: asked iCloud for entry %s: %s", entry_id, ok)
+        return ok
 
     def cover(self, entry_id: str) -> tuple[bytes, str] | None:
         """The cover image, read straight from the Apple Books folder and only from inside the entry."""

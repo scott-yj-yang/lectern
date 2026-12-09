@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 
 import pytest
-from conftest import TOKEN
+from conftest import LOCAL_URL, TOKEN
 
 from .conftest import make_epub, make_epub_folder
 from .test_pipelines import FakeChecker, FakeLLM
@@ -29,7 +29,7 @@ def api(settings, tmp_path):
                                                  "keep_awake": False,
                                                  "results_dir": tmp_path / "results",
                                                  "palette_path": Path(__file__).parent / "fixtures" / "cues.toml"})
-    with TestClient(app) as c:
+    with TestClient(app, base_url=LOCAL_URL) as c:
         c.headers.update({"Authorization": f"Bearer {TOKEN}"})
         yield c, tmp_path
 
@@ -54,12 +54,26 @@ def _wait_job(c, job_id, timeout=30):
 def test_status_shape(api):
     c, _ = api
     st = c.get("/studio/status").json()
-    assert set(st) == {"service", "models", "memory", "llm", "zotero", "policy", "job"}
+    assert set(st) == {"service", "models", "memory", "llm", "zotero", "policy", "job", "caller", "gpu_percent"}
     assert st["service"]["up"] is True and st["service"]["version"] == "0.2.0"
     assert set(st["memory"]) >= {"total_gb", "available_gb", "pressure", "drama3_gb", "llm_gb"}
     assert set(st["llm"]) == {"model", "identifier", "loaded", "reachable"}
     assert set(st["zotero"]) == {"active", "last_request_s_ago", "queued"} and st["job"] is None
     assert set(st["policy"]) == {"idle_unload_s", "pinned"}
+
+
+def test_status_says_who_calls_and_how_busy_the_gpu_is(api):
+    from conftest import remote_headers
+    c, _ = api
+    asked = []
+    c.app.state.studio.gpu = type("G", (), {"percent": lambda self: asked.append(1) or 42.0})()
+    st = c.get("/studio/status").json()
+    assert (st["caller"], st["gpu_percent"], asked) == ("local", None, [])     # local callers never sample
+    remote = c.get("/studio/status", headers=remote_headers()).json()
+    assert (remote["caller"], remote["gpu_percent"], len(asked)) == ("remote", 42.0, 1)
+    with c.stream("GET", "/studio/events?limit=1", headers=remote_headers()) as r:
+        data = [line for line in r.iter_lines() if line.startswith("data: ")][0]
+    assert json.loads(data[6:])["caller"] == "remote"
 
 
 def test_studio_requires_token(api):
@@ -227,10 +241,10 @@ def test_settings_roundtrip(api):
 
 
 def test_studio_refuses_tailnet_requests(api):
-    """I5: the Studio reads local files; it is for this Mac only, not for OpenReader's tailnet token."""
+    """I5: OpenReader's tailnet token never opens the Studio to another Mac; that takes the remote key."""
     c, _ = api
     r = c.get("/studio/status", headers={"Tailscale-User-Login": "owner@example.com"})
-    assert r.status_code == 403
+    assert (r.status_code, r.json()["error"]["code"]) == (403, "remote_key_required")
 
 
 def test_output_dir_must_be_in_home(api):

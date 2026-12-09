@@ -45,11 +45,6 @@ private func client(_ server: StubServer, token: String? = "secret-123\n") throw
               transport: { request in try await server.handle(request) })
 }
 
-private func bodyJSON(_ request: URLRequest?) -> [String: Any]? {
-    guard let data = request?.httpBody else { return nil }
-    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-}
-
 @Suite("API client")
 struct APIClientTests {
 

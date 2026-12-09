@@ -78,7 +78,7 @@ extension AppState {
             return
         }
         do {
-            let fresh = try await client.reading(bookID: bookID, sectionID: sectionID)
+            let fresh = try await fromService { try await $0.reading(bookID: bookID, sectionID: sectionID) }
             if readings[key] != fresh { readings[key] = fresh }
             if readingProblems[key] != nil { readingProblems[key] = nil }
             if fresh.needsAlignment, !alignAsked.contains(key) { await requestAlign(bookID: bookID, sectionID: sectionID) }
@@ -98,7 +98,7 @@ extension AppState {
         let key = Self.readingKey(bookID, sectionID)
         alignAsked.insert(key)
         do {
-            let job = try await client.align(bookID: bookID, sectionID: sectionID)
+            let job = try await fromService { try await $0.align(bookID: bookID, sectionID: sectionID) }
             alignJobs[job.id] = key
             readings[key]?.aligning = true
             merge(job)
@@ -211,7 +211,7 @@ extension AppState {
             if FileManager.default.isReadableFile(atPath: local.path) {
                 file = local
             } else if let url = audio.url {
-                file = try await client.downloadAudio(path: url)
+                file = try await fromService { try await $0.downloadAudio(path: url) }
             } else {
                 alert = "The chapter's audio file is missing (\(local.lastPathComponent))."
                 return

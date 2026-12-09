@@ -1,10 +1,15 @@
 """/studio/* — the HTTP API of the Audiobook Studio (contract: docs/superpowers/plans/
-2026-12-03-audiobook-studio.md, "API contract"). Same Bearer token as OpenReader."""
+2026-12-03-audiobook-studio.md, "API contract"). Callers on this Mac use OpenReader's Bearer token; other Macs
+come through Tailscale Serve from an allowed login with the remote key (`authorize_studio` in app.py).
+Endpoints that take or change Studio paths stay local-only (403 `local_only` for remote callers): importing a
+book by its path (`POST /studio/books`), and changing `output_dir` or `apple_books_dir` in `PATCH /studio/settings`."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import shutil
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -13,6 +18,8 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..remote import is_remote, log_refusal
+from . import uploads
 from .ingest import IngestError
 from .library_api import build_library_router
 from .pages import epub_resource, section_page
@@ -23,6 +30,9 @@ VERSION = "0.2.0"
 SETTINGS_KEYS = ("batch_holdoff_s", "enrich_holdoff_s", "output_dir", "asr_check", "llm_model", "default_voice",
                  "discover_apple_books", "apple_books_dir", "discover_interval_s")
 DISCOVERY_KEYS = ("discover_apple_books", "apple_books_dir", "discover_interval_s")
+LOCAL_ONLY_SETTINGS = ("output_dir", "apple_books_dir")   # the Studio's folders: changed only on the Studio
+
+log = logging.getLogger("lectern.studio.api")
 
 
 class ImportBody(BaseModel):
@@ -108,13 +118,7 @@ class SettingsBody(BaseModel):
 
 
 def build_router(services: StudioServices, authorize, api_error, started: float) -> APIRouter:
-    async def this_mac_only(request: Request) -> None:
-        # The Studio reads local files and writes audiobooks; v1 is for this Mac only. Requests
-        # through Tailscale Serve carry an identity header (Serve strips forged ones).
-        if "tailscale-user-login" in request.headers:
-            raise api_error(403, "The Audiobook Studio is available on this Mac only.", type_="permission_error")
-
-    router = APIRouter(prefix="/studio", dependencies=[Depends(authorize), Depends(this_mac_only)])
+    router = APIRouter(prefix="/studio", dependencies=[Depends(authorize)])
     store, runtime, settings, llm = services.store, services.runtime, services.settings, services.llm
     llm_cache: dict = {"at": 0.0, "value": {"loaded": False, "reachable": False, "gb": 0.0}}
 
@@ -122,6 +126,13 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         return services.manager
 
     # ---- helpers -----------------------------------------------------------------------
+
+    def local_only(request: Request) -> None:
+        """Refuse a remote caller. Called first, before anything that looks at the Studio's disk, so a refusal says
+        nothing about which paths exist."""
+        if is_remote(request.headers):
+            log_refusal(True, 403, "local_only")
+            raise api_error(403, "Only the Studio itself can do this.", type_="permission_error", code="local_only")
 
     def llm_state() -> dict:
         if time.monotonic() - llm_cache["at"] > 4:
@@ -156,7 +167,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         except KeyError:
             raise api_error(404, f"No job '{job_id}'.", param="job_id")
 
-    def status_payload() -> dict:
+    def status_payload(caller: str) -> dict:
         st = runtime.status()
         loaded = [{"key": k, "resident_gb": v["resident_gb"], "idle_s": v["idle_s"], "unloads_in_s": v["unloads_in_s"],
                    "pinned": v["pinned"]} for k, v in st["loaded_models"].items()]
@@ -179,7 +190,13 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                        "queued": st["queue_depth"]},
             "policy": {"idle_unload_s": policy.get("idle_unload_s"), "pinned": policy.get("pinned", False)},
             "job": active.to_summary() if active is not None and active.status not in ("done", "failed", "cancelled") else None,
+            "caller": caller,
+            # Only a remote app needs it: the app on the Studio reads IOKit itself, so local callers never sample.
+            "gpu_percent": services.gpu.percent() if caller == "remote" and services.gpu is not None else None,
         }
+
+    def caller_of(request: Request) -> str:
+        return "remote" if is_remote(request.headers) else "local"
 
     def studio_settings() -> dict:
         return {k: settings.studio.get(k) for k in SETTINGS_KEYS}
@@ -187,11 +204,12 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
     # ---- status and events -------------------------------------------------------------
 
     @router.get("/status")
-    async def status():
-        return await asyncio.to_thread(status_payload)
+    async def status(request: Request):
+        return await asyncio.to_thread(status_payload, caller_of(request))
 
     @router.get("/events")
     async def events(request: Request, limit: int | None = None):
+        caller = caller_of(request)
         q = manager().subscribe()
 
         async def stream():
@@ -203,7 +221,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                         break
                     now = time.monotonic()
                     if now >= next_status:
-                        payload = json.dumps(await asyncio.to_thread(status_payload))
+                        payload = json.dumps(await asyncio.to_thread(status_payload, caller))
                         next_status = now + 2.0
                         if payload != last_status:
                             last_status = payload
@@ -230,7 +248,8 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         return {"books": [book_json(b) for b in await asyncio.to_thread(store.books)]}
 
     @router.post("/books")
-    async def import_book(body: ImportBody):
+    async def import_book(body: ImportBody, request: Request):
+        local_only(request)
         path = Path(body.path).expanduser()
         if not path.is_absolute():
             raise api_error(400, "Give the absolute path of an EPUB or PDF file.", param="path")
@@ -246,6 +265,31 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             raise api_error(422, str(exc), param="path")
         except OSError as exc:  # unreadable (permissions, iCloud): say so instead of a bare 500
             raise api_error(422, f"Couldn't read '{path.name}': {exc.strerror or exc}.", param="path")
+        return book_json(book)
+
+    @router.post("/books/upload")
+    async def upload_book(request: Request):
+        """Open to remote callers: the body is the book (raw), `X-Filename` its name."""
+        declared = request.headers.get("content-length", "")
+        path = None
+        try:
+            name = uploads.upload_name(request.headers.get("x-filename"))
+            if declared.isdigit() and int(declared) > uploads.MAX_UPLOAD_BYTES:
+                raise uploads.UploadError(413, "upload_too_large", uploads.TOO_LARGE)
+            path = await uploads.save_upload(request.stream(), store.path("uploads"), name)
+            size = path.stat().st_size
+            book = await asyncio.to_thread(store.import_book, path)
+        except uploads.UploadError as exc:
+            raise api_error(exc.status, str(exc), code=exc.code)
+        except IngestError as exc:
+            raise api_error(422, str(exc), code="import_failed")
+        except Exception as exc:   # the message could carry a title or a path: log the type only
+            log.warning("upload import failed: %s", type(exc).__name__)
+            raise api_error(422, "The Studio couldn't read this book.", code="import_failed")
+        finally:
+            if path is not None:
+                shutil.rmtree(path.parent, ignore_errors=True)
+        log.info("upload: %d bytes -> book %s", size, book.id)
         return book_json(book)
 
     @router.get("/books/{book_id}")
@@ -559,8 +603,13 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         return studio_settings()
 
     @router.patch("/settings")
-    async def patch_settings(body: SettingsBody):
+    async def patch_settings(body: SettingsBody, request: Request):
         changes = {k: v for k, v in body.model_dump().items() if v is not None}
+        for key in LOCAL_ONLY_SETTINGS:   # the app sends its whole form back: an unchanged folder is no change
+            if key in changes and changes[key] == settings.studio.get(key):
+                del changes[key]
+        if any(key in changes for key in LOCAL_ONLY_SETTINGS):
+            local_only(request)
         if "output_dir" in changes:
             target = Path(changes["output_dir"]).expanduser().resolve()
             if not target.is_relative_to(Path.home().resolve()):

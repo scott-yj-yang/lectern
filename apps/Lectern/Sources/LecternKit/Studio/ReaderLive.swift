@@ -157,7 +157,7 @@ extension AppState {
                 live = session
                 return
             }
-            session.failure = Self.liveProblem(error)
+            session.failure = Self.liveProblem(error, remote: isRemote)
             live = session
         }
     }
@@ -208,8 +208,10 @@ extension AppState {
         let key = "\(document.id)#0"
         guard liveAhead[key] == nil, live?.documentID != document.id else { return }
         do {
-            let piece = try await client.live(bookID: book.id, sectionID: next.id, paragraphID: first.paragraphID,
-                                              startSentence: first.start, endSentence: first.end, voice: session.requestedVoice)
+            let piece = try await fromService {
+                try await $0.live(bookID: book.id, sectionID: next.id, paragraphID: first.paragraphID,
+                                  startSentence: first.start, endSentence: first.end, voice: session.requestedVoice)
+            }
             let file = piece.audio.isEmpty ? nil : Self.writeLiveAudio(piece)
             liveAhead = [key: LiveAudio(sentences: piece.sentences, durationS: piece.durationS, file: file)]
         } catch {
@@ -218,11 +220,12 @@ extension AppState {
     }
 
     /// What the player says when a piece couldn't be read.
-    static func liveProblem(_ error: any Error) -> String {
+    static func liveProblem(_ error: any Error, remote: Bool = false) -> String {
         switch error as? APIClientError {
+        case .refused(let refusal)?: return refusal.message
         case .http(404, _)?: return "This service can't read live yet: restart it after updating Lectern."
         case .http(_, let message)?: return message
-        case .unreachable?: return "The Lectern service is not running."
+        case .unreachable?: return ConnectionCopy.unreachable(remote: remote)
         case .unauthorized?: return "The service rejected the API key."
         default: return error.localizedDescription
         }

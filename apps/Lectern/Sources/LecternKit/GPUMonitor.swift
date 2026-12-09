@@ -67,6 +67,24 @@ public final class FixedGPUSource: GPUUtilizationSource, @unchecked Sendable {
     }
 }
 
+/// The Studio's GPU utilization as its status reports it (`gpu_percent`): the app on another Mac can't read the
+/// Studio's IOKit, so the status stream feeds this and the monitor samples it like any other source.
+public final class StatusGPUSource: GPUUtilizationSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: Double?
+
+    public init() {}
+
+    /// The newest `gpu_percent` (nil: the Studio couldn't read it, or there is no status).
+    public func update(_ percent: Double?) {
+        lock.withLock { last = percent }
+    }
+
+    public func utilization() -> Double? {
+        lock.withLock { last }
+    }
+}
+
 /// GPU utilization now and over the last 10 minutes, sampled every 2 s while the app runs (one
 /// registry read off the main thread each time).
 @MainActor @Observable
@@ -79,7 +97,9 @@ public final class GPUMonitor {
     /// False once a read failed (no accelerator found): the page says so instead of a 0 %.
     public private(set) var isAvailable = true
 
-    @ObservationIgnored private let source: any GPUUtilizationSource
+    @ObservationIgnored private var source: any GPUUtilizationSource
+    /// Bumped by `setSource`: a reading from the source before is dropped.
+    @ObservationIgnored private var sourceGeneration = 0
     @ObservationIgnored private var task: Task<Void, Never>?
 
     /// `history`: samples to start with (demo and snapshots).
@@ -106,10 +126,21 @@ public final class GPUMonitor {
         task = nil
     }
 
+    /// Reads from another source from now on (the app switched between this Mac and the Studio); the history of the
+    /// old one is cleared.
+    public func setSource(_ source: any GPUUtilizationSource) {
+        self.source = source
+        sourceGeneration += 1
+        history = SampleBuffer(capacity: Self.historyLength)
+        isAvailable = true
+    }
+
     /// Reads the source once and records it.
     public func sampleNow() async {
         let source = self.source
+        let generation = sourceGeneration
         let value = await Task.detached(priority: .utility) { source.utilization() }.value
+        guard generation == sourceGeneration else { return }
         if let value {
             isAvailable = true
             history.append(value)

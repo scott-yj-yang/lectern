@@ -566,9 +566,23 @@ public enum PreviewData {
     /// An AppState filled with the data above (no network).
     @MainActor
     public static func appState(status: StudioStatus? = PreviewData.status, connection: ConnectionState = .live,
-                                tab: StudioTab = .tune) -> AppState {
-        let state = AppState(client: APIClient(baseURL: URL(string: "http://127.0.0.1:9")!), preview: true,
-                             gpuHistory: status?.job != nil ? gpuHistory : [])
+                                tab: StudioTab = .tune, remote: Bool = false) -> AppState {
+        var client = APIClient(baseURL: URL(string: "http://127.0.0.1:9")!)
+        // Never this Mac's real remote.key: a path in the temp folder that holds no key (or, remote, the demo key).
+        // One fixed path each, so runs don't pile up files.
+        let demoDir = FileManager.default.temporaryDirectory
+        var keyStore = RemoteKeyStore(url: demoDir.appendingPathComponent("lectern-demo-no-key/remote.key"))
+        var status = status
+        if remote {
+            // A saved key in the demo folder; the same store is the app's, so Settings
+            // shows "Saved: paste a new one to replace it".
+            keyStore = RemoteKeyStore(url: demoDir.appendingPathComponent("lectern-demo-remote/remote.key"))
+            try? keyStore.save("demo-remote-key")
+            client = APIClient(baseURL: URL(string: "https://mac-studio.example.ts.net")!, token: .remoteKey(keyStore))
+            status?.caller = .remote
+        }
+        let state = AppState(client: client, preview: true, gpuHistory: status?.job != nil ? gpuHistory : [],
+                             remoteKeyStore: keyStore)
         state.status = status
         state.connection = connection
         state.books = books

@@ -300,7 +300,7 @@ private struct NowRenderingCard: View {
                 } label: { Label("Open Book", systemImage: "book") }
                     .help("This render on the book's Render page")
             }
-            if let folder = job.output?.folder ?? book?.output.folder {
+            if state.controls.finderActions, let folder = job.output?.folder ?? book?.output.folder {
                 Button { Finder.reveal(URL(fileURLWithPath: (folder as NSString).expandingTildeInPath)) } label: {
                     Label("Show in Finder", systemImage: "folder")
                 }
@@ -829,14 +829,14 @@ private struct HistoryRow: View {
                     }
                     .help("This render's chapters and log on the book's Render page")
                 }
-                if let folder = job.output?.folder {
+                if state.controls.finderActions, let folder = job.output?.folder {
                     Button { Finder.reveal(URL(fileURLWithPath: (folder as NSString).expandingTildeInPath)) } label: {
                         Image(systemName: "folder")
                     }
                     .help("Show in Finder")
                     .accessibilityLabel("Show \(job.displayTitle) in Finder")
                 }
-                if let m4b = job.output?.m4b, job.status == .done {
+                if state.controls.finderActions, let m4b = job.output?.m4b, job.status == .done {
                     Button { ExportMenu.openInBooks(URL(fileURLWithPath: (m4b as NSString).expandingTildeInPath)) } label: {
                         Image(systemName: "book")
                     }

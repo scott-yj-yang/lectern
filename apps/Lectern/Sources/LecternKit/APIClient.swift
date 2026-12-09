@@ -1,11 +1,38 @@
 import Foundation
 import os
 
+/// Why the service (or its Tailscale front) refused a request, with the app's fixed copy for each.
+/// The first four come from the service's `error.code`; the last two are the app's reading of a bare 401/403 from a remote service.
+public enum Refusal: String, Sendable, Equatable, CaseIterable {
+    case remoteKeyRequired = "remote_key_required"
+    case remoteNotConfigured = "remote_not_configured"
+    case localOnly = "local_only"
+    case browseOff = "browse_off"
+    case badRemoteKey = "bad_remote_key"
+    case loginNotAllowed = "login_not_allowed"
+
+    public var message: String {
+        switch self {
+        case .remoteKeyRequired: return "This key is the Zotero key; paste the remote key from `lectern remote-key`."
+        case .remoteNotConfigured: return "The Studio isn't set up for remote access yet: on the Studio, run `lectern remote-key` and add your Tailscale login to allowed_tailscale_logins (docs/TAILSCALE.md)."
+        case .localOnly: return "Only the Studio itself can do this."
+        case .browseOff: return "Browse on Studio is off. Turn it on in Settings on the Studio."
+        case .badRemoteKey: return "The Studio didn't accept the remote key. Paste it again from `lectern remote-key --show` on the Studio."
+        case .loginNotAllowed: return "Your Tailscale login isn't allowed on the Studio (allowed_tailscale_logins in its config/local.toml)."
+        }
+    }
+
+    /// Codes the service sends; the two app-side cases are never read from an answer.
+    static let serviceCodes: [Refusal] = [.remoteKeyRequired, .remoteNotConfigured, .localOnly, .browseOff]
+}
+
 public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
     /// The service did not answer (not running, wrong port, …).
     case unreachable(String)
     /// 401/403: the token file is missing or does not match the service.
     case unauthorized
+    /// A refusal with its own fixed message (remote key, login, local-only, Browse off).
+    case refused(Refusal)
     /// Any other non-2xx answer, with the service's own message.
     case http(status: Int, message: String)
     case decoding(String)
@@ -14,6 +41,7 @@ public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
         switch self {
         case .unreachable: return "The Lectern service is not running."
         case .unauthorized: return "The service rejected the API key (~/Library/Application Support/lectern/api.token)."
+        case .refused(let refusal): return refusal.message
         case .http(_, let message): return message
         case .decoding(let path): return "The service's answer to \(path) wasn't understood (details in Console)."
         }
@@ -22,6 +50,25 @@ public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
 
 /// Sends one HTTP request. The default uses URLSession; tests inject a stub.
 public typealias HTTPTransport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
+
+/// Where the Bearer token comes from: the local service's api.token, or the remote key file. Read on every request.
+public struct TokenProvider: Sendable {
+    public let fileURL: URL
+    public let isRemoteKey: Bool
+
+    public static func apiToken(_ url: URL = APIClient.defaultTokenURL) -> TokenProvider {
+        TokenProvider(fileURL: url, isRemoteKey: false)
+    }
+    public static func remoteKey(_ store: RemoteKeyStore = .standard) -> TokenProvider {
+        TokenProvider(fileURL: store.url, isRemoteKey: true)
+    }
+
+    public func read() -> String? {
+        guard let raw = try? String(contentsOf: fileURL, encoding: .utf8) else { return nil }
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return token.isEmpty ? nil : token
+    }
+}
 
 /// Talks to the Lectern service (plan: API contract). Every request carries the Bearer token
 /// read from the service's token file; the token never goes into a URL (audio is downloaded with
@@ -34,14 +81,22 @@ public actor APIClient {
     }
 
     public nonisolated let baseURL: URL
-    public nonisolated let tokenURL: URL
+    public nonisolated let tokenProvider: TokenProvider
+    /// The file the token is read from (api.token, or remote.key for a remote client).
+    public nonisolated var tokenURL: URL { tokenProvider.fileURL }
+    /// True when this client talks to another Mac with the remote key.
+    public nonisolated var isRemote: Bool { tokenProvider.isRemoteKey }
     private let transport: HTTPTransport
+
+    public init(baseURL: URL = APIClient.defaultBaseURL, token: TokenProvider, transport: HTTPTransport? = nil) {
+        self.baseURL = baseURL
+        self.tokenProvider = token
+        self.transport = transport ?? Self.urlSessionTransport()
+    }
 
     public init(baseURL: URL = APIClient.defaultBaseURL, tokenURL: URL = APIClient.defaultTokenURL,
                 transport: HTTPTransport? = nil) {
-        self.baseURL = baseURL
-        self.tokenURL = tokenURL
-        self.transport = transport ?? Self.urlSessionTransport()
+        self.init(baseURL: baseURL, token: .apiToken(tokenURL), transport: transport)
     }
 
     private static func urlSessionTransport() -> HTTPTransport {
@@ -59,11 +114,7 @@ public actor APIClient {
     // MARK: Requests
 
     /// The token, re-read every time so a rotated key is picked up without restarting the app.
-    public nonisolated func token() -> String? {
-        guard let raw = try? String(contentsOf: tokenURL, encoding: .utf8) else { return nil }
-        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return token.isEmpty ? nil : token
-    }
+    public nonisolated func token() -> String? { tokenProvider.read() }
 
     /// Absolute URL of a route (no credentials in it).
     public nonisolated func url(path: String, query: [URLQueryItem] = []) -> URL {
@@ -106,9 +157,21 @@ public actor APIClient {
         }
         switch response.statusCode {
         case 200..<300: return (data, response)
-        case 401, 403: throw APIClientError.unauthorized
+        case 401, 403: throw Self.authError(status: response.statusCode, data: data, remote: isRemote)
         default: throw APIClientError.http(status: response.statusCode, message: Self.message(from: data, status: response.statusCode))
         }
+    }
+
+    /// A 401/403: a code the service knows becomes its refusal; else a remote client reads a bare 401 as a refused remote
+    /// key and a bare 403 as a login the Studio doesn't allow; a local client keeps `.unauthorized` (the api.token).
+    static func authError(status: Int, data: Data, remote: Bool) -> APIClientError {
+        if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let error = obj["error"] as? [String: Any], let code = error["code"] as? String,
+           let refusal = Refusal.serviceCodes.first(where: { $0.rawValue == code }) {
+            return .refused(refusal)
+        }
+        if remote { return .refused(status == 401 ? .badRemoteKey : .loginNotAllowed) }
+        return .unauthorized
     }
 
     /// FastAPI `{"detail": "…"}` / `{"detail": [{"msg": …}]}` or the service's `{"error": {"message": …}}`.
@@ -176,6 +239,18 @@ public actor APIClient {
 
     public func importBook(path: String) async throws -> Book {
         try await send(Book.self, "POST", "/studio/books", json: ImportBody(path: path), timeout: 300)
+    }
+
+    /// Sends a book file to the Studio (`POST /studio/books/upload`, the raw bytes; the name travels percent-encoded
+    /// in `X-Filename`). The answer is the same as an import's.
+    public func uploadBook(fileURL: URL, name: String) async throws -> Book {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "/&")
+        var req = request("POST", "/studio/books/upload", timeout: 600)
+        req.httpBody = try Data(contentsOf: fileURL, options: .mappedIfSafe)
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.setValue(name.addingPercentEncoding(withAllowedCharacters: allowed) ?? "", forHTTPHeaderField: "X-Filename")
+        return try decode(Book.self, try await perform(req), "/studio/books/upload")
     }
 
     public func book(id: String) async throws -> Book {
@@ -249,6 +324,11 @@ public actor APIClient {
     /// Imports a listed Apple Books book (opening it); the same book on a second call.
     public func importDiscovered(_ key: String) async throws -> Book {
         try await send(Book.self, "POST", "/studio/discovered/\(key)/import", json: Empty(), timeout: 300)
+    }
+
+    /// Asks the Studio's iCloud to download a listed book that is not on its disk; whether it started.
+    public func requestDiscoveredDownload(_ key: String) async throws -> Bool {
+        try await send(RequestedResponse.self, "POST", "/studio/discovered/\(key)/download", json: Empty()).requested
     }
 
     /// Removes a listed book from the library (Apple Books keeps it; scans don't bring it back).
@@ -395,8 +475,13 @@ public actor APIClient {
         try await get(StudioPrefs.self, "/studio/settings")
     }
 
-    public func updatePrefs(_ prefs: StudioPrefs) async throws -> StudioPrefs {
-        try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: prefs)
+    /// `omitting`: wire keys left out of the body (the service changes only the keys it is sent).
+    public func updatePrefs(_ prefs: StudioPrefs, omitting keys: [String] = []) async throws -> StudioPrefs {
+        guard !keys.isEmpty else { return try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: prefs) }
+        var body = (try JSONSerialization.jsonObject(with: StudioJSON.encode(prefs)) as? [String: Any]) ?? [:]
+        for key in keys { body.removeValue(forKey: key) }
+        let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+        return try decode(StudioPrefs.self, try await perform(request("PATCH", "/studio/settings", body: data)), "/studio/settings")
     }
 
     /// Applies and persists the idle-unload time for every model (like the old menu's submenu).
@@ -486,6 +571,13 @@ private struct OpenedBody: Encodable { let opened: Bool }
 private struct TagRenameBody: Encodable { let from: String; let to: String }
 private struct ChangedResponse: Decodable { let changed: Int }
 private struct ShownResponse: Decodable { let shown: Int }
+private struct RequestedResponse: Decodable {
+    let requested: Bool
+    private enum CodingKeys: String, CodingKey { case requested }
+    init(from decoder: any Decoder) throws {
+        requested = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Bool.self, forKey: .requested) ?? false
+    }
+}
 private struct LibraryItemsResponse: Decodable {
     let items: [LibraryItem]
     init(from decoder: any Decoder) throws {

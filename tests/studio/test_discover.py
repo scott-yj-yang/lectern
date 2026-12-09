@@ -288,3 +288,13 @@ def test_links_hiding_and_covers(tmp_path):
     d.hide(a); d.hide(z)
     assert d.scan_now()["removed"] == 2 and d.entry(a)["removed"] is True
     assert d.unhide_all() == 2 and not d.entry(a)["removed"]
+
+
+def test_request_icloud_download_only_asks_brctl(tmp_path):
+    from lectern.studio.discover import request_icloud_download
+    seen = []
+
+    class R:
+        returncode = 0
+    assert request_icloud_download(tmp_path / "Cloud.epub", run=lambda argv, **k: seen.append(argv) or R()) is True
+    assert seen == [["/usr/bin/brctl", "download", str(tmp_path / "Cloud.epub")]]

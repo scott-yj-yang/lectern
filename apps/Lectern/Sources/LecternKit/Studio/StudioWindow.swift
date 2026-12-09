@@ -50,7 +50,7 @@ public struct StudioWindow: View {
                 Button(action: importWithPanel) { Label("Import", systemImage: "plus") }
                     .keyboardShortcut("o", modifiers: .command)
                     .help("Import an EPUB or PDF (⌘O)")
-                ExportMenu(book: showsBook ? state.selectedBook : nil)
+                if state.controls.finderActions { ExportMenu(book: showsBook ? state.selectedBook : nil) }
             }
         }
         .frame(minWidth: 1000, minHeight: 600)
@@ -118,13 +118,19 @@ public struct StudioWindow: View {
             case .render: RenderView(book: book)
             }
         } else if !state.serviceUp {
+            let remote = state.isRemote
             ContentUnavailableView {
-                Label("Service not running", systemImage: "power.circle")
+                Label(ConnectionCopy.serviceDownTitle(remote: remote), systemImage: remote ? "network.slash" : "power.circle")
             } description: {
-                Text("The Studio talks to the Lectern service on this Mac.")
+                Text(remote ? ConnectionCopy.serviceDownDetail(remote: true, host: state.client.baseURL.host)
+                            : "The Studio talks to the Lectern service on this Mac.")
             } actions: {
-                Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                    .disabled(state.actionNote != nil)
+                if remote {
+                    Button("Retry") { Task { await state.refreshStatus() } }
+                } else {
+                    Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
+                        .disabled(state.actionNote != nil)
+                }
             }
         } else if state.status?.isLegacy == true {
             ContentUnavailableView("The Studio needs Lectern 0.2", systemImage: "arrow.triangle.2.circlepath",
