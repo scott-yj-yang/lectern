@@ -313,7 +313,7 @@ git commit -m "Library: reading status and tags for books and listed Apple Books
   - **Fallbacks:** a missing title uses the name without its extension; a missing author is `None`.
   - **A `cover_path` that doesn't resolve inside the entry** is stored as None.
 
-- [ ] **Step 1: Add fixture builders to `tests/studio/conftest.py`**
+- [x] **Step 1: Add fixture builders to `tests/studio/conftest.py`**
 
 - `make_apple_books(tmp_path) -> Path` creates `tmp_path / "AppleBooks"` (0700) and returns it.
 - `make_epub_folder` and `make_epub` gain `cover: bool = False`: write `OEBPS/cover.jpg` (any bytes) plus a manifest
@@ -322,7 +322,7 @@ git commit -m "Library: reading status and tags for books and listed Apple Books
 - `make_placeholder(folder, real_name, size=1234)` writes `."<real_name>".icloud` as a binary plist
   `{"NSURLNameKey": real_name, "NSURLFileSizeKey": size}`.
 
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 2: Write the failing tests**
 
 ```python
 def _scan(folder, previous=None, books=(), keep=(), now=100.0, read=None):
@@ -431,19 +431,19 @@ def test_a_scan_changes_nothing_in_the_folder(tmp_path):
 
 The cover test's replacement must match the attribute your `cover=True` fixture writes; adjust the literal to it.
 
-- [ ] **Step 3: Run them to see them fail**
+- [x] **Step 3: Run them to see them fail**
 
 Run: `uv run pytest -q tests/studio/test_discover.py`
 Expected: FAIL (`ModuleNotFoundError: lectern.studio.discover`).
 
-- [ ] **Step 4: Implement `real_name`, `entry_id`, `match_key`, `scan` and `_read` in `discover.py`**
+- [x] **Step 4: Implement `real_name`, `entry_id`, `match_key`, `scan` and `_read` in `discover.py`**
 
-- [ ] **Step 5: Run the tests**
+- [x] **Step 5: Run the tests**
 
 Run: `uv run pytest -q tests/studio/test_discover.py`
 Expected: 10 passed.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/lectern/studio/discover.py tests/studio/test_discover.py tests/studio/conftest.py
