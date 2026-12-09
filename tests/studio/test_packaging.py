@@ -130,15 +130,19 @@ def test_rebuild_now_waits_for_the_background_run_and_its_follow_up():
     pool.rebuild("m", bg)  # one follow-up request
     threading.Timer(0.1, gate.set).start()
     final_thread = []
+    result = []
 
     def final():
         order.append("final")
         final_thread.append(threading.get_ident())
         return "final"
 
-    result = pool.rebuild_now("m", final)
-    assert result == "final" and order == ["bg", "bg", "final"]
-    assert final_thread == [threading.get_ident()]
+    helper = threading.Thread(target=lambda: result.append(pool.rebuild_now("m", final)), daemon=True)
+    helper.start()
+    helper.join(T)
+    assert not helper.is_alive()
+    assert result == ["final"] and order == ["bg", "bg", "final"]
+    assert final_thread == [helper.ident]  # ran in the caller's thread, not a pool worker
 
 
 def test_a_rebuild_asked_for_during_rebuild_now_runs_once_after_it():
@@ -187,7 +191,11 @@ def test_a_failing_rebuild_does_not_stop_the_next_one():
 
     pool.rebuild("m", boom)
     assert failed.wait(2)
-    assert _until(lambda: pool.rebuild_now("m", lambda: True) is True)
+    got = []
+    helper = threading.Thread(target=lambda: got.append(pool.rebuild_now("m", lambda: True)), daemon=True)
+    helper.start()
+    helper.join(T)
+    assert not helper.is_alive() and got == [True]  # a failed run must not leave the key busy
     pool.rebuild("m", later_ran.set)
     assert later_ran.wait(2)
 

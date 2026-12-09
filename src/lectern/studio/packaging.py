@@ -11,6 +11,7 @@ work that may need that worker.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import queue
 import threading
@@ -116,7 +117,7 @@ class PackagePool:
             try:
                 fn()
             except BaseException:
-                log.exception("rebuild of %s failed", key)
+                log.exception("rebuild %s failed", hashlib.sha1(key.encode()).hexdigest()[:10])
             with self._cond:
                 if not st.again:
                     st.busy = False
