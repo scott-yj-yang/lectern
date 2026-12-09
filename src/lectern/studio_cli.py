@@ -15,8 +15,9 @@ from . import control
 from .control import ControlError, UsageError
 
 TIMED_OUT = 124
-COMMANDS = ("import", "books", "reingest", "sections", "include", "exclude", "render", "jobs", "job", "wait",
-            "pause", "resume", "cancel", "queue", "takes", "delete", "outputs", "transcripts", "calibrate", "status")
+COMMANDS = ("import", "books", "reingest", "repackage", "sections", "include", "exclude", "render", "jobs", "job",
+            "wait", "pause", "resume", "cancel", "queue", "takes", "delete", "outputs", "transcripts", "calibrate",
+            "status")
 PAST = {"pause": "paused", "resume": "resumed", "cancel": "cancelled"}
 
 
@@ -34,6 +35,11 @@ def add_parsers(ss) -> None:
     x.add_argument("-r", "--recursive", action="store_true", help="also search the folders' subfolders")
     cmd("books", "the library: each book's status and how many sections are rendered, to do, need attention")
     cmd("reingest", "read a book again from its stored copy (after a fix to how books are read)").add_argument("book")
+    x = cmd("repackage", "rebuild a rendered book's chapter files and .m4b with the current pauses (nothing is "
+                         "narrated again)")
+    x.add_argument("book")
+    x.add_argument("--wait", action="store_true", help="wait for the job to finish")
+    x.add_argument("--timeout", type=float, help="with --wait: give up after this many seconds (exit 124)")
     cmd("sections", "a book's sections: id, title, words, included, state, still to do").add_argument("book")
     for name, verb in (("include", "include"), ("exclude", "leave out")):
         x = cmd(name, f"{verb} sections of a book (ids, ranges like s03-s07, comma lists)")
@@ -52,7 +58,7 @@ def add_parsers(ss) -> None:
     x = cmd("jobs", "jobs, newest first")
     x.add_argument("--book")
     x.add_argument("--status", help="comma list: queued, running, waiting, paused, done, failed, cancelled, unfinished")
-    x.add_argument("--kind", help="comma list: render, take, align, calibrate")
+    x.add_argument("--kind", help="comma list: render, take, align, calibrate, repackage")
     x.add_argument("--limit", type=int)
     x = cmd("job", "one job: chapters, recent events, ETA")
     x.add_argument("job")
@@ -208,6 +214,22 @@ def h_reingest(a, api, _poll) -> int:
     else:
         print(f"{b['id']}  {b['title']} — {b['author']}: read again ({b['sections']} sections)")
     return 0
+
+
+def h_repackage(a, api, poll_s) -> int:
+    job = control.shape_job(control.call(api, "POST", f"/studio/books/{control._q(a.book)}/repackage"))
+    if not a.json:
+        print(f"repackage job {job['id']} queued: {job.get('book_title') or job['book_id']}")
+    if not a.wait:
+        if a.json:
+            emit(job)
+        return 0
+    res = _wait(api, [job["id"]], a.timeout, poll_s)
+    if a.json:
+        emit({**job, "wait": res})
+    else:
+        _print_finished(res)
+    return _wait_code(res)
 
 
 def h_sections(a, api, _poll) -> int:
@@ -469,9 +491,9 @@ def h_status(a, api, _poll) -> int:
     return 0
 
 
-HANDLERS = {"import": h_import, "books": h_books, "reingest": h_reingest, "sections": h_sections,
-            "include": h_include, "exclude": h_include, "render": h_render, "jobs": h_jobs, "job": h_job,
-            "wait": h_wait, "pause": h_job_action, "resume": h_job_action, "cancel": h_job_action,
+HANDLERS = {"import": h_import, "books": h_books, "reingest": h_reingest, "repackage": h_repackage,
+            "sections": h_sections, "include": h_include, "exclude": h_include, "render": h_render, "jobs": h_jobs,
+            "job": h_job, "wait": h_wait, "pause": h_job_action, "resume": h_job_action, "cancel": h_job_action,
             "queue": h_queue, "takes": h_takes, "delete": h_delete, "outputs": h_outputs,
             "transcripts": h_transcripts, "calibrate": h_calibrate, "status": h_status}
 

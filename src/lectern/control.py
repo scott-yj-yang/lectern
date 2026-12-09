@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 TERMINAL = ("done", "failed", "cancelled")
 STATUSES = ("queued", "running", "waiting", "paused", "done", "failed", "cancelled")
-KINDS = ("render", "take", "align", "calibrate")
+KINDS = ("render", "take", "align", "calibrate", "repackage")
 IN_PROGRESS = ("rendering", "queued", "paused")       # a section's render_state that locks it
 ATTENTION = ("failed", "missing", "issues")
 BOOK_SUFFIXES = (".epub", ".pdf")

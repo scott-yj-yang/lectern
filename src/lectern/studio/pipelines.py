@@ -951,7 +951,8 @@ def unit_spans(units: list[Unit], units_dir: Path, gaps: list[float] | None = No
     return unit_layout(units, units_dir, gaps)[0]
 
 
-def assemble_units(units: list[Unit], units_dir: Path, *, gaps: list[float] | None = None) -> tuple[np.ndarray, int, list]:
+def assemble_units(units: list[Unit], units_dir: Path, *,
+                   gaps: list[float] | None = None) -> tuple[np.ndarray, int, list]:
     """Concatenate stored units, each followed by its gap (`gaps`, one per unit; None: the units'
     own pauses and none after the last); returns audio, sr, per-unit (start, end)."""
     pieces, spans, t, sr = [], [], 0.0, 44100
