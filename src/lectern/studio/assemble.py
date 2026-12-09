@@ -4,6 +4,7 @@ chapter markers and cover art."""
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import subprocess
@@ -17,6 +18,9 @@ from ..audio import ffmpeg_path
 LOUDNORM = "I=-18:TP=-1.5:LRA=11"   # measurement pass only
 TARGET_LUFS = -18.0
 PEAK_DB = -1.5
+# Chapters: AAC at 128 kb/s. 64 kb/s left coding noise only 8.8 dB under the voice at 4-12 kHz on a
+# narrated paragraph; Apple's encoder at 128 kb/s, 22.1 dB (results/AAC_QUALITY.md).
+AAC_BITRATE = "128k"
 
 
 def _run(cmd: list[str], data: bytes | None = None) -> subprocess.CompletedProcess:
@@ -83,11 +87,23 @@ def concat(pieces: list[np.ndarray]) -> np.ndarray:
     return np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.float32)
 
 
+@functools.cache
+def aac_encoder() -> str:
+    """Apple's AudioToolbox AAC encoder when this ffmpeg has it (macOS builds do), else ffmpeg's own."""
+    listed = subprocess.run([ffmpeg_path(), "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+    return "aac_at" if re.search(r"^\s*\S+\s+aac_at\b", listed, re.M) else "aac"
+
+
+def audio_encoding() -> str:
+    """What chapter files are encoded with now, as package records name it ("aac_at-128k")."""
+    return f"{aac_encoder()}-{AAC_BITRATE}"
+
+
 def encode_m4a(audio: np.ndarray, sr: int, out: Path, *, title: str, album: str, artist: str,
                track: int | None = None) -> float:
     """Loudness normalization to -18 LUFS: measure (EBU R128), apply one linear gain, then a
     peak limiter at -1.5 dBFS (loudnorm's dynamic mode drifted 1.2 dB on wide-range input).
-    AAC 64 kb/s mono."""
+    AAC 128 kb/s mono (`aac_encoder`)."""
     raw = np.ascontiguousarray(audio, dtype="<f4").tobytes()
     head = [ffmpeg_path(), "-hide_banner", "-nostats", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0"]
     first = subprocess.run(head + ["-af", f"loudnorm={LOUDNORM}:print_format=json", "-f", "null", "-"],
@@ -103,7 +119,7 @@ def encode_m4a(audio: np.ndarray, sr: int, out: Path, *, title: str, album: str,
             "-metadata", "genre=Audiobook"]
     if track is not None:
         meta += ["-metadata", f"track={track}"]
-    _run(head + ["-af", chain, "-ar", str(sr), "-c:a", "aac", "-b:a", "64k", "-ac", "1",
+    _run(head + ["-af", chain, "-ar", str(sr), "-c:a", aac_encoder(), "-b:a", AAC_BITRATE, "-ac", "1",
                  *meta, "-movflags", "+faststart", "-f", "mp4", "-y", str(tmp)], raw)
     tmp.replace(out)
     return round(len(audio) / sr, 3)

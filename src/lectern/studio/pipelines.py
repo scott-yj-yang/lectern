@@ -30,7 +30,7 @@ from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
 from .align import sentence_times
-from .assemble import concat, encode_m4a, build_m4b, flac_samples, probe_tags, read_flac, silence, write_flac
+from .assemble import audio_encoding, concat, encode_m4a, build_m4b, flac_samples, probe_tags, read_flac, silence, write_flac
 from .checks import compare, speech_failed, word_error_rate
 from .cues import Cue, Palette, escape_book_text, load_palette, normalize_protected, render_tts_text
 from .enrich import Enricher, cue_density, make_windows
@@ -666,7 +666,7 @@ class StudioServices:
         self.store.write_json(f"jobs/{job_id}/package/{section_id}.json",
                               {"layout": PAUSE_LAYOUT, "gaps": [round(float(g), 6) for g in gaps],
                                "duration_s": round(float(duration_s), 3), "packaged_at": time.time(),
-                               "packaged_by": packaged_by})
+                               "packaged_by": packaged_by, "encoding": audio_encoding()})
 
     def file_gaps(self, job: JobRecord, section_id: str, units: list[Unit]) -> list[float]:
         """The silence after each unit in a rendered chapter's file: what its package record says, or the
@@ -1303,7 +1303,8 @@ class RepackagePipeline:
             c.emit(f"{sid}: no rendered file any more; nothing to repackage")
             return
         render = self.s.manager.job(rendered["job_id"])
-        if (self.s.package_record(render.id, sid) or {}).get("layout") == PAUSE_LAYOUT:
+        record = self.s.package_record(render.id, sid) or {}
+        if record.get("layout") == PAUSE_LAYOUT and record.get("encoding") == audio_encoding():
             return
         units, _cues, units_dir = self.s.render_plan(render, section, self.s.section_breaks(book.id, section))
         missing = [u.key for u in units if not (units_dir / f"{u.file_stem}.flac").exists()]
