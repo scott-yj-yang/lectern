@@ -70,7 +70,12 @@ and some chapters, turn Wi-Fi off, and still read with sentence/word highlightin
   `--rotate` replaces it (the old key stops working at the next request; the running service
   re-reads the file when its mtime changes). `lectern remote-key --show` prints it again.
   Config: `[auth] remote_token_file` (default above).
-- A request is **remote** when it carries `Tailscale-User-Login`. Rules:
+- A request is **remote** when it carries `Tailscale-User-Login`, **or** `X-Forwarded-For`, **or**
+  a `Host` that is not loopback (`127.0.0.1`, `localhost`, `[::1]`, any port). *(Builder check,
+  my call: Serve adds no login header for tagged devices; without this a tagged device holding
+  the Zotero key would look local.)* A remote `/studio/*` request without a login is refused
+  (403 `remote_not_configured`), so only untagged personal devices of allowed logins get in.
+  `/v1/*` keeps today's rule. Rules:
   - Remote + login not in `allowed_tailscale_logins` → 403 (as today). **Remote access to
     `/studio/*` requires a non-empty allow-list** (fail closed): empty list → 403
     `remote_not_configured`.
@@ -93,9 +98,11 @@ and some chapters, turn Wi-Fi off, and still read with sentence/word highlightin
 ### 2. Client mode (app)
 
 - Settings › Connection: **This Mac** | **Another Mac** (address field, remote key field).
-  The key is stored in the Keychain (generic password, service `local.lectern.remote`); never
-  in UserDefaults, logs or URLs. `APIClient` takes a token provider (file for local, Keychain for
-  remote). Switching reconnects (existing `reconnect(baseURL:)`).
+  The key is stored in `~/Library/Application Support/Lectern/remote.key` (file 0600, dir 0700)
+  on the client — like `api.token` on the Studio — never in UserDefaults, logs or URLs.
+  *(Builder check, my call: the app is signed ad hoc, so its code identity changes with every
+  build and a Keychain item would prompt for access after each update.)* `APIClient` takes a
+  token provider (the api.token file for local, remote.key for remote). Switching reconnects (existing `reconnect(baseURL:)`).
 - 401/403 map by `code` to specific messages ("This key is the Zotero key; paste the remote key
   from `lectern remote-key`", …) instead of the generic api.token message.
 - `AppState.isRemote` (from the connection setting, confirmed by `status.caller`) drives:
@@ -126,15 +133,20 @@ and some chapters, turn Wi-Fi off, and still read with sentence/word highlightin
 - Offline: a downloaded chapter stores its `reading` JSON next to its audio. If timing is
   `"paragraphs"`, downloading also queues `align` and re-fetches `reading` when the align job is
   done (job event or poll), replacing the stored JSON; until then the offline reader highlights
-  by paragraph.
+  by paragraph. *(Builder check, my call:)* download-triggered aligns keep the priority aligns
+  have today (no change to `jobs.py`), and a download asks for **one align at a time**, waiting
+  for it before asking for the next chapter's, so a "Download All Rendered" never queues a pile
+  of aligns ahead of renders. Align cost gets measured with `bench/align_cost.py` after deploy.
 
 ### 5. Offline library (app)
 
 - Store: `~/Library/Application Support/Lectern/Offline/<server-key>/<book_id>/` (0700), where
   `server-key` is a hash of the service address. Per book: `book.json` (the `GET /studio/books/{id}`
-  model), `cover`, `source/` (the stored EPUB extracted with `/usr/bin/ditto -x -k`, for the
-  original-page view), `chapters/<sid>.m4a`, `chapters/<sid>.reading.json`, `manifest.json`
-  (what is downloaded, render `job_id` per chapter, sizes, dates).
+  model), `cover`, `pages/<sid>.html` (each section's page **as the service serves it** — it
+  carries the paragraph marks the reader's highlighting needs; *builder check, my call*),
+  `source/` (the stored EPUB extracted with `/usr/bin/ditto -x -k`, only for the pages'
+  resources: CSS, images, fonts), `chapters/<sid>.m4a`, `chapters/<sid>.reading.json`,
+  `manifest.json` (what is downloaded, render `job_id` per chapter, sizes, dates).
 - Service: `GET /studio/books/{id}/source` returns the stored copy (EPUB/PDF) as a file.
 - Download manager in LecternKit: per-book queue, sequential, resumable at chapter granularity
   (a half-written file is a `.part` and is redone), cancel, remove. Writes atomically.
@@ -146,7 +158,11 @@ and some chapters, turn Wi-Fi off, and still read with sentence/word highlightin
 - **Offline mode** (service unreachable, or the user picks "Work Offline"): Library shows only
   downloaded books; Read works from the store (text view, original pages, audio, highlighting);
   Tune/Render/queue show "Needs the Studio". Reading status and tag changes made offline are
-  queued in `pending.json` and sent (`PATCH /studio/library/…`) on reconnect, last write wins.
+  queued in `pending.json` with the time they were made and sent on reconnect. *(Builder check,
+  my call — real last-write-wins:)* `PATCH /studio/library/{key}` and `/studio/library/batch`
+  accept an optional `changed_at` (epoch seconds); the service keeps `updated_at` per record and
+  ignores a change older than it (answers with the current record and `"stale": true`);
+  library items include `updated_at`. Without `changed_at` a change applies as today.
   Listening position stays per Mac.
 - Local mode can use Downloads too (harmless), but the menus offer it only when remote.
 
@@ -165,19 +181,30 @@ and some chapters, turn Wi-Fi off, and still read with sentence/word highlightin
   remote callers. App: a sheet opened from a book's menu at that book's folder; navigate,
   download a file or all to `~/Downloads/Lectern/`.
 
+### 7. Getting the app onto the client Mac
+
+*(Builder check, my call.)* `lectern menubar --client` builds and installs only the app and its
+login agent from a checkout (needs uv and the Xcode command line tools) and never installs or
+starts the service; on a Mac with no local service the app opens Settings › Connection on first
+launch. `scripts/package-app.sh` zips a built app (`ditto -c -k --keepParent`) into
+`dist/Lectern-app.zip` to copy over instead (docs: `scp` over Tailscale, or AirDrop then
+`xattr -dr com.apple.quarantine ~/Applications/Lectern.app`). The remote key lives in a file,
+so updates never prompt.
+
 ## Order of delivery (each a PR, usable on its own)
 
-1. Remote access: §1, §2, upload import, iCloud download remote, gpu_percent, docs.
+1. Remote access: §1, §2, §7, upload import, iCloud download remote, gpu_percent, docs.
 2. Streaming + read-along over the connection: §3, §4 (online part).
 3. Offline library: §5, §4 (offline part), `/source`.
 4. Browse on Studio: §6 last bullet.
 
 ## Verification
 
-- pytest: auth matrix (local/remote × api.token/remote key/none × allow-list empty/present ×
-  endpoint class), Range 206, upload limits and cleanup, browse confinement (`..`, symlink,
+- pytest: auth matrix (local/remote — remote by login header, by X-Forwarded-For, by Host —
+  × api.token/remote key/none × allow-list empty/present × endpoint class), `changed_at`
+  last-write-wins, Range 206, upload limits and cleanup, browse confinement (`..`, symlink,
   absolute), `remote_browse` only locally changeable, logs contain no login or path.
-- Swift: token provider + Keychain wrapper (with an in-memory fake), error-code messages,
+- Swift: token provider + remote.key file (0600, never logged), error-code messages,
   resource-loader range math with a stub transport, offline store (atomic writes, stale
   detection, pending changes flush), remote UI state (what is hidden), decoding fixtures.
 - Snapshots (`--demo --snapshot`): Settings › Connection, Library with Downloaded badges,
