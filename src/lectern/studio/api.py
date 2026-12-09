@@ -221,10 +221,14 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             raise api_error(400, f"No such file: {path}", param="path")
         if path.suffix.lower() not in (".epub", ".pdf"):
             raise api_error(400, "Only EPUB and PDF files can be imported.", param="path")
+        if path.is_dir() and path.suffix.lower() != ".epub":
+            raise api_error(400, f"'{path.name}' is a folder: choose an EPUB or a PDF file.", param="path")
         try:
             book = await asyncio.to_thread(store.import_book, path)
         except IngestError as exc:
             raise api_error(422, str(exc), param="path")
+        except OSError as exc:  # unreadable (permissions, iCloud): say so instead of a bare 500
+            raise api_error(422, f"Couldn't read '{path.name}': {exc.strerror or exc}.", param="path")
         return book_json(book)
 
     @router.get("/books/{book_id}")

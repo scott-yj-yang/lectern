@@ -44,6 +44,16 @@ def make_epub(tmp_path: Path, chapters: list[tuple[str, list[str]]], *, nav: boo
     return path
 
 
+def make_epub_folder(tmp_path: Path, chapters: list[tuple[str, list[str]]], *, name: str = "Folder Book.epub", **kw) -> Path:
+    """An unpacked EPUB, the way Apple Books keeps the books in its library: a folder named `*.epub`."""
+    packed = make_epub(tmp_path, chapters, name="_packed_for_folder.epub", **kw)
+    folder = tmp_path / name
+    with zipfile.ZipFile(packed) as z:
+        z.extractall(folder)
+    packed.unlink()
+    return folder
+
+
 @pytest.fixture
 def epub_factory(tmp_path):
     return lambda chapters, **kw: make_epub(tmp_path, chapters, **kw)

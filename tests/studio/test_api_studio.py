@@ -9,7 +9,7 @@ import time
 import pytest
 from conftest import TOKEN
 
-from .conftest import make_epub
+from .conftest import make_epub, make_epub_folder
 from .test_pipelines import FakeChecker, FakeLLM
 
 P1 = ("Few Yosemite visitors ever see snow avalanches and fewer still know the exhilaration of riding on them. "
@@ -80,6 +80,30 @@ def test_import_and_list_books(api):
     bad.write_text("not a zip")
     r = c.post("/studio/books", json={"path": str(bad)})
     assert r.status_code == 422 and "EPUB" in r.json()["error"]["message"]
+
+
+def test_import_a_book_from_the_apple_books_library(api):
+    """Books keeps its EPUBs as folders; dropping one used to fail with a bare 500."""
+    c, tmp_path = api
+    folder = make_epub_folder(tmp_path, [("Chapter 1<br/>Snow", [P1, P2])])
+    r = c.post("/studio/books", json={"path": str(folder)})
+    assert r.status_code == 200, r.text
+    assert (r.json()["sections"][0]["label"], r.json()["sections"][0]["title"]) == ("Chapter 1", "Snow")
+
+
+def test_unreadable_imports_are_explained_not_500(api):
+    c, tmp_path = api
+    folder_pdf = tmp_path / "Scan.pdf"
+    folder_pdf.mkdir()
+    r = c.post("/studio/books", json={"path": str(folder_pdf)})
+    assert r.status_code == 400 and "folder" in r.json()["error"]["message"]
+    locked = make_epub(tmp_path, [("Chapter 1", ["Words."])], name="locked.epub")
+    locked.chmod(0)
+    try:
+        r = c.post("/studio/books", json={"path": str(locked)})
+    finally:
+        locked.chmod(0o600)
+    assert r.status_code == 422 and "read" in r.json()["error"]["message"]
 
 
 def test_sections_patch_and_text(api):

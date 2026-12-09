@@ -140,7 +140,7 @@ public struct StudioWindow: View {
 
     private func importWithPanel() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.epub, .pdf]
+        panel.allowedContentTypes = BookImport.contentTypes
         panel.allowsMultipleSelection = true
         panel.message = "Choose an EPUB or PDF to turn into an audiobook"
         panel.prompt = "Import"

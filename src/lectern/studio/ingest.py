@@ -49,6 +49,37 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("­", "").replace("​", "")).strip()
 
 
+def pack_epub_folder(folder: Path, out: Path) -> Path:
+    """Zip an unpacked EPUB into a standard EPUB file. Apple Books keeps the books in its library as folders
+    named `*.epub`. `mimetype` goes first and uncompressed (the EPUB rule); the rest follows in path order with
+    fixed timestamps, so the same folder always packs to the same bytes and so to the same book id. Hidden files
+    (Finder's `.DS_Store`) and symlinks are left out: only the folder's own files go into the book."""
+    folder = Path(folder)
+    if not (folder / "META-INF" / "container.xml").is_file():
+        raise IngestError(f"'{folder.name}' is a folder, not an EPUB: it has no META-INF/container.xml.")
+    files: list[tuple[str, Path]] = []
+    for p in folder.rglob("*"):
+        rel = p.relative_to(folder)
+        if p.name.startswith(".") and p.name.endswith(".icloud"):
+            raise IngestError("Some of this book's files are still in iCloud, not on this Mac. Open the book in "
+                              "Books once so it downloads, then import it again.")
+        if any(part.startswith(".") for part in rel.parts) or p.is_symlink() or not p.is_file():
+            continue
+        if rel.as_posix() != "mimetype":
+            files.append((rel.as_posix(), p))
+
+    def entry(name: str) -> zipfile.ZipInfo:
+        info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+        info.external_attr = 0o644 << 16
+        return info
+
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(entry("mimetype"), b"application/epub+zip", compress_type=zipfile.ZIP_STORED)
+        for name, p in sorted(files):
+            z.writestr(entry(name), p.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+    return out
+
+
 def ingest(path: Path) -> Book:
     path = Path(path)
     suffix = path.suffix.lower()

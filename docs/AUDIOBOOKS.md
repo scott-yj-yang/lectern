@@ -15,6 +15,8 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
 ⇧⌘R Rendering, ⇧⌘L Library, ⌘1–3 Chapters / Tune / Render.
 
 1. **Import** — drop the file on Home or the sidebar (or *＋ Import*, or `lectern studio import PATH`).
+   Books from your Apple Books library work too: Books keeps each EPUB as a folder, which Lectern packs
+   into a normal EPUB file when you import it.
    Front/back matter (e.g. the Project Gutenberg header and license), contents pages and table-only
    sections are switched off automatically; check the **Chapters** tab and override any row.
 2. **Tune** — pick a passage (*Choose…*, *Surprise me*, or *Tune This Passage* on the Read page;
@@ -229,6 +231,8 @@ lectern studio align-takes [--book BOOK]         # word timings for takes made b
   models; the Studio needs ≈ 32 GB free for the LLM.
 * **"This PDF has no text layer"** — scanned PDFs are not supported (no OCR).
 * **"This EPUB is DRM-protected"** — only DRM-free books can be read.
+* **"Some of this book's files are still in iCloud"** — the Apple Books copy isn't fully on this Mac;
+  open the book in Books once so it downloads, then import it again.
 * **A paragraph sounds wrong** — chapters with paragraphs that failed the Whisper check twice show
   under **Needs Attention** on the Render page (ⓘ lists them; the job report too); listen, and
   re-render the chapter if needed (or `lectern studio render BOOK --sections sNN`).
