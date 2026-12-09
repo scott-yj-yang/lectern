@@ -64,6 +64,11 @@ class RenderBody(BaseModel):
     from_take: str | None = None
 
 
+class QueueOrderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job_ids: list[str] = Field(min_length=1)
+
+
 class PolicyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     idle_unload_s: float = Field(ge=0)
@@ -103,27 +108,15 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             llm_cache["at"] = time.monotonic()
         return llm_cache["value"]
 
-    def rendered_chapters(book_id: str) -> dict[str, dict]:
-        """section_id -> the newest rendered chapter file that still exists."""
-        out: dict[str, dict] = {}
-        for job in manager().jobs():                       # newest first
-            if job.kind != "render" or job.book_id != book_id:
-                continue
-            for ch in job.chapters:
-                path = ch.get("file")
-                if ch.get("section_id") in out or ch.get("status") != "done" or not path or not Path(path).exists():
-                    continue
-                out[ch["section_id"]] = {"file": path, "duration_s": ch.get("duration_s"),
-                                         "finished_at": job.finished_at or Path(path).stat().st_mtime}
-        return out
-
     def book_json(book) -> dict:
         meta = store.book_meta(book.id)
-        rendered = rendered_chapters(book.id)
-        sections = [{**s.to_json(with_text=False), "rendered": rendered.get(s.id)} for s in book.sections]
+        rendered, states = services.section_states(book.id)
+        sections = [{**s.to_json(with_text=False), "rendered": rendered.get(s.id), "render_state": states.get(s.id)}
+                    for s in book.sections]
         words = book.words_included
         return {"id": book.id, "title": book.title, "author": book.author, "language": book.language,
-                "source": book.source, "added_at": meta.get("added_at", 0.0), "has_cover": store.cover(book.id) is not None,
+                "source": book.source, "added_at": meta.get("added_at", 0.0),
+                "updated_at": services.book_updated_at(book.id), "has_cover": store.cover(book.id) is not None,
                 "status": meta.get("status", "new"), "words_included": words,
                 "est_audio_s": round(words / 155 * 60, 1), "sections": sections,
                 "output": meta.get("output") or {"folder": None, "m4b": None}}
@@ -351,10 +344,34 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
     @router.get("/books/{book_id}/chapters/{section_id}/audio")
     async def chapter_audio(book_id: str, section_id: str):
         get_book(book_id)
-        rendered = rendered_chapters(book_id).get(section_id)   # the same file the book's sections report
+        rendered = services.section_states(book_id)[0].get(section_id)   # the file the book's sections report
         if rendered is None:
             raise api_error(404, "This chapter has not been rendered yet.")
         return FileResponse(rendered["file"], media_type="audio/mp4")
+
+    # ---- the render queue ---------------------------------------------------------------
+
+    @router.get("/queue")
+    async def queue_view():
+        return await asyncio.to_thread(services.queue_view)
+
+    @router.post("/queue/order")
+    async def queue_order(body: QueueOrderBody):
+        try:
+            manager().reorder(body.job_ids)
+        except ValueError as exc:
+            raise api_error(400, str(exc), param="job_ids")
+        return await asyncio.to_thread(services.queue_view)
+
+    @router.post("/queue/hold")
+    async def queue_hold():
+        manager().hold()
+        return await asyncio.to_thread(services.queue_view)
+
+    @router.post("/queue/release")
+    async def queue_release():
+        manager().release()
+        return await asyncio.to_thread(services.queue_view)
 
     @router.get("/jobs")
     async def jobs():

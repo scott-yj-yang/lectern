@@ -262,6 +262,28 @@ public actor APIClient {
         try await send(JobSummary.self, "POST", "/studio/jobs/\(jobID)/cancel", json: Empty())
     }
 
+    // MARK: Queue
+
+    /// Unfinished render/calibrate jobs in the order they will run, with estimates.
+    public func queue() async throws -> RenderQueue {
+        try await get(RenderQueue.self, "/studio/queue")
+    }
+
+    /// Puts the given unfinished jobs in this order (others keep their order after them). Never
+    /// interrupts the running render; it decides what runs next.
+    public func reorderQueue(jobIDs: [String]) async throws -> RenderQueue {
+        try await send(RenderQueue.self, "POST", "/studio/queue/order", json: OrderBody(jobIds: jobIDs))
+    }
+
+    /// Pauses the whole queue: the running render stops after its paragraph and waits.
+    public func holdQueue() async throws -> RenderQueue {
+        try await send(RenderQueue.self, "POST", "/studio/queue/hold", json: Empty())
+    }
+
+    public func releaseQueue() async throws -> RenderQueue {
+        try await send(RenderQueue.self, "POST", "/studio/queue/release", json: Empty())
+    }
+
     // MARK: Palette and settings
 
     public func palette() async throws -> Palette {
@@ -333,6 +355,7 @@ private struct RenameBody: Encodable {
     }
 }
 private struct PolicyBody: Encodable { let idleUnloadS: Int }
+private struct OrderBody: Encodable { let jobIds: [String] }
 
 private struct RenderBody: Encodable {
     let settings: StyleSettings?

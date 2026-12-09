@@ -7,6 +7,10 @@ struct AudiobookCard: View {
     var openStudio: () -> Void
 
     var body: some View {
+        content.task { await state.refreshQueue() }  // the queue line is fresh when the panel opens
+    }
+
+    private var content: some View {
         Card {
             if let job = state.currentJob {
                 JobContent(job: job, openStudio: openStudio)
@@ -61,6 +65,7 @@ private struct JobContent: View {
         }
         .font(.system(size: 11.5)).foregroundStyle(job.status == .running ? AnyShapeStyle(.secondary) : AnyShapeStyle(pauseColor))
         .padding(.top, 2)
+        queueLine
         HStack(spacing: 7) {
             if job.status == .paused {
                 Button("▶ Resume") { Task { await state.resume(job) } }
@@ -72,6 +77,22 @@ private struct JobContent: View {
         }
         .buttonStyle(PanelButtonStyle())
         .padding(.top, 9)
+    }
+
+    /// "Then 2 more · all done ≈ 9:40 PM"
+    @ViewBuilder private var queueLine: some View {
+        if let line = QueueText.panelLine(state.liveQueue, after: job.id, now: state.now) {
+            HStack(spacing: 5) {
+                Image(systemName: "list.number").font(.system(size: 10))
+                Text(line).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            .padding(.top, 5)
+            .help("The render queue (Rendering in the Studio)")
+            .accessibilityElement(children: .combine)
+        }
     }
 
     @ViewBuilder private var playButton: some View {
@@ -86,9 +107,12 @@ private struct JobContent: View {
         }
     }
 
+    /// "GPU 93% · started 9:41 PM"
     private var startedText: String {
-        if let started = job.startedAt { return "started \(Format.time(started))" }
-        return job.status == .queued ? "queued" : ""
+        var parts: [String] = []
+        if job.status.isActive, let gpu = state.gpu.current { parts.append("GPU \(Int(gpu.rounded()))%") }
+        if let started = job.startedAt { parts.append("started \(Format.time(started))") } else if job.status == .queued { parts.append("queued") }
+        return parts.joined(separator: " · ")
     }
 
     private var subtitle: String {
@@ -97,7 +121,7 @@ private struct JobContent: View {
         if let author = job.author, !author.isEmpty { parts.append(author) }
         if let s = job.settings {
             parts.append(state.voiceName(s.voice))
-            parts.append("Expressive \(s.expressiveness)")
+            parts.append(ChapterStateText.style(s))
         }
         return parts.joined(separator: " · ")
     }
@@ -152,7 +176,8 @@ enum PauseText {
         case .zotero?:
             return job.status == .waiting ? "Waiting for a quiet minute in Zotero" : "Paused: you're reading in Zotero"
         case .take?: return "Paused for a sample take"
-        case .user?: return "Paused"
+        case .user?: return "Paused by you"
+        case .held?: return "Queue paused: stopped after its paragraph"
         case .llmUnavailable?: return job.message ?? "Paused: the LLM (LM Studio) isn't available"
         case .memory?: return job.message ?? "Paused: not enough free memory for the LLM"
         default: return job.message ?? (job.status == .waiting ? "Waiting" : "Paused")

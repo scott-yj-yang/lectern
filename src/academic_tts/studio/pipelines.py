@@ -30,7 +30,7 @@ from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
 from .align import sentence_times
 from .assemble import concat, encode_m4a, build_m4b, read_flac, silence, write_flac
-from .checks import word_error_rate
+from .checks import compare, speech_failed, word_error_rate
 from .cues import Cue, Palette, escape_book_text, load_palette, normalize_protected, render_tts_text
 from .enrich import Enricher, cue_density, make_windows
 from .jobs import JobContext, JobRecord, Step, StepInterrupted
@@ -46,6 +46,11 @@ GAP_AFTER_TITLE = 1.8
 GAP_CHAPTER_END = 2.5
 MAX_UNIT_BYTES = 1200
 SECONDS_PER_WORD_GUESS = 0.26   # GPU seconds per narrated word before measurements exist (RTF 0.58, 155 wpm, + checks)
+NARRATE_OVERHEAD = 1.07         # wall time / synthesis time with checks and packaging: 1.06-1.07 on four
+                                # uninterrupted jobs (2026-12-04, e.g. Chapter 5: 0.275 -> 0.292 s/word)
+ENRICH_WORDS_PER_S = 60.0       # ~3,600 words/min with 4 parallel windows (measured 2026-12-04)
+ENRICH_OVERHEAD_S = 60.0        # loading the LLM, then Drama 3 again
+CALIBRATE_EST_S = 900.0
 _MARKERS = re.compile(r"\[[^\[\]]+\] |</?[a-z][a-z \-]*>")
 
 
@@ -164,6 +169,7 @@ class StudioServices:
     results_dir: Path = PROJECT_ROOT / "results"
     _palette: Palette | None = None
     _take_lock: threading.Lock = field(default_factory=threading.Lock)
+    _checks_cache: dict = field(default_factory=dict)
 
     @property
     def studio(self) -> dict:
@@ -258,8 +264,10 @@ class StudioServices:
         return take, job
 
     def with_pauses(self, settings: dict | None) -> dict:
-        """Settings with the sentence pause made explicit (the take records what it used)."""
+        """Settings with the voice and the sentence pause made explicit (a take or render records
+        what it used, even when the default was meant)."""
         settings = dict(settings or {})
+        settings["voice"] = self.voice(settings.get("voice")).id
         advanced = dict(settings.get("advanced") or {})
         advanced.setdefault("sentence_pause_s", float(self.studio.get("sentence_pause_s", 0.6)))
         settings["advanced"] = advanced
@@ -380,6 +388,151 @@ class StudioServices:
                                                        "from_take": from_take},
                                    book_title=book.title, author=book.author)
 
+    # the render queue -----------------------------------------------------------------
+
+    def seconds_per_word(self) -> float:
+        """Wall seconds per narrated word, from the last jobs that narrated at least 100 words."""
+        recent = [j for j in self.manager.jobs() if j.stats.get("narrate_words", 0) >= 100][:10]
+        words = sum(j.stats["narrate_words"] for j in recent)
+        if not words:
+            return SECONDS_PER_WORD_GUESS
+        return sum(j.stats.get("narrate_s", 0.0) for j in recent) / words * NARRATE_OVERHEAD
+
+    def job_sections(self, job: JobRecord) -> list[str]:
+        """The sections a render covers: its chapters once extracted, else what it asked for."""
+        if job.chapters:
+            return [c["section_id"] for c in job.chapters]
+        plan = self.store.read_json(f"jobs/{job.id}/plan.json")
+        if plan and plan.get("sections"):
+            return list(plan["sections"])
+        try:
+            book = self.store.book(job.book_id)
+        except KeyError:
+            return []
+        wanted = job.payload.get("sections")
+        return [s.id for s in book.sections if (s.id in wanted if wanted else s.include)]
+
+    def _job_estimate(self, job: JobRecord, spw: float) -> tuple[int, float]:
+        """(words still to narrate, seconds still to go) for a queued or running render."""
+        if job.kind == "calibrate":
+            return 0, float(job.eta_s if job.eta_s is not None else CALIBRATE_EST_S)
+        try:
+            words = {s.id: s.words for s in self.store.book(job.book_id).sections}
+        except KeyError:
+            return 0, 0.0
+        chapters = {c["section_id"]: c for c in job.chapters}
+        sids = self.job_sections(job)
+        left = 0.0
+        for sid in sids:
+            ch = chapters.get(sid)
+            if ch and ch.get("status") == "done":
+                continue
+            left += words.get(sid, 0) * (1.0 - float(ch.get("progress", 0.0)) if ch else 1.0)
+        enrich = job.phases.get("enrich") or {}
+        enrich_left = 1.0 if not enrich else (1 - enrich["done"] / enrich["total"] if enrich.get("total") else 0.0)
+        total_words = sum(words.get(sid, 0) for sid in sids)
+        seconds = left * spw + (enrich_left * (total_words / ENRICH_WORDS_PER_S + ENRICH_OVERHEAD_S) if enrich_left else 0)
+        return round(left), seconds
+
+    def queue_view(self) -> dict:
+        """The render queue in run order with estimates (Zotero pauses not included)."""
+        now, spw = time.time(), self.seconds_per_word()
+        t, jobs = now, []
+        for i, job in enumerate(self.manager.queue_order()):
+            words, seconds = self._job_estimate(job, spw)
+            scheduled = not (job.status == "paused" and job.pause_reason != "take")
+            start = t if scheduled else None
+            if scheduled:
+                t += seconds
+            jobs.append({**job.to_summary(), "position": i + 1, "words": words, "est_remaining_s": round(seconds),
+                         "est_start_at": start, "est_finish_at": t if scheduled else None})
+        return {"held": self.manager.held, "seconds_per_word": round(spw, 3),
+                "est_finish_at": t if any(j["est_finish_at"] for j in jobs) else None, "jobs": jobs}
+
+    def section_states(self, book_id: str) -> tuple[dict, dict]:
+        """Per section: `rendered` (the newest rendered chapter file that still exists, with what
+        its checks found) and `render_state` (queued / rendering / paused in an unfinished render,
+        or failed when its last render failed before finishing it, or missing when the newest
+        rendered file of a chapter is gone)."""
+        jobs = [j for j in self.manager.jobs() if j.kind == "render" and j.book_id == book_id]   # newest first
+        rendered: dict[str, dict] = {}
+        for job in jobs:
+            for ch in job.chapters:
+                sid, path = ch.get("section_id"), ch.get("file")
+                if sid in rendered or ch.get("status") != "done" or not path or not Path(path).exists():
+                    continue
+                checks = ch if "units" in ch else self._stored_checks(job.id, sid)
+                rendered[sid] = {"file": path, "duration_s": ch.get("duration_s"),
+                                 "finished_at": ch.get("finished_at") or job.finished_at or Path(path).stat().st_mtime,
+                                 "job_id": job.id, "failed_units": int(checks.get("failed_units", 0) or 0),
+                                 "wer": checks.get("wer"), "issues": checks.get("issues") or [],
+                                 "settings": job.payload.get("settings"), "from_take": job.payload.get("from_take")}
+        states: dict[str, dict] = {}
+        positions = {j.id: i + 1 for i, j in enumerate(self.manager.queue_order())}
+        for job in sorted((j for j in jobs if j.id in positions), key=lambda j: positions[j.id]):
+            chapters = {c["section_id"]: c for c in job.chapters}
+            for sid in self.job_sections(job):
+                ch = chapters.get(sid) or {}
+                if sid in states or ch.get("status") == "done":
+                    continue
+                states[sid] = self._render_state(job, ch, positions[job.id])
+        for job in jobs:
+            if job.status != "failed":
+                continue
+            chapters = {c["section_id"]: c for c in job.chapters}
+            for sid in self.job_sections(job):
+                newer = rendered.get(sid, {}).get("finished_at", 0) > (job.finished_at or 0)
+                if sid in states or chapters.get(sid, {}).get("status") == "done" or newer:
+                    continue
+                states[sid] = {"state": "failed", "job_id": job.id, "progress": float(chapters.get(sid, {}).get("progress", 0)),
+                               "position": None, "message": job.message}
+        newest_done: set[str] = set()
+        for job in jobs:                       # newest first: only a chapter's latest file counts
+            for ch in job.chapters:
+                sid, path = ch.get("section_id"), ch.get("file")
+                if ch.get("status") != "done" or not path or sid in newest_done:
+                    continue
+                newest_done.add(sid)
+                if sid not in rendered and sid not in states:
+                    states[sid] = {"state": "missing", "job_id": job.id, "progress": 1.0, "position": None,
+                                   "message": f"The chapter file is gone: {Path(path).name}"}
+        return rendered, states
+
+    def _stored_checks(self, job_id: str, section_id: str) -> dict:
+        """Checks of a chapter rendered before chapters recorded them, read once from its units."""
+        key = (job_id, section_id)
+        if key not in self._checks_cache:
+            metas = [self.store.read_json(p.relative_to(self.store.root)) or {}
+                     for p in sorted(self.store.path(f"jobs/{job_id}/units/{section_id}").glob("*.json"))]
+            failed = [m for m in metas if not m.get("ok", True)]
+            checked = [(m["wer"], m.get("words", 0)) for m in metas if m.get("wer") is not None]
+            words = sum(n for _, n in checked)
+            self._checks_cache[key] = {
+                "units": len(metas), "failed_units": len(failed),
+                "wer": round(sum(w * n for w, n in checked) / words, 4) if words else None,
+                "issues": [{"unit": m.get("key"), "problem": m.get("problem"), "wer": m.get("wer")} for m in failed[:20]]}
+        return self._checks_cache[key]
+
+    def _render_state(self, job: JobRecord, ch: dict, position: int) -> dict:
+        state = {"job_id": job.id, "progress": float(ch.get("progress", 0.0)), "position": position}
+        if job.status in ("running", "waiting"):
+            if ch.get("status") == "running":
+                msg = "Waiting while you read in Zotero" if job.status == "waiting" else None
+                return {**state, "state": "rendering", "message": msg}
+            return {**state, "state": "queued", "message": "Up next in this render"}
+        if job.status == "paused":
+            reasons = {"user": "Paused", "take": "Paused while a sample is made", "held": "Queue paused"}
+            return {**state, "state": "paused", "message": reasons.get(job.pause_reason or "", job.message or "Paused")}
+        held = job.pause_reason == "held" or self.manager.held
+        return {**state, "state": "queued", "message": "Queue paused" if held else None}
+
+    def book_updated_at(self, book_id: str) -> float:
+        meta = self.store.book_meta(book_id)
+        times = [float(meta.get("added_at", 0.0))]
+        times += [j.created_at for j in self.manager.jobs() if j.book_id == book_id]
+        times += [j.finished_at for j in self.manager.jobs() if j.book_id == book_id and j.finished_at]
+        return max(times)
+
     def delete_book(self, book_id: str, wait_s: float = 30.0) -> None:
         """Cancel the book's jobs and remove the book with its takes, jobs and narrated units
         (finished audiobooks in the output folder are left alone)."""
@@ -459,20 +612,21 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
         lead, end = audiolib.trim_bounds(result.audio, sr, 20, 60)
         trimmed = result.audio[lead:end]
         problem = audiolib.plausibility(trimmed, sr, unit.plain_text)
-        wer = None
+        wer = heard = errors = None
         if asr and problem is None:
             pcm = trimmed
-            hyp = runtime.submit("studio:asr", lambda: services.checker.transcribe(pcm, sr), lane="batch",
-                                 priority=priority).future.result()
-            wer = word_error_rate(unit.plain_text, hyp)
-        ok = problem is None and (wer is None or wer <= threshold)
+            heard = runtime.submit("studio:asr", lambda: services.checker.transcribe(pcm, sr), lane="batch",
+                                   priority=priority).future.result()
+            comparison = compare(unit.plain_text, heard)
+            wer, errors = comparison.wer, comparison.errors
+        ok = problem is None and (wer is None or not speech_failed(comparison, threshold))
         score = (0 if ok else 1, 1 if problem else 0, wer if wer is not None else 0.0)
         if best is None or score < best[0]:
-            best = (score, trimmed, sr, result, wer, problem, ok, gen_s, lead / sr)
+            best = (score, trimmed, sr, result, wer, problem, ok, gen_s, lead / sr, heard, errors)
         if ok:
             break
         log.warning("unit %s attempt %d failed checks: %s", unit.key, attempts, problem or f"WER {wer}")
-    _score, trimmed, sr, result, wer, problem, ok, gen_s, lead_s = best
+    _score, trimmed, sr, result, wer, problem, ok, gen_s, lead_s, heard, errors = best
     word_times = None
     if align and services.aligner is not None and unit.plain_text.strip():
         pcm = trimmed
@@ -491,11 +645,14 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
     if result.first is not None:
         result.first.to_npz(units_dir / f"{stem}.first.npz")
     meta = {"key": unit.key, "paragraph_id": unit.paragraph_id, "kind": unit.kind, "duration_s": round(len(trimmed) / sr, 3),
-            "sample_rate": sr, "attempts": attempts, "wer": wer, "problem": problem, "ok": ok,
+            "sample_rate": sr, "attempts": attempts, "wer": wer, "errors": errors, "problem": problem, "ok": ok,
             "gen_s": round(gen_s, 2), "words": len(unit.plain_text.split()), "cues": [c.name for c in unit.cues],
             "sentence_pause_s": sentence_pause_s,
             "chunk_starts": [round(max(0.0, t - lead_s), 3) for t in (getattr(result, "chunk_starts", None) or [0.0])],
-            "word_times": word_times}
+            "word_times": word_times,
+            # What Drama 3 was given and what Whisper heard: for reviewing a flagged paragraph and
+            # as training data (private, like the book text it comes from).
+            "tts_text": text, "heard": heard}
     services.store.write_json(units_dir.relative_to(services.store.root) / f"{stem}.json", meta)
     stats = ctx.job.stats
     stats["narrate_s"] = stats.get("narrate_s", 0.0) + gen_s
@@ -521,6 +678,18 @@ def assemble_units(units: list[Unit], units_dir: Path, *, trailing_gap: bool = F
             pieces.append(gap)
             t += len(gap) / sr
     return concat(pieces), sr, spans
+
+
+def chapter_checks(store, units: list[Unit], units_dir: Path, max_issues: int = 20) -> dict:
+    """What a rendered chapter's speech checks found: paragraphs that failed (after the retry) are
+    listed so the app can say which chapters need attention."""
+    metas = [(u, store.read_json(units_dir.relative_to(store.root) / f"{u.file_stem}.json") or {}) for u in units]
+    failed = [(u, m) for u, m in metas if m and not m.get("ok", True)]
+    checked = [(m["wer"], m.get("words", 0)) for _, m in metas if m.get("wer") is not None]
+    words = sum(n for _, n in checked)
+    return {"units": len(units), "failed_units": len(failed),
+            "wer": round(sum(w * n for w, n in checked) / words, 4) if words else None,
+            "issues": [{"unit": u.key, "problem": m.get("problem"), "wer": m.get("wer")} for u, m in failed[:max_issues]]}
 
 
 def fidelity_ok(text: str, cues: list[Cue]) -> bool:
@@ -717,6 +886,34 @@ class RenderPipeline:
                  for s in sections}
         folder = self.s.output_folder(book.author, book.title)
         chapter_files: list[tuple[Path, str]] = []
+
+        def rebuild_m4b(c: JobContext, *, final: bool) -> None:
+            # The .m4b always covers the whole book: every readable chapter that has been rendered
+            # (by this or an earlier render), so re-rendering one chapter never shrinks the book.
+            # Rebuilt after every chapter, so a long book can be listened to while it renders;
+            # until it is complete its comment tag says how many chapters it has. Each chapter's
+            # file is the newest one a render recorded for it: numbers shift when the readable
+            # sections change, so another chapter's old file can carry the same number.
+            current = store.book(book.id)
+            planned = {s.id for s in sections}
+            wanted = [s for s in current.sections if s.include or s.id in planned]
+            rendered, _states = self.s.section_states(book.id)
+            files = [(Path(rendered[s.id]["file"]), s.spoken_title or s.title) for s in wanted if s.id in rendered]
+            if not files:
+                return
+            complete = len(files) == len(wanted)
+            comment = None if complete else (f"{len(files)} of {len(wanted)} chapters rendered" if final
+                                             else f"Rendering: {len(files)} of {len(wanted)} chapters")
+            cover = store.cover(book.id)
+            out = build_m4b(files, folder / (_safe_name(f"{book.author} – {book.title}") + ".m4b"),
+                            title=book.title, author=book.author, cover=cover[0] if cover else None,
+                            comment=comment)
+            c.job.output = {"folder": str(folder), "m4b": str(out)}
+            if final:
+                store.update_book_meta(book.id, status="done" if complete else "tuning", output=c.job.output)
+                if not complete:
+                    c.emit(f"The .m4b has {len(files)} of {len(wanted)} chapters; render the rest to complete it")
+
         for n, section in enumerate(sections):
             units = plans[section.id]
             units_dir = jdir / "units" / section.id
@@ -747,31 +944,16 @@ class RenderPipeline:
                 duration = encode_m4a(audio, sr, path, title=section.spoken_title or section.title, album=book.title,
                                       artist=book.author, track=number)
                 c.job.chapters[n].update({"status": "done", "progress": 1.0, "duration_s": round(duration, 1),
-                                          "file": str(path)})
+                                          "file": str(path), "finished_at": time.time(),
+                                          **chapter_checks(store, plans[section.id], units_dir)})
                 c.job.output["folder"] = str(folder)
+                c.set_current(f"Updating the audiobook (.m4b) with chapter {n + 1}")
+                rebuild_m4b(c, final=False)
             yield Step("package", f"package:{section.id}", package_chapter, "none")
 
         def package_book(c: JobContext):
-            # The .m4b always covers the whole book: every readable chapter that has been rendered
-            # (by this or an earlier render), so re-rendering one chapter never shrinks the book.
             c.set_current("Building the audiobook (.m4b)")
-            current = store.book(book.id)
-            planned = {s.id for s in sections}
-            wanted = [s for s in current.sections if s.include or s.id in planned]
-            files = []
-            for s in wanted:
-                found = sorted(folder.glob(f"{_chapter_number(current, s.id, planned):02d} – *.m4a"),
-                               key=lambda p: p.stat().st_mtime)
-                if found:
-                    files.append((found[-1], s.spoken_title or s.title))
-            cover = store.cover(book.id)
-            out = build_m4b(files, folder / (_safe_name(f"{book.author} – {book.title}") + ".m4b"),
-                            title=book.title, author=book.author, cover=cover[0] if cover else None)
-            c.job.output = {"folder": str(folder), "m4b": str(out)}
-            complete = len(files) == len(wanted)
-            store.update_book_meta(book.id, status="done" if complete else "tuning", output=c.job.output)
-            if not complete:
-                c.emit(f"The .m4b has {len(files)} of {len(wanted)} chapters; render the rest to complete it")
+            rebuild_m4b(c, final=True)
             self.s.runtime.submit("studio:asr-unload", self.s.unload_checkers,
                                   lane="batch").future.result()
         yield Step("package", "package:m4b", package_book, "none")

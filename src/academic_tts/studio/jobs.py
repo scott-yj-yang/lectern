@@ -28,6 +28,7 @@ from .llm import LLMError
 log = logging.getLogger("academic_tts.studio.jobs")
 
 KIND_PRIORITY = {"take": 0, "render": 1, "calibrate": 2}
+QUEUE_KINDS = ("render", "calibrate")   # the render queue; takes always go first and are not queued
 PHASE_WEIGHT = {"extract": 0.01, "enrich": 0.15, "narrate": 0.80, "package": 0.04}
 TERMINAL = ("done", "failed", "cancelled")
 
@@ -57,6 +58,8 @@ class JobRecord:
     phases: dict = field(default_factory=dict)
     current: str = ""
     eta_s: float | None = None
+    eta_at: float | None = None        # when eta_s was computed
+    queue_pos: float = 0.0             # order in the render queue (0 = older job: created_at)
     audio_done_s: float = 0.0
     audio_total_s: float = 0.0
     created_at: float = field(default_factory=time.time)
@@ -76,6 +79,10 @@ class JobRecord:
     @property
     def priority(self) -> int:
         return KIND_PRIORITY.get(self.kind, 9)
+
+    @property
+    def order_key(self) -> tuple:
+        return (self.priority, self.queue_pos or self.created_at, self.created_at)
 
     @property
     def progress(self) -> float:
@@ -101,11 +108,14 @@ class JobRecord:
         return {"id": self.id, "kind": self.kind, "book_id": self.book_id, "book_title": self.book_title,
                 "author": self.author, "status": self.status, "pause_reason": self.pause_reason,
                 "message": self.message, "phase": self.phase, "phases": self.phases, "progress": self.progress,
-                "current": self.current, "eta_s": self.eta_s, "audio_done_s": round(self.audio_done_s, 1),
+                "current": self.current, "eta_s": self.eta_s, "eta_at": self.eta_at,
+                "queue_pos": self.queue_pos or self.created_at, "audio_done_s": round(self.audio_done_s, 1),
                 "audio_total_s": round(self.audio_total_s, 1), "created_at": self.created_at,
                 "started_at": self.started_at, "finished_at": self.finished_at,
                 "settings": self.payload.get("settings"), "take_id": self.take_id, "output": self.output,
-                "chapters": self.chapters, "events": self.events[-20:]}
+                "chapters": self.chapters, "events": self.events[-20:],
+                "stats": {"narrate_s": round(float(self.stats.get("narrate_s", 0.0)), 1),
+                          "narrate_words": int(self.stats.get("narrate_words", 0))}}
 
 
 class Pipeline(Protocol):
@@ -141,6 +151,7 @@ class JobContext:
 
     def set_eta(self, seconds: float | None) -> None:
         self.job.eta_s = None if seconds is None else round(max(0.0, seconds))
+        self.job.eta_at = time.time()
 
     def save(self) -> None:
         self.manager._save(self.job)
@@ -162,6 +173,7 @@ class JobManager:
         self._subscribers: list[queue.Queue] = []
         self._caffeinate: subprocess.Popen | None = None
         self._jobs: dict[str, JobRecord] = {}
+        self._held = bool((store.read_json("queue.json", default={}) or {}).get("held"))
         self._recover()
         runtime.add_memory_yield_hook(self._yield_memory)
 
@@ -208,7 +220,7 @@ class JobManager:
         if kind not in self.pipelines:
             raise ValueError(f"unknown job kind {kind!r}")
         job = JobRecord(id=f"j_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(2)}", kind=kind, book_id=book_id,
-                        payload=payload, take_id=take_id, book_title=book_title, author=author)
+                        payload=payload, take_id=take_id, book_title=book_title, author=author, queue_pos=time.time())
         with self._cv:
             self._jobs[job.id] = job
             self._save(job)
@@ -225,7 +237,54 @@ class JobManager:
         if self._active:
             return self._jobs.get(self._active)
         waiting = [j for j in self._jobs.values() if j.status in ("queued", "paused")]
-        return min(waiting, key=lambda j: (j.priority, j.created_at)) if waiting else None
+        return min(waiting, key=lambda j: j.order_key) if waiting else None
+
+    # ---- the render queue ----------------------------------------------------------
+
+    @property
+    def held(self) -> bool:
+        return self._held
+
+    def queue_order(self) -> list[JobRecord]:
+        """Unfinished renders (and calibrations) in the order they will run, the running one first."""
+        with self._cv:
+            jobs = [j for j in self._jobs.values() if j.kind in QUEUE_KINDS and j.status not in TERMINAL]
+            return sorted(jobs, key=lambda j: (j.id != self._active, j.order_key))
+
+    def reorder(self, job_ids: list[str]) -> list[JobRecord]:
+        """Put these unfinished queue jobs first, in this order; the others follow in their order.
+        The running render is never interrupted: the order decides what runs next."""
+        with self._cv:
+            for jid in job_ids:
+                job = self._jobs.get(jid)
+                if job is None or job.kind not in QUEUE_KINDS or job.status in TERMINAL:
+                    raise ValueError(f"{jid} is not waiting in the queue")
+            current = [j for j in self._jobs.values() if j.kind in QUEUE_KINDS and j.status not in TERMINAL]
+            current.sort(key=lambda j: j.order_key)
+            first = [self._jobs[jid] for jid in dict.fromkeys(job_ids)]
+            ordered = first + [j for j in current if j.id not in set(job_ids)]
+            for i, job in enumerate(ordered):
+                job.queue_pos = float(i + 1)
+                self._save(job)
+            self._cv.notify_all()
+        return self.queue_order()
+
+    def hold(self) -> None:
+        """Pause the queue: the running render stops after its current paragraph; takes still run."""
+        with self._cv:
+            self._held = True
+            self.store.write_json("queue.json", {"held": True})
+            self._cv.notify_all()
+
+    def release(self) -> None:
+        with self._cv:
+            self._held = False
+            self.store.write_json("queue.json", {"held": False})
+            for job in self._jobs.values():
+                if job.pause_reason == "held" and job.status == "queued":
+                    job.pause_reason = None
+                    self._save(job)
+            self._cv.notify_all()
 
     def pause(self, job_id: str) -> JobRecord:
         job = self._jobs[job_id]
@@ -302,17 +361,20 @@ class JobManager:
 
     def _runnable(self) -> list[JobRecord]:
         return [j for j in self._jobs.values() if not j.cancel_requested and not j.user_paused
+                and not (self._held and j.kind in QUEUE_KINDS)
                 and (j.status == "queued" or (j.status == "paused" and j.pause_reason == "take"))]
 
     def _pick(self) -> JobRecord | None:
         runnable = self._runnable()
-        return min(runnable, key=lambda j: (j.priority, j.created_at)) if runnable else None
+        return min(runnable, key=lambda j: j.order_key) if runnable else None
 
-    def _interrupt_reason(self, job: JobRecord) -> str | None:
+    def _interrupt_reason(self, job: JobRecord, mid_step: bool = False) -> str | None:
         if job.cancel_requested:
             return "cancel"
         if job.user_paused:
             return "user"
+        if self._held and job.kind in QUEUE_KINDS and not mid_step:   # a held queue lets the paragraph finish
+            return "held"
         if any(j.priority < job.priority for j in self._runnable() if j.id != job.id):
             return "take"
         if self._stop.is_set():
@@ -320,7 +382,7 @@ class JobManager:
         return None
 
     def _should_stop(self, job: JobRecord) -> bool:
-        return self._interrupt_reason(job) is not None or self._llm_interrupted.is_set()
+        return self._interrupt_reason(job, mid_step=True) is not None or self._llm_interrupted.is_set()
 
     def _suspend(self, job: JobRecord, reason: str) -> None:
         if reason == "cancel":
@@ -332,6 +394,9 @@ class JobManager:
         elif reason == "take":
             job.status, job.pause_reason = "paused", "take"
             self._event(job, "Paused while a sample is made in Tune")
+        elif reason == "held":
+            job.status, job.pause_reason = "queued", "held"
+            self._event(job, "Queue paused")
         else:  # service stopping: leave it resumable
             job.status = "queued" if job.kind == "render" else "paused"
             job.pause_reason = None if job.kind == "render" else "user"

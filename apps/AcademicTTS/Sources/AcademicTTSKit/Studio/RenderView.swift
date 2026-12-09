@@ -35,8 +35,8 @@ private struct RenderSetup: View {
                 Divider()
             }
             HStack(spacing: 0) {
-                SectionPicker(book: book)
-                    .frame(minWidth: 430, maxWidth: .infinity, maxHeight: .infinity)
+                ChapterPicker(book: book)
+                    .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 RenderStylePanel(book: book)
                     .frame(width: 350)
@@ -96,185 +96,6 @@ private struct LastRenderBanner: View {
         case .failed: return "Last render failed: \(job.message ?? "see the details")"
         default: return "Last render cancelled at \(Format.percent(job.progress))"
         }
-    }
-}
-
-/// Every section with a checkbox: click toggles, ⇧-click a range, ⌘-click one; bulk buttons.
-private struct SectionPicker: View {
-    @Environment(AppState.self) private var state
-    var book: Book
-
-    var body: some View {
-        let selection = state.renderSelection(for: book)
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Sections to render").font(.system(size: 15, weight: .semibold))
-                    Text("Click to select · ⇧-click selects a range (or clears one) · ⌘-click one")
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 6) {
-                    bulk("All", help: "Every section, front and back matter too") { $0.selectAll() }
-                    bulk("None", help: "Clear the selection") { $0.selectNone() }
-                    bulk("Chapters Only", help: "What the Chapters tab includes") { $0.selectIncluded(in: book) }
-                    bulk("Invert", help: "Swap selected and unselected") { $0.invert() }
-                    bulk("Not Yet Rendered", help: "Included sections without a rendered chapter") { $0.selectNotRendered(in: book) }
-                }
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
-            .padding(.bottom, 10)
-            columnHeader
-            Divider()
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(book.sections) { section in
-                        SectionRow(book: book, section: section, selected: selection.contains(section.id))
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-            Divider()
-            footer(selection)
-        }
-    }
-
-    private func bulk(_ title: String, help: String, _ change: @escaping (inout SectionSelection) -> Void) -> some View {
-        Button(title) { state.changeRenderSelection(for: book, change) }
-            .help(help)
-    }
-
-    private var columnHeader: some View {
-        HStack(spacing: 10) {
-            Color.clear.frame(width: 16, height: 1)
-            Text("#").frame(width: 24, alignment: .trailing)
-            Text("Section").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Words").frame(width: 62, alignment: .trailing)
-            Text("Length").frame(width: 66, alignment: .trailing)
-            Text("Rendered").frame(width: SectionRow.badgeWidth, alignment: .leading)
-        }
-        .font(.system(size: 11, weight: .medium))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 18)
-        .padding(.bottom, 5)
-        .accessibilityHidden(true)
-    }
-
-    private func footer(_ selection: SectionSelection) -> some View {
-        let chosen = book.sections.filter { selection.contains($0.id) }
-        let words = chosen.reduce(0) { $0 + $1.words }
-        let audio = chosen.reduce(0) { $0 + $1.estimatedAudioS }
-        return HStack {
-            Text("\(chosen.count) of \(book.sections.count) selected · \(Format.count(words)) words")
-            Spacer()
-            Text("≈ \(Format.duration(audio)) of audio")
-        }
-        .font(.system(size: 11.5))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 9)
-    }
-}
-
-private struct SectionRow: View {
-    static let badgeWidth: CGFloat = 132
-
-    @Environment(AppState.self) private var state
-    var book: Book
-    var section: BookSection
-    var selected: Bool
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button(action: click) {
-                HStack(spacing: 10) {
-                    Image(systemName: selected ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 14))
-                        .foregroundStyle(selected ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(.secondary))
-                        .frame(width: 16)
-                    Text(section.number)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, alignment: .trailing)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(section.title).lineLimit(1)
-                        if !section.include {
-                            Text("Not included on Chapters\(section.reason.map { " · \($0)" } ?? "")")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(Format.count(section.words))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(width: 62, alignment: .trailing)
-                    Text(Format.compact(section.estimatedAudioS))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(width: 66, alignment: .trailing)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(accessibilityText)
-            .accessibilityValue(selected ? "selected" : "not selected")
-            .accessibilityAddTraits(selected ? [.isSelected] : [])
-            .accessibilityHint("Toggles this section")
-
-            // Always there (an empty column would collapse and shift the numbers).
-            ZStack(alignment: .leading) {
-                Color.clear
-                badge
-            }
-            .frame(width: Self.badgeWidth, height: 20)
-        }
-        .font(.system(size: 12.5))
-        .padding(.horizontal, 18)
-        .padding(.vertical, 5)
-        .background(selected ? Tint.blue.opacity(0.09) : .clear)
-        .opacity(section.include ? 1 : 0.6)
-    }
-
-    @ViewBuilder private var badge: some View {
-        if let rendered = section.rendered {
-            HStack(spacing: 5) {
-                Text("Rendered \(Format.minutes(rendered.durationS))")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Tint.green)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Capsule().fill(Tint.green.opacity(0.14)))
-                    .fixedSize()
-                    .help("Rendered \(Format.when(rendered.finishedAt, now: state.now)) · rendering it again replaces the file")
-                Button {
-                    if state.player.item == item { state.player.togglePlay() } else {
-                        Task { await state.playChapter(bookID: book.id, sectionID: section.id, title: section.displayTitle) }
-                    }
-                } label: {
-                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 10))
-                }
-                .buttonStyle(.borderless)
-                .help(playing ? "Pause" : "Play this chapter")
-                .accessibilityLabel(playing ? "Pause \(section.displayTitle)" : "Play \(section.displayTitle)")
-            }
-        }
-    }
-
-    private var item: AudioPlayer.Item { .chapter(bookID: book.id, sectionID: section.id) }
-    private var playing: Bool { state.player.item == item && state.player.isPlaying }
-
-    private func click() {
-        let flags = NSEvent.modifierFlags
-        let kind: ClickKind = flags.contains(.shift) ? .shift : (flags.contains(.command) ? .command : .plain)
-        state.changeRenderSelection(for: book) { $0.click(section.id, kind) }
-    }
-
-    private var accessibilityText: String {
-        var parts = [section.displayTitle, "\(Format.count(section.words)) words", "about \(Format.duration(section.estimatedAudioS))"]
-        if let r = section.rendered { parts.append("rendered, \(Format.minutes(r.durationS))") }
-        if !section.include { parts.append("not included on Chapters") }
-        return parts.joined(separator: ", ")
     }
 }
 
@@ -380,22 +201,32 @@ private struct RenderSummary: View {
         let settings = state.renderSettings(bookID: book.id)
         let plan = RenderPlan(book: book, selection: state.renderSelection(for: book), settings: settings ?? .defaults(),
                               enrich: cuesAllowed(settings))
-        let queued = state.renderJob(bookID: book.id)?.status.isActive == true
+        let queue = state.liveQueue
+        let placement = QueuePlacement.estimate(queue: queue, words: plan.words, extraS: plan.enrichS,
+                                                now: state.now.timeIntervalSince1970)
+        let queued = !queue.jobs.isEmpty
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 5) {
                 row("Chapters", plan.isEmpty ? "None selected" : "\(plan.sections.count) of \(book.sections.count)")
                 row("Words", Format.count(plan.words))
                 row("Audio", "≈ \(Format.duration(plan.audioS))")
-                row("Time", "≈ \(Format.duration(plan.renderS))")
-                    .help(plan.enrich ? "LLM ≈ \(Format.duration(plan.enrichS)) + Drama 3 ≈ \(Format.duration(plan.narrateS)); pauses while you read in Zotero"
-                                      : "Drama 3 ≈ \(Format.duration(plan.narrateS)) (no cues at this level)")
+                row("Time", "≈ \(Format.duration(plan.renderS(secondsPerWord: queue.secondsPerWord)))")
+                    .help(plan.enrich ? "LLM ≈ \(Format.duration(plan.enrichS)) + Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))); pauses while you read in Zotero"
+                                      : "Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))) (no cues at this level)")
                 row("Output", outputFolder(book: book, prefs: state.prefs))
             }
             .font(.system(size: 12))
             if !plan.replaced.isEmpty {
-                Label(replacedText(plan.replaced), systemImage: "arrow.triangle.2.circlepath")
+                Label(replacedText(plan.replaced, attention: plan.attention.filter { $0.rendered != nil }.count),
+                      systemImage: "arrow.triangle.2.circlepath")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Tint.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !plan.isEmpty {
+                Label(placement.text(now: state.now), systemImage: queued ? "list.number" : "clock")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(placement.held ? AnyShapeStyle(Tint.orange) : AnyShapeStyle(.secondary))
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button {
@@ -412,8 +243,8 @@ private struct RenderSummary: View {
             .buttonStyle(.plain)
             .disabled(!canStart(plan, settings))
             .opacity(canStart(plan, settings) ? 1 : 0.45)
-            .help(queued ? "Starts after the render that is running now" : "Sends exactly the selected sections")
-            Text(queued ? "Queued behind the current render. Zotero always goes first."
+            .help(queued ? "Joins the end of the render queue (reorder it on the Rendering page)" : "Sends exactly the selected sections")
+            Text(queued ? "Renders run one after another; reorder them on the Rendering page. Zotero always goes first."
                         : "Runs in the background and survives restarts. Zotero always goes first: the render pauses while you read and resumes after a quiet minute.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
@@ -433,16 +264,17 @@ private struct RenderSummary: View {
         !plan.isEmpty && settings != nil && state.serviceUp
     }
 
+    /// "Render Now" when the queue is empty, "Add to Queue" otherwise.
     private func startTitle(_ plan: RenderPlan, queued: Bool) -> String {
-        let n = plan.sections.count
-        guard n > 0 else { return "Select Sections to Render" }
-        return "\(queued ? "Queue" : "Render") \(n) Chapter\(n == 1 ? "" : "s")"
+        guard !plan.isEmpty else { return "Select Sections to Render" }
+        return queued ? "Add to Queue" : "Render Now"
     }
 
-    private func replacedText(_ sections: [BookSection]) -> String {
+    private func replacedText(_ sections: [BookSection], attention: Int) -> String {
         let names = sections.prefix(3).map { $0.number == "—" ? $0.title : "\($0.number) · \($0.title)" }
         let more = sections.count > 3 ? " and \(sections.count - 3) more" : ""
-        return "Replaces \(sections.count) rendered chapter\(sections.count == 1 ? "" : "s"): \(names.joined(separator: ", "))\(more)"
+        let why = attention > 0 ? " (\(attention) need\(attention == 1 ? "s" : "") attention)" : ""
+        return "Replaces \(sections.count) rendered chapter\(sections.count == 1 ? "" : "s")\(why): \(names.joined(separator: ", "))\(more)"
     }
 
     private func row(_ title: String, _ value: String) -> some View {
@@ -513,7 +345,7 @@ private struct RenderProgress: View {
         var parts: [String] = []
         if let s = job.settings {
             parts.append(state.voiceName(s.voice))
-            parts.append("Expressive \(s.expressiveness)")
+            parts.append(ChapterStateText.style(s))
             if !s.direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("your direction") }
         }
         if let started = job.startedAt { parts.append("started \(Format.time(started))") }
@@ -540,6 +372,8 @@ private struct RenderProgress: View {
             } else {
                 Button("New Render…", action: newRender)
             }
+            Button("Rendering Page") { state.goRendering() }
+                .help("Every render: the queue, GPU and history")
             Spacer()
             Button {
                 revealOutput()
@@ -662,6 +496,13 @@ private struct ChapterGrid: View {
             }
             .frame(width: 16)
             Text(c.listTitle).lineLimit(1).foregroundStyle(c.status == .pending ? .tertiary : .primary)
+            if c.failedUnits > 0 {
+                Label("\(c.failedUnits)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Tint.orange)
+                    .help((["\(c.failedUnits) paragraph\(c.failedUnits == 1 ? "" : "s") failed the speech check"]
+                           + ChapterStateText.issueLines(c.issues)).joined(separator: "\n"))
+            }
             Spacer(minLength: 6)
             switch c.status {
             case .done:

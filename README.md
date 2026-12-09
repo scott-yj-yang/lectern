@@ -1,120 +1,246 @@
-# academic-tts
+<h1 align="center">Lectern</h1>
 
-Private, local text-to-speech for reading scientific papers in **Zotero + OpenReader**, served
-from a Mac Studio (M4 Max, 128 GB) to your devices over Tailscale.
+<p align="center">
+  <b>Private, on-device narration for the Mac.</b><br>
+  Papers read aloud as you go in Zotero, and books turned into chapter-split audiobooks —<br>
+  by the same voice, on your own GPU, with nothing sent to the cloud.
+</p>
 
-* **Fish Audio Drama 3** (BF16, loaded on demand) with a persistent synthetic narrator voice, plus an
-  8-bit build of the same official weights for faster listening.
-* One OpenAI-compatible endpoint and one model id (`academic-tts`); the voice picks the engine.
-* Scientific text normalization (symbols, units, scientific notation, abbreviations).
-* Native MLX on the Apple GPU, no cloud, no Docker, no paid APIs. Paper text never leaves the Mac.
+<p align="center">
+  <a href="https://github.com/scott-yj-yang/lectern/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/scott-yj-yang/lectern/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="macOS 26 · Apple Silicon" src="https://img.shields.io/badge/macOS%2026-Apple%20Silicon-000?logo=apple">
+  <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white">
+  <img alt="Swift 6.2" src="https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white">
+  <img alt="MLX" src="https://img.shields.io/badge/MLX-on--device-555">
+  <img alt="Built with Fish Audio" src="https://img.shields.io/badge/Built%20with-Fish%20Audio-1f6feb">
+</p>
 
-* **Audiobook Studio**: turn DRM-free EPUBs (and text PDFs) into chapter-split audiobooks
-  (`.m4a` per chapter + one `.m4b`) read by the same voice, with an on-device LLM (LM Studio,
-  Qwen3.8 27B) adding Drama 3 delivery cues; tune on a sample first, then render the book.
-  Zotero always goes first. Guide: [docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md).
+<p align="center">
+  <img src="docs/images/home.png" width="860" alt="The Audiobook Studio's Home: the book in progress, the library, activity and what the GPU is doing">
+</p>
 
-Built with Fish Audio.
+Lectern is a local text-to-speech service plus a native macOS app. It runs **Fish Audio Drama 3**
+with [MLX](https://github.com/ml-explore/mlx) on the Apple GPU and does two jobs:
 
-## OpenReader settings (Zotero → Settings → OpenReader → OpenAI Compatible)
-| Field | On the MacBook | On the Mac Studio |
+- **Read papers aloud in Zotero.** One OpenAI-compatible endpoint that Zotero's OpenReader plug-in
+  talks to, from the Mac itself or your other devices over Tailscale. Scientific notation, units
+  and symbols are normalized so they're spoken correctly.
+- **Make audiobooks.** The **Audiobook Studio** turns DRM-free EPUBs (and PDFs with a text layer)
+  into one `.m4a` per chapter plus a single `.m4b` with chapter markers and cover. An on-device LLM
+  adds delivery cues (pauses, emphasis, tone), you tune the style on a sample, then render the book.
+
+Zotero always comes first: reading a paper interrupts book work within a fraction of a second, and
+book work waits until you've stopped reading.
+
+> The project was born as `academic-tts`; the Python package (`academic_tts`), the `atts` command,
+> the launch agents and the menu bar app ("Academic TTS") keep that name so installed setups keep working.
+
+## Contents
+
+- [Audiobook Studio](#audiobook-studio)
+- [Reading in Zotero](#reading-in-zotero)
+- [How it works](#how-it-works)
+- [Install](#install)
+- [Everyday use](#everyday-use)
+- [Voices](#voices)
+- [Memory, priority and restarts](#memory-priority-and-restarts)
+- [Security and privacy](#security-and-privacy)
+- [Documentation](#documentation) · [Development](#development) · [Credits](#credits)
+
+## Audiobook Studio
+
+**Tune on a passage.** Pick a voice, an expressiveness level (Monotone → Natural → Lively →
+Theatrical) and a direction in plain English (*"Calm and unhurried, like a ranger telling a story
+by the fire"*). The LLM inserts cues as verified edits — the book's words never change — and Drama 3
+reads it. While a take plays, the spoken word is highlighted; click any word to play from there.
+
+<p align="center"><img src="docs/images/tune.png" width="860" alt="Tune: the enriched passage with cue chips, the spoken word highlighted, and the style inspector"></p>
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Keep the takes you like.** Takes are grouped by chapter and passage with their level, voice,
+direction, word-error rate and cue count. Name them, star them, and A/B two takes of the same
+passage — ⌘B switches between them at the same word.
+
+</td>
+<td width="50%" valign="top">
+
+**Watch it from the menu bar.** The panel shows the render's phase, GPU load and time left, what
+is queued after it and when the queue is done, whether Drama 3 is in memory, Zotero activity and
+memory pressure; pause the render, play the last finished chapter, or open the Studio.
+
+</td>
+</tr>
+<tr>
+<td align="center"><img src="docs/images/takes.png" width="300" alt="The takes library"></td>
+<td align="center"><img src="docs/images/panel.png" width="300" alt="The menu bar panel"></td>
+</tr>
+</table>
+
+**Pick the chapters.** Every section shows its state — rendered (with the style and when),
+rendering, queued, paused, *2 paragraphs failed*, *last render failed*, *file missing* — and the
+filter chips count them: **To Do**, **Needs Attention**, **Rendered**, **In Progress**. Select with
+click, ⇧-click, a range like `3-7, 10`, or one click on *To Do* / *Needs Attention*; the ⓘ next to a
+chapter that needs attention says which paragraphs failed and why. Before you add it, the summary
+says which rendered chapters it replaces and when it would start and finish in the queue.
+
+<p align="center"><img src="docs/images/render.png" width="860" alt="Render: the chapter picker with each chapter's state, filter chips, the style from a take, and where the render lands in the queue"></p>
+
+**Queue books and watch them render.** Renders run one after another. The **Rendering** page shows
+the one running now — phase, chapters done and in progress, audio narrated, speed against real
+time, time left and the finish time — next to the GPU (live, with a 10-minute history), memory and
+which models are loaded. Below it, **Up Next** lists the queue with each render's start and finish
+time: drag to reorder, run one next, pause one, or pause the whole queue (the running paragraph
+finishes first). **History** keeps what finished, failed or was cancelled, with its report.
+Renders survive restarts and step aside for Zotero.
+
+<p align="center"><img src="docs/images/rendering.png" width="860" alt="The Rendering page: the render running now with its chapters, speed and finish time; GPU and memory; the queue with start and finish times; history"></p>
+
+**Manage the library.** One table of every book with its status (*In queue #2*, *Rendering 41%*,
+*Needs attention*, *Partly rendered*, *Done*…), chapters rendered, audio length and last activity.
+Search, filter and sort; select several books to add them to the render queue in one go, open the
+folder or the `.m4b` in Books, or delete.
+
+<p align="center"><img src="docs/images/library.png" width="860" alt="The Library: every book with its status, chapters rendered, audio length and last activity"></p>
+
+Under the hood: cue calibration measured on this Mac (which cues Drama 3 actually honors), a
+Whisper check of every paragraph (regenerated once above 12 % word errors), word timings from a
+forced aligner, sentence pauses where Drama 3's internal chunks join, and AAC at −18 LUFS.
+Guide: **[docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md)** · cue schema: [docs/DRAMA3-CUES.md](docs/DRAMA3-CUES.md).
+
+## Reading in Zotero
+
+Zotero → Settings → OpenReader → **OpenAI Compatible**:
+
+| Field | From another device (Tailscale) | On the Mac itself |
 |---|---|---|
-| Base URL | `https://<mac-studio>.<tailnet>.ts.net` | `http://127.0.0.1:8000` |
-| API key | `atts token --show \| pbcopy` on the Mac Studio, then paste | same |
+| Base URL | `https://<mac>.<tailnet>.ts.net` | `http://127.0.0.1:8000` |
+| API key | `atts token --show \| pbcopy` on the Mac, then paste | same |
 | Model | `academic-tts` | same |
 | Voices | empty (auto) | same |
 
-Voices appear under **Multilingual** in Read Aloud's voice menu. Speed is set with Read Aloud's
-slider (the server always generates at 1×). Details: [docs/OPENREADER.md](docs/OPENREADER.md).
+Voices appear under **Multilingual** in Read Aloud's voice menu; speed is Read Aloud's slider (the
+server always generates at 1×). Details: [docs/OPENREADER.md](docs/OPENREADER.md) ·
+remote access: [docs/TAILSCALE.md](docs/TAILSCALE.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    Z["Zotero + OpenReader"] -- "/v1/audio/speech<br/>interactive lane: always first" --> RT
+    APP["Menu bar app +<br/>Audiobook Studio (SwiftUI)"] -- "/studio/* (this Mac only)" --> API
+    subgraph SVC ["academic-tts service · 127.0.0.1:8000 (FastAPI)"]
+        API["Studio API"] --> JM["Job manager<br/>takes · render queue"]
+        JM -- "batch lane: waits for Zotero" --> RT["GPU runtime<br/>one model owner"]
+        RT --> D3["Drama 3 BF16 (MLX)"]
+        JM --> LLM["LM Studio · Qwen3.8 27B<br/>cue enrichment"]
+        JM --> QA["Whisper check +<br/>forced aligner"]
+    end
+    JM --> OUT[("~/Audiobooks<br/>.m4a per chapter + .m4b")]
+```
+
+- **One owner of the GPU.** A single worker runs every model call; Zotero requests go on an
+  interactive lane, Studio work on a batch lane that yields between audio frames.
+- **Never two big models at once.** The LLM (≈ 30 GB) and Drama 3 BF16 (≈ 77 GB) are swapped,
+  not co-resident, and Zotero can always take the memory back.
+- More: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Install
+
+Requirements: an Apple Silicon Mac with plenty of memory (developed on an M4 Max with 128 GB),
+macOS 26, [uv](https://docs.astral.sh/uv/), Xcode 26 (for the app), ffmpeg, and
+[LM Studio](https://lmstudio.ai) with `qwen3.8-27b-mlx` for the Studio's cues.
+
+```bash
+scripts/install.sh --int8   # locked deps (uv.lock), pinned weights, 8-bit build, service, CLI
+atts menubar                # build and install the menu bar app (~/Applications/Academic TTS.app)
+atts doctor                 # check dependencies, GPU, weights, memory, API, Tailscale
+```
+
+Then [docs/TAILSCALE.md](docs/TAILSCALE.md) for other devices. Rollback: [docs/UNINSTALL.md](docs/UNINSTALL.md).
+
+## Everyday use
+
+The **menu bar item** (the waveform, top right) starts at login. Opening *Academic TTS* yourself
+(Spotlight, Launchpad, `~/Applications`) shows the Audiobook Studio; the service keeps running
+whether the app is open or not.
+
+```text
+atts status                       service, loaded models, memory, cache
+atts load drama3-bf16 | unload    load now / free memory now
+atts idle 30 | 2h | never         release the model after this long without requests
+atts start | stop | restart       the service (launchd)
+atts studio import PATH           add a book (EPUB or PDF)
+atts studio sample BOOK …         takes at several expressiveness levels + an HTML comparison
+atts studio render BOOK …         render chapters (also from the Studio)
+atts studio jobs | status         what's running and what's queued
+atts studio align-takes           word timings for takes made before they existed
+atts logs [-f] | doctor | contract-test | token [--show | --rotate]
+```
+
+Processes show as **`academic-tts`** (service) and **`AcademicTTS`** (app) in Activity Monitor.
 
 ## Voices
-| Voice id | Model | Keeps up with playback to | Use |
+
+| Voice | Model | Keeps up with playback to | Notes |
 |---|---|---|---|
-| `drama3-narrator` | Drama 3 BF16 | ≈ 1.7× | **default** (male narrator) |
-| `drama3-2008` | Drama 3 BF16 | ≈ 1.7× | female voice |
-| `drama3-2009` | Drama 3 BF16 | ≈ 1.7× | male voice |
-| `drama3-2005` | Drama 3 BF16 | ≈ 1.7× | lighter male voice |
-| `drama3-narrator-int8` | Drama 3, 8-bit experts (local build from official `78e5ab7`) | ≈ 1.9–2× | faster listening; swaps in in ~7 s |
+| `drama3-narrator` | Drama 3 BF16 | ≈ 1.7× | default (male narrator) |
+| `drama3-2008` | Drama 3 BF16 | ≈ 1.7× | female |
+| `drama3-2009` | Drama 3 BF16 | ≈ 1.7× | male |
+| `drama3-2005` | Drama 3 BF16 | ≈ 1.7× | lighter male |
+| `drama3-narrator-int8` | Drama 3, 8-bit experts | ≈ 1.9–2× | faster listening; swaps in in ~7 s |
 
-Qwen3-TTS was evaluated (faster: keeps up at 2×) and removed by choice; see
-[docs/MODELS.md](docs/MODELS.md) to bring it back. Measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md).
-Listen: [results/samples/](results/samples/).
+All voices are synthetic (designed by Drama 3 itself). Listen: [results/samples/](results/samples/) ·
+measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MODELS.md](docs/MODELS.md).
 
-## Day-to-day control
-**Menu bar** (the waveform icon, top right; starts at login): the **Academic TTS** app, a SwiftUI
-panel showing whether Drama 3 is in memory and how many GB, Zotero activity, the audiobook job
-(phase, progress, time left, pause/resume), and the memory bar. From it you can **Load now** /
-**Unload now**, choose **Unload Drama 3 when idle for** 5 min … 2 h / Never, open the **Audiobook
-Studio** window, and (⋯ menu) start, stop or restart the service, copy the API key or open the log.
-Opening **Academic TTS** yourself (Spotlight, Launchpad or `~/Applications`) shows the Audiobook
-Studio window, whether or not the app is already running; at login it starts menu-bar-only. If you
-quit it, opening it brings it back; the service itself keeps running either way.
-(`atts menubar --python` brings back the old PyObjC menu instead.)
+## Memory, priority and restarts
 
-**Memory policy:** nothing is loaded at start-up; the first speech request (or *Load now*) loads
-Drama 3 (~15–20 s). After **30 min** without requests it is released (back to ~60 MB), sooner
-if macOS reports memory pressure (10 min idle at "warn", 1 min at "critical"). It never unloads
-in the middle of reading. *Stop service* frees everything. The Studio's LLM (≈ 30 GB) is never
-loaded at the same time as Drama 3 BF16, and Zotero can always take its memory back.
-
-**Zotero first:** speech requests run on an interactive lane that always goes before Audiobook
-Studio work; a book paragraph being generated is abandoned the moment Zotero asks and redone
-later, and book work waits until Zotero has been quiet for 60 s (measured: `results/PRIORITY.md`).
-
-```
-atts status                 # service, loaded models, memory, cache
-atts idle 30 | 2h | never   # idle release timeout (persists; same as the menu bar picker)
-atts load drama3-bf16       # load now;  atts unload [model]  frees memory now
-atts models                 # each model: loaded?, policy, pinned weights revision
-atts resident drama3-bf16   # opt-in: keep a model loaded permanently (atts idle 30 undoes it)
-atts warmup drama3-narrator # load + one short synthesis
-atts logs [-f]              # request log (no paper text)
-atts start | stop | restart | menubar
-atts studio import PATH | books | sample … | render … | jobs | calibrate | status   # docs/AUDIOBOOKS.md
-atts doctor                 # deps, GPU, weights, memory, disk, API, Tailscale, OpenReader request
-atts contract-test          # OpenReader's own provider code against the server
-atts cache-clear | token [--show | --rotate] | benchmark ...
-```
-Processes are listed as **`academic-tts`** (service) and **`AcademicTTS`** (menu bar app) in Activity Monitor, `ps` and Login Items.
-
-## After a restart of the Mac
-* **FileVault is on**, so after any reboot the Mac waits at the unlock screen and *nothing* runs
-  (not Tailscale, not this service) until you log in once. A system daemon would not change that.
-* After login: launchd starts the service (nothing loaded yet) and the menu bar item. The first
-  sentence you play loads Drama 3 (~15–20 s; longer right after a reboot while the weights are
-  read from disk).
-* Tailscale (App Store version) must be set to open at login; `tailscale serve --bg` routes persist.
-* Crash → launchd restarts it (15 s throttle). A dead or hung GPU worker → the watchdog exits
-  the process so launchd restarts it. Planned reboots (e.g. updates): `sudo fdesetup authrestart`
-  skips the FileVault screen once, so everything comes back without you.
-
-## Install / reproduce
-```bash
-scripts/install.sh --int8     # pinned deps (uv.lock), pinned weights, 8-bit build, service, CLI
-```
-Then [docs/TAILSCALE.md](docs/TAILSCALE.md). This machine's actual address is in the git-ignored `docs/LOCAL-ENDPOINT.md`. Rollback: [docs/UNINSTALL.md](docs/UNINSTALL.md).
-
-## Layout
-```
-config/        academic-tts.toml ([studio] section)  models.toml (pinned revisions)  voices.toml
-               pronunciations.toml  cues.toml (calibrated Drama 3 cue palette)
-               local.toml (git-ignored: allowed tailnet logins, residency choice)
-src/academic_tts/  app.py (API) runtime.py (GPU worker: interactive + batch lanes) engines.py (MLX)
-               audio.py cache.py normalize.py cli.py doctor.py server.py menubar.py (fallback menu)
-src/academic_tts/studio/  ingest (EPUB/PDF) enrich (LLM cues) synth (preemptible Drama 3) jobs
-               pipelines (take/render/calibrate) assemble (m4a/m4b) checks (Whisper) api (/studio)
-apps/AcademicTTS/  SwiftUI menu bar panel + Audiobook Studio window (SwiftPM; scripts/build-app.sh)
-launchd/       LaunchAgent templates     scripts/  install, uninstall, build-app, fetch-openreader
-tests/         API contract, runtime lanes, studio (pytest); OpenReader contract (node)
-bench/         corpus, benchmark, analysis, normalization A/B, priority test, report
-results/       BENCHMARKS.md, PRIORITY.md, cues/ (calibration), audiobook-samples/, samples
-docs/          ARCHITECTURE, AUDIOBOOKS, DRAMA3-CUES, OPENREADER, TAILSCALE, MODELS, TROUBLESHOOTING, UNINSTALL
-```
+- **Loaded on demand.** Nothing is loaded at start-up; the first sentence loads Drama 3 (~15–20 s).
+  After 30 min without requests it's released, sooner under memory pressure — never mid-reading.
+- **Zotero first.** Book work waits until Zotero has been quiet for 60 s, and a paragraph being
+  generated is abandoned the moment Zotero asks ([results/PRIORITY.md](results/PRIORITY.md)).
+- **Jobs survive restarts.** A render resumes at the paragraph where it stopped; the Mac is kept
+  awake while a job runs.
+- **After a reboot** with FileVault on, nothing runs until you log in once; then launchd starts the
+  service and the menu bar app. `sudo fdesetup authrestart` skips the unlock screen once.
 
 ## Security and privacy
-* API on `127.0.0.1:8000` only; other devices reach it only through Tailscale Serve (tailnet
-  only, no Funnel, no port forwarding).
-* Bearer token **and** a Tailscale identity allowlist (another user's device is in the tailnet;
-  Serve replaces any forged identity header — verified).
-* Logs hold a hash of each text, never the text. Cache, voices, token, logs: 0600/0700.
-* Runs offline (`HF_HUB_OFFLINE=1`) from pinned weights. The RTX 5090 workstation is not used.
+
+- The API listens on `127.0.0.1:8000` only; other devices reach it through Tailscale Serve
+  (tailnet only, no Funnel), with a bearer token **and** a Tailscale identity allowlist.
+- The Studio API answers this Mac only, and only writes under your home folder.
+- Logs record a hash of each text, never the text. Token, cache, voices and Studio data are
+  private to your user (0600/0700). Runs offline from pinned weights (`HF_HUB_OFFLINE=1`).
+
+## Documentation
+
+| | |
+|---|---|
+| [AUDIOBOOKS.md](docs/AUDIOBOOKS.md) | the Audiobook Studio: workflow, pauses, word timings, troubleshooting |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | runtime lanes, memory policy, jobs, the Studio pipelines |
+| [DRAMA3-CUES.md](docs/DRAMA3-CUES.md) | Drama 3's cue syntax and what calibration found |
+| [OPENREADER.md](docs/OPENREADER.md) · [TAILSCALE.md](docs/TAILSCALE.md) | Zotero setup, remote access |
+| [MODELS.md](docs/MODELS.md) · [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) · [UNINSTALL.md](docs/UNINSTALL.md) | models, fixes, rollback |
+| [PROJECT.md](PROJECT.md) · [CLAUDE.md](CLAUDE.md) | a map of the code, and the rules for working on it |
+
+## Development
+
+```bash
+uv sync --extra dev                         # or scripts/install.sh for the full setup
+uv run pytest -q                            # service tests (fakes; no GPU or weights needed)
+swift test --package-path apps/AcademicTTS  # app tests
+apps/AcademicTTS/.build/debug/AcademicTTS --demo --snapshot /tmp/shots   # screenshots, demo data
+scripts/readme-images.sh                    # the images above, from results/app/
+```
+
+Work on a branch, keep both suites green, and see [PROJECT.md](PROJECT.md) for where things live.
+
+## Credits
+
+**Built with Fish Audio.** Drama 3 is © Fish Audio and used under the Fish Audio Community License
+(personal, non-commercial use); its weights are downloaded at install time and are not part of
+this repository. Speech checks use OpenAI's Whisper (large-v3-turbo) and word timings
+Qwen3-ForcedAligner, both run locally through [mlx-audio](https://github.com/Blaizzy/mlx-audio).
+Sample books come from Project Gutenberg.

@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:            # every branch: check work before it is merged
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Service tests (pytest)
+    # MLX needs Apple Silicon macOS. The tests use fakes: no model weights, no GPU work.
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: ffmpeg (packaging tests encode AAC)
+        run: command -v ffmpeg || brew install ffmpeg
+      - name: Install (locked)
+        run: uv sync --frozen --extra dev
+      - name: pytest
+        run: uv run --frozen pytest -q
+
+  swift:
+    name: App tests (Swift)
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: swift --version
+      - name: swift test
+        run: swift test --package-path apps/AcademicTTS

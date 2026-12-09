@@ -1,0 +1,37 @@
+{
+  "held": true,
+  "seconds_per_word": null,
+  "est_finish_at": null,
+  "jobs": [
+    {
+      "id": "j_20261204_0941_ab12",
+      "kind": "render",
+      "book_id": "b_ab12cd34",
+      "book_title": "The Yosemite",
+      "author": "John Muir",
+      "status": "queued",
+      "pause_reason": "held",
+      "message": "The queue is paused",
+      "phase": "narrate",
+      "progress": 0.41,
+      "created_at": 1796391660.0,
+      "queue_pos": 1.0,
+      "position": 1,
+      "words": 38512,
+      "est_remaining_s": null,
+      "est_start_at": null,
+      "est_finish_at": null,
+      "something_new": {"nested": true}
+    },
+    {
+      "id": "j_20261204_1002_9f31",
+      "kind": "render",
+      "book_id": "b_9f31e0c2",
+      "book_title": "My First Summer in the Sierra",
+      "status": "queued",
+      "created_at": 1796392920.0,
+      "position": 2
+    },
+    {"no_id": true}
+  ]
+}

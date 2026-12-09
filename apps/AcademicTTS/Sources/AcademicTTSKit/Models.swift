@@ -235,6 +235,8 @@ public enum JobStatus: String, LenientStringEnum, CaseIterable {
 public enum PauseReason: String, LenientStringEnum, CaseIterable {
     case zotero, take, user
     case llmUnavailable = "llm_unavailable"
+    /// The whole queue is paused (`POST /studio/queue/hold`); the job waits as `queued`.
+    case held
     case memory, unknown
     public static var fallback: PauseReason { .unknown }
 }
@@ -276,13 +278,80 @@ public struct ChapterProgress: Codable, Sendable, Equatable, Identifiable {
     public var status: ChapterStatus
     public var progress: Double
     public var durationS: Double?
+    /// After the chapter is packaged (render queue round): its paragraphs, how many failed the
+    /// speech check after the retry, the word-weighted error rate (nil if unchecked), up to 20 of
+    /// the failures, and when it finished.
+    public var units: Int?
+    public var failedUnits: Int
+    public var wer: Double?
+    public var issues: [UnitIssue]
+    public var finishedAt: Double?
     public var id: String { sectionId }
-    public init(sectionId: String, title: String, status: ChapterStatus, progress: Double, durationS: Double?) {
+
+    public init(sectionId: String, title: String, status: ChapterStatus, progress: Double, durationS: Double?,
+                units: Int? = nil, failedUnits: Int = 0, wer: Double? = nil, issues: [UnitIssue] = [], finishedAt: Double? = nil) {
         self.sectionId = sectionId
         self.title = title
         self.status = status
         self.progress = progress
         self.durationS = durationS
+        self.units = units
+        self.failedUnits = failedUnits
+        self.wer = wer
+        self.issues = issues
+        self.finishedAt = finishedAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sectionId = try c.decode(String.self, forKey: .sectionId)
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        status = (try? c.decodeIfPresent(ChapterStatus.self, forKey: .status)) ?? .unknown
+        progress = (try? c.decodeIfPresent(Double.self, forKey: .progress)) ?? 0
+        durationS = (try? c.decodeIfPresent(Double.self, forKey: .durationS)) ?? nil
+        units = (try? c.decodeIfPresent(Int.self, forKey: .units)) ?? nil
+        failedUnits = ((try? c.decodeIfPresent(Int.self, forKey: .failedUnits)) ?? nil) ?? 0
+        wer = (try? c.decodeIfPresent(Double.self, forKey: .wer)) ?? nil
+        issues = c.lenientList(UnitIssue.self, forKey: .issues)
+        finishedAt = (try? c.decodeIfPresent(Double.self, forKey: .finishedAt)) ?? nil
+    }
+}
+
+/// A paragraph that failed the speech check (Whisper's word error rate above the threshold, after
+/// the retry): its unit key ("s05.p004"), what went wrong when known, and its error rate.
+public struct UnitIssue: Codable, Sendable, Equatable, Hashable {
+    public var unit: String
+    public var problem: String?
+    public var wer: Double?
+
+    public init(unit: String, problem: String? = nil, wer: Double? = nil) {
+        self.unit = unit
+        self.problem = problem
+        self.wer = wer
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        unit = (try? c.decodeIfPresent(String.self, forKey: .unit)) ?? ""
+        problem = (try? c.decodeIfPresent(String.self, forKey: .problem)) ?? nil
+        wer = (try? c.decodeIfPresent(Double.self, forKey: .wer)) ?? nil
+    }
+}
+
+/// What narration has cost so far: seconds Drama 3 spent generating and the words it read.
+public struct JobStats: Codable, Sendable, Equatable {
+    public var narrateS: Double
+    public var narrateWords: Int
+
+    public init(narrateS: Double, narrateWords: Int) {
+        self.narrateS = narrateS
+        self.narrateWords = narrateWords
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        narrateS = ((try? c.decodeIfPresent(Double.self, forKey: .narrateS)) ?? nil) ?? 0
+        narrateWords = ((try? c.decodeIfPresent(Int.self, forKey: .narrateWords)) ?? nil) ?? 0
     }
 }
 
@@ -328,13 +397,19 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
     public var output: OutputInfo?
     public var chapters: [ChapterProgress]
     public var events: [JobEvent]
+    /// Order within the render queue (render queue round).
+    public var queuePos: Double?
+    /// When `etaS` was computed (the time left is `etaS` minus the time since).
+    public var etaAt: Double?
+    public var stats: JobStats?
 
     public init(id: String, kind: JobKind, bookId: String?, bookTitle: String?, author: String?, status: JobStatus,
                 pauseReason: PauseReason? = nil, message: String? = nil, phase: JobPhase?, phases: [String: PhaseProgress],
                 progress: Double, current: String? = nil, etaS: Double? = nil, audioDoneS: Double? = nil,
                 audioTotalS: Double? = nil, createdAt: Double, startedAt: Double? = nil, finishedAt: Double? = nil,
                 settings: StyleSettings? = nil, takeId: String? = nil, output: OutputInfo? = nil,
-                chapters: [ChapterProgress] = [], events: [JobEvent] = []) {
+                chapters: [ChapterProgress] = [], events: [JobEvent] = [], queuePos: Double? = nil, etaAt: Double? = nil,
+                stats: JobStats? = nil) {
         self.id = id
         self.kind = kind
         self.bookId = bookId
@@ -358,6 +433,9 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         self.output = output
         self.chapters = chapters
         self.events = events
+        self.queuePos = queuePos
+        self.etaAt = etaAt
+        self.stats = stats
     }
 
     public init(from decoder: any Decoder) throws {
@@ -383,8 +461,11 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         settings = try? c.decodeIfPresent(StyleSettings.self, forKey: .settings)
         takeId = try c.decodeIfPresent(String.self, forKey: .takeId)
         output = try c.decodeIfPresent(OutputInfo.self, forKey: .output)
-        chapters = try c.decodeIfPresent([ChapterProgress].self, forKey: .chapters) ?? []
-        events = try c.decodeIfPresent([JobEvent].self, forKey: .events) ?? []
+        chapters = c.lenientList(ChapterProgress.self, forKey: .chapters)
+        events = c.lenientList(JobEvent.self, forKey: .events)
+        queuePos = (try? c.decodeIfPresent(Double.self, forKey: .queuePos)) ?? nil
+        etaAt = (try? c.decodeIfPresent(Double.self, forKey: .etaAt)) ?? nil
+        stats = (try? c.decodeIfPresent(JobStats.self, forKey: .stats)) ?? nil
     }
 
     /// Phases in pipeline order (extract, enrich, narrate, package), unknown names last.
@@ -403,6 +484,9 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
 
     /// The last chapter whose audio is finished (for "Play ch. N").
     public var lastFinishedChapter: ChapterProgress? { chapters.last { $0.status == .done } }
+
+    /// Paragraphs of finished chapters that failed the speech check after the retry.
+    public var failedUnits: Int { chapters.reduce(0) { $0 + $1.failedUnits } }
 
     /// The book's title, or what the job is when it has no book (calibration reports `""`).
     public var displayTitle: String {
@@ -535,10 +619,13 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     public var estAudioS: Double
     public var sections: [BookSection]
     public var output: OutputInfo
+    /// Newest of: added, a take, a job created or finished (render queue round).
+    public var updatedAt: Double?
 
     public init(id: String, title: String, author: String, language: String = "en", source: String = "epub",
                 addedAt: Double = 0, hasCover: Bool = false, status: BookStatus = .new, wordsIncluded: Int = 0,
-                estAudioS: Double = 0, sections: [BookSection] = [], output: OutputInfo = OutputInfo()) {
+                estAudioS: Double = 0, sections: [BookSection] = [], output: OutputInfo = OutputInfo(),
+                updatedAt: Double? = nil) {
         self.id = id
         self.title = title
         self.author = author
@@ -551,6 +638,7 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
         self.estAudioS = estAudioS
         self.sections = sections
         self.output = output
+        self.updatedAt = updatedAt
     }
 
     public init(from decoder: any Decoder) throws {
@@ -567,21 +655,39 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
         estAudioS = try c.decodeIfPresent(Double.self, forKey: .estAudioS) ?? 0
         sections = try c.decodeIfPresent([BookSection].self, forKey: .sections) ?? []
         output = try c.decodeIfPresent(OutputInfo.self, forKey: .output) ?? OutputInfo()
+        updatedAt = (try? c.decodeIfPresent(Double.self, forKey: .updatedAt)) ?? nil
     }
 
     public var includedSections: [BookSection] { sections.filter(\.include) }
 }
 
-/// The newest rendered chapter file of a section that still exists (round 2).
+/// The newest rendered chapter file of a section that still exists (round 2), with how it went
+/// and the style it was read in (render queue round).
 public struct RenderedChapter: Codable, Sendable, Equatable, Hashable {
     public var file: String
     public var durationS: Double
     public var finishedAt: Double
+    public var jobId: String?
+    /// Paragraphs that failed the speech check after the retry (0 = clean).
+    public var failedUnits: Int
+    public var wer: Double?
+    public var issues: [UnitIssue]
+    /// The style it was rendered with.
+    public var settings: StyleSettings?
+    /// The take whose style it used (nil: a custom style).
+    public var fromTake: String?
 
-    public init(file: String, durationS: Double, finishedAt: Double) {
+    public init(file: String, durationS: Double, finishedAt: Double, jobId: String? = nil, failedUnits: Int = 0,
+                wer: Double? = nil, issues: [UnitIssue] = [], settings: StyleSettings? = nil, fromTake: String? = nil) {
         self.file = file
         self.durationS = durationS
         self.finishedAt = finishedAt
+        self.jobId = jobId
+        self.failedUnits = failedUnits
+        self.wer = wer
+        self.issues = issues
+        self.settings = settings
+        self.fromTake = fromTake
     }
 
     public init(from decoder: any Decoder) throws {
@@ -589,6 +695,54 @@ public struct RenderedChapter: Codable, Sendable, Equatable, Hashable {
         file = try c.decode(String.self, forKey: .file)
         durationS = (try? c.decodeIfPresent(Double.self, forKey: .durationS)) ?? 0
         finishedAt = (try? c.decodeIfPresent(Double.self, forKey: .finishedAt)) ?? 0
+        jobId = (try? c.decodeIfPresent(String.self, forKey: .jobId)) ?? nil
+        failedUnits = ((try? c.decodeIfPresent(Int.self, forKey: .failedUnits)) ?? nil) ?? 0
+        wer = (try? c.decodeIfPresent(Double.self, forKey: .wer)) ?? nil
+        issues = c.lenientList(UnitIssue.self, forKey: .issues)
+        settings = (try? c.decodeIfPresent(StyleSettings.self, forKey: .settings)) ?? nil
+        fromTake = (try? c.decodeIfPresent(String.self, forKey: .fromTake)) ?? nil
+    }
+}
+
+public enum SectionRenderKind: String, LenientStringEnum, CaseIterable {
+    /// Being narrated now.
+    case rendering
+    /// Waiting in the queue, or later in the running job.
+    case queued
+    case paused
+    /// Its last render failed before this chapter was finished.
+    case failed
+    /// It was rendered, but its newest chapter file is gone (deleted or moved).
+    case missing
+    case unknown
+    public static var fallback: SectionRenderKind { .unknown }
+}
+
+/// The newest unfinished render that includes a section (render queue round).
+public struct SectionRenderState: Codable, Sendable, Equatable, Hashable {
+    public var state: SectionRenderKind
+    public var jobId: String?
+    /// 0…1
+    public var progress: Double
+    /// The job's place in the queue (1 = running or next).
+    public var position: Int?
+    public var message: String?
+
+    public init(state: SectionRenderKind, jobId: String?, progress: Double = 0, position: Int? = nil, message: String? = nil) {
+        self.state = state
+        self.jobId = jobId
+        self.progress = progress
+        self.position = position
+        self.message = message
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = try c.decode(SectionRenderKind.self, forKey: .state)
+        jobId = (try? c.decodeIfPresent(String.self, forKey: .jobId)) ?? nil
+        progress = ((try? c.decodeIfPresent(Double.self, forKey: .progress)) ?? nil) ?? 0
+        position = (try? c.decodeIfPresent(Int.self, forKey: .position)) ?? nil
+        message = (try? c.decodeIfPresent(String.self, forKey: .message)) ?? nil
     }
 }
 
@@ -604,11 +758,14 @@ public struct BookSection: Codable, Sendable, Equatable, Identifiable, Hashable 
     public var estAudioS: Double
     /// Its newest chapter file, when one has been rendered and still exists.
     public var rendered: RenderedChapter?
+    /// The newest unfinished render that includes it (nil: none).
+    public var renderState: SectionRenderState?
 
-    enum CodingKeys: String, CodingKey { case id, index, label, title, kind, include, reason, words, estAudioS, rendered }
+    enum CodingKeys: String, CodingKey { case id, index, label, title, kind, include, reason, words, estAudioS, rendered, renderState }
 
     public init(id: String, index: Int, label: String, title: String, kind: SectionKind, include: Bool,
-                reason: String? = nil, words: Int, estAudioS: Double, rendered: RenderedChapter? = nil) {
+                reason: String? = nil, words: Int, estAudioS: Double, rendered: RenderedChapter? = nil,
+                renderState: SectionRenderState? = nil) {
         self.id = id
         self.index = index
         self.label = label
@@ -619,6 +776,7 @@ public struct BookSection: Codable, Sendable, Equatable, Identifiable, Hashable 
         self.words = words
         self.estAudioS = estAudioS
         self.rendered = rendered
+        self.renderState = renderState
     }
 
     public init(from decoder: any Decoder) throws {
@@ -633,6 +791,7 @@ public struct BookSection: Codable, Sendable, Equatable, Identifiable, Hashable 
         words = try c.decode(Int.self, forKey: .words)
         estAudioS = try c.decode(Double.self, forKey: .estAudioS)
         rendered = (try? c.decodeIfPresent(RenderedChapter.self, forKey: .rendered)) ?? nil
+        renderState = (try? c.decodeIfPresent(SectionRenderState.self, forKey: .renderState)) ?? nil
     }
 
     /// "1 · The Approach to the Valley", "Appendix A · Legislation", "Project Gutenberg header".
@@ -1056,6 +1215,79 @@ public struct BooksResponse: Codable, Sendable { public var books: [Book] }
 public struct TakesResponse: Codable, Sendable { public var takes: [Take] }
 public struct JobsResponse: Codable, Sendable { public var jobs: [JobSummary] }
 public struct PassagesResponse: Codable, Sendable { public var passages: [Passage] }
+
+// MARK: - Render queue
+
+/// An unfinished render (or calibration) in the queue: the job, its place, and the service's
+/// estimates. The JSON is the job summary with these fields added.
+public struct QueuedJob: Decodable, Sendable, Equatable, Identifiable {
+    public var job: JobSummary
+    /// 1 = running or next.
+    public var position: Int
+    public var words: Int
+    public var estRemainingS: Double?
+    public var estStartAt: Double?
+    public var estFinishAt: Double?
+    public var id: String { job.id }
+
+    enum CodingKeys: String, CodingKey { case position, words, estRemainingS, estStartAt, estFinishAt }
+
+    public init(job: JobSummary, position: Int, words: Int, estRemainingS: Double? = nil, estStartAt: Double? = nil,
+                estFinishAt: Double? = nil) {
+        self.job = job
+        self.position = position
+        self.words = words
+        self.estRemainingS = estRemainingS
+        self.estStartAt = estStartAt
+        self.estFinishAt = estFinishAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        job = try JobSummary(from: decoder)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        position = ((try? c.decodeIfPresent(Int.self, forKey: .position)) ?? nil) ?? 0
+        words = ((try? c.decodeIfPresent(Int.self, forKey: .words)) ?? nil) ?? 0
+        estRemainingS = (try? c.decodeIfPresent(Double.self, forKey: .estRemainingS)) ?? nil
+        estStartAt = (try? c.decodeIfPresent(Double.self, forKey: .estStartAt)) ?? nil
+        estFinishAt = (try? c.decodeIfPresent(Double.self, forKey: .estFinishAt)) ?? nil
+    }
+}
+
+/// `GET /studio/queue`: unfinished render/calibrate jobs in the order they will run (the running
+/// one first); `held` = the whole queue is paused.
+public struct RenderQueue: Decodable, Sendable, Equatable {
+    public var held: Bool
+    /// Measured narration seconds per word (nil until measured).
+    public var secondsPerWord: Double?
+    /// When the last job is expected to finish (nil: empty or not estimated).
+    public var estFinishAt: Double?
+    public var jobs: [QueuedJob]
+
+    enum CodingKeys: String, CodingKey { case held, secondsPerWord, estFinishAt, jobs }
+
+    public init(held: Bool = false, secondsPerWord: Double? = nil, estFinishAt: Double? = nil, jobs: [QueuedJob] = []) {
+        self.held = held
+        self.secondsPerWord = secondsPerWord
+        self.estFinishAt = estFinishAt
+        self.jobs = jobs
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        held = ((try? c.decodeIfPresent(Bool.self, forKey: .held)) ?? nil) ?? false
+        secondsPerWord = (try? c.decodeIfPresent(Double.self, forKey: .secondsPerWord)) ?? nil
+        estFinishAt = (try? c.decodeIfPresent(Double.self, forKey: .estFinishAt)) ?? nil
+        let listed = c.lenientList(QueuedJob.self, forKey: .jobs)
+        // Run order: by position when the service gives one (stable for the rest).
+        jobs = listed.enumerated().sorted { a, b in
+            let pa = a.element.position > 0 ? a.element.position : Int.max
+            let pb = b.element.position > 0 ? b.element.position : Int.max
+            return pa == pb ? a.offset < b.offset : pa < pb
+        }.map(\.element)
+    }
+
+    public var isEmpty: Bool { jobs.isEmpty }
+}
 
 // MARK: - Legacy service (0.1) status
 

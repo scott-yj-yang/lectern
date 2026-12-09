@@ -13,6 +13,10 @@ narration on the batch lane:
   one with median 0.19 s of silence (n = 25), against 0.68 s between sentences inside a
   chunk (n = 41; measured 2026-12-04 on the Yosemite takes). `join_chunks` pads each join
   to the pause its text calls for; existing silence counts and is never shortened.
+* **No chunk without words**: mlx-audio's splitter can cut a line cue off a long sentence,
+  leaving a chunk like "[with rising excitement]". With nothing to say, Drama 3 re-speaks its
+  history (19 s of the chapter's opening inside a paragraph of The Yosemite, 2026-12-08), so
+  `speakable_chunks` joins such a chunk to the text after it (or before it, at the end).
 
 This mirrors `mlx_audio.tts.models.fish_drama3.drama3.Model.generate` (mlx-audio 0.6.9);
 re-verify it whenever that pinned version changes.
@@ -126,6 +130,34 @@ def join_chunks(pieces: list[np.ndarray], chunk_texts: list[str], sr: int,
     return audio, starts
 
 
+_MARKUP = re.compile(r"\[[^\]]*\]|<[^>]+>")   # cues ([…]) and tags (<emphasis>); book brackets are escaped
+_WORD = re.compile(r"[^\W_]")
+
+
+def has_words(chunk: str) -> bool:
+    """Something to say: a letter or digit (any script) once cues and tags are removed."""
+    return bool(_WORD.search(_MARKUP.sub(" ", chunk)))
+
+
+def speakable_chunks(chunks: list[str]) -> list[str]:
+    """Join every chunk without words to the next chunk with words (or, at the end, to the one
+    before), so Drama 3 is never asked to speak markup alone."""
+    out: list[str] = []
+    carry: list[str] = []
+    for chunk in chunks:
+        if has_words(chunk):
+            out.append(" ".join([*carry, chunk]))
+            carry = []
+        else:
+            carry.append(chunk)
+    if carry:
+        if out:
+            out[-1] = " ".join([out[-1], *carry])
+        else:
+            out = [" ".join(carry)]
+    return out
+
+
 def _clear_cache() -> None:
     mx.clear_cache()
 
@@ -151,7 +183,7 @@ def generate_unit(model, text: str, ref_samples: np.ndarray, ref_text: str, *, p
     latest: Turn | None = previous
     first: Turn | None = None
     pieces: list[np.ndarray] = []
-    chunks = split_text(text)
+    chunks = speakable_chunks(split_text(text))
     try:
         for index, chunk in enumerate(chunks):
             history: list[Turn] = []

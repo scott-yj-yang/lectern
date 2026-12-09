@@ -11,7 +11,8 @@ Built with Fish Audio.
 
 The Studio opens on **Home**: the book you worked on last (*Continue*: Tune, Render, Show in Finder),
 your library, a drop area for new books, what is running, and whether Drama 3, the LLM and Zotero are
-busy. *Go* menu: ⇧⌘H Home, ⌘1–3 Chapters / Tune / Render.
+busy. While a render runs or waits, it opens on **Rendering** instead (below). *Go* menu: ⇧⌘H Home,
+⇧⌘R Rendering, ⇧⌘L Library, ⌘1–3 Chapters / Tune / Render.
 
 1. **Import** — drop the file on Home or the sidebar (or *＋ Import*, or `atts studio import PATH`).
    Front/back matter (e.g. the Project Gutenberg header and license), contents pages and table-only
@@ -34,12 +35,71 @@ busy. *Go* menu: ⇧⌘H Home, ⌘1–3 Chapters / Tune / Render.
    Rename a take, star it, delete it, or show only this passage / favourites. To compare, mark two
    takes of the same passage **A** and **B** (the A/B button on each row); ⌘B switches between them
    at the same word.
-3. **Render** — pick the sections (click; ⇧-click a range; ⌘-click one; *All*, *None*, *Chapters
-   Only*, *Invert*, *Not Yet Rendered*; chapters already rendered show their length and play
-   button), pick the style (*From a take*, shown read-only, or *Custom*), check the summary (words,
-   audio length, rough time, output folder, chapters that will be replaced) and *Start*. Phases:
-   Extract → Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k
-   words) → Package. Finished chapters can be played immediately; the rest keeps going in the background.
+3. **Render** — pick the sections, pick the style (*From a take*, shown read-only, or *Custom*),
+   check the summary and *Render Now* (nothing else queued) or *Add to Queue*. Phases: Extract →
+   Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words)
+   → Package. Finished chapters can be played immediately; the rest keeps going in the background.
+
+   Each section in the picker shows its **state**:
+
+   | State | Means |
+   |---|---|
+   | Rendered | a chapter file exists (with the style it was made in and when; ▶ plays it) |
+   | *n* paragraphs failed | rendered, but those paragraphs failed the speech check even after a retry |
+   | Last render failed | the render that included it stopped before finishing it (the reason is shown) |
+   | File missing | it was rendered, but the chapter file was deleted or moved |
+   | Rendering *n* % / Queued / Paused | a render that hasn't finished includes it; it can't be selected again |
+   | Not rendered / Excluded | to do / switched off on the Chapters tab |
+
+   The chips filter and count them: **To Do** (included, no file, not in a render), **Needs
+   Attention** (the three problem states), **Rendered**, **In Progress**, **Excluded** — they overlap
+   on purpose (a failed chapter with no file is both to do and needs attention). Select with click,
+   ⇧-click a range, ⌘-click one, ↑↓ and space, *To Do (n)*, *Needs Attention (n)*, *All*, *None*,
+   *Invert*, or a range typed like `3-7, 10`; search by title or number; front matter, chapters and
+   back matter are groups you can fold. The ⓘ on a chapter that needs attention lists the failed
+   paragraphs (¶ number, what was wrong, word-error rate) and selects it to render again. The
+   summary says words, audio length, rough time, the output folder, which rendered chapters will
+   be replaced (and how many of those need attention), and when it would start and finish behind
+   what is already queued.
+
+## The render queue and the Rendering page
+
+Renders run **one at a time, in queue order**; takes you generate while a book renders go first,
+between two paragraphs. The **Rendering** page (sidebar, with a live badge) shows:
+
+* **Now rendering** — the book, its phase, the chapters done / in progress (failed paragraphs
+  marked; ▶ plays a finished one), audio narrated, speed (× real time and words a minute),
+  time left and the finish time if nothing pauses it; *Pause*, *Cancel…*, *Open Book*, *Show in
+  Finder*.
+* **System** — GPU utilization now and over the last 10 minutes (read from the GPU driver's
+  statistics every 2 s, no special permissions), memory (Drama 3, LLM, other, free) and which
+  models are loaded.
+* **Up Next** — every waiting render with its size, audio length and estimated start and finish.
+  Drag a row (or use the arrows, *Run Next*, *Remove*) to reorder; the running render always
+  finishes first. Pause one render (*Paused by you*: it is skipped and has no times until you
+  resume it) or the whole queue with **Pause Queue** — the paragraph being read finishes, then
+  nothing new starts until *Resume Queue*. The queue and its pause survive restarts.
+* **History** — renders that finished, failed or were cancelled, with their report.
+
+The panel in the menu bar shows the same: the running render, GPU %, and *Then 2 more · all
+done ≈ 5:20 PM*.
+
+**Estimates.** Narration time is measured: the service keeps the seconds per narrated word of
+the last 10 renders (≥ 100 words each) and adds 7 % for paragraph handling (measured 6–7 % on
+four uninterrupted renders); enrichment counts 60 words a second plus a minute to load the LLM.
+Times assume Zotero doesn't interrupt; reading a paper pushes everything back by as long as you
+read (plus the 60 s hold-off).
+
+## The Library
+
+**Library** (sidebar, ⇧⌘L) is one table of every book: status (*Not started*, *Tuning*, *In
+queue #n*, *Rendering n %*, *Needs attention (n chapters)*, *Partly rendered*, *Done*), chapters
+rendered of those included, audio length (≈ estimated until rendered) and last activity. Search
+by title or author, filter by status, sort by recent, title or status. Select several books to
+**Add to Render Queue** in one sheet (each with what to render — its not-yet-rendered chapters or
+every included chapter — and its style: its starred take or a custom one); *Open*,
+*Show in Finder*, *Open in Books* and *Delete…* (which also cancels the book's queued render;
+finished audiobooks in `~/Audiobooks` are kept). The same menu is on Home's cards and the sidebar.
 
 Output: `~/Audiobooks/<Author> – <Title>/` with one `.m4a` per chapter and a single `.m4b` with
 chapter markers and the cover (opens in Apple Books; *Export → Open in Books*).
@@ -123,5 +183,8 @@ atts studio align-takes [--book BOOK]         # word timings for takes made befo
   models; the Studio needs ≈ 32 GB free for the LLM.
 * **"This PDF has no text layer"** — scanned PDFs are not supported (no OCR).
 * **"This EPUB is DRM-protected"** — only DRM-free books can be read.
-* **A paragraph sounds wrong** — the job report lists paragraphs that failed the Whisper check twice;
-  re-render the chapter (`atts studio render BOOK --sections sNN`).
+* **A paragraph sounds wrong** — chapters with paragraphs that failed the Whisper check twice show
+  under **Needs Attention** on the Render page (ⓘ lists them; the job report too); listen, and
+  re-render the chapter if needed (or `atts studio render BOOK --sections sNN`).
+* **A chapter says "File missing"** — its `.m4a` was deleted or moved out of the book's folder; put
+  it back, or render the chapter again.

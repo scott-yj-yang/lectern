@@ -446,3 +446,87 @@ def test_llm_load_rechecks_zotero_after_the_unload(tmp_path):
         assert wait_for(lambda: m.job(job.id).status == "done") and llm.loads == 1
     finally:
         m.stop()
+
+
+# ---- the render queue: order, hold, estimates ------------------------------------------------
+
+def test_reordered_queue_runs_in_the_new_order(tmp_path):
+    log, gate = [], threading.Event()
+    m = manager(tmp_path, {"render": FakePipeline(n=2, log=log, block=gate)})
+    try:
+        a = m.submit("render", "b_a", {"settings": {}})
+        assert wait_for(lambda: m.job(a.id).status == "running")
+        b = m.submit("render", "b_b", {"settings": {}})
+        c = m.submit("render", "b_c", {"settings": {}})
+        assert [j.id for j in m.queue_order()] == [a.id, b.id, c.id]
+        m.reorder([c.id, b.id])
+        assert [j.id for j in m.queue_order()] == [a.id, c.id, b.id]      # the running one stays first
+        gate.set()
+        assert wait_for(lambda: m.job(b.id).status == "done")
+        order = [m.job(x).started_at for x in (a.id, c.id, b.id)]
+        assert order == sorted(order)
+    finally:
+        gate.set()
+        m.stop()
+
+
+def test_reorder_rejects_unknown_or_finished_jobs(tmp_path):
+    m = manager(tmp_path, {"render": FakePipeline(n=1)})
+    try:
+        a = m.submit("render", "b_a", {"settings": {}})
+        assert wait_for(lambda: m.job(a.id).status == "done")
+        with pytest.raises(ValueError):
+            m.reorder([a.id])
+        with pytest.raises(ValueError):
+            m.reorder(["j_nope"])
+    finally:
+        m.stop()
+
+
+def test_held_queue_stops_after_the_current_step_and_lets_takes_run(tmp_path):
+    log = []
+    m = manager(tmp_path, {"render": FakePipeline(n=40, delay=0.02, log=log, name="r"),
+                           "take": FakePipeline(n=2, log=log, name="t")})
+    try:
+        r = m.submit("render", "b_a", {"settings": {}})
+        assert wait_for(lambda: len(log) >= 2)
+        m.hold()
+        assert wait_for(lambda: m.job(r.id).status == "queued" and m.job(r.id).pause_reason == "held")
+        stopped_at = len(log)
+        r2 = m.submit("render", "b_b", {"settings": {}})
+        t = m.submit("take", "b_a", {"settings": {}})
+        assert wait_for(lambda: m.job(t.id).status == "done")          # takes still run
+        time.sleep(0.15)
+        assert m.job(r2.id).status == "queued" and len([x for x in log if x.startswith("r")]) == stopped_at
+        m.release()
+        assert wait_for(lambda: m.job(r.id).status == "done", timeout=10)
+        assert m.job(r.id).pause_reason is None
+    finally:
+        m.stop()
+
+
+def test_hold_survives_a_restart(tmp_path):
+    m = manager(tmp_path, {"render": FakePipeline(n=1)})
+    m.hold()
+    m.stop()
+    m2 = manager(tmp_path, {"render": FakePipeline(n=1)})
+    try:
+        assert m2.held
+        job = m2.submit("render", "b_a", {"settings": {}})
+        time.sleep(0.15)
+        assert m2.job(job.id).status == "queued"
+        m2.release()
+        assert wait_for(lambda: m2.job(job.id).status == "done")
+    finally:
+        m2.stop()
+
+
+def test_summary_reports_queue_position_eta_time_and_speed(tmp_path):
+    m = manager(tmp_path, {"render": FakePipeline(n=1)})
+    try:
+        job = m.submit("render", "b_a", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "done")
+        s = m.job(job.id).to_summary()
+        assert s["queue_pos"] > 0 and "eta_at" in s and set(s["stats"]) >= {"narrate_s", "narrate_words"}
+    finally:
+        m.stop()

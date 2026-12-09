@@ -160,3 +160,36 @@ def test_generate_unit_pads_sentence_joins_and_reports_chunk_starts():
     assert joins >= 1
     assert len(padded.chunk_starts) == len(model.targets) and padded.chunk_starts[0] == 0.0
     assert len(padded.audio) == len(plain.audio) + joins * int(round(0.5 * padded.sample_rate))
+
+
+# ---- chunks without words -----------------------------------------------------------------
+
+def test_a_cue_alone_joins_the_text_after_it():
+    """mlx-audio's splitter cuts a line cue off a long sentence ("[with rising excitement]" alone,
+    24 bytes). Given a chunk with nothing to say, Drama 3 re-spoke its pinned history: 19 s of the
+    chapter's opening inside paragraph 32 of The Yosemite (2026-12-08)."""
+    chunks = ["[with rising excitement]", "Passing the Cathedral we descend.", "<emphasis>glorious</emphasis> water."]
+    assert synth.speakable_chunks(chunks) == ["[with rising excitement] Passing the Cathedral we descend.",
+                                              "<emphasis>glorious</emphasis> water."]
+
+
+def test_wordless_chunks_join_their_neighbours():
+    assert synth.speakable_chunks(["One.", "[pause]", "[softly]", "Two."]) == ["One.", "[pause] [softly] Two."]
+    # At the end there is no text after it: it joins the text before.
+    assert synth.speakable_chunks(["One.", "[pause]"]) == ["One. [pause]"]
+    # Punctuation and markup alone are not words; emphasis around words is.
+    assert synth.speakable_chunks(["— …", "<emphasis>Yes</emphasis>"]) == ["— … <emphasis>Yes</emphasis>"]
+    assert synth.speakable_chunks(["Ça va.", "7091."]) == ["Ça va.", "7091."]
+    assert synth.speakable_chunks(["[pause]"]) == ["[pause]"]           # nothing to join: left as it is
+    assert synth.speakable_chunks([]) == []
+
+
+def test_generate_unit_never_sends_a_chunk_without_words(monkeypatch):
+    from mlx_audio.tts.models.fish_drama3 import chunking
+
+    monkeypatch.setattr(chunking, "split_text", lambda text: ["[with rising excitement]", "Passing the Cathedral.", "Gliding water."])
+    model = FakeModel()
+    unit = generate_unit(model, "ignored", np.zeros(10, np.float32), "ref", pinned=_turn("P"), previous=None,
+                         should_stop=lambda: False)
+    assert model.targets == ["[with rising excitement] Passing the Cathedral.", "Gliding water."]
+    assert unit.chunks == 2 and len(unit.chunk_starts) == 2

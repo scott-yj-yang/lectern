@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The Go menu: Home (⇧⌘H) and the current book's tabs (⌘1–3; from Home, the book you used
-/// last), so the Studio can be moved around by keyboard.
+/// The Go menu: Home (⇧⌘H), Rendering (⇧⌘R), Library (⇧⌘L) and the current book's tabs (⌘1–3;
+/// from another page, the book you used last), so the Studio can be moved around by keyboard.
 public struct StudioCommands: Commands {
     var state: AppState
 
@@ -13,6 +13,10 @@ public struct StudioCommands: Commands {
         CommandMenu("Go") {
             Button("Home") { state.goHome() }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
+            Button("Rendering") { state.goRendering() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Library") { state.goLibrary() }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
             Divider()
             ForEach(Array(StudioTab.allCases.enumerated()), id: \.element) { i, tab in
                 Button(tab.rawValue) { state.open(tab: tab) }
