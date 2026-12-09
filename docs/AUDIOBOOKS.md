@@ -60,7 +60,10 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
    Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words)
    → Package. Finished chapters can be played immediately; the rest keeps going in the background.
 
-   Each section in the picker shows its **state**:
+   **What to render** offers the jobs you come for: *the chapters still to do* (included, never
+   rendered, in no render yet — the default), *the chapters that need attention* (the problem states
+   below), or *Choose chapters*. Each choice says which chapters and how long; one only appears when
+   it has chapters. Below, the book's sections show their **state**:
 
    | State | Means |
    |---|---|
@@ -71,14 +74,11 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
    | Rendering *n* % / Queued / Paused | a render that hasn't finished includes it; it can't be selected again |
    | Not rendered / Excluded | to do / switched off on the Chapters tab |
 
-   The chips filter and count them: **To Do** (included, no file, not in a render), **Needs
-   Attention** (the three problem states), **Rendered**, **In Progress**, **Excluded** — they overlap
-   on purpose (a failed chapter with no file is both to do and needs attention). Select with click,
-   ⇧-click a range, ⌘-click one, ↑↓ and space, *To Do (n)*, *Needs Attention (n)*, *All*, *None*,
-   *Invert*, or a range typed like `3-7, 10`; search by title or number; front matter, chapters and
-   back matter are groups you can fold. The ⓘ on a chapter that needs attention lists the failed
+   Ticking a box switches to *Choose chapters* and keeps what was ticked (⇧-click ticks a range; ↑↓
+   and space work too; *Clear* unticks all). Sections left out on the Chapters tab are folded away at
+   the end; long books get a search field. The ⓘ on a chapter that needs attention lists the failed
    paragraphs (¶ number, what was wrong, word-error rate) and selects it to render again. The
-   summary says words, audio length, rough time, the output folder, which rendered chapters will
+   summary says the chapters, audio length, rough time, the output folder, which rendered chapters will
    be replaced (and how many of those need attention), and when it would start and finish behind
    what is already queued.
 

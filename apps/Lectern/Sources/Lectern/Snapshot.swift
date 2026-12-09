@@ -153,10 +153,15 @@ enum Snapshot {
                         }
                     }
                 }
-                if demo, appearance == .aqua {
-                    state.chapterFilter = .attention
+                if demo, appearance == .aqua, let book = state.selectedBook {
+                    // "The chapters that need attention" chosen.
+                    state.changeRenderSelection(for: book) { $0.select(RenderScopeModel(book: book).attentionIDs) }
                     await shot("studio-render-attention")
-                    state.chapterFilter = .all
+                    state.renderChoosing.insert(book.id)
+                    state.renderLeftOutExpanded = true
+                    await shot("studio-render-choose")
+                    state.renderChoosing.remove(book.id)
+                    state.renderLeftOutExpanded = false
                 }
                 state.renderSelections[bookID] = nil
                 if demo, appearance == .aqua {

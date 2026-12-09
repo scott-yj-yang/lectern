@@ -125,10 +125,11 @@ public final class AppState {
     public var renderSelections: [String: SectionSelection] = [:]
     /// Per book: what its Render tab shows (`.automatic` when not set).
     public var renderPages: [String: RenderPage] = [:]
-    /// The chapter picker's filter chip, search and collapsed groups.
-    public var chapterFilter: ChapterFilter = .all
+    /// The Render page: books where "Choose chapters" is on (picked, or a box ticked), the list's
+    /// search, and whether the sections left out on Chapters are shown.
+    public var renderChoosing: Set<String> = []
     public var chapterSearch = ""
-    public var collapsedGroups: Set<ChapterGroupKind> = []
+    public var renderLeftOutExpanded = false
 
     // Queue
     /// The last `GET /studio/queue` (nil until read, or when the service has no queue route).
@@ -853,6 +854,7 @@ public final class AppState {
             }
             merge(job)
             renderSelections[book.id] = nil  // the next setup offers what is still not rendered
+            renderChoosing.remove(book.id)
             setRenderPage(.automatic, bookID: book.id)
             await reloadBook(id: book.id)  // its sections now show as queued
             await refreshQueue()
