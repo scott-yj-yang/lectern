@@ -100,7 +100,7 @@ from it).
   - `encrypted_spine(encryption_xml: bytes | None, spine_paths: list[str]) -> bool`: True if any `CipherReference@URI`
     names a spine document. Font obfuscation is never in the spine, so it stays False.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_folder_package_reads_an_unpacked_epub(tmp_path):
@@ -124,22 +124,22 @@ def test_encrypted_spine_ignores_font_obfuscation():
     assert encrypted_spine(None, ["OEBPS/ch1.xhtml"]) is False
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run pytest -q tests/studio/test_ingest.py -k "folder_package or encrypted_spine"`
 Expected: FAIL with `ImportError` (names not defined).
 
-- [ ] **Step 3: Implement the four helpers and make `ingest_epub` call them**
+- [x] **Step 3: Implement the four helpers and make `ingest_epub` call them**
 
 `ingest_epub` must behave exactly as before (same titles, fallbacks, cover, protected check); only the inline code
 moves into the helpers. `FolderPackage.read` resolves `root / name` and refuses anything not under `root.resolve()`.
 
-- [ ] **Step 4: Run the ingest and store tests**
+- [x] **Step 4: Run the ingest and store tests**
 
 Run: `uv run pytest -q tests/studio/test_ingest.py tests/studio/test_store.py`
 Expected: all pass (the existing tests prove the refactor kept behavior).
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/lectern/studio/ingest.py tests/studio/test_ingest.py
