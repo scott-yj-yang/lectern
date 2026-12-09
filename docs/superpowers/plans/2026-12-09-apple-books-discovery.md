@@ -1165,7 +1165,7 @@ Expected: all pass; the rename check finds nothing.
 Run: `grep -nE "log(ger)?\.(info|warning|error|debug)" src/lectern/studio/discover.py src/lectern/studio/library.py src/lectern/studio/library_api.py`
 Expected: every call formats counts, ids or exception type names only.
 
-- [ ] **Step 4: Commit, push, open the PR**
+- [x] **Step 4: Commit, push, open the PR**
 
 ```bash
 git add -A docs README.md PROJECT.md results
