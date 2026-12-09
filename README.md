@@ -205,13 +205,21 @@ lectern status                       service, loaded models, memory, cache
 lectern load drama3-bf16 | unload    load now / free memory now
 lectern idle 30 | 2h | never         release the model after this long without requests
 lectern start | stop | restart       the service (launchd)
-lectern studio import PATH           add a book (EPUB or PDF)
+lectern studio books | sections BOOK the library; a book's sections, what is rendered and still to do
+lectern studio import PATH…          add books (EPUB/PDF files, Apple Books .epub folders, folders)
 lectern studio sample BOOK …         takes at several expressiveness levels + an HTML comparison
-lectern studio render BOOK …         render chapters (also from the Studio)
-lectern studio jobs | status         what's running and what's queued
+lectern studio render BOOK… --todo   render what is still to do, in several books at once
+lectern studio jobs | job | queue    what's running and queued, with ETAs; reorder or hold the queue
+lectern studio wait | pause | resume | cancel    one job, several, a book's, or --all
+lectern studio outputs | takes | transcripts     where the audiobooks are; export takes and transcripts
 lectern studio align-takes           word timings for takes made before they existed
+lectern mcp                          the same, as an MCP server for AI agents
 lectern logs [-f] | doctor | contract-test | token [--show | --rotate]
 ```
+
+Every `lectern studio` command takes `--json` for scripts and agents. All of them, and the MCP server
+(`claude mcp add lectern -- lectern mcp`): [docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#command-line-and-automation)
+and [docs/AGENTS.md](docs/AGENTS.md).
 
 Processes show as **`lectern-service`** (service) and **`Lectern`** (app) in Activity Monitor.
 <!-- lectern-rename: off -->
