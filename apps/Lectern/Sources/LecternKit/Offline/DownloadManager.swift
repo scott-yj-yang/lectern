@@ -111,6 +111,8 @@ public final class DownloadManager {
     public private(set) var aligns: [ChapterRef] = []
     /// Seconds between looks at a running align job.
     @ObservationIgnored public var alignPoll: Double = 10
+    /// Looks at a running align job at most this many times (an hour at the default) before giving up on it.
+    @ObservationIgnored public var alignPollLimit = 360
     @ObservationIgnored public var sleep: @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     /// Called with the book's id after each job that ended (stored or failed; not when cancelled or stopped).
     @ObservationIgnored public var onChange: (@MainActor (String) -> Void)?
@@ -130,6 +132,9 @@ public final class DownloadManager {
     @ObservationIgnored private var loadedQueueFile = false
     /// The align being asked for or waited on (it is `aligns.first`).
     @ObservationIgnored private var aligning: ChapterRef?
+    @ObservationIgnored private var aligningTask: Task<AlignOutcome, any Error>?
+    /// The running align's book was cancelled.
+    @ObservationIgnored private var alignCancelled = false
 
     static let queueFileName = "queue.json"
     static let log = Logger(subsystem: "local.lectern.app", category: "downloads")
@@ -178,6 +183,10 @@ public final class DownloadManager {
     /// it for a book not downloaded yet).
     public func cancel(bookID: String) {
         setQueue(queue.filter { $0.bookID != bookID }, aligns: aligns.filter { $0.bookID != bookID })
+        if aligning?.bookID == bookID {
+            alignCancelled = true
+            aligningTask?.cancel()
+        }
         if current?.bookID == bookID {
             runningCancelled = true
             running?.cancel()                 // cleaned up once it has stopped
@@ -507,40 +516,71 @@ public final class DownloadManager {
         if !waiting.contains(chapter) { setQueue(queue, aligns: aligns + [chapter]) }
     }
 
-    /// Times the first queued chapter: asks the Studio to align it, looks every `alignPoll` seconds until the job ends,
-    /// then takes the better reading. Returns false when processing must stop (the Studio can't be reached or refused
+    private enum AlignOutcome { case finished(wrote: Bool), yielded, gaveUp }
+
+    /// Times the first queued chapter. Returns false when processing must stop (the Studio can't be reached or refused
     /// the key); the chapter stays queued then. The Studio's own answer that it won't, or can't, drops the chapter (a
-    /// "turned off" answer, every chapter).
+    /// "turned off" answer, every chapter). A job still not done after `alignPollLimit` looks is given up on: the
+    /// chapter's align is dropped so the ones behind it run. When a download is waiting the align yields: it stays
+    /// queued, the downloads run, and it asks again later (the Studio hands back the job already doing it).
     private func alignFirst() async -> Bool {
         guard let chapter = aligns.first else { return true }
         aligning = chapter
-        defer { aligning = nil }
-        do {
-            var job = try await client.align(bookID: chapter.bookID, sectionID: chapter.sectionID)
-            while job.status.isActive {
-                try await sleep(alignPoll)
-                job = try await client.job(id: job.id)
-            }
-            if job.status == .done {
-                try await takeWords(chapter)
-                onChange?(chapter.bookID)
-            }
+        alignCancelled = false
+        let task = Task { try await self.timeWords(chapter) }
+        aligningTask = task
+        let result = await task.result
+        aligningTask = nil
+        aligning = nil
+        if alignCancelled {                         // its book was cancelled: the aligns are out of the queue already
+            alignCancelled = false
+            return true
+        }
+        switch result {
+        case .success(.yielded):
+            break
+        case .success(.gaveUp):
+            Self.log.info("word timing given up on: the job didn't end")
             dropAlign(chapter)
-        } catch APIClientError.unreachable, is CancellationError {
-            Self.log.info("word timings stopped: the Studio can't be reached")
-            return false
-        } catch APIClientError.unauthorized, APIClientError.refused {
-            Self.log.error("word timings stopped: the Studio refused the key")
-            return false
-        } catch {
-            Self.log.error("word timing dropped: \(Self.code(error), privacy: .public)")
-            if case APIClientError.http(409, let message) = error, message.contains("turned off") {
-                setQueue(queue, aligns: [])
-            } else {
-                dropAlign(chapter)
+        case .success(.finished(let wrote)):
+            dropAlign(chapter)
+            if wrote { onChange?(chapter.bookID) }
+        case .failure(let error):
+            switch error {
+            case APIClientError.unreachable, is CancellationError:
+                Self.log.info("word timings stopped: the Studio can't be reached")
+                return false
+            case APIClientError.unauthorized, APIClientError.refused:
+                Self.log.error("word timings stopped: the Studio refused the key")
+                return false
+            default:
+                Self.log.error("word timing dropped: \(Self.code(error), privacy: .public)")
+                if case APIClientError.http(409, let message) = error, message.contains("turned off") {
+                    setQueue(queue, aligns: [])
+                } else {
+                    dropAlign(chapter)
+                }
             }
         }
         return true
+    }
+
+    /// Asks for the align, looks every `alignPoll` seconds until the job ends, then takes the better reading.
+    private func timeWords(_ chapter: ChapterRef) async throws -> AlignOutcome {
+        var job = try await client.align(bookID: chapter.bookID, sectionID: chapter.sectionID)
+        try Task.checkCancellation()
+        var looks = 0
+        while job.status.isActive {
+            if !queue.isEmpty { return .yielded }
+            guard looks < alignPollLimit else { return .gaveUp }
+            looks += 1
+            try await sleep(alignPoll)
+            try Task.checkCancellation()
+            if !queue.isEmpty { return .yielded }
+            job = try await client.job(id: job.id)
+            try Task.checkCancellation()
+        }
+        return .finished(wrote: job.status == .done ? try await takeWords(chapter) : false)
     }
 
     private func dropAlign(_ chapter: ChapterRef) {
@@ -552,20 +592,22 @@ public final class DownloadManager {
 
     /// The reading again, over the stored one, when it is the render stored for the chapter (job id and length); the
     /// manifest follows. Both checks and both writes happen without a suspension between them.
-    private func takeWords(_ chapter: ChapterRef) async throws {
+    private func takeWords(_ chapter: ChapterRef) async throws -> Bool {
         let path = "/studio/books/\(chapter.bookID)/sections/\(chapter.sectionID)/reading"
         let raw = try await client.rawJSON(path: path)
         let reading = try decode(SectionReading.self, raw, path: path)
+        try Task.checkCancellation()
         guard reading.isPlayable, let audio = reading.audio,
               var manifest = store.manifest(bookID: chapter.bookID),
               var stored = manifest.chapters[chapter.sectionID], stored.jobId == audio.jobId,
               let had = store.reading(bookID: chapter.bookID, sectionID: chapter.sectionID)?.audio, had.isSameRender(as: audio),
               store.chapterAudio(bookID: chapter.bookID, sectionID: chapter.sectionID) != nil
-        else { return }
+        else { return false }
         try store.write(raw, "chapters/\(chapter.sectionID).reading.json", bookID: chapter.bookID)
         stored.timing = reading.timing
         manifest.chapters[chapter.sectionID] = stored
         try store.saveManifest(manifest)
+        return true
     }
 
     // MARK: Helpers
