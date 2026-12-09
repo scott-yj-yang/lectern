@@ -73,15 +73,37 @@ struct ReaderTests {
         #expect(doc.startTime(fromParagraph: nil) == 0)
     }
 
-    @Test func aChapterNotRenderedReadsWithNothingToPlay() {
-        let doc = ReaderDocument(bookID: PreviewData.bookID, text: PreviewData.bigTreesText)
-        #expect(!doc.isPlayable)
-        #expect(doc.item == nil)
+    @Test func aChapterNotRenderedIsReadLive() {
+        let doc = ReaderDocument(bookID: PreviewData.bookID, text: PreviewData.bigTreesText, title: "Chapter 7. The Big Trees.")
+        #expect(doc.isPlayable && doc.isLive)
+        #expect(doc.item == .live(bookID: PreviewData.bookID, sectionID: "s09"))
+        #expect(doc.titleIndex == 0)
+        #expect(doc.segments.map(\.paragraphId) == ["s09.title", "s09.p001", "s09.p002"])
+        #expect(doc.segments[0].kind == .heading && doc.segments[0].sentences.count == 1)
+        #expect(doc.cursor(at: 3) == nil)                                   // no file to be timed on
+        #expect(doc.startTime(segment: 1, target: nil) == nil)
+        #expect(doc.liveStart(segment: 1, target: .sentence(2)) == SentenceRef(segment: 1, sentence: 2))
+        #expect(doc.liveStart(segment: 0, target: nil) == SentenceRef(segment: 0, sentence: 0))
+        #expect(doc.liveStart(fromParagraph: "s09.p002") == SentenceRef(segment: 2, sentence: 0))
+        #expect(doc.liveStart(fromParagraph: nil) == SentenceRef(segment: 0, sentence: 0))   // from its title
+        #expect(doc.id == "\(PreviewData.bookID)/s09/live")
+    }
+
+    @Test func aSectionWithoutATitleIsReadFromItsFirstParagraph() {
+        let doc = ReaderDocument(bookID: PreviewData.bookID, text: PreviewData.bigTreesText, title: "")
         #expect(doc.titleIndex == nil)
         #expect(doc.segments.map(\.paragraphId) == ["s09.p001", "s09.p002"])
-        #expect(doc.cursor(at: 3) == nil)
-        #expect(doc.startTime(segment: 0, target: nil) == nil)
-        #expect(doc.id == "\(PreviewData.bookID)/s09/text")
+        #expect(doc.liveStart(fromParagraph: nil) == SentenceRef(segment: 0, sentence: 0))
+    }
+
+    @Test func theReadPageReadsAChapterLiveWhenItIsNotRendered() async throws {
+        let state = PreviewData.appState(tab: .read)
+        await state.loadReader(bookID: PreviewData.bookID, sectionID: "s09")
+        await state.loadReader(bookID: PreviewData.bookID, sectionID: "s05")
+        let doc = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s09"))
+        #expect(doc.isLive && doc.segments.first?.text == "Chapter 7. The Big Trees.")
+        let rendered = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s05"))
+        #expect(!rendered.isLive && rendered.item == .chapter(bookID: PreviewData.bookID, sectionID: "s05"))
     }
 
     // MARK: Your place
@@ -287,6 +309,61 @@ struct ReaderTests {
         #expect(state.reading(bookID: "b_ab12cd34", sectionID: "s05")?.timing == .words)
         posts = await server.requests.filter { $0.httpMethod == "POST" }
         #expect(posts.count == 1)
+    }
+
+    // MARK: Live reading
+
+    private func liveState(_ server: StubServer) -> AppState {
+        let state = AppState(client: stubClient(server), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
+        state.books = [PreviewData.book]
+        state.sectionTexts["\(PreviewData.bookID)/s09"] = PreviewData.bigTreesText
+        return state
+    }
+
+    private func bodies(_ server: StubServer) async -> [[String: Any]] {
+        await server.requests.filter { $0.httpMethod == "POST" }.compactMap { request in
+            request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        }
+    }
+
+    @Test func clickingASentenceOfAnUnrenderedChapterReadsItLive() async throws {
+        let server = StubServer()
+        try await server.on("POST /studio/books/\(PreviewData.bookID)/sections/s09/live", fixture: "live_piece")
+        let state = liveState(server)
+        let doc = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s09"))
+        let plan = LivePlan(segments: doc.segments)
+        let clicked = SentenceRef(segment: 1, sentence: 3)
+        let piece = try #require(plan.index(of: clicked))
+        await state.playReader(doc, segment: 1, target: .sentence(3))
+        let first = try #require(await bodies(server).first)
+        #expect(first["paragraph_id"] as? String == "s09.p001")
+        #expect(first["start_sentence"] as? Int == plan.pieces[piece].start)
+        #expect(first["end_sentence"] as? Int == plan.pieces[piece].end)
+        #expect(first["voice"] == nil)                                       // the book's voice
+        #expect(state.player.item == .live(bookID: PreviewData.bookID, sectionID: "s09"))
+        #expect(state.readerPlayingItem() == doc.item)
+        #expect(state.live?.voice == "drama3-narrator")
+        #expect(state.live?.ready[piece] != nil)
+        // The next pieces are asked for while it plays (two at a time).
+        for _ in 0..<200 where await bodies(server).count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        let next = await bodies(server).dropFirst().prefix(2).map { "\($0["paragraph_id"] ?? "")#\($0["start_sentence"] ?? "")" }
+        #expect(next == [1, 2].map { "\(plan.pieces[piece + $0].paragraphID)#\(plan.pieces[piece + $0].start)" })
+    }
+
+    @Test func aFailedPieceSaysWhyAndAClickTriesAgain() async throws {
+        let server = StubServer()
+        await server.on("POST /studio/books/\(PreviewData.bookID)/sections/s09/live", status: 503,
+                        json: #"{"error": {"message": "Server busy: GPU queue is full (16 jobs). Retry shortly."}}"#)
+        let state = liveState(server)
+        let doc = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s09"))
+        await state.playReader(doc, segment: 0, target: nil)
+        #expect(state.live?.failure?.hasPrefix("Server busy") == true)
+        #expect(state.alert == nil)                                          // said in the player, not an alert
+        let asked = await bodies(server).count
+        try await server.on("POST /studio/books/\(PreviewData.bookID)/sections/s09/live", fixture: "live_piece")
+        await state.playReader(doc, segment: 0, target: nil)
+        #expect(await bodies(server).count > asked)
+        #expect(state.live?.failure == nil)
     }
 
     @Test func anOlderServiceShowsTheTextOnly() async throws {

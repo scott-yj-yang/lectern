@@ -167,6 +167,12 @@ public final class AppState {
     @ObservationIgnored var alignAsked: Set<String> = []
     /// Align jobs we started, to the reading they time.
     @ObservationIgnored var alignJobs: [String: String] = [:]
+    /// The chapter read live (live-reading round): its pieces, what has come and what is on its way.
+    public var live: LiveSession?
+    /// Requests for the live session's pieces, by piece.
+    @ObservationIgnored var liveRequests: [Int: Task<Void, Never>] = [:]
+    /// Bumped when a live session ends: answers to an older one are dropped.
+    @ObservationIgnored var liveGeneration = 0
 
     // Jobs and settings
     public var jobs: [String: JobSummary] = [:]
@@ -200,6 +206,7 @@ public final class AppState {
         self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : IOKitGPUSource()), history: gpuHistory)
         self.readerMemory = readerMemory ?? ReaderMemory(defaults: preview ? nil : .standard)
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }
+        player.onPieceEnded = { [weak self] item, piece in self?.livePieceEnded(item, piece: piece) }
     }
 
     // MARK: - Live updates

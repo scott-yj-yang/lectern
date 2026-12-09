@@ -1,0 +1,17 @@
+{
+ "key": "6c0a52e5d6f04d7f8a3b0d2f6f1c9e4a1b7d3c5e9f2a4b6c8d0e1f3a5b7c9d1e",
+ "section_id": "s09",
+ "paragraph_id": "s09.p001",
+ "start_sentence": 0,
+ "end_sentence": 2,
+ "voice": "drama3-narrator",
+ "cached": false,
+ "format": "mp3",
+ "duration_s": 15.284,
+ "pause_after_s": 0.6,
+ "sentences": [
+  {"start": 0, "end": 155, "t0": 0.02, "t1": 8.418},
+  {"start": 156, "end": 288, "t0": 9.031, "t1": 14.684}
+ ],
+ "audio": "SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjYxLjcuMTAwAAAAAAAAAAAAAAA="
+}

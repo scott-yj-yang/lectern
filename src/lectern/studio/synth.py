@@ -17,6 +17,9 @@ narration on the batch lane:
   leaving a chunk like "[with rising excitement]". With nothing to say, Drama 3 re-speaks its
   history (19 s of the chapter's opening inside a paragraph of The Yosemite, 2026-12-08), so
   `speakable_chunks` joins such a chunk to the text after it (or before it, at the end).
+* **Pieces (live reading)**: given `pieces` (one per sentence), each piece is split on its own,
+  so no chunk holds two sentences, and `piece_spans` says where each one is in the audio: the
+  Read page highlights sentences from it with no alignment.
 
 This mirrors `mlx_audio.tts.models.fish_drama3.drama3.Model.generate` (mlx-audio 0.6.9);
 re-verify it whenever that pinned version changes.
@@ -64,6 +67,7 @@ class UnitAudio:
     last: Turn | None
     chunks: int
     chunk_starts: list[float] = field(default_factory=list)   # seconds into `audio`
+    piece_spans: list[tuple[float, float]] = field(default_factory=list)   # per piece given: (start, end) s
 
 
 # ---- sentence pauses where chunks join ---------------------------------------------------
@@ -158,6 +162,35 @@ def speakable_chunks(chunks: list[str]) -> list[str]:
     return out
 
 
+def piece_chunks(pieces: list[str], split: Callable[[str], list[str]]) -> tuple[list[str], list[int]]:
+    """The chunks of each piece, split apart (a chunk never holds two pieces), and the piece each
+    chunk belongs to. A piece without words gets no chunk."""
+    chunks: list[str] = []
+    owners: list[int] = []
+    for k, piece in enumerate(pieces):
+        if not has_words(piece):
+            continue
+        for chunk in speakable_chunks(split(piece)):
+            chunks.append(chunk)
+            owners.append(k)
+    return chunks, owners
+
+
+def piece_spans(count: int, owners: list[int], starts: list[float], ends: list[float]) -> list[tuple[float, float]]:
+    """(start, end) seconds of each of `count` pieces from its chunks' spans; a piece with no
+    chunk is an empty span where it stands (the end of the piece before it)."""
+    spans: list[tuple[float, float]] = []
+    t = 0.0
+    for k in range(count):
+        mine = [i for i, owner in enumerate(owners) if owner == k]
+        if mine:
+            spans.append((starts[mine[0]], ends[mine[-1]]))
+            t = ends[mine[-1]]
+        else:
+            spans.append((t, t))
+    return spans
+
+
 def _clear_cache() -> None:
     mx.clear_cache()
 
@@ -165,11 +198,16 @@ def _clear_cache() -> None:
 def generate_unit(model, text: str, ref_samples: np.ndarray, ref_text: str, *, pinned: Turn | None,
                   previous: Turn | None, should_stop: Callable[[], bool], max_frames: int | None = None,
                   temperature: float | None = None, top_p: float | None = None, top_k: int | None = None,
-                  sentence_pause_s: float = 0.0) -> UnitAudio:
+                  sentence_pause_s: float = 0.0, pieces: list[str] | None = None) -> UnitAudio:
     from mlx_audio.tts.models.fish_drama3 import drama3 as d3
     from mlx_audio.tts.models.fish_drama3.chunking import split_text, validate_text
 
-    validate_text(text, "text")
+    if pieces is None:
+        validate_text(text, "text")
+    else:
+        for piece in pieces:
+            if has_words(piece):
+                validate_text(piece, "text")
     sampling = (
         d3.DEFAULT_TEMPERATURE if temperature is None else temperature,
         d3.DEFAULT_TOP_K if top_k is None else top_k,
@@ -182,8 +220,11 @@ def generate_unit(model, text: str, ref_samples: np.ndarray, ref_text: str, *, p
     pin: Turn | None = pinned
     latest: Turn | None = previous
     first: Turn | None = None
-    pieces: list[np.ndarray] = []
-    chunks = speakable_chunks(split_text(text))
+    audio_pieces: list[np.ndarray] = []
+    if pieces is None:
+        chunks, owners = speakable_chunks(split_text(text)), []
+    else:
+        chunks, owners = piece_chunks(pieces, split_text)
     try:
         for index, chunk in enumerate(chunks):
             history: list[Turn] = []
@@ -211,14 +252,19 @@ def generate_unit(model, text: str, ref_samples: np.ndarray, ref_text: str, *, p
                     pin = turn
                 latest = turn
             result = model._result(codes, index, time.perf_counter(), False, index == len(chunks) - 1)
-            pieces.append(np.asarray(result.audio, dtype=np.float32).reshape(-1))
+            audio_pieces.append(np.asarray(result.audio, dtype=np.float32).reshape(-1))
             _clear_cache()
     finally:
         _clear_cache()
     sample_rate = int(getattr(model, "sample_rate", 44100))
-    audio, starts = join_chunks(pieces, chunks[: len(pieces)], sample_rate, sentence_pause_s)
+    audio, starts = join_chunks(audio_pieces, chunks[: len(audio_pieces)], sample_rate, sentence_pause_s)
+    spans: list[tuple[float, float]] = []
+    if pieces is not None:
+        ends = [start + len(piece) / sample_rate for start, piece in zip(starts, audio_pieces)]
+        spans = piece_spans(len(pieces), owners, starts, ends)
     return UnitAudio(audio=audio, sample_rate=sample_rate, first=first,
-                     last=latest if latest is not previous else None, chunks=len(chunks), chunk_starts=starts)
+                     last=latest if latest is not previous else None, chunks=len(chunks), chunk_starts=starts,
+                     piece_spans=spans)
 
 
 def _smoke() -> None:  # pragma: no cover - needs the real model (~77 GB)

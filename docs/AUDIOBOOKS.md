@@ -128,8 +128,8 @@ click **Back to playing**. At the end of a chapter it goes on to the next render
 remembers, per book, the chapter and paragraph you were at, the view, the look and the text size.
 
 **Tune This Passage.** In the Text view, drag across sentences or ⇧-click one to select whole
-sentences (in a chapter that isn't rendered a click selects too; in a rendered one a plain click
-still plays and clears the selection). The toolbar then shows how many sentences are selected and
+sentences (a plain click still plays, live in a chapter that isn't rendered, and clears the
+selection). The toolbar then shows how many sentences are selected and
 **Tune This Passage**, which is also in the text's context menu: it makes the selection the book's
 passage and switches to Tune, ready for *Generate*.
 
@@ -138,8 +138,19 @@ first time you open a rendered chapter the Read page asks the service to time it
 runs the forced aligner over that chapter's stored paragraph audio (nothing is re-narrated), on the
 batch lane — Zotero still goes first. It goes before renders, so a running render pauses at its
 next paragraph while it runs (*Paused while a chapter is timed for the reader*). Until a chapter is
-timed, a click plays from the start of its paragraph. Chapters not rendered are readable, with
-nothing to play.
+timed, a click plays from the start of its paragraph.
+
+**Reading live.** A chapter that isn't rendered plays too: click a sentence (or the title, or ▶)
+and Drama 3 reads it now, the way OpenReader reads a paper in Zotero: the book's words with no
+cues, no LLM and no job, with the usual sentence and paragraph pauses. The sentence being read is
+highlighted and the page follows it. It reads with the book's voice (its last render or take, else
+the default voice; the player's voice menu picks another), a few sentences at a time, asking for the
+next ones while one plays, so it goes on without gaps; ⏮ / ⏭ step by sentence. Live reading is
+Zotero-like work: it goes before renders, which pause while you listen (*Rendering pauses while you
+listen.*) and pick up 60 s after you stop. If Drama 3 isn't loaded (or a render's LLM is), the first
+sentence takes a moment more (*Loading the voice…*). What was read is kept in the audio cache
+(`~/Library/Caches/lectern/audio/`, shared with OpenReader), so reading it again is instant; it is
+not a render and adds nothing to the audiobook.
 
 ## The Library
 

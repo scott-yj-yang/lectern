@@ -83,8 +83,8 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
                studio_overrides: dict | None = None) -> FastAPI:
     settings = settings or load_settings()
     runtime = runtime or Runtime(settings)
-    studio = _build_studio(settings, runtime, studio_overrides or {})
     cache = AudioCache(settings.cache_dir, int(float(settings.cache["max_size_gb"]) * 1e9), bool(settings.cache["enabled"]))
+    studio = _build_studio(settings, runtime, studio_overrides or {}, cache)
     inflight: dict[str, asyncio.Future] = {}
     voice_fingerprints: dict[str, str] = {}
     available: dict[str, bool] = {}
@@ -454,12 +454,14 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
     return app
 
 
-def _build_studio(settings: Settings, runtime: Runtime, overrides: dict):
-    """The Audiobook Studio services (docs/AUDIOBOOKS.md); tests inject fakes via overrides."""
+def _build_studio(settings: Settings, runtime: Runtime, overrides: dict, cache: AudioCache | None = None):
+    """The Audiobook Studio services (docs/AUDIOBOOKS.md); tests inject fakes via overrides. `cache`:
+    the OpenReader audio cache, which also keeps the Read page's live pieces."""
     from .config import PROJECT_ROOT
     from .studio.align import Aligner
     from .studio.checks import Checker
     from .studio.jobs import JobManager
+    from .studio.live import LiveReader
     from .studio.llm import LMStudio
     from .studio.pipelines import AlignPipeline, CalibratePipeline, RenderPipeline, StudioServices, TakePipeline
     from .studio.store import Store
@@ -480,4 +482,5 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict):
                                   {"take": TakePipeline(services), "render": RenderPipeline(services),
                                    "calibrate": CalibratePipeline(services), "align": AlignPipeline(services)},
                                   keep_awake=overrides.get("keep_awake", True))
+    services.live = LiveReader(services, cache)
     return services

@@ -38,7 +38,7 @@ struct ReaderTextView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !(text.isLoaded(in: player) && player.isPlaying))) { _ in
-                    let cursor = text.cursor(in: player)
+                    let cursor = state.readerCursor(for: document)
                     ChapterTextColumn(sourceID: document.id, section: section, segments: document.segments,
                                       titleIndex: document.titleIndex, look: look, cursor: cursor,
                                       click: document.isPlayable ? .play : .select, selection: selection?.range,
@@ -104,8 +104,7 @@ struct ReaderTextView: View {
     }
 
     private func play(segment: Int, target: TextTarget?) {
-        guard let start = document.startTime(segment: segment, target: target) else { return }
-        Task { await state.playReader(document, at: start) }
+        Task { await state.playReader(document, segment: segment, target: target) }
     }
 
     private func follow(_ cursor: PlaybackCursor, newParagraph: Bool, proxy: ScrollViewProxy) {
@@ -126,7 +125,7 @@ struct ReaderTextView: View {
     private func open(proxy: ScrollViewProxy) async {
         defer { opened = true }
         try? await Task.sleep(for: .milliseconds(30))  // the lazy stack lays out first
-        if state.readerFollow.isFollowing, let cursor = text.cursor(in: state.player) {
+        if state.readerFollow.isFollowing, let cursor = state.readerCursor(for: document) {
             proxy.scrollTo(cursor.segment, anchor: UnitPoint(x: 0, y: 0.3))
         } else if let id = ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id), sectionID: section.id),
                   let i = document.index(ofParagraph: id), i > 0 {
@@ -139,11 +138,13 @@ struct ReaderTextView: View {
     @ViewBuilder private var notes: some View {
         if let problem = state.readingProblems[AppState.readingKey(book.id, section.id)], !document.isPlayable {
             note("exclamationmark.triangle", problem)
-        } else if !document.isPlayable {
+        } else if document.isLive {
             let chapter = ChapterState(section)
-            let detail = chapter.isInProgress ? " · \(chapter.title)" : ""
-            note("speaker.slash", "Not rendered yet\(detail)")
-                .help("Render this chapter (Render tab) to listen to it here, following the text")
+            let detail = chapter.isInProgress ? " (\(chapter.title.lowercased()))" : ""
+            note("waveform.badge.mic", "Not rendered yet\(detail): click a sentence to hear it read live")
+                .help("Drama 3 reads it now, as OpenReader does in Zotero: the book's words with no cues. Render it (Render tab) for the audiobook's voice and cues.")
+        } else if !document.isPlayable {
+            note("speaker.slash", "Nothing to read in this section")
         } else if document.timing != .words {
             note(document.aligning ? "hourglass" : "text.alignleft",
                  document.aligning ? "Timing the words… until then, a click plays from the start of its paragraph"

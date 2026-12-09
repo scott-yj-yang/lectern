@@ -62,7 +62,7 @@ struct ReaderView: View {
         let playing = state.readerPlayingItem()
         if state.readerFollow.showsBackToPlaying(playing: playing != nil && state.player.isPlaying) {
             Button {
-                if case .chapter(let bookID, let sectionID)? = playing, bookID == book.id,
+                if let (bookID, sectionID) = playing?.chapter, bookID == book.id,
                    state.readerSection(of: book)?.id != sectionID {
                     Task { await state.openReaderSection(sectionID, bookID: book.id) }
                 }
@@ -228,7 +228,7 @@ struct ReaderContentsRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help(row.isRendered ? "\(row.title) · rendered: click a sentence to listen" : row.title)
+        .help(row.isRendered ? "\(row.title) · rendered: click a sentence to listen" : "\(row.title) · not rendered: click a sentence to hear it read live")
         .accessibilityLabel("\(row.title)\(row.isRendered ? ", rendered" : "")\(row.detail.map { ", \($0)" } ?? "")")
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }

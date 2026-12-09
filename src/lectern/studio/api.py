@@ -10,11 +10,12 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .ingest import IngestError
 from .pages import epub_resource, section_page
+from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, QueueFull
 from .pipelines import NotRendered, StudioServices
 
 VERSION = "0.2.0"
@@ -78,6 +79,16 @@ class QueueOrderBody(BaseModel):
 class PolicyBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     idle_unload_s: float = Field(ge=0)
+
+
+class LiveBody(BaseModel):
+    """Sentences [start_sentence, end_sentence) (null: to its end) of one paragraph of the section,
+    or of its spoken title (`sNN.title`); `voice` null: the book's voice (live.LiveReader.book_voice)."""
+    model_config = ConfigDict(extra="forbid")
+    paragraph_id: str = Field(min_length=1, max_length=64)
+    start_sentence: int = Field(default=0, ge=0)
+    end_sentence: int | None = Field(default=None, ge=1)
+    voice: str | None = None
 
 
 class SettingsBody(BaseModel):
@@ -405,6 +416,33 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         except ValueError as exc:
             raise api_error(409, str(exc))
         return job.to_summary()
+
+    @router.post("/books/{book_id}/sections/{section_id}/live")
+    async def live(book_id: str, section_id: str, body: LiveBody, request: Request):
+        """Read sentences of a chapter aloud now (live reading): Drama 3 on the interactive lane, like
+        OpenReader; no enrichment, no job. The audio (MP3, base64) with each sentence's time in it."""
+        get_section(book_id, section_id)
+        try:
+            plan = await asyncio.to_thread(services.live.plan, book_id, section_id, body.paragraph_id,
+                                           body.start_sentence, body.end_sentence, body.voice)
+        except KeyError:
+            raise api_error(404, f"No paragraph '{body.paragraph_id}' in section '{section_id}'.", param="paragraph_id")
+        except ValueError as exc:
+            raise api_error(400, str(exc).strip("'"), param="voice" if "voice" in str(exc).lower() else "start_sentence")
+        try:
+            payload = await services.live.read(plan, request.is_disconnected)
+        except QueueFull as exc:
+            raise api_error(503, f"Server busy: {exc}. Retry shortly.", type_="server_error", code="queue_full",
+                            headers={"Retry-After": "2"})
+        except (ModelUnavailable, JobCancelled) as exc:
+            raise api_error(503, str(exc), type_="server_error", headers={"Retry-After": "1"})
+        except MemoryBudgetExceeded as exc:
+            raise api_error(503, str(exc), type_="server_error", code="insufficient_memory", headers={"Retry-After": "30"})
+        except ValueError as exc:
+            raise api_error(400, str(exc), param="voice")
+        if payload is None:
+            return Response(status_code=499)
+        return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
     def epub_source(book_id: str):
         b = get_book(book_id)

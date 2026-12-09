@@ -37,20 +37,23 @@ extension AppState {
 
     // MARK: Chapters
 
-    /// What the Read page shows for a chapter: its rendered reading, else the section's text; nil
-    /// while neither is loaded.
+    /// What the Read page shows for a chapter: its rendered reading, else the section's text, read
+    /// live (its spoken title first); nil while neither is loaded.
     public func readerDocument(bookID: String, sectionID: String) -> ReaderDocument? {
         if let reading = reading(bookID: bookID, sectionID: sectionID), reading.isPlayable {
             return ReaderDocument(bookID: bookID, reading: reading)
         }
-        if let text = sectionText(bookID: bookID, sectionID: sectionID) { return ReaderDocument(bookID: bookID, text: text) }
+        if let text = sectionText(bookID: bookID, sectionID: sectionID) {
+            let title = book(id: bookID)?.sections.first { $0.id == sectionID }?.spokenTitle ?? ""
+            return ReaderDocument(bookID: bookID, text: text, title: title)
+        }
         return nil
     }
 
     /// Opens a chapter on the Read page (and remembers it). Leaving the chapter being read stops
     /// following the voice ("Back to Playing" brings you back).
     public func openReaderSection(_ sectionID: String, bookID: String) async {
-        if case .chapter(let playingBook, let playingSection)? = readerPlayingItem(), playingBook == bookID,
+        if let (playingBook, playingSection) = readerPlayingItem()?.chapter, playingBook == bookID,
            playingSection != sectionID {
             readerFollow.userScrolled()
         }
@@ -187,6 +190,7 @@ extension AppState {
     /// you read elsewhere).
     public func playReader(_ document: ReaderDocument, at seconds: Double, follow: Bool = true) async {
         guard let item = document.item, let audio = document.audio else { return }
+        stopLive()
         if follow { readerFollow.follow() }
         readerItem = item
         if player.item == item {
@@ -216,15 +220,25 @@ extension AppState {
         }
     }
 
-    /// The player bar's play button: pauses or resumes the chapter playing; else plays this
-    /// chapter from the paragraph you are reading.
+    /// The player bar's play button: pauses or resumes the chapter playing (a live piece that
+    /// couldn't be read is asked for again); else plays this chapter from the paragraph you are reading.
     public func toggleReader(_ document: ReaderDocument) async {
+        let paragraph = readerMemory.paragraph(bookID: document.bookID)
+        if let session = live, session.failure != nil, readerPlayingItem()?.isLive == true,
+           let failed = readerDocument(bookID: session.bookID, sectionID: session.sectionID), failed.id == session.documentID,
+           let piece = session.plan.pieces.indices.contains(session.current) ? session.plan.pieces[session.current] : nil {
+            await playLive(failed, from: SentenceRef(segment: piece.segment, sentence: session.startSentence ?? piece.start))
+            return
+        }
         if readerPlayingItem() != nil || (document.item != nil && player.item == document.item) {
             player.togglePlay()
             return
         }
-        let start = document.startTime(fromParagraph: readerMemory.paragraph(bookID: document.bookID))
-        await playReader(document, at: start)
+        if document.isLive {
+            await playLive(document, from: document.liveStart(fromParagraph: paragraph))
+        } else {
+            await playReader(document, at: document.startTime(fromParagraph: paragraph))
+        }
     }
 
     /// A chapter the Read page played came to its end: on with the next rendered chapter. The
