@@ -13,8 +13,10 @@ import pytest
 from scipy.signal import butter, sosfilt
 
 from lectern.audio import ffmpeg_path
-from lectern.studio.assemble import (AAC_BITRATE, Loudness, aac_encoder, audio_encoding, build_m4b, concat,
-                                     encode_m4a, gain_for, integrated_loudness, read_flac, silence, write_flac)
+from lectern.studio.assemble import (AAC_BITRATE, LOW_PRIORITY, Loudness, aac_encoder, audio_encoding, build_m4b,
+                                     chapter_chunks, chapter_layout, concat, encode_m4a, flac_samples, gain_for,
+                                     integrated_loudness, package_chapter_file, probe_tags, read_flac, silence,
+                                     unit_info, units_fingerprint, write_flac)
 
 SR = 44100
 
@@ -154,3 +156,135 @@ def test_encode_m4a_uses_a_given_gain_without_measuring(tmp_path, monkeypatch):
     monkeypatch.setattr(assemble, "integrated_loudness", _never)
     encode_m4a(quiet, SR, tmp_path / "q.m4a", title="t", album="a", artist="b", gain_db=0.0)
     assert _integrated_lufs(tmp_path / "q.m4a") < -30          # left as quiet as it was
+
+
+def _units(folder, seconds=(1.0, 0.5, 0.3), sr=SR):
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for i, s in enumerate(seconds):
+        write_flac(folder / f"s01.p{i:03d}-0.flac", tone(s, 0.1 + 0.1 * i), sr)
+        paths.append(folder / f"s01.p{i:03d}-0.flac")
+    return paths
+
+def _expected(paths, gaps):
+    pieces = []
+    for p, g in zip(paths, gaps):
+        audio, sr = read_flac(p)
+        pieces += [audio, silence(g, sr)]
+    return concat(pieces), sr
+
+def test_the_chapter_stream_is_the_assembled_chapter(tmp_path):
+    paths, gaps = _units(tmp_path / "Application Support" / "o'brien"), [0.25, 1.2, 2.5]
+    layout = chapter_layout(paths, gaps)
+    stream = np.concatenate(list(chapter_chunks(paths, layout, max_chunk=1000)))
+    expected, sr = _expected(paths, gaps)
+    assert layout.sr == sr and layout.total == stream.size == expected.size
+    assert np.array_equal(stream.astype(np.float32) / 32768, expected)
+
+def test_a_unit_without_a_length_in_its_header_is_counted(tmp_path):
+    paths = _units(tmp_path / "u")
+    piped = subprocess.run([ffmpeg_path(), "-loglevel", "error", "-i", str(paths[1]), "-c:a", "flac", "-f", "flac",
+                            "pipe:1"], capture_output=True, check=True).stdout     # not seekable: no length written
+    paths[1].write_bytes(piped)
+    assert flac_samples(paths[1]) is None and unit_info(paths[1]) == (int(SR * 0.5), SR)
+    layout = chapter_layout(paths, [0.1, 0.1, 0.1])
+    expected, _ = _expected(paths, [0.1, 0.1, 0.1])
+    assert np.array_equal(np.concatenate(list(chapter_chunks(paths, layout))).astype(np.float32) / 32768, expected)
+
+def test_units_of_two_rates_and_wrong_gaps_are_refused(tmp_path):
+    a = _units(tmp_path / "a", (0.5,), 44100) + _units(tmp_path / "b", (0.5,), 24000)
+    with pytest.raises(ValueError):
+        chapter_layout(a, [0.1, 0.1])
+    with pytest.raises(ValueError):
+        chapter_layout(a[:1], [0.1, 0.1])
+
+def test_the_fingerprint_follows_the_audio_not_the_file_times(tmp_path):
+    one, two = _units(tmp_path / "one"), _units(tmp_path / "two")
+    assert units_fingerprint(one) == units_fingerprint(two)
+    assert units_fingerprint(one) != units_fingerprint(list(reversed(one)))
+    write_flac(two[1], tone(0.5, 0.33), SR)
+    assert units_fingerprint(one) != units_fingerprint(two)
+
+def test_a_packaged_chapter_sounds_exactly_like_encode_m4a_of_the_assembled_audio(tmp_path):
+    paths, gaps = _units(tmp_path / "u"), [0.25, 1.2, 2.5]
+    got = package_chapter_file(paths, gaps, tmp_path / "out" / "01 – One.m4a", title="One", album="Book",
+                               artist="Me", track=1)
+    expected, sr = _expected(paths, gaps)
+    encode_m4a(expected, sr, tmp_path / "ref.m4a", title="One", album="Book", artist="Me", track=1,
+               gain_db=got.loudness["gain_db"])
+    assert np.array_equal(read_flac(tmp_path / "out" / "01 – One.m4a")[0], read_flac(tmp_path / "ref.m4a")[0])
+    assert got.duration_s == round(expected.size / sr, 3)
+    assert got.loudness["gain_db"] == round(gain_for(integrated_loudness(expected, sr)), 2)
+    assert got.loudness["method"] == "bs1770" and got.loudness["basis"] == units_fingerprint(paths)
+    tags = probe_tags(tmp_path / "out" / "01 – One.m4a")
+    assert (tags["title"], tags["album"], tags["artist"], tags["track"]) == ("One", "Book", "Me", "1")
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["01 – One.m4a"]
+
+def test_a_measured_gain_is_reused_while_the_units_are_the_same(tmp_path, monkeypatch):
+    from lectern.studio import assemble
+    paths, gaps = _units(tmp_path / "u"), [0.25, 1.2, 2.5]
+    first = package_chapter_file(paths, gaps, tmp_path / "a.m4a", title="t", album="a", artist="b")
+    monkeypatch.setattr(assemble, "Loudness", _never)
+    again = package_chapter_file(paths, [1.0, 1.0, 1.0], tmp_path / "b.m4a", title="t", album="a", artist="b",
+                                 previous={"layout": 2, "loudness": first.loudness})
+    assert again.loudness == first.loudness
+    for stale in ({**first.loudness, "basis": "0" * 64}, {**first.loudness, "method": "loudnorm"}):
+        with pytest.raises(AssertionError, match="measured again"):
+            package_chapter_file(paths, gaps, tmp_path / "c.m4a", title="t", album="a", artist="b",
+                                 previous={"loudness": stale})
+
+def test_a_failed_encode_leaves_the_old_file_and_no_partial_one(tmp_path, monkeypatch):
+    from lectern.studio import assemble
+    paths, out = _units(tmp_path / "u"), tmp_path / "out" / "01.m4a"
+    out.parent.mkdir()
+    out.write_bytes(b"the old chapter")
+    monkeypatch.setattr(assemble, "aac_encoder", lambda: "no_such_encoder")
+    with pytest.raises(RuntimeError, match="ffmpeg failed"):
+        package_chapter_file(paths, [0.1] * 3, out, title="t", album="a", artist="b")
+    assert out.read_bytes() == b"the old chapter" and sorted(p.name for p in out.parent.iterdir()) == ["01.m4a"]
+
+def test_a_decode_failure_while_encoding_leaves_no_partial_file(tmp_path):
+    paths, out = _units(tmp_path / "u"), tmp_path / "out" / "01.m4a"
+    first = package_chapter_file(paths, [0.1] * 3, out, title="t", album="a", artist="b")
+    old = out.read_bytes()
+    paths[1].write_bytes(paths[1].read_bytes()[:200])   # header intact (same basis: the gain is reused), audio cut
+    with pytest.raises(RuntimeError):
+        package_chapter_file(paths, [0.1] * 3, out, title="t", album="a", artist="b",
+                             previous={"loudness": first.loudness})
+    assert out.read_bytes() == old and sorted(p.name for p in out.parent.iterdir()) == ["01.m4a"]
+
+def test_packaging_runs_ffmpeg_at_low_priority(tmp_path, monkeypatch):
+    from lectern.studio import assemble
+    paths = _units(tmp_path / "u")          # before the spies: write_flac's ffmpeg is not packaging
+    assemble.aac_encoder()                  # nor is the (cached) encoder probe
+    seen, popen, run = [], subprocess.Popen, subprocess.run
+    monkeypatch.setattr(assemble.subprocess, "Popen", lambda cmd, *a, **k: (seen.append(list(cmd)), popen(cmd, *a, **k))[1])
+    monkeypatch.setattr(assemble.subprocess, "run", lambda cmd, *a, **k: (seen.append(list(cmd)), run(cmd, *a, **k))[1])
+    package_chapter_file(paths, [0.1] * 3, tmp_path / "1.m4a", title="t", album="a", artist="b")
+    build_m4b([(tmp_path / "1.m4a", "One")], tmp_path / "b.m4b", title="B", author="A")
+    ffmpegs = [c for c in seen if ffmpeg_path() in c]
+    assert ffmpegs and all(tuple(c[:3]) == LOW_PRIORITY for c in ffmpegs)
+
+def test_counting_a_unit_without_a_length_also_runs_at_low_priority(tmp_path, monkeypatch):
+    from lectern.studio import assemble
+    path = _units(tmp_path / "u", (0.5,))[0]
+    path.write_bytes(subprocess.run([ffmpeg_path(), "-loglevel", "error", "-i", str(path), "-c:a", "flac", "-f", "flac",
+                                     "pipe:1"], capture_output=True, check=True).stdout)
+    seen, run = [], subprocess.run
+    monkeypatch.setattr(assemble.subprocess, "run", lambda cmd, *a, **k: (seen.append(list(cmd)), run(cmd, *a, **k))[1])
+    assert unit_info(path) == (int(SR * 0.5), SR)
+    assert seen and all(tuple(c[:3]) == LOW_PRIORITY for c in seen)
+
+def test_extra_samples_fail_and_a_consumer_that_stops_early_leaves_no_decoder(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from lectern.studio import assemble
+    paths = _units(tmp_path / "u")
+    layout = chapter_layout(paths, [0.1] * 3)
+    with pytest.raises(RuntimeError, match="ffmpeg failed"):
+        list(chapter_chunks(paths, replace(layout, counts=[layout.counts[0] - 10, *layout.counts[1:]])))
+    procs, popen = [], subprocess.Popen
+    monkeypatch.setattr(assemble.subprocess, "Popen", lambda *a, **k: (procs.append(popen(*a, **k)), procs[-1])[1])
+    chunks = chapter_chunks(paths, layout, max_chunk=100)
+    next(chunks)
+    chunks.close()
+    assert len(procs) == 1 and procs[0].returncode is not None and procs[0].stdout.closed
