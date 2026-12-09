@@ -236,3 +236,18 @@ concurrency (sequential is fine), how the app detects "unreachable" (existing co
   switch back).
 - Answers from a previous connection are dropped (a generation check on every request whose answer is stored).
 - Host suffixes other than `:<digits>` after a loopback host count as remote.
+
+## Decisions made in the build (Part 2)
+
+- Streams read 512 KiB chunks.
+- A 200 reply to a Range request is sliced to the requested bytes.
+- A length change mid-stream reloads the chapter's reading and stream and resumes at the same sentence. A ranged reply
+  with no total, or a 416 inside the announced length, counts as a changed file.
+- Render identity is `job_id` and `audio.duration_s` (master's repackage keeps the job_id).
+- A stream confirms once, after its first `info()`, that the reading it plays against is still the current render (one
+  extra reading GET per stream start; cost unmeasured).
+- Stream failures surface by code (the remote-key refusal copy for 401/403; unreachable for a lost connection) and
+  unload the player.
+- The same-sentence resume applies on the Read page; a chapter played from the chapter list stops with a message.
+- Remote takes stream with no waveform.
+- A remote reader never opens `audio.file`.

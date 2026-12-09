@@ -101,6 +101,7 @@ discovered/{id}/import, discovered/unhide` ·
 | `Sources/LecternKit/Models.swift` | every API type (lenient `Decodable`) |
 | `…/APIClient.swift`, `EventStream.swift` | HTTP client (token from `~/Library/Application Support/lectern/api.token`, or the remote key when connected to another Mac), SSE |
 | `…/Remote/` | the connection to another Mac: `RemoteKey` (`remote.key`, 0600), `Connection` (This Mac / Another Mac), `ConnectionApply` (Connect), `AppState+Remote`, `RemoteUI` (what is hidden when remote) |
+| `…/Remote/RangeStreaming.swift`, `StreamingAudio.swift`, `AudioSource.swift` | streaming over the connection: Range GETs in 512 KiB chunks (`fetchRange`, `RangeStreamer`, `RangePlan`; a changed file is detected by the `Content-Range` total), an `AVAssetResourceLoader` delegate that plays them, and `AudioSource` / `AudioSourcing` / `AppState.play` choosing a local file or a stream |
 | `…/AppState.swift` | the observable app state: status, books, jobs, takes, selection, player |
 | `…/AudioPlayer.swift` | playback (word highlighting polls it at ~30 Hz while playing); an `AVQueuePlayer`, so live pieces queue back to back |
 | `…/GPUMonitor.swift` | GPU utilization from IOKit (`IOAccelerator` → `PerformanceStatistics`), sampled every 2 s, 10-minute history |
@@ -151,6 +152,7 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 | `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
 | `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, … |
 | `results/` | measured results (BENCHMARKS, PRIORITY, cue calibration, samples, app screenshots in `results/app/`) |
+| `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift` | shared Swift test helpers; `withTestDefaults` keeps UserDefaults suites out of `~/Library/Preferences` (use it, never a bare `UserDefaults(suiteName:)`) |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
 | `docs/` | user and design docs (`AGENTS.md`: driving Lectern from an AI agent); `docs/superpowers/specs|plans/` hold each round's design and plan |
 
