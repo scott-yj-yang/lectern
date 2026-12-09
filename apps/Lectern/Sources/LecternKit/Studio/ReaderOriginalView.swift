@@ -45,10 +45,34 @@ struct ReaderOriginalView: View {
 }
 
 extension AppState {
-    /// Fetches a page or EPUB resource for the Original view: from the service, or the demo's pages.
+    /// Fetches a page or EPUB resource for the Original view: from the service, the offline store, or the demo's pages.
     /// A page gets a `<base>` at its place in the EPUB (Content-Location), so its own CSS,
     /// images and fonts resolve to `/studio/books/{id}/epub/{path}`.
     func bookPageFetcher() -> @Sendable (String) async throws -> (Data, String?) {
+        if isOffline, let store = offline {
+            let serviceBase = client.baseURL
+            return { path in
+                // /studio/books/{id}/pages/{sid} or /studio/books/{id}/epub/{path}, percent-encoded as requested.
+                let prefix = "/studio/books/"
+                let parts = path.hasPrefix(prefix)
+                    ? path.dropFirst(prefix.count).split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false) : []
+                guard parts.count == 3, let book = parts[0].removingPercentEncoding else { throw URLError(.fileDoesNotExist) }
+                switch parts[1] {
+                case "pages":
+                    guard let section = parts[2].removingPercentEncoding,
+                          let page = store.page(bookID: book, sectionID: section) else { throw URLError(.fileDoesNotExist) }
+                    let localized = BookPageScheme.localized(page.data, serviceBase: serviceBase)
+                    return (BookPageScheme.based(localized, location: page.location, bookID: book), "text/html")
+                case "epub":
+                    guard let (data, type) = store.resource(bookID: book, epubPath: String(parts[2])) else {
+                        throw URLError(.fileDoesNotExist)
+                    }
+                    return (data, type)
+                default:
+                    throw URLError(.fileDoesNotExist)
+                }
+            }
+        }
         if isPreview {
             return { path in
                 let parts = path.split(separator: "/")   // studio, books, {id}, pages, {sid}

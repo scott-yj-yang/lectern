@@ -215,11 +215,12 @@ public struct OfflineStore: Sendable {
         }
     }
 
-    /// Nil when the book is not downloaded.
-    public func badge(bookID: String, book: Book, updating: Bool) -> DownloadBadge? {
+    /// Nil when the book is not downloaded. `checkingUpdates` false (`book` is not the Studio's listing now: offline, or a
+    /// book it no longer lists): the Studio's renders aren't known, so nothing counts as stale.
+    public func badge(bookID: String, book: Book, updating: Bool, checkingUpdates: Bool = true) -> DownloadBadge? {
         guard let manifest = manifest(bookID: bookID) else { return nil }
         if updating { return .updating }
-        let stale = staleChapters(bookID: bookID, book: book).count
+        let stale = checkingUpdates ? staleChapters(bookID: bookID, book: book).count : 0
         if stale > 0 { return .updateAvailable(stale) }
         let rendered = book.sections.filter { $0.rendered != nil }
         let have = rendered.filter { manifest.chapters[$0.id] != nil }.count

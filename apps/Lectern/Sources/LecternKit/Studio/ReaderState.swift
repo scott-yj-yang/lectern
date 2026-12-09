@@ -71,14 +71,17 @@ extension AppState {
 
     /// Reads (or re-reads) a chapter's reading. A rendered chapter timed coarser than words asks
     /// the service to align it, once per session; clicks play from paragraph starts until then.
+    /// Offline, the stored reading (`showStoredReading`).
     public func loadReading(bookID: String, sectionID: String) async {
         let key = Self.readingKey(bookID, sectionID)
         if isPreview {
             if readings[key] == nil { readings[key] = PreviewData.reading(bookID: bookID, sectionID: sectionID) }
             return
         }
+        if isOffline { return showStoredReading(bookID: bookID, sectionID: sectionID) }
         do {
             let fresh = try await fromService { try await $0.reading(bookID: bookID, sectionID: sectionID) }
+            if isOffline { return showStoredReading(bookID: bookID, sectionID: sectionID) }   // gone offline meanwhile
             if readings[key] != fresh { readings[key] = fresh }
             if readingProblems[key] != nil { readingProblems[key] = nil }
             if fresh.needsAlignment, !alignAsked.contains(key) { await requestAlign(bookID: bookID, sectionID: sectionID) }
@@ -91,6 +94,7 @@ extension AppState {
             readingProblems[key] = message
         } catch {
             report(error)
+            if isOffline { showStoredReading(bookID: bookID, sectionID: sectionID) }   // the Studio just went
         }
     }
 
@@ -185,9 +189,11 @@ extension AppState {
         return readerItem
     }
 
-    /// Plays a chapter from a time (loading its file first when another item, or another render of
-    /// it, is loaded). The page follows the voice again unless `follow` is false (going on to the
-    /// next chapter while you read elsewhere). `autoplay` false: loaded at that time, paused.
+    /// Plays a chapter from a time (loading its file first when another item, another render of
+    /// it, or the same render from another source is loaded). The page follows the voice again unless `follow` is false
+    /// (going on to the next chapter while you read elsewhere). `autoplay` false: loaded at that time, paused.
+    /// A downloaded copy plays when it is this render; online a stale copy is passed over for the Studio's file (its
+    /// timings are that render's), offline only stored copies play.
     public func playReader(_ document: ReaderDocument, at seconds: Double, follow: Bool = true, autoplay: Bool = true) async {
         guard let item = document.item, let audio = document.audio else { return }
         stopLive()
@@ -195,8 +201,13 @@ extension AppState {
         if follow { readerFollow.follow() }
         readerItem = item
         Task { await markPlaybackStarted(bookID: document.bookID) }   // no status / To read -> Reading
-        // The render loaded: a seek. Another render's times would land elsewhere in this one's audio.
-        if player.item == item, let loaded = readerRender, loaded.item == item, loaded.audio.isSameRender(as: audio) {
+        let downloaded = storedChapterAudio(bookID: document.bookID, sectionID: document.sectionID, for: audio)
+        let source = isOffline ? downloaded.map(AudioSource.file)
+            : AudioSourcing.chapter(localFile: audio.file, route: audio.url, remote: isRemote, downloaded: downloaded)
+        // The render loaded, from where it would load now: a seek. Another render's times would land elsewhere in this
+        // one's audio; the same render from another source (streamed, now downloaded) loads that source.
+        if player.item == item, let loaded = readerRender, loaded.item == item, loaded.audio.isSameRender(as: audio),
+           isPreview || playerHolds(source) {
             player.seek(to: seconds)
             if autoplay { player.play() }
             return
@@ -207,8 +218,9 @@ extension AppState {
             readerRender = (item, audio)
             return
         }
-        guard let source = AudioSourcing.chapter(localFile: audio.file, route: audio.url, remote: isRemote) else {
-            alert = "The chapter's audio file is missing (\(URL(fileURLWithPath: audio.file).lastPathComponent))."
+        guard let source else {
+            alert = isOffline ? Self.notDownloaded
+                : "The chapter's audio file is missing (\(URL(fileURLWithPath: audio.file).lastPathComponent))."
             return
         }
         var onChanged: (@MainActor @Sendable () -> Void)?
@@ -234,6 +246,12 @@ extension AppState {
         } catch {
             report(error)
         }
+    }
+
+    /// The player holds `source`. A route downloaded first plays from a temp file that only that render can be.
+    private func playerHolds(_ source: AudioSource?) -> Bool {
+        if case .download? = source { return true }
+        return source != nil && player.source == source
     }
 
     /// A reader stream's `confirm` (`StreamingAudio.asset`): replaced before the stream's first request, the file can't

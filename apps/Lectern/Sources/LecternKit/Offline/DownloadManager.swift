@@ -135,6 +135,8 @@ public final class DownloadManager {
     @ObservationIgnored private var aligningTask: Task<AlignOutcome, any Error>?
     /// The running align's book was cancelled.
     @ObservationIgnored private var alignCancelled = false
+    /// `stop()` was called: nothing more runs.
+    @ObservationIgnored private var stopped = false
 
     static let queueFileName = "queue.json"
     static let log = Logger(subsystem: "local.lectern.app", category: "downloads")
@@ -206,11 +208,20 @@ public final class DownloadManager {
     /// is only ever one worker, and the files the running job writes are not touched. Otherwise what interrupted
     /// downloads left half written is deleted first.
     public func resume() {
-        guard worker == nil else { return }
+        guard !stopped, worker == nil else { return }
         loadQueueFile()
         var seen: Set<String> = []
         for job in queue where seen.insert(job.bookID).inserted { store.discardPartials(bookID: job.bookID) }
         startWorker()
+    }
+
+    /// Stops for good (the app switched connections: this manager is let go). The running job or align is cancelled
+    /// before it stores anything more, and nothing else runs; the queue stays in `queue.json`, so a manager on the same
+    /// store picks it up when that Studio is connected again (`idle()` returns once this one has let go of its files).
+    public func stop() {
+        stopped = true
+        running?.cancel()
+        aligningTask?.cancel()
     }
 
     /// Returns once the downloads and the aligns after them are done, or processing stopped (the Studio can't be reached, or refused the key).
@@ -262,13 +273,13 @@ public final class DownloadManager {
     }
 
     private func startWorker() {
-        guard worker == nil, !queue.isEmpty || !aligns.isEmpty else { return }
+        guard !stopped, worker == nil, !queue.isEmpty || !aligns.isEmpty else { return }
         lastError = nil
         worker = Task { await self.drain() }
     }
 
     /// Runs the queue's first job until the queue is empty, then the aligns one at a time (a download asked for meanwhile
-    /// goes first), or until a job stops on a lost connection or a refused key (that job
+    /// goes first), or until a job stops on a lost connection or a refused key, or the manager is stopped (that job
     /// and the rest stay queued). Each job runs in its own task, so cancelling one book leaves the others running.
     private func drain() async {
         defer {
@@ -276,7 +287,7 @@ public final class DownloadManager {
             current = nil
             restartFraction()
         }
-        while !queue.isEmpty || !aligns.isEmpty {
+        while !stopped, !queue.isEmpty || !aligns.isEmpty {
             guard let job = queue.first else {
                 guard await alignFirst() else { return }
                 continue
@@ -300,6 +311,7 @@ public final class DownloadManager {
                 if queue.first == job { setQueue(Array(queue.dropFirst())) }
                 onChange?(job.bookID)
             case .failure(let error):
+                if stopped { return }                        // whatever it threw: the job stays queued
                 switch error {
                 case APIClientError.unreachable, is CancellationError:
                     Self.log.info("downloads stopped: the Studio can't be reached")
@@ -546,6 +558,7 @@ public final class DownloadManager {
             dropAlign(chapter)
             if wrote { onChange?(chapter.bookID) }
         case .failure(let error):
+            if stopped { return false }                     // the chapter stays queued
             switch error {
             case APIClientError.unreachable, is CancellationError:
                 Self.log.info("word timings stopped: the Studio can't be reached")

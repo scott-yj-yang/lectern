@@ -221,12 +221,35 @@ public final class AppState {
 
     public let player = AudioPlayer()
 
+    // Offline library (remote only)
+    /// The downloaded books of the Studio connected now (nil: this Mac's service, or no base given). Paths only until
+    /// `start()` resumes the downloads.
+    public private(set) var offline: OfflineStore?
+    /// Downloads into `offline` (nil with it).
+    public private(set) var downloads: DownloadManager?
+    /// "Work Offline": the Library and the Read page use the store even while the Studio answers. Switch it with
+    /// `setWorkOffline(_:)`, which also stops or starts the live updates.
+    public var workOffline = false
+    /// Per stored book, its badge in the Library.
+    public internal(set) var downloadBadges: [String: DownloadBadge] = [:]
+    /// Per chapter ("book/section"), whether it is stored, waiting or downloading.
+    public internal(set) var chapterDownloads: [String: ChapterDownload] = [:]
+    /// Everything the store holds for this Studio.
+    public internal(set) var downloadsTotalBytes: Int64 = 0
+    /// Where the offline stores live (`OfflineStore.defaultBase` in the running app; nil: none).
+    @ObservationIgnored let offlineBase: URL?
+    /// What the store holds, before the downloads under way are laid over it (`chapterDownloads`, `downloadBadges`).
+    @ObservationIgnored var storedChapterDownloads: [String: ChapterDownload] = [:]
+    @ObservationIgnored var storedDownloadBadges: [String: DownloadBadge] = [:]
+    /// The store's library is what shows (`enterOffline`), until the Studio answers again (`leftOffline`).
+    @ObservationIgnored var offlineShown = false
+
     /// Demo and snapshots: the time relative dates are shown against ("Today 9:37 PM").
     public var fixedNow: Date?
     public var now: Date { fixedNow ?? Date() }
 
     @ObservationIgnored private var streamTask: Task<Void, Never>?
-    @ObservationIgnored private var loadedStudioData = false
+    @ObservationIgnored var loadedStudioData = false
     @ObservationIgnored var studioDataTask: Task<Void, Never>?
     /// Takes' audio downloaded to temp files, by take id.
     @ObservationIgnored var audioFiles: [String: URL] = [:]
@@ -242,12 +265,15 @@ public final class AppState {
     /// `gpuHistory`: samples to start with (demo).
     /// `readerMemory`: where the Read page keeps your place (UserDefaults unless given; memory
     /// only in previews).
+    /// `offlineBase`: where a remote client's downloads are stored (nil: no offline library; only the running app
+    /// passes `OfflineStore.defaultBase`).
     public init(client: APIClient = APIClient(), preview: Bool = false, gpuSource: (any GPUUtilizationSource)? = nil,
                 gpuHistory: [Double] = [], readerMemory: ReaderMemory? = nil,
-                remoteKeyStore: RemoteKeyStore = .standard) {
+                remoteKeyStore: RemoteKeyStore = .standard, offlineBase: URL? = nil) {
         self.client = client
         self.givenKeyStore = remoteKeyStore
         self.isPreview = preview
+        self.offlineBase = offlineBase
         self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : Self.gpuSource(for: client, statusGPU: statusGPU)),
                               history: gpuHistory)
         self.readerMemory = readerMemory ?? ReaderMemory(defaults: preview ? nil : .standard)
@@ -255,6 +281,7 @@ public final class AppState {
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }
         player.onPieceEnded = { [weak self] item, piece in self?.livePieceEnded(item, piece: piece) }
         player.onFailed = { [weak self] item, error in self?.playbackFailed(item, error: error) }
+        installOffline(for: client)
     }
 
     // MARK: - Live updates
@@ -262,6 +289,7 @@ public final class AppState {
     public func start() {
         guard !isPreview, streamTask == nil else { return }
         gpu.start()
+        downloads?.resume()   // the first read of the offline store
         let stream = EventStream(client: client).updates()
         streamTask = Task { [weak self] in
             for await update in stream {
@@ -349,6 +377,40 @@ public final class AppState {
         loadedStudioData = false
         statusGPU.update(nil)
         if !isPreview { gpu.setSource(Self.gpuSource(for: client, statusGPU: statusGPU)) }
+        workOffline = false
+        offlineShown = false
+        installOffline(for: client)
+    }
+
+    /// Puts in place the offline store and download manager of `client` (`offlineParts(for:)`; `init` and `adopt`). The
+    /// old manager stops: its running job is cancelled and its queue stays saved for when that Studio is back. The same
+    /// Studio again shares its store, so the new manager comes once the old one has let go of its files (one manager per
+    /// store), and resumes then if the app has started.
+    func installOffline(for client: APIClient) {
+        let previous = downloads
+        previous?.stop()
+        let parts = offlineParts(for: client)
+        offline = parts?.store
+        downloads = nil
+        storedChapterDownloads = [:]
+        storedDownloadBadges = [:]
+        chapterDownloads = [:]
+        downloadBadges = [:]
+        downloadsTotalBytes = 0
+        guard let parts else { return }
+        guard let previous, previous.store.root == parts.store.root else { return use(parts.downloads) }
+        let generation = connectionGeneration
+        Task {
+            await previous.idle()
+            guard generation == connectionGeneration else { return }   // switched again meanwhile
+            use(parts.downloads)
+            if streamTask != nil { parts.downloads.resume() }
+        }
+    }
+
+    private func use(_ manager: DownloadManager) {
+        downloads = manager
+        follow(manager)
     }
 
     /// Sends a request to the service connected now. Its answer (or error) is handed back only if that service is
@@ -371,15 +433,21 @@ public final class AppState {
                 statusGPU.update(nil)
                 loadedStudioData = false  // reload books and jobs once it is back
             }
+            if isOffline, !offlineShown {
+                enterOffline()            // a remote app without its Studio: the stored books
+            } else if offlineShown, !isOffline, state.isReachable {
+                leftOffline()
+            }
         case .problem(let message):
             if !connection.isReachable { connection = .polling }  // it answered
             if alert != message { alert = message }
         case .event(.status(let s)):
+            if case .unreachable = connection { handle(.connection(.polling)) }   // it answered
             if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { loadedStudioData = false }  // restarted
             status = s
             statusGPU.update(s.gpuPercent)
             if let job = s.job { merge(job) }
-            if !s.isLegacy && !loadedStudioData && studioDataTask == nil {
+            if !s.isLegacy && !loadedStudioData && studioDataTask == nil && !isOffline {
                 // Retried on every status until it succeeds (the service may still be starting).
                 studioDataTask = Task {
                     let loaded = await loadStudioData()
@@ -557,16 +625,24 @@ public final class AppState {
 
     // MARK: - Library
 
+    /// Offline, the stored books (`enterOffline`).
     @discardableResult
     public func refreshBooks() async -> Bool {
+        if isOffline {
+            if let offline { showStoredLibrary(offline) }
+            return true
+        }
         let generation = connectionGeneration
         do {
-            books = try await fromService { try await $0.books() }
+            let fresh = try await fromService { try await $0.books() }
+            guard !isOffline else { return false }   // gone offline meanwhile: the stored books stay
+            books = fresh
             libraryLoaded = true
             await refreshLibrary()
             guard generation == connectionGeneration else { return false }
             if selectedBookID == nil || book(id: selectedBookID) == nil { selectedBookID = books.first?.id }
             for b in books where b.hasCover && covers[b.id] == nil { Task { await loadCover(bookID: b.id) } }
+            refreshDownloadState()   // stale chapters are known now
             if let id = selectedBookID { await selectBook(id) }
             return true
         } catch {
@@ -609,10 +685,17 @@ public final class AppState {
     // MARK: - Library items: reading status, tags, Apple Books
 
     /// Every library item, with reading status and tags. A service from before Apple Books discovery has no
-    /// `/studio/library`: then `libraryInfo` stays nil and the Library shows the books alone.
+    /// `/studio/library`: then `libraryInfo` stays nil and the Library shows the books alone. Once a book is stored for
+    /// offline the library is saved with it; offline that saved copy is read, with only the stored books in it.
     public func refreshLibrary() async {
         guard !isPreview else { return }
+        if isOffline {
+            if let offline { libraryInfo = storedLibraryInfo(offline) }
+            return
+        }
         if let info = try? await fromService({ try await $0.library() }) {
+            if let offline, !offline.bookIDs().isEmpty { try? offline.saveLibrary(info) }
+            guard !isOffline else { return }       // gone offline meanwhile: the stored library stays
             libraryInfo = info
             libraryFetchedAt = Date().timeIntervalSince1970
         }
@@ -646,7 +729,7 @@ public final class AppState {
 
     /// Stamps "last opened" (Library › Recently Opened); quietly, as it is only bookkeeping.
     private func markOpened(bookID: String) {
-        guard libraryInfo != nil, !isPreview else { return }
+        guard libraryInfo != nil, !isPreview, !isOffline else { return }
         Task {
             if let item = try? await fromService({ try await $0.markOpened(bookID) }) { applyLibraryItems([item]) }
         }
@@ -835,6 +918,7 @@ public final class AppState {
         guard let id else { return }
         let generation = connectionGeneration
         if selectedTakeID.map({ tid in takes(for: id).contains { $0.id == tid } }) != true { selectedTakeID = nil }
+        guard !isOffline else { return }   // the stored book as it is; its takes and passages need the Studio
         async let detail: Void = reloadBook(id: id)
         async let takesLoad: Void = loadTakes(bookID: id)
         _ = await (detail, takesLoad)
@@ -850,6 +934,7 @@ public final class AppState {
     public func reloadBook(id: String) async {
         do {
             replace(try await fromService { try await $0.book(id: id) })
+            if offline?.manifest(bookID: id) != nil { refreshDownloadState(bookID: id) }   // its renders may have changed
         } catch {
             report(error)
         }
@@ -859,7 +944,12 @@ public final class AppState {
         if let i = books.firstIndex(where: { $0.id == book.id }) { books[i] = book } else { books.append(book) }
     }
 
+    /// Offline, from the store.
     public func loadCover(bookID: String) async {
+        if isOffline {
+            if let image = offline?.cover(bookID: bookID).flatMap(NSImage.init(data:)) { covers[bookID] = image }
+            return
+        }
         guard let data = try? await fromService({ try await $0.coverData(bookID: bookID) }), let image = NSImage(data: data)
         else { return }
         covers[bookID] = image
@@ -945,8 +1035,13 @@ public final class AppState {
         sectionTexts["\(bookID)/\(sectionID)"]
     }
 
+    /// Offline, from the store.
     public func loadSection(bookID: String, sectionID: String) async {
         guard !isPreview, sectionText(bookID: bookID, sectionID: sectionID) == nil else { return }
+        if isOffline {
+            if let text = offline?.sectionText(bookID: bookID, sectionID: sectionID) { sectionTexts["\(bookID)/\(sectionID)"] = text }
+            return
+        }
         do {
             sectionTexts["\(bookID)/\(sectionID)"] = try await fromService { try await $0.section(bookID: bookID, sectionID: sectionID) }
         } catch {
@@ -1150,10 +1245,21 @@ public final class AppState {
         await playChapter(bookID: bookID, sectionID: chapter.sectionId, title: chapter.title)
     }
 
-    /// Plays a rendered chapter without its text (the chapter lists): streamed from another Mac, downloaded on this one.
+    /// Plays a rendered chapter without its text (the chapter lists): streamed from another Mac, downloaded on this one;
+    /// offline, its stored copy.
     public func playChapter(bookID: String, sectionID: String, title: String) async {
         let route = "/studio/books/\(bookID)/chapters/\(sectionID)/audio"
-        guard let source = AudioSourcing.chapter(localFile: nil, route: route, remote: isRemote) else { return }
+        let source: AudioSource
+        if isOffline {
+            guard let file = offline?.chapterAudio(bookID: bookID, sectionID: sectionID) else {
+                alert = Self.notDownloaded
+                return
+            }
+            source = .file(file)
+        } else {
+            guard let online = AudioSourcing.chapter(localFile: nil, route: route, remote: isRemote) else { return }
+            source = online
+        }
         do {
             try await play(source, item: .chapter(bookID: bookID, sectionID: sectionID), title: title)
         } catch {

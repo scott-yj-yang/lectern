@@ -229,6 +229,26 @@ func steppedClient(_ server: StubServer, after: @escaping @Sendable (URLRequest)
               })
 }
 
+/// A remote AppState whose offline base is a temp folder holding b_off1 (s01 stored, j_1) and its library item. Its
+/// client is `client` when given (it must be for https://studio.example.ts.net, the store's server), else
+/// `remoteClient(server)`.
+@MainActor func offlineAppState(_ server: StubServer = StubServer(), client: APIClient? = nil) throws -> (AppState, OfflineStore) {
+    let base = tempDir()
+    let store = OfflineStore(baseURL: URL(string: "https://studio.example.ts.net")!, base: base)  // remoteClient's
+    try store.write(encoded(offlineBook(rendered: ["s01": "j_1"])), "book.json", bookID: "b_off1")
+    try store.write(Data(#"{"id":"s01","title":"s01","paragraphs":[]}"#.utf8), "sections/s01.json", bookID: "b_off1")
+    try store.write(OfflineStudio.audio("j_1"), "chapters/s01.m4a", bookID: "b_off1")
+    try store.write(encoded(offlineReading("s01", jobID: "j_1")), "chapters/s01.reading.json", bookID: "b_off1")
+    try store.write(Data(#"<p data-pid="p1">One.</p>"#.utf8), "pages/s01.html", bookID: "b_off1")
+    try store.write(Data("body{}".utf8), "source/OEBPS/css/style.css", bookID: "b_off1")
+    try store.saveManifest(OfflineManifest(bookId: "b_off1", source: "epub", downloadedAt: 1,
+                                           pages: ["s01": "OEBPS/ch1.xhtml"],
+                                           chapters: ["s01": OfflineChapter(jobId: "j_1", bytes: 300_000, durationS: 2,
+                                                                            timing: .words, downloadedAt: 1)]))
+    try store.saveLibrary(LibraryInfo(items: [LibraryItem(key: "b_off1", kind: "book", title: "Offline")]))
+    return (AppState(client: client ?? remoteClient(server), readerMemory: ReaderMemory(defaults: nil), offlineBase: base), store)
+}
+
 /// The store's `queue.json`, read with the manager's own coder.
 func savedQueue(_ store: OfflineStore) throws -> DownloadQueueFile {
     try DownloadQueueFile.decoded(from: Data(contentsOf: store.root.appending(path: "queue.json")))
