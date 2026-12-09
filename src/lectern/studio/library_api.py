@@ -155,20 +155,24 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
                         "last_opened_at": rec.get("last_opened_at"), "render_status": None})
         return out, idx
 
-    def resolve(key: str) -> str:
-        """The key a change applies to: a book id, or a listed entry's id (an entry opened as a book: the book)."""
-        if not isinstance(key, str) or not key:
-            raise api_error(404, "No such library item.", param="key")
-        if key.startswith("b_") and (store.path("books") / key / "book.json").exists():
-            return key
-        if key.startswith("d_"):
-            entry = index()["entries"].get(key)
-            if entry is not None:
-                book_id = entry.get("book_id")
-                if book_id and (store.path("books") / book_id / "book.json").exists():
-                    return book_id
-                return key
-        raise api_error(404, f"No library item '{key}'.", param="key")
+    def resolve(keys: list[str]) -> list[str]:
+        """The keys changes apply to: a book id, or a listed entry's id (an entry opened as a book: the book).
+        One read of the listing for all of them; 404 for a key that is neither."""
+        entries = index()["entries"] if any(str(k).startswith("d_") for k in keys) else {}
+        books = store.path("books")
+        out = []
+        for key in keys:
+            if not isinstance(key, str) or not key:
+                raise api_error(404, "No such library item.", param="key")
+            if key.startswith("b_") and (books / key / "book.json").exists():
+                out.append(key)
+                continue
+            entry = entries.get(key) if key.startswith("d_") else None
+            if entry is None:
+                raise api_error(404, f"No library item '{key}'.", param="key")
+            book_id = entry.get("book_id")
+            out.append(book_id if book_id and (books / book_id / "book.json").exists() else key)
+        return list(dict.fromkeys(out))
 
     def items_for(keys: list[str]) -> list[dict]:
         everything = {i["key"]: i for i in items(hidden=True)[0]}
@@ -186,46 +190,59 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
 
     @router.get("/library")
     async def get_library():
-        listed, idx = await asyncio.to_thread(items)
+        def read():
+            listed, idx = items()
+            return listed, idx, library().tags()
+        listed, idx, tags = await asyncio.to_thread(read)
         entries = idx["entries"].values()
         return {"scanned_at": idx.get("scanned_at"), "scan_error": idx.get("scan_error"),
                 "discover_enabled": disc_enabled(),
                 "entries": sum(1 for e in entries if not e.get("removed")),
                 "removed": sum(1 for e in entries if e.get("removed")),
-                "tags": library().tags(), "items": listed}
+                "tags": tags, "items": listed}
+
+    # Every change runs off the event loop: reading the listing and library.json grows with the library, and
+    # OpenReader's requests must never wait behind it.
 
     @router.patch("/library/{key}")
     async def patch_item(key: str, body: PatchBody):
-        target = resolve(key)
         status = body.status if "status" in body.model_fields_set else KEEP
-        try:
-            library().patch(target, status=status, tags=body.tags, opened=body.opened)
-        except LibraryError as exc:
-            raise api_error(400, str(exc), code="invalid_library_change")
-        found = await asyncio.to_thread(items_for, [target])
-        return found[0]
+
+        def change() -> dict:
+            (target,) = resolve([key])
+            try:
+                library().patch(target, status=status, tags=body.tags, opened=body.opened)
+            except LibraryError as exc:
+                raise api_error(400, str(exc), code="invalid_library_change")
+            return items_for([target])[0]
+        return await asyncio.to_thread(change)
 
     @router.post("/library/batch")
     async def batch(body: BatchBody):
-        targets = list(dict.fromkeys(resolve(k) for k in body.keys))
         status = body.status if "status" in body.model_fields_set else KEEP
-        try:
-            library().batch(targets, status=status, add_tags=body.add_tags, remove_tags=body.remove_tags)
-        except LibraryError as exc:
-            raise api_error(400, str(exc), code="invalid_library_change")
-        log.info("library: batch change on %d items", len(targets))
-        return {"items": await asyncio.to_thread(items_for, targets)}
+
+        def change() -> dict:
+            targets = resolve(body.keys)
+            try:
+                library().batch(targets, status=status, add_tags=body.add_tags, remove_tags=body.remove_tags)
+            except LibraryError as exc:
+                raise api_error(400, str(exc), code="invalid_library_change")
+            log.info("library: batch change on %d items", len(targets))
+            return {"items": items_for(targets)}
+        return await asyncio.to_thread(change)
 
     @router.post("/library/tags/rename")
     async def rename_tag(body: RenameBody):
-        try:
-            return {"changed": library().rename_tag(body.from_, body.to)}
-        except LibraryError as exc:
-            raise api_error(400, str(exc), code="invalid_library_change")
+        def change() -> dict:
+            try:
+                return {"changed": library().rename_tag(body.from_, body.to)}
+            except LibraryError as exc:
+                raise api_error(400, str(exc), code="invalid_library_change")
+        return await asyncio.to_thread(change)
 
     @router.delete("/library/tags/{name:path}")
     async def delete_tag(name: str):
-        return {"changed": library().delete_tag(name)}
+        return {"changed": await asyncio.to_thread(library().delete_tag, name)}
 
     # ---- discovery ------------------------------------------------------------------------------
 
@@ -242,8 +259,10 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
 
     @router.get("/discovered/{entry_id}/cover")
     async def discovered_cover(entry_id: str):
-        entry_or_404(entry_id)
-        found = await asyncio.to_thread(discovery().cover, entry_id)
+        def read():
+            entry_or_404(entry_id)
+            return discovery().cover(entry_id)
+        found = await asyncio.to_thread(read)
         if found is None:
             raise api_error(404, "This book has no cover image.")
         data, mime = found
@@ -278,7 +297,7 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
 
     @router.post("/discovered/{entry_id}/import")
     async def import_discovered(entry_id: str):
-        entry_or_404(entry_id)
+        await asyncio.to_thread(entry_or_404, entry_id)
         book, refusal = await asyncio.to_thread(import_entry, entry_id)
         if refusal is not None:
             status, message = REFUSALS[refusal]
@@ -287,8 +306,10 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
 
     @router.delete("/discovered/{entry_id}")
     async def remove_discovered(entry_id: str):
-        entry_or_404(entry_id)
-        await asyncio.to_thread(discovery().hide, entry_id)
+        def hide():
+            entry_or_404(entry_id)
+            discovery().hide(entry_id)
+        await asyncio.to_thread(hide)
         return {"removed": entry_id}
 
     @router.post("/discovered/unhide")

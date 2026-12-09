@@ -194,3 +194,18 @@ def test_an_evicted_book_answers_in_icloud_when_opened(lib_api, monkeypatch):
     assert r.status_code == 409 and r.json()["error"]["code"] == "in_icloud"
     monkeypatch.setattr(ingest_mod, "is_dataless", lambda p: Path(p).resolve() == folder.resolve())
     assert c.post(f"/studio/discovered/{key}/import").status_code == 409
+
+
+def test_a_batch_reads_the_listing_once_whatever_its_size(lib_api, monkeypatch):
+    c, tmp_path, ab = lib_api
+    for n in range(6):
+        make_epub_folder(ab, [("C", [P1])], name=f"B{n}.epub", title=f"B{n}")
+    c.post("/studio/discovery/scan")
+    keys = [i["key"] for i in c.get("/studio/library").json()["items"]]
+    discovery = c.app.state.studio.discovery
+    calls = []
+    real = discovery.index
+    monkeypatch.setattr(discovery, "index", lambda: calls.append(1) or real())
+    r = c.post("/studio/library/batch", json={"keys": keys, "status": "reading"})
+    assert r.status_code == 200 and len(r.json()["items"]) == 6
+    assert len(calls) <= 2      # one to resolve the keys, one for the answer: not one per key
