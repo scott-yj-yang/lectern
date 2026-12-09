@@ -1236,6 +1236,12 @@ public final class AppState {
         await refreshQueue()
     }
 
+    /// Resume All: every render you paused, first in line first; they keep their places.
+    public func resumeAll() async {
+        for entry in liveQueue.pausedByUser { await resume(entry.job) }
+        await refreshQueue()
+    }
+
     public func pause(_ job: JobSummary) async { await control(job) { try await $0.pause(jobID: job.id) } }
     public func resume(_ job: JobSummary) async { await control(job) { try await $0.resume(jobID: job.id) } }
     public func cancel(_ job: JobSummary) async { await control(job) { try await $0.cancel(jobID: job.id) } }
