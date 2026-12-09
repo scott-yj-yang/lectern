@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from conftest import FakeEngine
 
-from lectern.studio.assemble import build_m4b, probe_duration
+from lectern.studio.assemble import audio_encoding, build_m4b, probe_duration
 
 from .conftest import make_epub
 from .test_pipelines import P1, P2, studio, wait_done  # noqa: F401 (fixture)
@@ -96,6 +96,25 @@ def test_repackaging_again_leaves_chapters_already_laid_out_alone(studio):
     again = wait_done(manager, services.start_repackage(book.id).id, 60)
     assert again.status == "done", again.message
     assert [p.stat().st_mtime_ns for p in files] == stamps
+
+
+def test_repackaging_reencodes_chapters_laid_out_with_an_older_encoding(studio):
+    """A chapter packaged with the pauses but an earlier encoding (64 kb/s, before the record named it) is
+    encoded again; one packaged with today's encoding is left alone."""
+    services, manager, _ = studio
+    book, render = _rendered_book(studio)
+    assert wait_done(manager, services.start_repackage(book.id).id, 60).status == "done"
+    for sid in ("s01", "s02"):
+        assert services.package_record(render.id, sid)["encoding"] == audio_encoding()
+    older = services.package_record(render.id, "s01")
+    older.pop("encoding")
+    services.store.write_json(f"jobs/{render.id}/package/s01.json", older)
+    files = {Path(c["file"]).name: Path(c["file"]) for c in render.chapters}
+    stamps = {n: p.stat().st_mtime_ns for n, p in files.items()}
+    again = wait_done(manager, services.start_repackage(book.id).id, 60)
+    assert again.status == "done", again.message
+    changed = sorted(n for n, p in files.items() if p.stat().st_mtime_ns != stamps[n])
+    assert len(changed) == 1 and services.package_record(render.id, "s01")["encoding"] == audio_encoding()
 
 
 def test_a_chapter_whose_units_are_gone_is_kept_and_the_rest_repackaged(studio):

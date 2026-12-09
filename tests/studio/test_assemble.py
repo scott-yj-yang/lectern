@@ -10,7 +10,8 @@ import subprocess
 import numpy as np
 
 from lectern.audio import ffmpeg_path
-from lectern.studio.assemble import build_m4b, concat, encode_m4a, read_flac, silence, write_flac
+from lectern.studio.assemble import (AAC_BITRATE, aac_encoder, audio_encoding, build_m4b, concat, encode_m4a,
+                                     read_flac, silence, write_flac)
 
 SR = 44100
 
@@ -45,6 +46,22 @@ def test_encode_m4a_loudness(tmp_path):
                           artist="Author", track=1)
     assert abs(duration - 12.0) < 0.1
     assert abs(_integrated_lufs(out) - (-18.0)) <= 1.0
+
+
+def test_encode_m4a_is_aac_at_128k(tmp_path):
+    """Chapters are AAC at 128 kb/s, with Apple's AudioToolbox encoder when this ffmpeg has it
+    (results/AAC_QUALITY.md: 64 kb/s left coding noise 9 dB under the voice at 4-12 kHz; 128k, 22 dB)."""
+    listed = subprocess.run([ffmpeg_path(), "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+    assert aac_encoder() == ("aac_at" if re.search(r"^\s*\S+\s+aac_at\b", listed, re.M) else "aac")
+    assert AAC_BITRATE == "128k" and audio_encoding() == f"{aac_encoder()}-128k"
+    rng = np.random.default_rng(0)
+    speechy = concat([tone(4, 0.2) + rng.normal(0, 0.05, int(SR * 4)).astype(np.float32)])
+    out = tmp_path / "ch.m4a"
+    encode_m4a(speechy, SR, out, title="Chapter 1", album="Book", artist="Author")
+    probe = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,sample_rate,channels,bit_rate",
+                                       "-of", "json", str(out)], capture_output=True, text=True).stdout)["streams"][0]
+    assert probe["codec_name"] == "aac" and int(probe["sample_rate"]) == SR and probe["channels"] == 1
+    assert 100_000 <= int(probe["bit_rate"]) <= 140_000
 
 
 def test_build_m4b_chapters(tmp_path):

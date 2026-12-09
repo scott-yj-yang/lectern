@@ -228,7 +228,8 @@ found within a minute.
 
 Logs of all this carry counts and ids only, never titles, authors or file names.
 
-Output: `~/Audiobooks/<Author> – <Title>/` with one `.m4a` per chapter and a single `.m4b` with
+Output: `~/Audiobooks/<Author> – <Title>/` with one `.m4a` per chapter (AAC 128 kb/s mono, 44.1 kHz,
+−18 LUFS; Apple's AAC encoder when ffmpeg has it — `results/AAC_QUALITY.md`) and a single `.m4b` with
 chapter markers and the cover (opens in Apple Books; *Export → Open in Books*). The `.m4b` is
 rebuilt after every chapter, so a long book can be listened to while it renders; until every
 chapter is in, its comment tag says *Rendering: N of M chapters*. Each chapter file ends with the
@@ -301,8 +302,9 @@ a listed book linked to a book appears once, as the book. `GET/PATCH /settings` 
   with the pauses above, from the narrated paragraphs the render stored: nothing is narrated again
   and the words don't change. Each chapter file is replaced in place (same name, same tags; written to
   a temporary file first), then the `.m4b` at the same path. A *repackage* job does it, one step per
-  chapter: a chapter already laid out this way is skipped, so running it again or resuming it only
-  does what is left; a chapter whose narrated paragraphs are gone is kept as it was (the job says
+  chapter: a chapter already laid out this way and encoded the current way (its package record names
+  the encoding, e.g. `aac_at-128k`) is skipped, so running it again or resuming it only does what is
+  left — and after a change of encoding it re-encodes every chapter from the lossless units; a chapter whose narrated paragraphs are gone is kept as it was (the job says
   which). It runs after any queued renders (and pauses for one that is queued meanwhile); after a
   restart it waits paused — `lectern studio resume` continues it. About 20 s per 26-minute chapter
   on a copy of *Ace*'s chapter 10. **Read-along stays exact:** each chapter file packaged since
