@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lectern’s Audiobook Studio</title>
+  <meta name="description" content="Import a book, tune the style on a passage, render chapters, manage the queue and read along in Lectern's Audiobook Studio.">
+  <meta name="theme-color" content="#f5f6f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#172030" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="masthead">
+  <div class="wrap masthead__inner">
+    <a class="brand" href="../" aria-label="Lectern home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path class="desk" d="M3.5 13.2 27.8 6.4v4.1L3.5 17.3Z" stroke-width="1.8" stroke-linejoin="round"/><path class="stand" d="M16 15.6V27.2M9.6 27.6h12.8" stroke-width="2.8" stroke-linecap="round"/></svg>
+      Lectern
+    </a>
+    <nav class="sitenav" aria-label="Site">
+      <ul>
+        <li><a href="install.html">Install</a></li>
+        <li><a href="zotero.html">Zotero</a></li>
+        <li><a href="studio.html" aria-current="page"><span class="long">Audiobook </span>Studio</a></li>
+        <li><a href="./">Docs</a></li>
+        <li><a href="https://github.com/scott-yj-yang/lectern">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="docnav" aria-label="Documentation">
+    <div class="docnav__inner">
+      <details open>
+        <summary>Documentation pages</summary>
+        <ul>
+          <li><a href="./">Overview</a></li>
+          <li><a href="install.html">Install</a></li>
+          <li><a href="zotero.html">Zotero and OpenReader</a></li>
+          <li><a href="studio.html" aria-current="page">Audiobook Studio</a></li>
+          <li><a href="cli.html">Command line</a></li>
+          <li><a href="troubleshooting.html">Troubleshooting</a></li>
+          <li><a href="upgrading.html">Upgrading</a></li>
+          <li><a href="privacy.html">Privacy and how it works</a></li>
+        </ul>
+      </details>
+    </div>
+  </nav>
+
+  <main id="main" class="doc">
+<h1>The Audiobook Studio</h1>
+    <p class="lead">Turn your own DRM-free books into audiobooks read by Drama 3: tune the style on a passage, render the chapters you want, and read along as they play. Everything runs on your Mac, for personal, non-commercial listening.</p>
+
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#home">Home</a></li>
+        <li><a href="#import">Import a book</a></li>
+        <li><a href="#tune">Tune on a passage</a></li>
+        <li><a href="#takes">Keep the takes you like</a></li>
+        <li><a href="#render">Render</a></li>
+        <li><a href="#queue">The queue and the Rendering page</a></li>
+        <li><a href="#read">Read along</a></li>
+        <li><a href="#library">The Library and your files</a></li>
+        <li><a href="#zotero-first">Zotero always goes first</a></li>
+        <li><a href="#pauses">Pauses and word timings</a></li>
+        <li><a href="#cues">How the cues are made</a></li>
+        <li><a href="#keys">Keyboard shortcuts</a></li>
+      </ul>
+    </nav>
+
+    <p>The workflow is short: import a book, tune the style on a sample, then render. The sections below follow it.</p>
+
+    <h2 id="home">Home</h2>
+    <p>The Studio opens on <strong>Home</strong>: the book you worked on last (<em>Continue</em> with Tune, Render or Show in Finder), your library, a drop area for new books, what is running, and whether Drama 3, the language model and Zotero are busy. While a render runs or waits, the Studio opens on <strong>Rendering</strong> instead.</p>
+    <figure class="plate">
+      <img src="../images/home.png" width="1696" height="1167" loading="lazy" alt="Home: the book being rendered with its progress and actions, the library of books with their status, a drop area, activity and recent takes.">
+      <figcaption>Home, with a render in progress. Screenshots use demo data.</figcaption>
+    </figure>
+
+    <h2 id="import">Import a book</h2>
+    <p>Drop an EPUB, or a PDF with a text layer, on Home or the sidebar, or use <em>＋ Import</em> (or <code>lectern studio import PATH</code>). Books from your Apple Books library work too: Books keeps each EPUB as a folder, and Lectern packs it into a normal EPUB when you import it.</p>
+    <p>Front and back matter (such as a Project Gutenberg header and licence), contents pages and table-only sections are switched off automatically. Check the <strong>Chapters</strong> tab and override any row.</p>
+    <p class="note">Only DRM-free books can be read, and scanned PDFs without a text layer aren’t supported (no OCR).</p>
+
+    <h2 id="tune">Tune on a passage</h2>
+    <p>Pick a passage (<em>Choose…</em>, <em>Surprise me</em>, or <em>Tune This Passage</em> on the Read page), then set:</p>
+    <ul>
+      <li><strong>Voice</strong>: any Drama 3 voice the service offers; the BF16 narrator by default.</li>
+      <li><strong>Expressiveness</strong>, from Monotone to Slightly lively.</li>
+      <li><strong>Your direction</strong>, in plain English. For example: “Calm and unhurried, like a ranger telling a story by the fire. Let the excitement build during the avalanche, then settle.”</li>
+    </ul>
+    <h3>Expressiveness is timing, not tone</h3>
+    <p>The language model may only change the timing of the reading. It never adds tone-of-voice lines, stress, soft or whispered phrases, or sighs and laughs, because Drama 3’s emotional delivery can get strong enough to distract.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Level</th><th scope="col">May add</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Monotone (0–20)</th><td>pauses</td></tr>
+          <tr><th scope="row">Natural (21–60)</th><td>pauses and long pauses</td></tr>
+          <tr><th scope="row">Slightly lively (61–100)</th><td>pauses, long pauses and a slower pace for a few phrases</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>How many cues rises smoothly with the slider: none at 0, 3 per 1,000 words at 20, 8 at 60 and 12 at 100. A take at 0 is the plain reading, your baseline.</p>
+    <p><em>Generate</em> makes a numbered take in about 1½–2 minutes for a paragraph: the language model adds cues, then Drama 3 reads. The text shows each cue where it landed: gray for a pause, underlined for a phrase read more slowly. Older takes may also show purple tone lines, emphasis and orange vocal events from before the timing-only rule. While a take plays, the spoken word is marked in yellow and its sentence tinted; click any word to play from there.</p>
+    <figure class="plate">
+      <img src="../images/tune.png" width="1696" height="1167" loading="lazy" alt="Tune: the passage with cue chips, the spoken word highlighted, badges for word fidelity, cue count and speech check, and the style inspector with voice, expressiveness and direction.">
+      <figcaption>Tune, playing a take. The badges say the words are identical to the book, how many cues there are, and the speech check’s word-error rate.</figcaption>
+    </figure>
+
+    <h3 id="passage">Choose a passage</h3>
+    <p><em>Choose…</em> opens the passage picker: the book’s chapters on the left with their word counts, the chapter on the right. Click a sentence to select it, <kbd>⇧</kbd>-click another to extend to it, or drag across sentences. A selection is always whole sentences, from one sentence to several paragraphs, and a take reads exactly what you selected. The footer says how many sentences and words, and roughly how long the audio will be; <em>Use Passage</em> (<kbd>⏎</kbd>) makes it the passage.</p>
+    <p>The search field searches the whole book, ignoring case, accents and curly quotes. Results are grouped by chapter with a snippet; <kbd>↑</kbd> <kbd>↓</kbd> move through them, <kbd>⏎</kbd> opens the first and <kbd>⏎</kbd> again uses it. Tune names a passage by its range, such as <em>¶ 3–5 · 212 words</em>, or <em>¶ 3 · sentences 2–3 · 41 words</em> inside one paragraph.</p>
+
+    <h2 id="takes">Keep the takes you like</h2>
+    <figure class="plate plate--narrow plate--float">
+      <img src="../images/takes.png" width="516" height="1120" loading="lazy" alt="The takes library: takes grouped by chapter and passage, each with level, voice, direction, length, word errors and cue count.">
+    </figure>
+    <p>The <strong>Takes</strong> tab, next to <em>Style</em>, is the takes library: takes grouped by chapter and passage, newest first, each with its level, voice, direction, length, time, word errors and cue count. Rename a take, star it, delete it, or show only this passage or your favourites.</p>
+    <p>To compare two takes of the same passage, mark one <strong>A</strong> and the other <strong>B</strong> with the A/B button on each row. <kbd>⌘B</kbd> switches between them at the same word.</p>
+    <p>When you add several books to the queue from the Library, each book’s starred take can be its style.</p>
+    <div class="clear"></div>
+
+    <h2 id="render">Render</h2>
+    <p>On the <strong>Render</strong> page, pick the chapters and the style (<em>From a take</em>, shown read-only, or <em>Custom</em>), check the summary, and choose <em>Render Now</em> when nothing else is queued, or <em>Add to Queue</em>.</p>
+    <p><strong>What to render</strong> offers the jobs you came for: <em>the chapters still to do</em> (the default), <em>the chapters that need attention</em>, or <em>Choose chapters</em>. Each says which chapters and how long; a choice appears only when it has chapters. Ticking a box switches to <em>Choose chapters</em> and keeps what was ticked (<kbd>⇧</kbd>-click ticks a range; <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>space</kbd> work too).</p>
+    <figure class="plate">
+      <img src="../images/render.png" width="1696" height="1167" loading="lazy" alt="Render: the What to render choices, each chapter with its state, the style taken from a take, and a summary of where the render lands in the queue.">
+      <figcaption>Render: what to render, each chapter’s state, the style, and where the render lands in the queue.</figcaption>
+    </figure>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Chapter state</th><th scope="col">Means</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Rendered</th><td>A chapter file exists, with the style it was made in and when; ▶ plays it.</td></tr>
+          <tr><th scope="row"><em>n</em> paragraphs failed</th><td>Rendered, but those paragraphs failed the speech check even after a retry.</td></tr>
+          <tr><th scope="row">Last render failed</th><td>The render that included it stopped before finishing it; the reason is shown.</td></tr>
+          <tr><th scope="row">File missing</th><td>It was rendered, but the chapter file was deleted or moved.</td></tr>
+          <tr><th scope="row">Rendering <em>n</em>% · Queued · Paused</th><td>A render that hasn’t finished includes it, so it can’t be selected again.</td></tr>
+          <tr><th scope="row">Not rendered · Excluded</th><td>To do, or switched off on the Chapters tab.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The ⓘ next to a chapter that needs attention lists the failed paragraphs (¶ number, what was wrong, word-error rate) and selects the chapter to render again. Before you add a render, the summary gives the chapters, audio length, rough time, the output folder, which rendered chapters will be replaced, and when it would start and finish behind what is already queued.</p>
+    <p>A render runs in four phases: <strong>Extract</strong>, <strong>Enrich</strong> (the language model; about 20–35 minutes for a 60,000-word book), <strong>Narrate</strong> (Drama 3; about 4 hours for 60,000 words) and <strong>Package</strong>. Finished chapters can be played straight away while the rest keeps going.</p>
+
+    <h2 id="queue">The queue and the Rendering page</h2>
+    <p>Renders run one at a time, in queue order. Takes you generate while a book renders go first, between two paragraphs. The <strong>Rendering</strong> page (in the sidebar, with a live badge) shows:</p>
+    <ul>
+      <li><strong>Now rendering</strong>: the book, its phase, chapters done and in progress (▶ plays a finished one), audio narrated, speed against real time and in words a minute, time left and the finish time. <em>Pause</em>, <em>Cancel…</em>, <em>Open Book</em>, <em>Show in Finder</em>.</li>
+      <li><strong>System</strong>: GPU use now and over the last 10 minutes (read from the GPU driver’s statistics every 2 seconds, no special permissions), memory, and which models are loaded.</li>
+      <li><strong>Up Next</strong>: every waiting render with its size, audio length and estimated start and finish. Drag a row, or use the arrows, <em>Run Next</em> and <em>Remove</em>; the running render always finishes first. Pause one render, or the whole queue with <strong>Pause Queue</strong>: the paragraph being read finishes, then nothing new starts until <em>Resume Queue</em>. The queue and its pause survive restarts.</li>
+      <li><strong>History</strong>: renders that finished, failed or were cancelled, with their report.</li>
+    </ul>
+    <figure class="plate">
+      <img src="../images/rendering.png" width="1696" height="1649" loading="lazy" alt="The Rendering page: the render running now with chapters, speed and finish time; GPU and memory; the queue with start and finish times; and history.">
+      <figcaption>The Rendering page.</figcaption>
+    </figure>
+    <p>The menu bar panel shows the same at a glance: the running render, GPU use, and a line such as <em>Then 2 more · all done ≈ 5:20 PM</em>. Pause the render, play the last finished chapter, or open the Studio from there.</p>
+    <h3>Estimates</h3>
+    <p>Narration time is measured, not guessed: the service keeps the seconds per narrated word of the last 10 renders (each at least 100 words) and adds 7% for paragraph handling, which was measured at 6–7% on four uninterrupted renders. Enrichment counts 60 words a second plus a minute to load the language model. The times assume Zotero doesn’t interrupt; reading a paper pushes everything back by as long as you read, plus the 60-second hold-off.</p>
+
+    <h2 id="read">Read along</h2>
+    <p>The <strong>Read</strong> page shows the book like a reader app: the contents on the left (a waveform marks rendered chapters; others say <em>Rendering</em>, <em>Queued</em> and so on), the chapter in a calm serif column, the text size, and light, sepia or dark. Two views, switched in the toolbar:</p>
+    <ul>
+      <li><strong>Text</strong>: the words Lectern extracted, exactly the words the narrator reads.</li>
+      <li><strong>Original</strong>: the EPUB’s own pages with their styles and images, shown offline (page scripts off; only the book’s own files load). PDF books have Text only.</li>
+    </ul>
+    <p>In a rendered chapter, click a sentence to play the chapter from there. The sentence being read is highlighted, and the word once the chapter is timed, and the page follows the voice. Scroll away and it stops following until you click <em>Back to playing</em>. At the end of a chapter it goes on to the next rendered one. It remembers, per book, the chapter and paragraph you were at, the view, the look and the text size.</p>
+    <figure class="plate">
+      <img src="../images/read.png" width="1696" height="1167" loading="lazy" alt="The Read page: contents with rendered chapters marked, the chapter text with the sentence and word being read highlighted, and the chapter player.">
+      <figcaption>The Read page in the Text view.</figcaption>
+    </figure>
+    <p><strong>Tune This Passage.</strong> In the Text view, drag across sentences or <kbd>⇧</kbd>-click to select whole sentences. The toolbar then shows how many are selected and <em>Tune This Passage</em>, which makes the selection the book’s passage and switches to Tune, ready to generate.</p>
+    <p><strong>Timing a chapter.</strong> Renders don’t time words by default, so the first time you open a rendered chapter, the Read page asks the service to time it from the stored audio; nothing is narrated again. This runs before renders, so a running render pauses at its next paragraph meanwhile. Until a chapter is timed, a click plays from the start of its paragraph.</p>
+
+    <h2 id="library">The Library and your files</h2>
+    <p><strong>Library</strong> (<kbd>⇧⌘L</kbd>) is one table of every book: its status (<em>Not started</em>, <em>Tuning</em>, <em>In queue #n</em>, <em>Rendering n%</em>, <em>Needs attention</em>, <em>Partly rendered</em>, <em>Done</em>), chapters rendered, audio length and last activity. Search by title or author, filter by status, and sort. Select several books to add them to the render queue in one sheet, each with what to render and its style. <em>Delete…</em> also cancels the book’s queued render; finished audiobooks are kept.</p>
+    <figure class="plate">
+      <img src="../images/library.png" width="1696" height="1167" loading="lazy" alt="The Library: every book with its status, chapters rendered, audio length and last activity.">
+      <figcaption>The Library.</figcaption>
+    </figure>
+    <p>Finished books go to <code>~/Audiobooks/&lt;Author&gt; – &lt;Title&gt;/</code>: one <code>.m4a</code> per chapter and a single <code>.m4b</code> with chapter markers and the cover, which opens in Apple Books (<em>Export → Open in Books</em>). The <code>.m4b</code> is rebuilt after every chapter, so you can listen to a long book while it renders.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">What</th><th scope="col">Where</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Books, takes, jobs, enrichment cache</th><td><code>~/Library/Application Support/lectern/studio/</code>, private to your user</td></tr>
+          <tr><th scope="row">Finished audiobooks</th><td><code>~/Audiobooks/</code> (setting: <em>output folder</em>)</td></tr>
+          <tr><th scope="row">Settings changed in the app</th><td><code>studio/settings.json</code>; defaults in <code>config/lectern.toml</code></td></tr>
+          <tr><th scope="row">Cue palette</th><td><code>config/cues.toml</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="zotero-first">Zotero always goes first</h2>
+    <ul>
+      <li>Zotero requests jump ahead of any Studio work. A book paragraph being generated is abandoned within a fraction of a second and redone later.</li>
+      <li>While you read in Zotero, the Studio waits; it resumes 60 seconds after your last sentence (setting: <em>batch hold-off</em>).</li>
+      <li>A render swaps Drama 3 out for the language model only after 5 minutes without Zotero (<em>enrich hold-off</em>). If you start reading while the language model is loaded, the service unloads it and loads Drama 3 (about 20–30 seconds); enrichment continues later.</li>
+      <li>The language model (about 30 GB) and Drama 3 BF16 (about 77 GB) are never in memory together. The Studio’s LM Studio instance has a 15-minute time-to-live, so a crash can’t leave it behind.</li>
+      <li>The Mac is kept awake while a job runs, and jobs survive restarts: a render picks up at the paragraph where it stopped.</li>
+    </ul>
+    <p class="source">Measured with reading during a render: <a href="https://github.com/scott-yj-yang/lectern/blob/master/results/PRIORITY.md">results/PRIORITY.md</a></p>
+
+    <h2 id="pauses">Pauses and word timings</h2>
+    <p><strong>Sentence pause</strong> (under <em>Advanced</em>, default 0.6 s). Drama 3 reads long text in chunks of about 300 bytes and they used to be joined with almost no pause. The Studio now pads every join to the sentence pause (a cut at a comma gets 40% of it, a cut between words none); silence already there counts and is never shortened. On the same passage, joins went from a median of 0.32 s to 0.59–0.61 s. Raise it if breaks still feel short. <strong>Paragraph pause</strong> (default 0.75 s) is the gap between paragraphs.</p>
+    <p><strong>Word timings.</strong> After each paragraph of a take is narrated, a small forced aligner (Qwen3-ForcedAligner 0.6B, 8-bit, Apache-2.0) times every word against the audio, at about 0.5 s per minute of speech. On three takes, all 22 aligned sentence boundaries fell within 120 ms of a silence. If alignment fails, the take is still made and highlights by sentence. Takes made before word timings existed: <code>lectern studio align-takes</code>.</p>
+
+    <h2 id="cues">How the cues are made</h2>
+    <p>The language model receives numbered sentences and returns <em>edits</em> as JSON: sentence number, cue kind, cue, and for pauses the exact phrase. Lectern applies them as offsets over the unchanged book text and drops any edit that wouldn’t land exactly: an unknown sentence, a phrase not found exactly once, a cue not allowed at this level, overlapping cues, or one over the density cap. The book’s own brackets are read as text, never as cues.</p>
+    <p>Every paragraph is checked after narration with Whisper; above 12% word errors it is narrated once more. Paragraphs that still fail show under <em>needs attention</em>.</p>
+    <p>Which cues Drama 3 honours on your Mac is measured, not assumed: <code>lectern studio calibrate</code> reads test sentences with each candidate cue and without, checks with Whisper that no cue is read aloud, and measures pause length, loudness and duration. The cues that pass are the palette in <code>config/cues.toml</code>. Cue syntax and sources: <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/DRAMA3-CUES.md">docs/DRAMA3-CUES.md</a>.</p>
+
+    <h2 id="keys">Keyboard shortcuts</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Keys</th><th scope="col">Does</th></tr></thead>
+        <tbody>
+          <tr><td><kbd>⇧⌘H</kbd></td><td>Home</td></tr>
+          <tr><td><kbd>⇧⌘R</kbd></td><td>Rendering</td></tr>
+          <tr><td><kbd>⇧⌘L</kbd></td><td>Library</td></tr>
+          <tr><td><kbd>⌘1</kbd> – <kbd>⌘3</kbd></td><td>Chapters, Tune, Render</td></tr>
+          <tr><td><kbd>⌘B</kbd></td><td>Switch between takes A and B at the same word</td></tr>
+          <tr><td><kbd>⏎</kbd></td><td>In the passage picker: use the passage (or open the first search result)</td></tr>
+          <tr><td><kbd>⇧</kbd>-click</td><td>Extend a sentence selection, or tick a range of chapters</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Prefer the terminal? Every Studio action has a command: <a href="cli.html#studio">lectern studio</a>. Something not working? <a href="troubleshooting.html#studio">Studio troubleshooting</a>.</p>
+
+  <nav class="pager" aria-label="Previous and next page">
+    <a class="prev" href="zotero.html"><span>Previous</span><strong>Zotero and OpenReader</strong></a>
+    <a class="next" href="cli.html"><span>Next</span><strong>Command line</strong></a>
+  </nav>
+  </main>
+</div>
+
+<footer class="site-foot">
+  <div class="wrap site-foot__grid">
+    <div>
+      <p><strong>Built with Fish Audio.</strong> Drama 3 is © Fish Audio and used under the Fish Audio Community License (personal, non-commercial use).</p>
+      <p>Screenshots use demo data; the sample books in them come from Project Gutenberg.</p>
+    </div>
+    <ul>
+      <li><a href="install.html">Install</a></li>
+      <li><a href="zotero.html">Zotero setup</a></li>
+      <li><a href="studio.html">Audiobook Studio</a></li>
+      <li><a href="cli.html">Command line</a></li>
+      <li><a href="troubleshooting.html">Troubleshooting</a></li>
+      <li><a href="upgrading.html">Upgrading</a></li>
+      <li><a href="privacy.html">Privacy and how it works</a></li>
+      <li><a href="https://github.com/scott-yj-yang/lectern">Source on GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

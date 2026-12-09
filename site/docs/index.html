@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lectern documentation</title>
+  <meta name="description" content="How to install and use Lectern: Zotero reading, the Audiobook Studio, the command line, troubleshooting and how it works.">
+  <meta name="theme-color" content="#f5f6f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#172030" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="masthead">
+  <div class="wrap masthead__inner">
+    <a class="brand" href="../" aria-label="Lectern home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path class="desk" d="M3.5 13.2 27.8 6.4v4.1L3.5 17.3Z" stroke-width="1.8" stroke-linejoin="round"/><path class="stand" d="M16 15.6V27.2M9.6 27.6h12.8" stroke-width="2.8" stroke-linecap="round"/></svg>
+      Lectern
+    </a>
+    <nav class="sitenav" aria-label="Site">
+      <ul>
+        <li><a href="install.html">Install</a></li>
+        <li><a href="zotero.html">Zotero</a></li>
+        <li><a href="studio.html"><span class="long">Audiobook </span>Studio</a></li>
+        <li><a href="./" aria-current="page">Docs</a></li>
+        <li><a href="https://github.com/scott-yj-yang/lectern">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="docnav" aria-label="Documentation">
+    <div class="docnav__inner">
+      <details open>
+        <summary>Documentation pages</summary>
+        <ul>
+          <li><a href="./" aria-current="page">Overview</a></li>
+          <li><a href="install.html">Install</a></li>
+          <li><a href="zotero.html">Zotero and OpenReader</a></li>
+          <li><a href="studio.html">Audiobook Studio</a></li>
+          <li><a href="cli.html">Command line</a></li>
+          <li><a href="troubleshooting.html">Troubleshooting</a></li>
+          <li><a href="upgrading.html">Upgrading</a></li>
+          <li><a href="privacy.html">Privacy and how it works</a></li>
+        </ul>
+      </details>
+    </div>
+  </nav>
+
+  <main id="main" class="doc">
+<h1>Lectern documentation</h1>
+    <p class="lead">Lectern is two things on one Mac: a speech service that Zotero’s OpenReader plug-in reads papers with, and the Audiobook Studio, a native app that turns your books into audiobooks. Both use Drama 3 on your Mac’s GPU, and Zotero always goes first.</p>
+
+    <ul class="doc-index">
+      <li><a href="install.html">Install</a><p>What you need, the installer, the menu bar app, and checking that it all works.</p></li>
+      <li><a href="zotero.html">Zotero and OpenReader</a><p>Point OpenReader at Lectern, choose a voice and a reading speed, and listen from your other devices.</p></li>
+      <li><a href="studio.html">Audiobook Studio</a><p>Import a book, tune the style on a passage, render chapters, manage the queue and read along.</p></li>
+      <li><a href="cli.html">Command line</a><p>Every <code>lectern</code> command, for the service, the models and the Studio.</p></li>
+      <li><a href="troubleshooting.html">Troubleshooting</a><p>Symptoms, causes and fixes, from OpenReader errors to paragraphs that failed the speech check.</p></li>
+      <li><a href="upgrading.html">Upgrading</a><p>Moving a Mac set up under Lectern’s old name to the new names with one command.</p></li>
+      <li><a href="privacy.html">Privacy and how it works</a><p>What stays on your Mac, how Zotero and audiobooks share the GPU, and the models and their licences.</p></li>
+    </ul>
+
+    <p style="margin-top:2.5rem">These pages are drawn from the guides in the repository, which go further for developers: <a href="https://github.com/scott-yj-yang/lectern/blob/master/README.md">README</a>, <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/AUDIOBOOKS.md">AUDIOBOOKS.md</a>, <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/ARCHITECTURE.md">ARCHITECTURE.md</a> and <a href="https://github.com/scott-yj-yang/lectern/tree/master/docs">the rest of <code>docs/</code></a>.</p>
+
+  <nav class="pager" aria-label="Previous and next page">
+    <a class="next" href="install.html"><span>Next</span><strong>Install</strong></a>
+  </nav>
+  </main>
+</div>
+
+<footer class="site-foot">
+  <div class="wrap site-foot__grid">
+    <div>
+      <p><strong>Built with Fish Audio.</strong> Drama 3 is © Fish Audio and used under the Fish Audio Community License (personal, non-commercial use).</p>
+      <p>Screenshots use demo data; the sample books in them come from Project Gutenberg.</p>
+    </div>
+    <ul>
+      <li><a href="install.html">Install</a></li>
+      <li><a href="zotero.html">Zotero setup</a></li>
+      <li><a href="studio.html">Audiobook Studio</a></li>
+      <li><a href="cli.html">Command line</a></li>
+      <li><a href="troubleshooting.html">Troubleshooting</a></li>
+      <li><a href="upgrading.html">Upgrading</a></li>
+      <li><a href="privacy.html">Privacy and how it works</a></li>
+      <li><a href="https://github.com/scott-yj-yang/lectern">Source on GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

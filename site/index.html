@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lectern: papers and books read aloud on your own Mac</title>
+  <meta name="description" content="Lectern is a private text-to-speech service for Apple Silicon Macs. It reads papers to you in Zotero and turns DRM-free books into audiobooks with the Drama 3 voice model, all on your Mac.">
+  <meta property="og:title" content="Lectern: papers and books read aloud on your own Mac">
+  <meta property="og:description" content="Private, on-device narration for Zotero and audiobooks on Apple Silicon Macs.">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#f5f6f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#172030" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="masthead">
+  <div class="wrap masthead__inner">
+    <a class="brand" href="./" aria-label="Lectern home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path class="desk" d="M3.5 13.2 27.8 6.4v4.1L3.5 17.3Z" stroke-width="1.8" stroke-linejoin="round"/><path class="stand" d="M16 15.6V27.2M9.6 27.6h12.8" stroke-width="2.8" stroke-linecap="round"/></svg>
+      Lectern
+    </a>
+    <nav class="sitenav" aria-label="Site">
+      <ul>
+        <li><a href="docs/install.html">Install</a></li>
+        <li><a href="docs/zotero.html">Zotero</a></li>
+        <li><a href="docs/studio.html"><span class="long">Audiobook </span>Studio</a></li>
+        <li><a href="docs/">Docs</a></li>
+        <li><a href="https://github.com/scott-yj-yang/lectern">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <h1 id="hero-title">Your papers and books, read aloud on your own Mac.</h1>
+
+      <div class="hero__grid">
+        <div class="readalong">
+          <p class="readalong__text" data-readalong>Lectern reads papers to you in Zotero as you go, and turns your DRM-free books into audiobooks. It uses the same voice for both, runs on your Mac’s GPU and sends nothing to the cloud. When you start reading a paper, the audiobook steps aside until you stop.</p>
+          <div class="player" data-player role="group" aria-label="Read-along demo" hidden>
+            <button class="player__toggle" type="button" aria-label="Play the read-along">
+              <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.2v11.6L13.6 8z" fill="currentColor"/></svg>
+              <svg class="i-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2h3v12h-3zM9.5 2h3v12h-3z" fill="currentColor"/></svg>
+            </button>
+            <span class="player__time" data-elapsed>0:00</span>
+            <span class="player__track" aria-hidden="true"><span class="player__fill"></span></span>
+            <span class="player__time player__time--left" data-left></span>
+          </div>
+          <p class="readalong__note">A silent sketch of the Read page: in the app the narrator leads, the highlight follows, and clicking a word plays from there.</p>
+        </div>
+
+        <div class="hero__side">
+          <p class="hero__actions">
+            <a class="button button--primary" href="docs/install.html">Install Lectern</a>
+            <a class="button" href="#audiobooks">See the Audiobook Studio</a>
+          </p>
+          <p class="hero__fine">For Apple Silicon Macs on macOS 26 with plenty of memory. Lectern was developed on an M4 Max with 128 GB.</p>
+        </div>
+      </div>
+
+      <figure class="plate plate--wide">
+        <img src="images/home.png" width="1696" height="1167" alt="The Audiobook Studio’s Home page: the book being rendered with its progress, the library of books, recent activity and takes, and status pills showing Drama 3 loaded and Zotero idle.">
+        <figcaption>The Audiobook Studio’s Home: the book in progress, your library, recent takes, and what the GPU is doing. All screenshots use demo data.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="chapter" id="private" aria-labelledby="private-title">
+    <div class="wrap">
+      <h2 id="private-title">Everything happens on your Mac</h2>
+      <p class="lead">The voice, the language model that paces your audiobooks, the speech check and the word timings all run on your Mac’s GPU. Once the models are downloaded, Lectern works offline.</p>
+      <dl class="facts">
+        <div>
+          <dt>It answers this Mac only</dt>
+          <dd>The service listens on 127.0.0.1. Your other devices reach it through your own Tailscale network, with a token and an allowlist of Tailscale logins. Nothing is open to the internet.</dd>
+        </div>
+        <div>
+          <dt>Your reading stays out of the logs</dt>
+          <dd>Logs record a short hash of each text, never the text itself.</dd>
+        </div>
+        <div>
+          <dt>Models are pinned and local</dt>
+          <dd>Every model is pinned to an exact revision and loaded from the local cache with downloads switched off.</dd>
+        </div>
+        <div>
+          <dt>Your files are yours</dt>
+          <dd>The token, cache, voices and Studio data are readable by your user only, and the Studio writes only inside your home folder.</dd>
+        </div>
+      </dl>
+      <p class="source"><a href="docs/privacy.html">How Lectern handles privacy, memory and the GPU</a></p>
+    </div>
+  </section>
+
+  <section class="chapter" id="zotero" aria-labelledby="zotero-title">
+    <div class="wrap split">
+      <div class="prose">
+        <h2 id="zotero-title">Listen to papers in Zotero</h2>
+        <p class="lead">Zotero’s OpenReader plug-in talks to Lectern as an OpenAI-compatible speech server, on this Mac or from your other devices over Tailscale. Pick a Drama 3 voice in Read Aloud and press play.</p>
+        <p>Drama 3 BF16 keeps up with playback up to about 1.7× speed. The 8-bit build, which uses 30 GB less memory, keeps up to about 1.9–2×.</p>
+        <p class="source">Measured on an M4 Max with 128 GB: <a href="https://github.com/scott-yj-yang/lectern/blob/master/results/BENCHMARKS.md">results/BENCHMARKS.md</a></p>
+        <p><a href="docs/zotero.html">Set up Zotero</a></p>
+      </div>
+      <div>
+        <h3>Symbols, spelled out</h3>
+        <p>Papers are full of notation that trips up a speech model. Lectern writes it out before the voice reads it.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">In the paper</th><th scope="col">Drama 3 on its own said</th><th scope="col">Lectern sends</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>β ≥ 2</code></td><td class="said">beta egress 2</td><td>beta greater than or equal to 2</td></tr>
+              <tr><td><code>~40 trials</code></td><td class="said">Christ 40 trials</td><td>approximately 40 trials</td></tr>
+              <tr><td><code>1.5e-3</code></td><td class="said">1.5 e-minio 3</td><td>1.5 times 10 to the minus 3</td></tr>
+              <tr><td><code>Fig. 3B and Eq. (4)</code></td><td class="said">Fig3B and Equison4</td><td>Figure 3B and Equation (4)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="source">On 8 symbol-heavy sentences, the transcripts contained 52% of the words a careful reader would say without this, and 96% with it (Whisper as a proxy listener): <a href="https://github.com/scott-yj-yang/lectern/blob/master/results/BENCHMARKS.md#text-normalization-ab-drama-3-bf16">results/BENCHMARKS.md</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter" id="priority" aria-labelledby="priority-title">
+    <div class="wrap">
+      <h2 id="priority-title">Your reading always goes first</h2>
+      <p class="lead">Lectern renders books in the background, but the moment you press Read Aloud in Zotero, your sentences come first. The audiobook waits and then carries on by itself.</p>
+
+      <figure class="lanes" aria-labelledby="lanes-caption">
+        <div class="lanes__grid" aria-hidden="true">
+          <span class="lane-name">Zotero</span>
+          <span class="track">
+            <span class="seg seg--zotero" style="--a:33%;--w:4%"></span>
+            <span class="seg seg--zotero" style="--a:39%;--w:5%"></span>
+            <span class="seg seg--zotero" style="--a:46%;--w:3%"></span>
+            <span class="seg seg--zotero" style="--a:51%;--w:4.5%"></span>
+            <span class="pin" style="--a:44.5%">3</span>
+          </span>
+          <span class="lane-name">Audiobook</span>
+          <span class="track">
+            <span class="seg seg--book" style="--a:0%;--w:32.4%"></span>
+            <span class="seg seg--wait" style="--a:56%;--w:22%"></span>
+            <span class="seg seg--book" style="--a:78.5%;--w:21.5%"></span>
+            <span class="pin" style="--a:14%">1</span>
+            <span class="pin" style="--a:32.8%">2</span>
+            <span class="pin" style="--a:78.5%">4</span>
+          </span>
+          <span class="lanes__time"><span>time</span><span class="lanes__quiet" style="--a:56%;--w:22%">60 s of quiet</span></span>
+        </div>
+        <figcaption id="lanes-caption">
+          <ol class="lane-notes">
+            <li>A book is rendering, one paragraph after another.</li>
+            <li>You press Read Aloud. The paragraph being narrated is dropped within a fraction of a second, to be redone later.</li>
+            <li>Your sentences are generated as you listen.</li>
+            <li>Once Zotero has been quiet for 60 seconds, the render picks up where it stopped.</li>
+          </ol>
+        </figcaption>
+      </figure>
+
+      <div class="split" style="margin-top:3rem">
+        <div class="prose">
+          <h3 style="margin-top:0">What the test showed</h3>
+          <p>In the priority test, reading 25 sentences in OpenReader’s pattern while a book rendered matched reading alone: no stalls, no errors, and request times within 0.15 s.</p>
+          <p>The language model that paces audiobooks (about 30 GB) and Drama 3 (about 77 GB) are never in memory together. If the language model is loaded when you start reading, Lectern swaps it out: in the same test the first sentence arrived after 27.5 s.</p>
+        </div>
+        <div>
+          <div class="table-wrap" style="margin-top:0">
+            <table>
+              <thead>
+                <tr><th scope="col">25 sentences, real-time playback</th><th scope="col" class="num">Reading alone</th><th scope="col" class="num">During a render</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Playback stalls</th><td class="num">0</td><td class="num">0</td></tr>
+                <tr><th scope="row">Request time, median</th><td class="num">4.68 s</td><td class="num">4.83 s</td></tr>
+                <tr><th scope="row">Request time, 95th percentile</th><td class="num">6.78 s</td><td class="num">6.82 s</td></tr>
+                <tr><th scope="row">Errors</th><td class="num">0</td><td class="num">0</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="source">Requests 5 sentences ahead, 2 at once, as OpenReader does; 4 December 2026: <a href="https://github.com/scott-yj-yang/lectern/blob/master/results/PRIORITY.md">results/PRIORITY.md</a></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter" id="audiobooks" aria-labelledby="audiobooks-title">
+    <div class="wrap">
+      <h2 id="audiobooks-title">Audiobooks with a narrator’s timing</h2>
+      <p class="lead">Drop in a DRM-free EPUB, or a PDF with a text layer. Tune the style on a passage, then render the book: one <code>.m4a</code> per chapter and a single <code>.m4b</code> with chapter markers and the cover, ready for Apple Books.</p>
+
+      <div class="split">
+        <div class="prose">
+          <h3 style="margin-top:0">Expressiveness is timing, not tone</h3>
+          <p>A language model on your Mac reads your direction, written in plain English, and marks where a narrator would breathe: pauses, longer pauses and, at the lively end, a slower pace for a few phrases. It never adds tone-of-voice lines, whispers, sighs or laughs, because Drama 3’s emotional delivery can get strong enough to distract.</p>
+        </div>
+        <div>
+          <ol class="specimen" style="margin-top:0">
+            <li>
+              <span class="specimen__level">Monotone<span>0–20</span></span>
+              <p class="specimen__text">The lamp was low <span class="cue">pause</span> and the house was quiet, and the voice went on, one page at a time.</p>
+            </li>
+            <li>
+              <span class="specimen__level">Natural<span>21–60</span></span>
+              <p class="specimen__text">The lamp was low <span class="cue">pause</span> and the house was quiet, <span class="cue">long pause</span> and the voice went on, one page at a time.</p>
+            </li>
+            <li>
+              <span class="specimen__level">Slightly lively<span>61–100</span></span>
+              <p class="specimen__text">The lamp was low <span class="cue">pause</span> and the house was quiet, <span class="cue">long pause</span> and the voice went on, <span class="slow">one page at a time</span>.</p>
+            </li>
+          </ol>
+          <p class="source">What each level allows. The model chooses where, up to 3 cues per 1,000 words at 20, 8 at 60 and 12 at 100: <a href="docs/studio.html#tune">the Studio guide</a></p>
+        </div>
+      </div>
+
+      <figure class="plate plate--wide">
+        <img src="images/tune.png" width="1696" height="1167" loading="lazy" alt="The Tune page: a passage with gray pause chips and an underlined emphasis, the spoken word highlighted in yellow, badges saying the words are identical to the book and the speech check found 4% word errors, and the style inspector with voice, expressiveness slider and direction.">
+        <figcaption>Tune: the passage with its cues, the spoken word highlighted, and your voice, level and direction on the right. This demo take predates the timing-only rule, so it still shows tone lines (purple) and a laugh (orange); new takes get pauses and slower phrases only.</figcaption>
+      </figure>
+
+      <h3 class="subhead">Careful with the book</h3>
+      <dl class="facts facts--tight">
+        <div>
+          <dt>The words never change</dt>
+          <dd>The language model returns edits; Lectern applies them over the unchanged text and drops any that don’t land exactly. Each take says whether its words are identical to the book.</dd>
+        </div>
+        <div>
+          <dt>Every paragraph is checked</dt>
+          <dd>Whisper transcribes each narrated paragraph. Above 12% word errors, it is narrated once more, and anything still wrong is flagged for you.</dd>
+        </div>
+        <div>
+          <dt>Only cues that work on your Mac</dt>
+          <dd>A calibration run reads test sentences with and without each cue and keeps the ones Drama 3 honours. A cue for a faster pace failed, so it is not used (<a href="https://github.com/scott-yj-yang/lectern/blob/master/config/cues.toml">config/cues.toml</a>).</dd>
+        </div>
+        <div>
+          <dt>Listen before it’s done</dt>
+          <dd>The <code>.m4b</code> is rebuilt after every chapter, so you can start a long book while the rest renders. Chapters are loudness-matched to −18 LUFS.</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="chapter" id="read-along" aria-labelledby="read-title">
+    <div class="wrap">
+      <div class="split split--even">
+        <div>
+          <h2 id="read-title">Read along as it plays</h2>
+          <p class="lead">Open a rendered chapter on the Read page and click any sentence. The audiobook plays from there, the sentence and the spoken word are highlighted, and the page follows the voice.</p>
+        </div>
+        <div class="prose split__aside">
+          <p>Read the text Lectern extracted, which is exactly what the narrator reads, or the EPUB’s original pages. Choose light, sepia or dark and the size you like; Lectern remembers your place in each book. Select a few sentences and <em>Tune This Passage</em> takes them straight to Tune.</p>
+          <p class="source">Word timings come from a small forced aligner on your Mac. On three takes, all 22 aligned sentence boundaries fell within 120 ms of a silence: <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/AUDIOBOOKS.md#pauses-and-word-timings">docs/AUDIOBOOKS.md</a></p>
+        </div>
+      </div>
+      <figure class="plate plate--wide">
+        <img src="images/read.png" width="1696" height="1167" loading="lazy" alt="The Read page: the book’s contents with rendered chapters marked by a waveform, the chapter text in a serif column with the current sentence tinted and the current word highlighted, and a player bar at the bottom.">
+        <figcaption>The Read page, following the narrator through a chapter.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="chapter" id="queue" aria-labelledby="queue-title">
+    <div class="wrap">
+      <h2 id="queue-title">Queue your books and check in from the menu bar</h2>
+      <p class="lead">Renders run one after another. Drag to reorder, pause one book or the whole queue, and see when everything will be done. Renders survive restarts and pick up at the paragraph where they stopped.</p>
+      <div class="split split--panel">
+        <figure class="plate">
+          <img src="images/rendering.png" width="1696" height="1649" loading="lazy" alt="The Rendering page: the book being narrated with chapters done and in progress, audio narrated, speed, time left and finish time; GPU and memory charts; the queue of books with start and finish times; and the history of past renders.">
+          <figcaption>The Rendering page: the render running now, the GPU and memory, what’s up next, and what finished.</figcaption>
+        </figure>
+        <figure class="plate plate--narrow">
+          <picture>
+            <source srcset="images/panel-dark.png" media="(prefers-color-scheme: dark)">
+            <img src="images/panel.png" width="516" height="742" loading="lazy" alt="The menu bar panel: Zotero idle and always first, the audiobook rendering with its phase, progress and time left, and memory use with Drama 3 loaded.">
+          </picture>
+          <figcaption>The menu bar panel: Zotero, the render, and memory at a glance. Pause the render or play the last finished chapter from here.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="chapter" id="requirements" aria-labelledby="needs-title">
+    <div class="wrap">
+      <h2 id="needs-title">What you need</h2>
+      <div class="needs">
+        <div class="prose">
+          <ul>
+            <li><strong>An Apple Silicon Mac with a lot of memory.</strong> Lectern was developed on an M4 Max with 128 GB. Drama 3 BF16 peaks at 76.9 GB while it speaks, and the Studio’s language model needs about 32 GB free when it loads; they take turns.</li>
+            <li><strong>macOS 26</strong>, <a href="https://docs.astral.sh/uv/">uv</a>, ffmpeg, and Xcode 26 to build the app.</li>
+            <li><strong>Over 100 GB of free disk</strong> for the voice model; the installer checks before it downloads.</li>
+            <li><strong><a href="https://lmstudio.ai">LM Studio</a></strong> with <code>qwen3.8-27b-mlx</code>, for the Audiobook Studio’s cues.</li>
+            <li><strong>Zotero with OpenReader</strong>, if you want papers read aloud.</li>
+          </ul>
+        </div>
+        <div class="prose">
+          <h3 style="margin-top:0">Models and licences</h3>
+          <p>Every voice is Fish Audio’s Drama 3, run with MLX. It is used under the Fish Audio Community License, which covers research and personal, non-commercial use, not offering it to other people as a service. The weights are downloaded when you install and are not part of the repository.</p>
+          <p>Speech checks use OpenAI’s Whisper (large-v3-turbo) and word timings Qwen3-ForcedAligner (Apache-2.0), both on your Mac through mlx-audio. The voices are synthetic, designed by the models rather than recorded from a person.</p>
+          <p><a href="docs/privacy.html#models">Models, revisions and licences</a></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="closing" aria-labelledby="closing-title">
+    <div class="wrap">
+      <h2 id="closing-title">Install Lectern</h2>
+      <p class="lead">Clone the repository, keep the folder (the service runs from it), and run the installer.</p>
+<pre data-copy><code>git clone https://github.com/scott-yj-yang/lectern.git
+cd lectern
+scripts/install.sh --int8   <span class="c"># pinned weights, the service, the lectern command</span>
+lectern menubar             <span class="c"># build the menu bar app and Audiobook Studio</span>
+lectern doctor              <span class="c"># check that everything is in place</span></code></pre>
+      <p class="hero__actions" style="margin-top:2rem">
+        <a class="button button--primary" href="docs/install.html">Read the install guide</a>
+        <a class="button" href="https://github.com/scott-yj-yang/lectern">View the source on GitHub</a>
+      </p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="site-foot">
+  <div class="wrap site-foot__grid">
+    <div>
+      <p><strong>Built with Fish Audio.</strong> Drama 3 is © Fish Audio and used under the Fish Audio Community License (personal, non-commercial use).</p>
+      <p>Screenshots use demo data; the sample books in them come from Project Gutenberg.</p>
+    </div>
+    <ul>
+      <li><a href="docs/install.html">Install</a></li>
+      <li><a href="docs/zotero.html">Zotero setup</a></li>
+      <li><a href="docs/studio.html">Audiobook Studio</a></li>
+      <li><a href="docs/cli.html">Command line</a></li>
+      <li><a href="docs/troubleshooting.html">Troubleshooting</a></li>
+      <li><a href="docs/upgrading.html">Upgrading</a></li>
+      <li><a href="docs/privacy.html">Privacy and how it works</a></li>
+      <li><a href="https://github.com/scott-yj-yang/lectern">Source on GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

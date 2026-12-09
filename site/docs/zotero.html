@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Read papers in Zotero with Lectern</title>
+  <meta name="description" content="Set up Zotero's OpenReader plug-in to read papers aloud with Lectern and Drama 3 on your Mac.">
+  <meta name="theme-color" content="#f5f6f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#172030" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="masthead">
+  <div class="wrap masthead__inner">
+    <a class="brand" href="../" aria-label="Lectern home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path class="desk" d="M3.5 13.2 27.8 6.4v4.1L3.5 17.3Z" stroke-width="1.8" stroke-linejoin="round"/><path class="stand" d="M16 15.6V27.2M9.6 27.6h12.8" stroke-width="2.8" stroke-linecap="round"/></svg>
+      Lectern
+    </a>
+    <nav class="sitenav" aria-label="Site">
+      <ul>
+        <li><a href="install.html">Install</a></li>
+        <li><a href="zotero.html" aria-current="page">Zotero</a></li>
+        <li><a href="studio.html"><span class="long">Audiobook </span>Studio</a></li>
+        <li><a href="./">Docs</a></li>
+        <li><a href="https://github.com/scott-yj-yang/lectern">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="docnav" aria-label="Documentation">
+    <div class="docnav__inner">
+      <details open>
+        <summary>Documentation pages</summary>
+        <ul>
+          <li><a href="./">Overview</a></li>
+          <li><a href="install.html">Install</a></li>
+          <li><a href="zotero.html" aria-current="page">Zotero and OpenReader</a></li>
+          <li><a href="studio.html">Audiobook Studio</a></li>
+          <li><a href="cli.html">Command line</a></li>
+          <li><a href="troubleshooting.html">Troubleshooting</a></li>
+          <li><a href="upgrading.html">Upgrading</a></li>
+          <li><a href="privacy.html">Privacy and how it works</a></li>
+        </ul>
+      </details>
+    </div>
+  </nav>
+
+  <main id="main" class="doc">
+<h1>Read papers in Zotero</h1>
+    <p class="lead">Zotero’s OpenReader plug-in can read PDFs aloud through any OpenAI-compatible speech server. Point it at Lectern and your papers are read by Drama 3 on your own Mac, with symbols and units spelled out.</p>
+
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#connect">Connect OpenReader</a></li>
+        <li><a href="#voices">Choose a voice and speed</a></li>
+        <li><a href="#symbols">Symbols and units</a></li>
+        <li><a href="#together">How OpenReader and Lectern work together</a></li>
+        <li><a href="#first">Zotero comes first</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="connect">Connect OpenReader</h2>
+    <p>In Zotero, open <strong>Settings → OpenReader → OpenAI Compatible</strong> and fill in:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Field</th><th scope="col">On the Mac running Lectern</th><th scope="col">From another device</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Enabled</th><td>on</td><td>on</td></tr>
+          <tr><th scope="row">Base URL</th><td><code>http://127.0.0.1:8000</code></td><td><code>https://&lt;mac&gt;.&lt;tailnet&gt;.ts.net</code> (<a href="install.html#other-devices">set up Tailscale</a>)</td></tr>
+          <tr><th scope="row">API key</th><td colspan="2">Lectern’s token (below)</td></tr>
+          <tr><th scope="row">Model</th><td colspan="2"><code>lectern</code></td></tr>
+          <tr><th scope="row">Voices</th><td colspan="2">leave empty: Lectern publishes its list</td></tr>
+          <tr><th scope="row">Extra headers</th><td colspan="2">leave empty</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The base URL works with or without <code>/v1</code>. To copy the token on the Mac running Lectern, then paste it into <em>API key</em>:</p>
+<pre data-copy><code>lectern token --show | pbcopy</code></pre>
+<!-- lectern-rename: off -->
+    <p>Set up before the rename with the model <code>academic-tts</code>? Nothing to change: the old id is still accepted.</p>
+<!-- lectern-rename: on -->
+
+    <h3>Test the connection</h3>
+    <p>Press <em>Test connection</em>. OpenReader lists the models and voices and reads “Hi” with the first voice. The test allows only 15 seconds, so if Drama 3 isn’t in memory yet, press <em>Load now</em> in the menu bar (or run <code>lectern load drama3-bf16</code>) and test again.</p>
+    <p>Lectern’s voices appear in Read Aloud’s voice menu under <strong>Multilingual</strong>, labelled “Drama 3 · Narrator (BF16)” and so on. Switching voices is just picking another one there.</p>
+
+    <h2 id="voices">Choose a voice and speed</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Voice</th><th scope="col">Model</th><th scope="col">Keeps up with playback to</th><th scope="col">Notes</th></tr></thead>
+        <tbody>
+          <tr><td><code>drama3-narrator</code></td><td>Drama 3 BF16</td><td>≈ 1.7×</td><td>default, male narrator</td></tr>
+          <tr><td><code>drama3-2008</code></td><td>Drama 3 BF16</td><td>≈ 1.7×</td><td>female</td></tr>
+          <tr><td><code>drama3-2009</code></td><td>Drama 3 BF16</td><td>≈ 1.7×</td><td>male</td></tr>
+          <tr><td><code>drama3-2005</code></td><td>Drama 3 BF16</td><td>≈ 1.7×</td><td>lighter male</td></tr>
+          <tr><td><code>drama3-narrator-int8</code></td><td>Drama 3, 8-bit experts</td><td>≈ 1.9–2×</td><td>for faster listening; needs <code>install.sh --int8</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="source">Speeds from <a href="https://github.com/scott-yj-yang/lectern/blob/master/results/BENCHMARKS.md">results/BENCHMARKS.md</a> (Drama 3 BF16 generates at a real-time factor of about 0.58 on an M4 Max). Hear the voices: <a href="https://github.com/scott-yj-yang/lectern/tree/master/results/samples">results/samples</a>.</p>
+    <p>All voices are synthetic: designed by the models, not recorded from a person.</p>
+    <ul>
+      <li><strong>Speed is Read Aloud’s slider.</strong> OpenReader always asks for audio at 1× and speeds it up as it plays, so nothing is sped up twice.</li>
+      <li><strong>Up to about 1.7×</strong>, use <code>drama3-narrator</code>. Above that, playback can pause between sentences; switch to <code>drama3-narrator-int8</code>. Switching swaps the models, so the first sentence takes about 7 seconds.</li>
+      <li><strong>After a break.</strong> A model is released after 30 idle minutes, and the first sentence after that takes 15–20 seconds while Drama 3 loads. Press <em>Load now</em> in the menu bar before you start, or keep it longer with <code>lectern idle 2h</code>.</li>
+      <li><strong>Prefetch.</strong> OpenReader’s defaults (5 sentences ahead, 2 requests at once) are right; more requests don’t help, because the GPU makes one sentence at a time.</li>
+    </ul>
+
+    <h2 id="symbols">Symbols and units</h2>
+    <p>Before Drama 3 reads a sentence, Lectern expands symbols, units, Greek letters, scientific notation and common abbreviations. It never paraphrases or drops words.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">In the paper</th><th scope="col">Drama 3 on its own said</th><th scope="col">Lectern sends</th></tr></thead>
+        <tbody>
+          <tr><td><code>≤ 0.1</code></td><td class="said">Edeus anypoint 1</td><td>less than or equal to 0.1</td></tr>
+          <tr><td><code>β ≥ 2</code></td><td class="said">beta egress 2</td><td>beta greater than or equal to 2</td></tr>
+          <tr><td><code>~40 trials</code></td><td class="said">Christ 40 trials</td><td>approximately 40 trials</td></tr>
+          <tr><td><code>1.5e-3</code></td><td class="said">1.5 e-minio 3</td><td>1.5 times 10 to the minus 3</td></tr>
+          <tr><td><code>Fig. 3B and Eq. (4)</code></td><td class="said">Fig3B and Equison4</td><td>Figure 3B and Equation (4)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="source">On 8 symbol-heavy sentences, Whisper transcripts held 52% of the words a careful reader would say without normalization and 96% with it. A transcript is a proxy for a listener, and 8 sentences is a small sample: <a href="https://github.com/scott-yj-yang/lectern/blob/master/results/BENCHMARKS.md#text-normalization-ab-drama-3-bf16">results/BENCHMARKS.md</a></p>
+    <ul>
+      <li>It’s on by default. To turn it off for one device, add the extra header <code>X-ATTS-Normalize: off</code> in that device’s OpenReader settings.</li>
+      <li>A technical term mispronounced? Add it to <code>config/pronunciations.toml</code>, or use OpenReader’s <em>Replacements</em>.</li>
+    </ul>
+
+    <h2 id="together">How OpenReader and Lectern work together</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Topic</th><th scope="col">What happens</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Long passages</th><td>Over 4,096 characters, OpenReader splits at sentence ends, asks for the pieces at once and joins them.</td></tr>
+          <tr><th scope="row">Caching</th><td>OpenReader keeps 64 MiB in memory per Zotero process; Lectern adds a 2 GB disk cache shared by all your devices, so a sentence read twice is instant.</td></tr>
+          <tr><th scope="row">Retries</th><td>A sentence Lectern has started is always finished and cached, so a retry after a timeout gets it at once.</td></tr>
+          <tr><th scope="row">Skipping</th><td>Requests still waiting when you skip ahead are dropped before they reach the GPU.</td></tr>
+          <tr><th scope="row">Highlighting</th><td>OpenReader highlights by sentence. (Word-by-word highlighting is in the Audiobook Studio.)</td></tr>
+          <tr><th scope="row">Pauses</th><td>OpenReader adds its own pauses between sentences, so Lectern trims the model’s silence to keep them from stacking.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="source">Checked against OpenReader 1.17.4 and 1.17.5-beta by running the plug-in’s own provider code against Lectern (<code>lectern contract-test</code>, 10 of 10 checks passing): <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/OPENREADER.md">docs/OPENREADER.md</a></p>
+
+    <h2 id="first">Zotero comes first</h2>
+    <p>If a book is rendering when you press Read Aloud, the paragraph being narrated is dropped within a fraction of a second and your sentences go first. The book waits until Zotero has been quiet for 60 seconds, then carries on. If the Studio’s language model happens to be loaded, Lectern unloads it and loads Drama 3, which takes about 20–30 seconds, like the first sentence after an idle unload. <a href="privacy.html#gpu">How the GPU is shared</a>.</p>
+
+  <nav class="pager" aria-label="Previous and next page">
+    <a class="prev" href="install.html"><span>Previous</span><strong>Install</strong></a>
+    <a class="next" href="studio.html"><span>Next</span><strong>Audiobook Studio</strong></a>
+  </nav>
+  </main>
+</div>
+
+<footer class="site-foot">
+  <div class="wrap site-foot__grid">
+    <div>
+      <p><strong>Built with Fish Audio.</strong> Drama 3 is © Fish Audio and used under the Fish Audio Community License (personal, non-commercial use).</p>
+      <p>Screenshots use demo data; the sample books in them come from Project Gutenberg.</p>
+    </div>
+    <ul>
+      <li><a href="install.html">Install</a></li>
+      <li><a href="zotero.html">Zotero setup</a></li>
+      <li><a href="studio.html">Audiobook Studio</a></li>
+      <li><a href="cli.html">Command line</a></li>
+      <li><a href="troubleshooting.html">Troubleshooting</a></li>
+      <li><a href="upgrading.html">Upgrading</a></li>
+      <li><a href="privacy.html">Privacy and how it works</a></li>
+      <li><a href="https://github.com/scott-yj-yang/lectern">Source on GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>
