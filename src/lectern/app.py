@@ -508,6 +508,7 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict, cache: 
     """The Audiobook Studio services (docs/AUDIOBOOKS.md); tests inject fakes via overrides. `cache`:
     the OpenReader audio cache, which also keeps the Read page's live pieces."""
     from .config import PROJECT_ROOT
+    from .gpu import GPUSampler
     from .studio.align import Aligner
     from .studio.checks import Checker
     from .studio.discover import Discovery
@@ -537,6 +538,7 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict, cache: 
                                    "calibrate": CalibratePipeline(services), "align": AlignPipeline(services)},
                                   keep_awake=overrides.get("keep_awake", True))
     services.live = LiveReader(services, cache)
+    services.gpu = overrides.get("gpu") or GPUSampler()
     services.library = Library(store)
     services.discovery = Discovery(store, settings, services.library)
     return services

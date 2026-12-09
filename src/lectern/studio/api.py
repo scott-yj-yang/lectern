@@ -162,7 +162,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         except KeyError:
             raise api_error(404, f"No job '{job_id}'.", param="job_id")
 
-    def status_payload() -> dict:
+    def status_payload(caller: str) -> dict:
         st = runtime.status()
         loaded = [{"key": k, "resident_gb": v["resident_gb"], "idle_s": v["idle_s"], "unloads_in_s": v["unloads_in_s"],
                    "pinned": v["pinned"]} for k, v in st["loaded_models"].items()]
@@ -185,7 +185,13 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                        "queued": st["queue_depth"]},
             "policy": {"idle_unload_s": policy.get("idle_unload_s"), "pinned": policy.get("pinned", False)},
             "job": active.to_summary() if active is not None and active.status not in ("done", "failed", "cancelled") else None,
+            "caller": caller,
+            # Only a remote app needs it: the app on the Studio reads IOKit itself, so local callers never sample.
+            "gpu_percent": services.gpu.percent() if caller == "remote" and services.gpu is not None else None,
         }
+
+    def caller_of(request: Request) -> str:
+        return "remote" if is_remote(request.headers) else "local"
 
     def studio_settings() -> dict:
         return {k: settings.studio.get(k) for k in SETTINGS_KEYS}
@@ -193,11 +199,12 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
     # ---- status and events -------------------------------------------------------------
 
     @router.get("/status")
-    async def status():
-        return await asyncio.to_thread(status_payload)
+    async def status(request: Request):
+        return await asyncio.to_thread(status_payload, caller_of(request))
 
     @router.get("/events")
     async def events(request: Request, limit: int | None = None):
+        caller = caller_of(request)
         q = manager().subscribe()
 
         async def stream():
@@ -209,7 +216,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                         break
                     now = time.monotonic()
                     if now >= next_status:
-                        payload = json.dumps(await asyncio.to_thread(status_payload))
+                        payload = json.dumps(await asyncio.to_thread(status_payload, caller))
                         next_status = now + 2.0
                         if payload != last_status:
                             last_status = payload

@@ -113,6 +113,8 @@ class _NoLMStudioPopen(subprocess.Popen):
         exe = Path(str(argv[0]).split()[0]) if argv else Path()
         if exe.name == "lms" or ".lmstudio" in exe.parts:
             raise PermissionError(f"tests must not run LM Studio's CLI ({exe}): the live service shares it")
+        if exe.name == "ioreg":
+            raise PermissionError("tests must not read the GPU (inject a runner)")
         super().__init__(args, *a, **kw)
 
 

@@ -51,3 +51,8 @@ def test_listing_an_apple_books_folder_is_refused(tmp_path):
 def test_tests_never_touch_the_real_key_files(settings, tmp_path):
     for path in (settings.token_file, settings.remote_token_file):
         assert path.is_relative_to(tmp_path)
+
+
+def test_reading_the_gpu_is_refused():
+    with pytest.raises(PermissionError, match="GPU"):
+        subprocess.run(["/usr/sbin/ioreg", "-r", "-d", "1", "-c", "IOAccelerator"], capture_output=True)

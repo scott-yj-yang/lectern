@@ -79,6 +79,12 @@ extension LenientStringEnum {
 
 // MARK: - Status
 
+/// Who is calling `/studio/status`, as the service sees them.
+public enum CallerKind: String, LenientStringEnum, CaseIterable {
+    case local, remote, unknown
+    public static var fallback: CallerKind { .unknown }
+}
+
 public struct StudioStatus: Codable, Sendable, Equatable {
     public var service: ServiceInfo
     public var models: ModelsInfo
@@ -87,9 +93,16 @@ public struct StudioStatus: Codable, Sendable, Equatable {
     public var zotero: ZoteroInfo
     public var policy: PolicyInfo
     public var job: JobSummary?
+    /// Absent from an older service.
+    public var caller: CallerKind?
+    /// GPU utilisation 0...100, sent only to remote callers (the app on the Studio reads IOKit itself).
+    public var gpuPercent: Double?
 
     public init(service: ServiceInfo, models: ModelsInfo, memory: MemoryInfo, llm: LLMInfo,
-                zotero: ZoteroInfo, policy: PolicyInfo, job: JobSummary?) {
+                zotero: ZoteroInfo, policy: PolicyInfo, job: JobSummary?,
+                caller: CallerKind? = nil, gpuPercent: Double? = nil) {
+        self.caller = caller
+        self.gpuPercent = gpuPercent
         self.service = service
         self.models = models
         self.memory = memory
@@ -109,6 +122,8 @@ public struct StudioStatus: Codable, Sendable, Equatable {
         policy = try c.decode(PolicyInfo.self, forKey: .policy)
         // A job the app can't read must not hide the rest of the status.
         job = (try? c.decodeIfPresent(JobSummary.self, forKey: .job)) ?? nil
+        caller = (try? c.decodeIfPresent(CallerKind.self, forKey: .caller)) ?? nil
+        gpuPercent = (try? c.decodeIfPresent(Double.self, forKey: .gpuPercent)) ?? nil
     }
 
     /// Built from the pre-Studio `/admin/status` (service 0.1): no LLM, no jobs.

@@ -38,6 +38,13 @@ struct DecodingTests {
         #expect(job.phase == .narrate)
     }
 
+    @Test func remoteStatusSaysWhoIsCallingAndTheGPU() throws {
+        let s = try decodeFixture(StudioStatus.self, "status_remote")
+        #expect(s.caller == .remote && s.gpuPercent == 87.5)
+        let old = try decodeFixture(StudioStatus.self, "status_idle")
+        #expect(old.caller == nil && old.gpuPercent == nil)
+    }
+
     @Test func idleStatusHasNulls() throws {
         let s = try decodeFixture(StudioStatus.self, "status_idle")
         #expect(s.job == nil)
