@@ -200,13 +200,15 @@ Lectern lists every book in your Apple Books library — the folder iCloud syncs
 each book's small metadata files (its package file and, when there is one, Apple Books'
 `iTunesMetadata.plist`, whose title and author win); it never copies, packs or changes anything
 there. It runs in the service's own thread right after start, every 5 minutes, when you change the
-setting, and on *Scan Now*; an unchanged book is not read again.
+setting, and on *Scan Now*; an unchanged book is not read again. The Library page picks up what a scan
+found within a minute.
 
 - **Opening a listed book imports it**: *Open*, a double-click, *Read*, *Tune* or *Render* show
   *Preparing…* for a second or two, then the book's page. Opening it again gives the same book.
-- **In iCloud**: a book "Optimize Mac Storage" moved to iCloud is listed from its placeholder.
-  Opening it asks macOS to download it (*Downloading from iCloud…*), waits for a scan to see it,
-  then imports it.
+- **In iCloud**: a book "Optimize Mac Storage" moved to iCloud (macOS keeps its name and marks it
+  evicted, or on older systems leaves a `.icloud` placeholder) is listed without being read, so a scan
+  never downloads anything. Opening it asks macOS to download it (*Downloading from iCloud…*), waits
+  for a scan to see it, then imports it.
 - **Protected** (DRM) books are listed but can't be opened. A book whose files can't be read says so.
 - **No longer in Apple Books**: a book gone from the folder stays listed only if it has a status or
   tags, or was opened; else it drops out.

@@ -49,6 +49,13 @@ struct LibraryView: View {
             }
         }
         .task(id: state.books.map(\.id)) { await state.loadAllTakes() }
+        .task {
+            // The service rescans Apple Books every few minutes: keep the list current while the page shows.
+            while !Task.isCancelled {
+                await state.refreshLibraryIfStale(maxAge: 60)
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
     }
 
     // MARK: Header, filters and actions

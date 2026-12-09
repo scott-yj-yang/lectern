@@ -145,6 +145,9 @@ public final class AppState {
     /// Every library item (books and listed Apple Books books) with reading status and tags; nil until loaded
     /// (or from a service older than Apple Books discovery).
     public var libraryInfo: LibraryInfo?
+    /// When `libraryInfo` was last fetched (the service rescans Apple Books on its own; the Library fetches again
+    /// once this is stale).
+    public var libraryFetchedAt: Double?
     /// Selected library items (their keys: book ids, or `d_…` for listed books).
     public var librarySelection: Set<String> = []
     /// Listed Apple Books books being opened (imported), by item key: "Preparing…", "Downloading from iCloud…".
@@ -494,7 +497,17 @@ public final class AppState {
     /// `/studio/library`: then `libraryInfo` stays nil and the Library shows the books alone.
     public func refreshLibrary() async {
         guard !isPreview else { return }
-        if let info = try? await client.library() { libraryInfo = info }
+        if let info = try? await client.library() {
+            libraryInfo = info
+            libraryFetchedAt = Date().timeIntervalSince1970
+        }
+    }
+
+    /// Fetches the library again when the copy here is older than `maxAge` seconds (the Library page asks while
+    /// it shows, so books added to Apple Books appear without a relaunch).
+    public func refreshLibraryIfStale(maxAge: Double) async {
+        if let at = libraryFetchedAt, Date().timeIntervalSince1970 - at < maxAge { return }
+        await refreshLibrary()
     }
 
     /// The library item of a book in the Studio.

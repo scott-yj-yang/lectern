@@ -178,6 +178,19 @@ private func bodyJSON(_ request: URLRequest?) -> [String: Any]? {
         #expect(body["remove_tags"] as? [String] == ["gift"] && body["status"] == nil)
     }
 
+    @Test func theListIsFetchedAgainOnceItIsStale() async throws {
+        let server = StubServer()
+        try await server.on("GET /studio/library", fixture: "library")
+        let state = state(server, items: [])
+        await state.refreshLibraryIfStale(maxAge: 60)            // never fetched: fetch
+        #expect(state.libraryInfo?.items.count == 3)
+        await state.refreshLibraryIfStale(maxAge: 60)            // just fetched: nothing to do
+        #expect(await server.requests.count == 1)
+        state.libraryFetchedAt = Date().timeIntervalSince1970 - 120
+        await state.refreshLibraryIfStale(maxAge: 60)            // older than a minute: fetch again
+        #expect(await server.requests.count == 2)
+    }
+
     @Test func aFailedImportIsShown() async {
         let server = StubServer()
         await server.on("POST /studio/discovered/d_1/import", status: 422,

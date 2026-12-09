@@ -224,8 +224,15 @@ Calls the spec left open, and the few places the build went past it. Each can be
 - **Tag filters match all selected tags** (AND), case-insensitively; *Auto-discovered* is one of the choices.
 - **`last_opened_at`** is stamped when the app opens a book (`PATCH /studio/library/{key}` with `{"opened": true}`),
   quietly, from `open(bookID:tab:)`. It feeds the *Recently Opened* sort.
+- **Evicted books are "dataless", not placeholders (measured 2026-12-09, read-only, counts only):** of the 49 entries
+  on this Mac, 2 PDFs are flagged `SF_DATALESS` (the name stays; reading the file would make macOS download it) and
+  there are no `.X.icloud` placeholders. So a scan checks `lstat` flags first: an evicted file, folder, or package
+  file is listed *In iCloud* without being read, and a stamp records the flag, so a download (same mtime and size)
+  is noticed. The `.icloud` placeholder path stays for older systems. The same scan, run read-only on the real folder:
+  47 EPUB folders available, 2 PDFs in iCloud, 0 protected; first scan 0.065 s (170 small file reads), unchanged
+  rescan 0.005 s (no reads).
 - **iCloud download:** `FileManager.startDownloadingUbiquitousItem(at:)`, falling back to `/usr/bin/brctl download`;
-  the app then scans every 2 s for up to 5 minutes. Not exercised live (no placeholders on this Mac on 2026-12-09).
+  the app then scans every 2 s for up to 5 minutes. Not exercised live (it would download a book on this Mac).
   A folder that still holds `.icloud` files inside it (half downloaded) also answers 409 `in_icloud`
   (`ingest.InICloudError`), so the same download-and-wait path covers it.
 - **Status is not carried across renames:** a renamed book in Apple Books is a new entry plus a missing one.
@@ -245,5 +252,9 @@ Calls the spec left open, and the few places the build went past it. Each can be
   an unopened listed book's status cell says *In Apple Books*; an unreadable one says *Can't be read*; a book opened
   from Apple Books says *From Apple Books* in its page's subtitle (matched ones: *Also in Apple Books*).
 - **Sidebar:** the Library badge counts books plus listed books.
+- **Keeping the app's list current:** the Library page fetches `/studio/library` again when its copy is over a
+  minute old (checked every 30 s while the page shows), so books the service's own scans find appear without a
+  relaunch. A scan that links a listed entry to a book (the same book, imported by hand) moves the entry's status and
+  tags to the book, as opening it does.
 - **Tests:** a conftest tripwire refuses to list any folder named `iCloud~com~apple~iBooks`, so no test can read the
   real library.
