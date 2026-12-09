@@ -1371,6 +1371,12 @@ public struct ReadingAudio: Codable, Sendable, Equatable, Hashable {
         durationS = ((try? c.decodeIfPresent(Double.self, forKey: .durationS)) ?? nil) ?? 0
         jobId = (try? c.decodeIfPresent(String.self, forKey: .jobId)) ?? nil
     }
+
+    /// The same render of the chapter: the same job and the same length (a repackage keeps the job but changes the
+    /// length and the timings).
+    public func isSameRender(as other: ReadingAudio) -> Bool {
+        jobId == other.jobId && durationS == other.durationS
+    }
 }
 
 /// A chapter as the Read page plays it (reader round): the segments of its newest rendered file

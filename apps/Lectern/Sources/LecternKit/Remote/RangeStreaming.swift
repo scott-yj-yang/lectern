@@ -53,7 +53,16 @@ public struct RangedBytes: Sendable {
     public var mimeType: String?
 }
 
-public enum RangeStreamError: Error, Equatable { case noLength, changed }
+public enum RangeStreamError: Error, Equatable, LocalizedError {
+    case noLength, changed
+
+    public var errorDescription: String? {
+        switch self {
+        case .noLength: return "The Studio sent this audio without its length, so it can't be streamed."
+        case .changed: return "This chapter was rendered again while it played. Play it again to hear the new version."
+        }
+    }
+}
 
 public struct StreamInfo: Equatable, Sendable {
     public var length: Int64

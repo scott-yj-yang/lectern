@@ -257,6 +257,13 @@ gone, because the files are on the Studio.
   downloads it (the app asks the Studio, not this Mac's Apple Books folder), and the app waits for the next scans.
 - **GPU graph.** The graph in the Rendering page comes from the Studio (its status carries `gpu_percent`); this Mac's
   GPU isn't measured.
+- **Listening.** Chapters and takes stream from the Studio (Range requests with the remote key in the header, never in
+  a URL), so playback starts without downloading the whole file and you can seek anywhere; the aim is to start within
+  about 2 s, not yet measured over Tailscale. Read-along and live reading work as on the Studio. A chapter re-rendered
+  or repackaged while you listen is loaded again and goes on at the same sentence (also when the render finished just
+  before you pressed play: the app checks the chapter's reading once the stream has started). A stream the Studio
+  refuses says why (a remote key rotated on the Studio gets "paste it again" copy), and a lost connection says the
+  Studio isn't answering.
 - **When the Studio doesn't answer** the app says so by name and offers **Retry**.
 
 ### Remote access and error codes

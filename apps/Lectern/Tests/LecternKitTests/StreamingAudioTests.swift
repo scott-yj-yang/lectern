@@ -4,23 +4,6 @@ import Testing
 @testable import LecternKit
 
 @Suite("Streaming audio") struct StreamingAudioTests {
-    /// AAC in an .m4a, written with AVAudioFile (no fixture file, no ffmpeg). The file is closed before it is read:
-    /// AVAudioFile writes the moov atom on close, so reading it while open gives an unplayable file.
-    private func m4a(seconds: Double = 2) throws -> Data {
-        let url = tempDir().appending(path: "tone.m4a")
-        let frames = AVAudioFrameCount(44_100 * seconds)
-        do {
-            let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
-                                                                  AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1])
-            let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames)!
-            buffer.frameLength = frames
-            for i in 0..<Int(frames) { buffer.floatChannelData![0][i] = 0.2 * sin(Float(i) * 0.05) }
-            try file.write(from: buffer)
-            file.close()
-        }
-        return try Data(contentsOf: url)
-    }
-
     @Test func streamURLsCarryNoKeyAndRoundTrip() {
         let url = StreamingAudio.url(forPath: "/studio/books/b_1/chapters/s01/audio")
         #expect(url.absoluteString == "lectern-stream://studio/studio/books/b_1/chapters/s01/audio")
@@ -51,6 +34,35 @@ import Testing
         _ = try? await asset.load(.duration)
         _ = loader
         #expect(changed.value == 1)
+    }
+
+    /// A stream can't see a file replaced before its first request: its caller confirms the file once the stream knows
+    /// the length (asked once, without holding the reads up). Not confirmed counts as a change: reported once.
+    @MainActor @Test func anUnconfirmedStreamIsAChange() async throws {
+        let server = StubServer(); let path = "/studio/books/b_1/chapters/s01/audio"
+        await server.on("GET \(path)", ranged: try m4a(), contentType: "audio/mp4")
+        let (changed, asked) = (Locked(0), Locked(0))
+        let (asset, loader) = StreamingAudio.asset(path: path, client: remoteClient(server),
+                                                   onChanged: { changed.withLock { $0 += 1 } },
+                                                   confirm: { asked.withLock { $0 += 1 }; return false })
+        _ = try? await asset.load(.duration)
+        #expect(await eventually { changed.value == 1 })
+        #expect(asked.value == 1)
+        _ = loader
+    }
+
+    @MainActor @Test func aConfirmedStreamPlaysOn() async throws {
+        let server = StubServer(); let path = "/studio/books/b_1/chapters/s01/audio"
+        await server.on("GET \(path)", ranged: try m4a(), contentType: "audio/mp4")
+        let (changed, asked) = (Locked(0), Locked(0))
+        let (asset, loader) = StreamingAudio.asset(path: path, client: remoteClient(server),
+                                                   onChanged: { changed.withLock { $0 += 1 } },
+                                                   confirm: { asked.withLock { $0 += 1 }; return true })
+        let seconds = try await asset.load(.duration).seconds
+        #expect(abs(seconds - 2.0) < 0.15)
+        #expect(await eventually { asked.value == 1 })
+        #expect(changed.value == 0)
+        _ = loader
     }
 
     /// After a change, a later request (here: a second asset on the same loader) fails at once: no second report, and

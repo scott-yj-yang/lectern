@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 @testable import LecternKit
 
@@ -25,6 +26,24 @@ func remoteKeyStore(_ key: String? = "k-123") -> RemoteKeyStore {
     let store = RemoteKeyStore(url: tempDir().appending(path: "Lectern").appending(path: "remote.key"))
     if let key { try? store.save(key) }
     return store
+}
+
+/// AAC in an .m4a, written with AVAudioFile (no fixture file, no ffmpeg). The file is closed before it is read:
+/// AVAudioFile writes the moov atom on close, so reading it while open gives an unplayable file. `amplitude` 0: silence,
+/// for tests whose player plays it (nothing to hear from the test run).
+func m4a(seconds: Double = 2, amplitude: Float = 0.2) throws -> Data {
+    let url = tempDir().appending(path: "tone.m4a")
+    let frames = AVAudioFrameCount(44_100 * seconds)
+    do {
+        let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
+                                                              AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1])
+        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames)!
+        buffer.frameLength = frames
+        for i in 0..<Int(frames) { buffer.floatChannelData![0][i] = amplitude * sin(Float(i) * 0.05) }
+        try file.write(from: buffer)
+        file.close()
+    }
+    return try Data(contentsOf: url)
 }
 
 func remoteClient(_ server: StubServer, key: String = "k-123",

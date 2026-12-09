@@ -25,10 +25,16 @@ public enum StreamingAudio {
     /// An asset that streams `path` through `client`. The asset holds its loader weakly: keep `loader` for as long as
     /// it plays (`AudioPlayer.load(asset:retaining:…)` does). If the Studio replaces the file mid-stream (a
     /// re-render), `onChanged` is called once, on the main actor, and the stream fails.
+    ///
+    /// A file replaced before the stream's first request can't be seen that way (its length is the new file's from the
+    /// start): `confirm` is asked once the stream knows the length, while the reads go on, whether the file is still
+    /// the one the caller expects (the reader fetches the chapter's reading again). `false` counts as a change.
     @MainActor public static func asset(path: String, client: APIClient,
-                                        onChanged: (@MainActor @Sendable () -> Void)? = nil) -> (asset: AVURLAsset, loader: AnyObject) {
+                                        onChanged: (@MainActor @Sendable () -> Void)? = nil,
+                                        confirm: (@MainActor @Sendable () async -> Bool)? = nil) -> (asset: AVURLAsset, loader: AnyObject) {
         let asset = AVURLAsset(url: url(forPath: path))
-        let loader = StreamingResourceLoader(streamer: RangeStreamer(path: path, client: client), onChanged: onChanged)
+        let loader = StreamingResourceLoader(streamer: RangeStreamer(path: path, client: client), onChanged: onChanged,
+                                             confirm: confirm)
         asset.resourceLoader.setDelegate(loader, queue: loader.queue)
         return (asset, loader)
     }
@@ -41,9 +47,14 @@ final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @u
     private let session: StreamSession
     private var tasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
-    init(streamer: RangeStreamer, onChanged: (@MainActor @Sendable () -> Void)?) {
-        session = StreamSession(streamer: streamer, onChanged: onChanged)
+    init(streamer: RangeStreamer, onChanged: (@MainActor @Sendable () -> Void)?,
+         confirm: (@MainActor @Sendable () async -> Bool)? = nil) {
+        session = StreamSession(streamer: streamer, onChanged: onChanged, confirm: confirm)
     }
+
+    /// Why the stream failed (the first error a request failed with: a refusal, a lost connection, a change); nil
+    /// while none has. `AudioPlayer` reports it when the item fails: AVFoundation's own error doesn't say.
+    var failure: (any Error)? { session.failure }
 
     deinit {
         for task in tasks.values { task.cancel() }
@@ -74,21 +85,37 @@ struct LoadingRequest: @unchecked Sendable {
 }
 
 /// What one stream's loading requests share: the file's length and type, fetched once, and whether the file was seen
-/// to change. Changes key on the length (`RangeStreamer.read`): a re-render, or a repackage that keeps the job id.
+/// to change. Changes key on the length (`RangeStreamer.read`): a re-render, or a repackage that keeps the job id; or
+/// on the caller's `confirm` (a file replaced before the first request).
 private final class StreamSession: @unchecked Sendable {
     private let streamer: RangeStreamer
     private let onChanged: (@MainActor @Sendable () -> Void)?
+    private let confirm: (@MainActor @Sendable () async -> Bool)?
     private let lock = NSLock()
     private var infoFetch: Task<StreamInfo, any Error>?
     /// Started by the first change: calls `onChanged` once. Every request failed by the change waits for it.
     private var changeReport: Task<Void, Never>?
+    /// Started by the first length fetched: asks `confirm` once.
+    private var confirmation: Task<Void, Never>?
+    private var firstFailure: (any Error)?
 
-    init(streamer: RangeStreamer, onChanged: (@MainActor @Sendable () -> Void)?) {
+    init(streamer: RangeStreamer, onChanged: (@MainActor @Sendable () -> Void)?,
+         confirm: (@MainActor @Sendable () async -> Bool)?) {
         self.streamer = streamer
         self.onChanged = onChanged
+        self.confirm = confirm
     }
 
     private var hasChanged: Bool { lock.withLock { changeReport != nil } }
+
+    var failure: (any Error)? { lock.withLock { firstFailure } }
+
+    /// Kept for `failure` unless the request was cancelled (a seek, the player let go of the stream).
+    private func fail(_ request: AVAssetResourceLoadingRequest, with error: any Error) {
+        guard !request.isCancelled else { return }
+        if !(error is CancellationError) { lock.withLock { if firstFailure == nil { firstFailure = error } } }
+        request.finishLoading(with: error)
+    }
 
     func serve(_ box: LoadingRequest) async {
         let request = box.base
@@ -115,9 +142,9 @@ private final class StreamSession: @unchecked Sendable {
             if !request.isCancelled { request.finishLoading() }
         } catch RangeStreamError.changed {
             await reportChange()   // before the failure, so whoever sees the stream fail already knows why
-            if !request.isCancelled { request.finishLoading(with: RangeStreamError.changed) }
+            fail(request, with: RangeStreamError.changed)
         } catch {
-            if !request.isCancelled { request.finishLoading(with: error) }
+            fail(request, with: error)
         }
     }
 
@@ -143,10 +170,25 @@ private final class StreamSession: @unchecked Sendable {
             return fetch
         }
         do {
-            return try await fetch.value
+            let info = try await fetch.value
+            confirmOnce()
+            return info
         } catch {
             lock.withLock { if infoFetch == fetch { infoFetch = nil } }
             throw error
+        }
+    }
+
+    /// Asks `confirm` once, in the background (the reads go on); `false` is a change. The task holds the session
+    /// weakly: a stream the player let go of reports nothing.
+    private func confirmOnce() {
+        guard let confirm else { return }
+        lock.withLock {
+            guard confirmation == nil else { return }
+            confirmation = Task { [weak self] in
+                guard await confirm() == false else { return }
+                await self?.reportChange()
+            }
         }
     }
 }
