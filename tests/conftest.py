@@ -16,6 +16,7 @@ from lectern.config import PROJECT_ROOT, load_settings
 from lectern.engines import Engine
 
 TOKEN = "test-token-123"
+REMOTE_KEY = "remote-key-456"
 
 
 class FakeEngine(Engine):
@@ -148,8 +149,10 @@ def settings(tmp_path: Path, monkeypatch):
             lines.append(line)
     (cfg / "models.toml").write_text("\n".join(lines))
     (tmp_path / "token").write_text(TOKEN)
+    (tmp_path / "remote.token").write_text(REMOTE_KEY)
+    (tmp_path / "remote.token").chmod(0o600)
     local = (
-        f'[auth]\ntoken_file = "{tmp_path / "token"}"\nallowed_tailscale_logins = ["owner@example.com"]\n'
+        f'[auth]\ntoken_file = "{tmp_path / "token"}"\nremote_token_file = "{tmp_path / "remote.token"}"\nallowed_tailscale_logins = ["owner@example.com"]\n'
         f'[cache]\ndir = "{tmp_path / "cache"}"\n'
         f'[studio]\ndata_dir = "{tmp_path / "studio"}"\noutput_dir = "{tmp_path / "Audiobooks"}"\n'
         # never the live LM Studio: nothing listens on port 9, and there is no CLI at this path

@@ -46,3 +46,8 @@ def test_listing_an_apple_books_folder_is_refused(tmp_path):
         os.scandir(stand_in)
     with pytest.raises(PermissionError, match="Apple Books"):
         os.listdir(stand_in)
+
+
+def test_tests_never_touch_the_real_key_files(settings, tmp_path):
+    for path in (settings.token_file, settings.remote_token_file):
+        assert path.is_relative_to(tmp_path)

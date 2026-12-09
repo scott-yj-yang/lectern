@@ -21,6 +21,7 @@ def env(name: str, default: Any = None) -> Any:
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = Path(env("CONFIG_DIR", PROJECT_ROOT / "config"))
 APP_SUPPORT = Path.home() / "Library/Application Support/lectern"
+DEFAULT_REMOTE_TOKEN_FILE = "~/Library/Application Support/lectern/remote.token"
 LOG_DIR = Path(env("LOG_DIR", Path.home() / "Library/Logs/lectern"))
 
 
@@ -156,6 +157,10 @@ class Settings:
     @property
     def token_file(self) -> Path:
         return expand_path(self.auth["token_file"])
+
+    @property
+    def remote_token_file(self) -> Path:
+        return expand_path(self.auth.get("remote_token_file", DEFAULT_REMOTE_TOKEN_FILE))
 
     @property
     def cache_dir(self) -> Path:

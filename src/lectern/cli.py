@@ -3,7 +3,7 @@
   lectern install | uninstall | start | stop | restart | status | logs [-f] | migrate [--dry-run] [--force]
   lectern models | load MODEL | unload [MODEL] | idle [MIN|never] | resident MODEL|none | warmup [VOICE]
   lectern menubar
-  lectern cache-clear | token [--show | --rotate]
+  lectern cache-clear | token [--show | --rotate] | remote-key [--show | --rotate]
   lectern doctor | contract-test [VOICE...] | benchmark [ARGS...]
   lectern studio books | sections BOOK | import PATH… | render BOOK… [--sections s03-s07] [--todo] [--wait]
               | jobs | job JOB | wait JOB… | pause|resume|cancel [JOB…|--book B|--all] | queue [order|hold|release]
@@ -467,6 +467,43 @@ def cmd_token(a) -> int:
     return 0
 
 
+def tailscale_address(run=subprocess.run) -> str | None:
+    """https://<this Mac's MagicDNS name>, from `tailscale status --json`; None when Tailscale doesn't answer."""
+    try:
+        out = run([TAILSCALE, "status", "--json"], capture_output=True, text=True, timeout=10, check=True)
+        name = json.loads(out.stdout)["Self"]["DNSName"].rstrip(".")
+    except Exception:
+        return None
+    return f"https://{name}" if name else None
+
+
+def cmd_remote_key(a) -> int:
+    from .remote import KeyFile, write_key
+
+    path = _settings().remote_token_file
+    existing = KeyFile(path).value()
+
+    def address() -> str:
+        return tailscale_address() or "unknown (Tailscale isn't running; see docs/TAILSCALE.md)"
+
+    if a.show:
+        if existing is None:
+            print("No remote key yet: run `lectern remote-key`.")
+            return 1
+        sys.stdout.write(existing + ("\n" if sys.stdout.isatty() else ""))   # no newline when piped (pbcopy)
+    elif existing is not None and not a.rotate:
+        print("A remote key already exists: `lectern remote-key --show` prints it, `--rotate` replaces it.")
+    else:
+        key = write_key(path)
+        print("New remote key (the old one stops working at its next request):" if a.rotate else
+              "Remote key (shown once; `lectern remote-key --show` prints it again):")
+        print(f"  {key}")
+        print(f"Studio address: {address()}")
+        if not a.rotate:
+            print("On the other Mac: Lectern › Settings › Connection › Another Mac; paste both.")
+    return 0
+
+
 def cmd_contract_test(a) -> int:
     src = subprocess.run([str(PROJECT_ROOT / "scripts/fetch-openreader.sh")], capture_output=True, text=True, check=True).stdout.strip()
     return subprocess.call(["node", "--import", str(PROJECT_ROOT / "tests/openreader/resolve-ts.mjs"),
@@ -656,6 +693,9 @@ def main(argv: list[str] | None = None) -> int:
         "--python", action="store_true", help="use the PyObjC menu instead of the SwiftUI app")
     sub.add_parser("cache-clear")
     sp = sub.add_parser("token")
+    sp.add_argument("--show", action="store_true")
+    sp.add_argument("--rotate", action="store_true")
+    sp = sub.add_parser("remote-key", help="the key the Lectern app on another Mac uses (shown once; --show, --rotate)")
     sp.add_argument("--show", action="store_true")
     sp.add_argument("--rotate", action="store_true")
     sub.add_parser("doctor").add_argument("--synth", action="store_true", help="also synthesize a test sentence (loads the model if needed)")

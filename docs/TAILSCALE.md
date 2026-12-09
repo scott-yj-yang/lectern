@@ -34,6 +34,20 @@ Optional, tailnet-wide (not changed): an ACL grant that lets only your own devic
 ```
 (only meaningful if you also remove the default allow-all rule; review your other devices first).
 
+## The Studio from another Mac
+The Lectern app on another Mac (your MacBook) can use this Mac's Studio over Tailscale Serve. It
+needs a second key, the **remote key**, which is not the Zotero API token.
+* `lectern remote-key` creates the key (shown once, with the Studio's `https://…ts.net` address);
+  `lectern remote-key --show` prints it again (no trailing newline when piped, e.g. into `pbcopy`);
+  `lectern remote-key --rotate` replaces it, and the old key stops working at its next request.
+  The key lives in `~/Library/Application Support/lectern/remote.token` (0600). On the other Mac,
+  paste the address and the key into Lectern › Settings › Connection › Another Mac.
+* While a remote key exists the service binds only to loopback (127.0.0.1), even with
+  `LECTERN_ALLOW_NONLOCAL=1`: other Macs reach it only through Tailscale Serve.
+* `allowed_tailscale_logins` must be non-empty: an empty list means remote Studio access is off.
+  Only a request from a listed login with the remote key reaches `/studio/*`.
+* Tagged devices (no user login) are refused.
+
 ## Removing the route
 ```bash
 tailscale serve --http=80 off
