@@ -71,6 +71,15 @@ def _no_real_lm_studio(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", _NoLMStudioPopen)
 
 
+@pytest.fixture(autouse=True)
+def _no_live_service(monkeypatch):
+    """`lectern.cli.api` (the CLI and the MCP server) never reaches the service running on this Mac:
+    nothing listens on port 9. Tests replace `cli.api` with a fake."""
+    from lectern import cli
+
+    monkeypatch.setattr(cli, "_base", lambda: "http://127.0.0.1:9")
+
+
 @pytest.fixture
 def settings(tmp_path: Path, monkeypatch):
     cfg = tmp_path / "config"
