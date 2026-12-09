@@ -90,7 +90,9 @@ starting. The spec's "my call" notes are settled decisions; this plan argues fro
 
 - **Limits:**
   - Upload ≤ 300 MB (`MAX_UPLOAD_BYTES = 300 * 1024 * 1024`), `.epub`/`.pdf` only, name in `X-Filename`.
-  - GPU sampled at most every 2 s.
+  - GPU: sampled only for remote callers (the local app reads IOKit itself), at most every 5 s, with
+    `close_fds=False` so CPython can use `posix_spawn` instead of forking the ~100 GB service. The cost is unmeasured:
+    a hypothesis to measure after deploy, not a claim.
 - **Config keys:**
   - `[auth] remote_token_file = "~/Library/Application Support/lectern/remote.token"`;
   - `[studio] remote_browse = false`, settable only locally.
@@ -101,15 +103,23 @@ starting. The spec's "my call" notes are settled decisions; this plan argues fro
   - Offline: "Work Offline", "Needs the Studio".
   - Settings section: "Downloads".
   - The `remote_key_required` message: "This key is the Zotero key; paste the remote key from `lectern remote-key`."
+- **Log assertions in pytest** check only records whose logger name starts with `lectern` (httpx logs request URLs
+  at INFO): `"\n".join(r.getMessage() for r in caplog.records if r.name.startswith("lectern"))`.
+- **Shared Swift test helpers** live in one file, `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift`. Task 5
+  creates it; Tasks 18 and 19 add to it. `StubServer` stays in `APIClientTests.swift`. No suite declares its own copy of
+  a helper or a second global with the same name.
 - **Done means both suites green:** `uv run pytest -q` and `swift test --package-path apps/Lectern`.
 
 ## Review Focus
 
 1. **A chapter re-rendered while it is streamed or downloaded.** The chapter route always serves the newest file, so the
-   bytes could mix two renders and the timings could belong to the other one. A stream or download sees the file's
-   length change, or the render `job_id` differ before and after, and starts that chapter again; the stored copy never
-   mixes. Tested in Task 12 (`aFileReplacedMidStreamIsReported`) and Task 19
-   (`aRenderFinishingMidDownloadIsNotMixed`).
+   bytes could mix two renders and the timings could belong to the other one.
+   - A stream that sees the length change reloads the chapter's reading and stream, and resumes at the same sentence.
+   - A download that sees the length change, or the render `job_id` differ before and after, starts that chapter
+     again. Its audio is staged under another name, so the stored copy never mixes audio or timings.
+   - Tested in Task 12 (`aFileReplacedMidStreamIsReported`), Task 13 (`aStreamWhoseFileIsReplacedReportsTheChange`),
+     Task 14 (`aChapterReRenderedWhileStreamingResumesAtTheSameSentence`) and Task 19
+     (`aRenderFinishingMidDownloadIsNotMixed`).
 2. **A rotated remote key.** The old key fails at its very next request, even after a rewrite within the same second.
    The app then says the remote key was refused (with the `lectern remote-key --show` hint), never the api.token
    message. Tested in Task 1 (`test_key_file_follows_a_rotation_within_the_same_second`), Task 2
@@ -151,10 +161,12 @@ starting. The spec's "my call" notes are settled decisions; this plan argues fro
   - `REMOTE_KEY = "remote-key-456"`;
   - the `settings` fixture adds `remote_token_file = "{tmp_path / "remote.token"}"` to `[auth]` in `local.toml` and
     writes `REMOTE_KEY` there (0600).
+- Modify: `src/lectern/server.py`: `bind_refusal`, called by `main()` in place of today's inline check.
 - Modify: `tests/test_hermetic.py`
 - Create: `tests/test_remote.py`
 - Modify: `docs/TAILSCALE.md`: a new section "The Studio from another Mac". It covers:
   - `lectern remote-key` (create, `--show`, `--rotate`);
+  - while a remote key exists the service binds only to loopback, even with `LECTERN_ALLOW_NONLOCAL=1`;
   - the allow-list is required (empty means remote Studio access is off);
   - tagged devices are refused.
 
@@ -168,13 +180,22 @@ starting. The spec's "my call" notes are settled decisions; this plan argues fro
   - `class KeyFile(path: Path)`:
     - `.value() -> str | None`: stats the file on every call and re-reads it when `(st_ino, st_mtime_ns, st_size)`
       changed; `None` when the file is missing, empty or unreadable.
-    - `.matches(supplied: str) -> bool`: `hmac.compare_digest`; False when there is no key.
+    - `.matches(supplied: str) -> bool`: `hmac.compare_digest(supplied.encode(), key.encode())` on bytes, so a
+      non-ASCII key never raises (a `str` compare raises `TypeError`, which would be a 500); False when there is no
+      key.
   - `write_key(path: Path) -> str`:
     - the key is `secrets.token_urlsafe(32)`;
     - the parent is created with mode 0700;
     - the file is written through `mkstemp` in the parent, then `chmod 0600`, then `os.replace` (a new inode each
       time);
     - returns the key.
+- Produces `lectern.server.bind_refusal(host: str, settings: Settings) -> str | None`:
+  - `None` for a loopback host (`LOOPBACK`);
+  - today's message when `env("ALLOW_NONLOCAL") != "1"`;
+  - when `settings.remote_token_file` exists, a non-loopback bind is refused even with `LECTERN_ALLOW_NONLOCAL=1`:
+    "refusing to bind to <host>: a remote key exists (`lectern remote-key`), so other Macs reach the Studio only
+    through Tailscale Serve; bind to 127.0.0.1". The message names no path.
+  - `main()` does `if reason := bind_refusal(host, settings): sys.exit(reason)`.
 - Produces:
   - `Settings.remote_token_file -> Path`: `expand_path(self.auth.get("remote_token_file", DEFAULT_REMOTE_TOKEN_FILE))`.
   - `cli.tailscale_address(run=subprocess.run) -> str | None`: `https://` plus `Self.DNSName` without its trailing dot,
@@ -257,6 +278,20 @@ def test_tailscale_address_reads_the_magicdns_name():
     class R: stdout = '{"Self": {"DNSName": "mac-studio.tail1234.ts.net."}}'
     assert cli.tailscale_address(run=lambda *a, **k: R()) == "https://mac-studio.tail1234.ts.net"
     assert cli.tailscale_address(run=lambda *a, **k: (_ for _ in ()).throw(OSError())) is None
+
+def test_a_non_ascii_key_is_refused_not_an_error(tmp_path):
+    keys = KeyFile(tmp_path / "remote.token"); write_key(tmp_path / "remote.token")
+    assert keys.matches("clé-ключ") is False
+
+def test_no_lan_bind_while_a_remote_key_exists(settings, monkeypatch):
+    from lectern.server import bind_refusal
+    monkeypatch.setenv("LECTERN_ALLOW_NONLOCAL", "1")
+    assert "remote key" in bind_refusal("0.0.0.0", settings)
+    assert bind_refusal("127.0.0.1", settings) is None
+    settings.remote_token_file.unlink()
+    assert bind_refusal("0.0.0.0", settings) is None                 # the old opt-in still works without a key
+    monkeypatch.delenv("LECTERN_ALLOW_NONLOCAL")
+    assert "Tailscale Serve" in bind_refusal("0.0.0.0", settings)
 ```
 
 ```python
@@ -271,8 +306,8 @@ def test_tests_never_touch_the_real_key_files(settings, tmp_path):
 Run: `uv run pytest tests/test_remote.py tests/test_hermetic.py -q`
 Expected: FAIL (`ModuleNotFoundError: lectern.remote`, no `remote-key` command, no `remote_token_file`).
 
-- [ ] **Step 3: Implement** `remote.py`, the config property and key, and the CLI command as in Interfaces; then write
-  the TAILSCALE.md section.
+- [ ] **Step 3: Implement** `remote.py`, the config property and key, `bind_refusal`, and the CLI command as in
+  Interfaces; then write the TAILSCALE.md section.
 
 - [ ] **Step 4: Run them to see them pass**
 
@@ -281,8 +316,8 @@ Run: `uv run pytest tests/test_remote.py tests/test_hermetic.py -q` → PASS. Th
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/lectern/remote.py src/lectern/config.py config/lectern.toml src/lectern/cli.py tests docs/TAILSCALE.md
-git commit -m "Service: tell remote callers from local ones; lectern remote-key"
+git add src/lectern/remote.py src/lectern/config.py src/lectern/server.py config/lectern.toml src/lectern/cli.py tests docs/TAILSCALE.md
+git commit -m "Service: tell remote callers from local ones; lectern remote-key; no LAN bind while a key exists"
 ```
 
 ---
@@ -298,7 +333,8 @@ git commit -m "Service: tell remote callers from local ones; lectern remote-key"
 - Modify: `src/lectern/studio/api.py`:
   - delete `this_mac_only` and its router dependency (`APIRouter(prefix="/studio", dependencies=[Depends(authorize)])`);
   - add `LOCAL_ONLY_SETTINGS = ("output_dir", "apple_books_dir")` and a `local_only(request)` check, used in
-    `import_book` and `patch_settings`;
+    `import_book` and `patch_settings` (`patch_settings` gains a `request: Request` parameter);
+  - `patch_settings` drops a folder key whose value equals the current one before it validates (see Interfaces);
   - the module docstring names both keys.
 - Modify: `tests/conftest.py`:
   - `remote_headers(...)`;
@@ -324,9 +360,17 @@ git commit -m "Service: tell remote callers from local ones; lectern remote-key"
     - `"host"`: only that Host.
     - Always `Authorization: Bearer <key>`, or `""` when `key is None`.
   - `authorize_studio(request)` for `/studio/*`; `authorize(request)` for `/v1/*` and `/admin/*`.
-  - `local_only(request)` inside `build_router` raises 403 `local_only` when `is_remote(request.headers)`.
-    `patch_settings` calls it only when a key in `LOCAL_ONLY_SETTINGS` is in the body **and** differs from
-    `settings.studio.get(key)`, because the app sends its whole settings form back.
+  - `local_only(request)` inside `build_router` raises 403 `local_only` when `is_remote(request.headers)`. It runs
+    **first**, before anything that could tell a remote caller something about the Studio's disk:
+    - `import_book` calls it before it looks at the path at all (no `exists()`), so a remote caller learns nothing
+      about which paths exist;
+    - `patch_settings` calls it before the folder checks and before `settings.studio.update`, when any key in
+      `LOCAL_ONLY_SETTINGS` has a non-None value in the body that differs from `settings.studio.get(key)`. A key that
+      is absent, None or equal to the current value is not a change: the app sends its whole settings form back, and
+      a partial remote PATCH (say `{"batch_holdoff_s": 5}`) must pass.
+  - Then `patch_settings` removes `output_dir` and `apple_books_dir` from `changes` when their value equals
+    `settings.studio.get(key)`, before the "inside your home folder" checks. Without this, the whole form fails with 400
+    whenever the current folders are outside `$HOME`, as the test fixtures' folders under `/var/folders` are.
   - Every refusal logs `log.warning("auth refused: remote=%s status=%d code=%s", remote, status, code)`. The existing
     `"refused tailnet user %s"` line (it logged the login) goes.
 - Refusals (check in this order for remote `/studio/*`; `type_="permission_error"` for 403s):
@@ -403,11 +447,22 @@ def test_remote_callers_cannot_import_by_path(api):
     assert (r.status_code, r.json()["error"]["code"]) == (403, "local_only")
     assert c.post("/studio/books", json={"path": path}).status_code == 200
 
+def test_local_only_answers_before_looking_at_the_disk(api):
+    c, _ = api
+    for path in ("/nonexistent/x.epub", "/etc/hosts"):                  # no oracle for which paths exist
+        r = c.post("/studio/books", json={"path": path}, headers=remote_headers())
+        assert (r.status_code, r.json()["error"]["code"]) == (403, "local_only")
+    r = c.patch("/studio/settings", json={"output_dir": "/private/elsewhere"}, headers=remote_headers())
+    assert (r.status_code, r.json()["error"]["code"]) == (403, "local_only")   # not the 400 "inside your home folder"
+    assert c.patch("/studio/settings", json={"batch_holdoff_s": 5}, headers=remote_headers()).status_code == 200
+
 def test_remote_callers_cannot_change_the_studios_folders(api):
     c, _ = api
     current = c.get("/studio/settings").json()
     r = c.patch("/studio/settings", json={**current, "batch_holdoff_s": 30}, headers=remote_headers())
     assert r.status_code == 200 and r.json()["batch_holdoff_s"] == 30       # the whole form, folders unchanged
+    assert c.patch("/studio/settings", json={**current, "batch_holdoff_s": 20}).status_code == 200   # same, locally
+    # (the fixture's folders are under /var/folders, outside $HOME: unchanged folders must skip the home check)
     for key, value in (("output_dir", "~/Elsewhere"), ("apple_books_dir", "~/Books2")):
         r = c.patch("/studio/settings", json={key: value}, headers=remote_headers())
         assert (r.status_code, r.json()["error"]["code"]) == (403, "local_only")
@@ -419,9 +474,10 @@ def test_auth_logs_carry_no_login_or_key(api, caplog):
     for h in (remote_headers(REMOTE_KEY), remote_headers(TOKEN), remote_headers("wrong-key-789"),
               remote_headers(REMOTE_KEY, login="intruder@example.com")):
         c.get(STUDIO, headers=h)
-    assert "remote=True" in caplog.text
+    ours = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("lectern"))
+    assert "remote=True" in ours
     for secret in ("owner@example.com", "intruder@example.com", REMOTE_KEY, TOKEN, "wrong-key-789"):
-        assert secret not in caplog.text
+        assert secret not in ours
 ```
 
 - [ ] **Step 2: Run them to see them fail**
@@ -453,7 +509,8 @@ git commit -m "Service: remote key for /studio from allowed Tailscale logins; pa
 - Create: `src/lectern/gpu.py`
 - Modify: `src/lectern/app.py` `_build_studio`: `services.gpu = overrides.get("gpu") or GPUSampler()`.
 - Modify: `src/lectern/studio/api.py`:
-  - `status_payload(caller: str) -> dict` adds `"caller"` and `"gpu_percent": services.gpu.percent()`;
+  - `status_payload(caller: str) -> dict` adds `"caller"` and `"gpu_percent"`: `services.gpu.percent()` only when
+    `caller == "remote"`, else `None` without sampling (the app on the Studio reads IOKit itself);
   - `GET /status` and each `/events` stream pass `"remote" if is_remote(request.headers) else "local"`.
 - Modify: `tests/conftest.py` `_NoLMStudioPopen`: also refuse an executable named `ioreg`, with "tests must not read the
   GPU (inject a runner)".
@@ -474,13 +531,18 @@ git commit -m "Service: remote key for /studio from allowed Tailscale logins; pa
   - `IOREG_ARGS = ["/usr/sbin/ioreg", "-r", "-d", "1", "-c", "IOAccelerator"]`.
   - `parse_utilization(output: bytes) -> float | None`: the largest `"Device Utilization %"=N` in the output, clamped
     to 0…100. The regex is `rb'"Device Utilization %"\s*=\s*(\d+(?:\.\d+)?)'`.
-  - `class GPUSampler(run=subprocess.run, interval: float = 2.0, clock=time.monotonic)` with `.percent() -> float |
+  - `class GPUSampler(run=subprocess.run, interval: float = 5.0, clock=time.monotonic)` with `.percent() -> float |
     None`:
-    - it runs `ioreg` (capture_output, `timeout=5`) when the cached value is older than `interval`, else answers
-      from the cache;
+    - the constructor does nothing else: no process runs until a remote caller asks;
+    - it runs `run(IOREG_ARGS, capture_output=True, timeout=5, close_fds=False)` when the cached value is older than
+      `interval`, else answers from the cache. `close_fds=False` lets CPython use `posix_spawn` rather than
+      `fork`+`exec` of a service holding ~100 GB of model memory.
     - `None` when `run` raises (`OSError` or `subprocess.SubprocessError`) or prints no value.
+  - **Cost:** unmeasured. Hypothesis: one `ioreg` every 5 s while a remote app is connected costs too little to slow
+    rendering or Zotero. The test is to run `bench/priority_test.py` after deploy, with and without a remote app
+    connected. Until then the docs make no claim about it.
 - Produces, on the wire: `GET /studio/status` and SSE `status` events gain `"caller": "local" | "remote"` and
-  `"gpu_percent": float | null`.
+  `"gpu_percent": float | null` (always null for local callers).
 - Produces, in Swift: `StudioStatus.caller`, `StudioStatus.gpuPercent`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -496,13 +558,14 @@ IOREG = (b'+-o AGXAcceleratorG15X  <class AGXAcceleratorG15X>\n'
 def test_parse_utilization_reads_the_busiest_accelerator():
     assert parse_utilization(IOREG) == 87.0 and parse_utilization(b"nothing here") is None
 
-def test_sampler_reads_at_most_every_two_seconds():
+def test_sampler_reads_at_most_every_five_seconds_without_forking():
     calls, now = [], [0.0]
     class R: stdout = IOREG
-    sampler = GPUSampler(run=lambda *a, **k: calls.append(a) or R(), clock=lambda: now[0])
-    assert sampler.percent() == 87.0; now[0] = 1.0; sampler.percent()
-    assert len(calls) == 1
-    now[0] = 2.5; sampler.percent()
+    sampler = GPUSampler(run=lambda *a, **k: calls.append((a, k)) or R(), clock=lambda: now[0])
+    assert calls == []                                                  # nothing runs until asked
+    assert sampler.percent() == 87.0; now[0] = 4.9; sampler.percent()
+    assert len(calls) == 1 and calls[0][1]["close_fds"] is False
+    now[0] = 5.1; sampler.percent()
     assert len(calls) == 2
 
 def test_sampler_survives_a_failing_ioreg():
@@ -515,10 +578,12 @@ def test_sampler_survives_a_failing_ioreg():
 def test_status_says_who_calls_and_how_busy_the_gpu_is(api):
     from conftest import remote_headers
     c, _ = api
-    c.app.state.studio.gpu = type("G", (), {"percent": lambda self: 42.0})()
+    asked = []
+    c.app.state.studio.gpu = type("G", (), {"percent": lambda self: asked.append(1) or 42.0})()
     st = c.get("/studio/status").json()
-    assert (st["caller"], st["gpu_percent"]) == ("local", 42.0)
-    assert c.get("/studio/status", headers=remote_headers()).json()["caller"] == "remote"
+    assert (st["caller"], st["gpu_percent"], asked) == ("local", None, [])     # local callers never sample
+    remote = c.get("/studio/status", headers=remote_headers()).json()
+    assert (remote["caller"], remote["gpu_percent"], len(asked)) == ("remote", 42.0, 1)
     with c.stream("GET", "/studio/events?limit=1", headers=remote_headers()) as r:
         data = [line for line in r.iter_lines() if line.startswith("data: ")][0]
     assert json.loads(data[6:])["caller"] == "remote"
@@ -582,8 +647,8 @@ git commit -m "Status: caller (local or remote) and gpu_percent from ioreg"
   - `class UploadError(ValueError)` with `.status: int` and `.code: str`.
   - `upload_name(header: str | None) -> str`:
     - percent-decodes (`urllib.parse.unquote`), turns `\` into `/` and keeps the last part (basename);
-    - refuses an empty name, a hidden name, a name over 255 bytes, and any suffix other than `.epub`/`.pdf`
-      (case-insensitive);
+    - refuses an empty name, a hidden name, a name with a NUL or any control character (`ord(c) < 32` or `127`,
+      after decoding), a name over 255 bytes, and any suffix other than `.epub`/`.pdf` (case-insensitive);
     - each refusal is `UploadError(400, code="invalid_upload")`, message "Send an EPUB or PDF file, named in
       X-Filename.".
   - `async save_upload(chunks: AsyncIterator[bytes], folder: Path, name: str, limit: int | None = None) -> Path`:
@@ -597,7 +662,10 @@ git commit -m "Status: caller (local or remote) and gpu_percent from ioreg"
   - It answers 413 at once when `Content-Length` exceeds the limit.
   - It saves the file under `store.path("uploads")`, imports it with `asyncio.to_thread(store.import_book, path)`, and
     removes the temp directory in `finally`.
-  - Ingest errors and `OSError` → 422 like `POST /books`.
+  - Any `Exception` from the import → 422 with code `import_failed` and "The Studio couldn't read this book."
+    (`IngestError` keeps its own message, as in `POST /books`). It logs only the exception's type name, like
+    `library_api.py`'s scan route: `log.warning("upload import failed: %s", type(exc).__name__)`, never the message,
+    which could carry a title or a path.
   - The answer is `book_json(book)`.
   - It logs `log.info("upload: %d bytes -> book %s", size, book.id)`, never the name.
 - Produces, in `lectern.studio.discover`:
@@ -619,6 +687,7 @@ git commit -m "Status: caller (local or remote) and gpu_percent from ioreg"
 
 ```python
 # tests/studio/test_api_uploads.py
+import logging
 from urllib.parse import quote
 import pytest
 from conftest import remote_headers
@@ -636,7 +705,8 @@ def test_upload_imports_the_book_and_leaves_nothing_behind(api):
     assert r.status_code == 200 and r.json()["title"] == "Snow"
     assert list(uploads_dir(tmp_path).iterdir()) == [] and uploads_dir(tmp_path).stat().st_mode & 0o777 == 0o700
 
-@pytest.mark.parametrize("name", [None, "", "notes.txt", ".epub", "book", "%2E%2Ehidden.epub"])
+@pytest.mark.parametrize("name", [None, "", "notes.txt", ".epub", "book", "%2E%2Ehidden.epub",
+                                  "a%00b.epub", "a%0Ab.epub", "a%7Fb.epub"])
 def test_upload_refuses_other_files_and_bad_names(api, name):
     c, _ = api
     headers = {} if name is None else {"X-Filename": name}
@@ -665,11 +735,26 @@ def test_a_broken_book_is_422_and_removed(api):
     r = c.post("/studio/books/upload", content=b"not a zip", headers={"X-Filename": "x.epub"})
     assert r.status_code == 422 and list(uploads_dir(tmp_path).iterdir()) == []
 
+def lectern_logs(caplog):
+    return "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("lectern"))
+
 def test_remote_callers_upload_and_logs_carry_no_name(api, caplog):
+    caplog.set_level(logging.INFO)
     c, tmp_path = api
     data = make_epub(tmp_path, [("C", ["One. Two."])]).read_bytes()
     r = c.post("/studio/books/upload", content=data, headers={**remote_headers(), "X-Filename": "Secret Title.epub"})
-    assert r.status_code == 200 and "Secret Title" not in caplog.text
+    assert r.status_code == 200
+    assert "upload:" in lectern_logs(caplog) and "Secret Title" not in lectern_logs(caplog)   # the line exists
+
+def test_an_unexpected_import_error_is_422_and_logs_only_its_type(api, caplog, monkeypatch):
+    caplog.set_level(logging.INFO)
+    c, tmp_path = api
+    def boom(path): raise RuntimeError("Secret Title at /Users/x/Secret Title.epub")
+    monkeypatch.setattr(c.app.state.studio.store, "import_book", boom)
+    r = c.post("/studio/books/upload", content=b"PK", headers={"X-Filename": "Secret Title.epub"})
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "import_failed")
+    assert "RuntimeError" in lectern_logs(caplog) and "Secret" not in lectern_logs(caplog)
+    assert list(uploads_dir(tmp_path).iterdir()) == []
 ```
 
 ```python
@@ -745,8 +830,25 @@ git commit -m "Service: import by upload (<= 300 MB) and ask the Studio's iCloud
   - `tokenURL` becomes computed;
   - `isRemote`.
 - Create: `apps/Lectern/Tests/LecternKitTests/RemoteKeyTests.swift`
+- Create: `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift`, the one shared helper file (Global
+  Constraints).
+- Modify: `APIClientTests.swift`, `RenderQueueContractTests.swift`, `RoundTwoContractTests.swift` and
+  `DiscoveredImporterTests.swift`: delete their `private func bodyJSON` copies. A file-private copy beside the shared
+  internal one makes calls ambiguous.
 
 **Interfaces:**
+- Produces, in `RemoteTestSupport.swift`. Every later Swift task uses these and declares none of its own:
+  - `func tempDir() -> URL`: a new, created folder `lectern-test-<UUID>` under the temporary directory;
+  - `func testDefaults() -> UserDefaults`: a fresh `UserDefaults(suiteName: "lectern-test-<UUID>")`;
+  - `func remoteKeyStore(_ key: String? = "k-123") -> RemoteKeyStore`: a store under `tempDir()`, holding `key` when
+    it is non-nil;
+  - `func remoteClient(_ server: StubServer, key: String = "k-123", base: String = "https://studio.example.ts.net")
+    -> APIClient`: `token: .remoteKey(remoteKeyStore(key))`, transport `{ try await server.handle($0) }`;
+  - `func localClient(_ server: StubServer) -> APIClient`: `http://127.0.0.1:8000`, `tokenURL` a missing file under
+    `tempDir()`;
+  - `func bodyJSON(_ request: URLRequest?) -> [String: Any]?`, moved here unchanged;
+  - `final class Locked<Value>: @unchecked Sendable`: an `NSLock` box with `init(_ value: Value)`, `var value: Value`
+    (locked read) and `func withLock<R>(_ body: (inout Value) throws -> R) rethrows -> R`.
 - Produces `public struct RemoteKeyStore: Sendable, CustomStringConvertible`:
   - `static var defaultURL: URL` is `~/Library/Application Support/Lectern/remote.key`;
   - `static let standard`;
@@ -801,14 +903,8 @@ git commit -m "Service: import by upload (<= 300 MB) and ask the Studio's iCloud
 
 ```swift
 @Suite("Remote key and connection") struct RemoteKeyTests {
-    private func tempDir() throws -> URL {
-        let d = FileManager.default.temporaryDirectory.appending(path: "lectern-remote-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true); return d
-    }
-    private func defaults() -> UserDefaults { UserDefaults(suiteName: "lectern-test-\(UUID().uuidString)")! }
-
     @Test func theKeyIsSavedPrivatelyAndNeverDescribed() throws {
-        let dir = try tempDir().appending(path: "Lectern")
+        let dir = tempDir().appending(path: "Lectern")
         let store = RemoteKeyStore(url: dir.appending(path: "remote.key"))
         try store.save("  k-123\n")
         #expect(store.read() == "k-123")
@@ -822,7 +918,7 @@ git commit -m "Service: import by upload (<= 300 MB) and ask the Studio's iCloud
 
     @Test func aRemoteClientSendsTheKeyInTheHeaderOnly() async throws {
         let server = StubServer(); try await server.on("GET /studio/status", fixture: "status_remote")
-        let store = RemoteKeyStore(url: try tempDir().appending(path: "remote.key")); try store.save("k-123")
+        let store = remoteKeyStore("k-123")
         let client = APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(store),
                                transport: { try await server.handle($0) })
         _ = try await client.status()
@@ -835,7 +931,7 @@ git commit -m "Service: import by upload (<= 300 MB) and ask the Studio's iCloud
     }
 
     @Test func settingsRoundTripAndFallBackToThisMac() {
-        let d = defaults()
+        let d = testDefaults()
         var s = ConnectionSettings.load(d)
         #expect(s.mode == .thisMac && s.baseURL.absoluteString == "http://127.0.0.1:8000")
         s.mode = .anotherMac; s.remoteAddress = URL(string: "https://studio.example.ts.net"); s.save(d)
@@ -853,7 +949,7 @@ git commit -m "Service: import by upload (<= 300 MB) and ask the Studio's iCloud
     }
 
     @Test func aMacWithoutALocalServiceOpensConnectionAtFirstLaunch() {
-        let d = defaults()
+        let d = testDefaults()
         #expect(ConnectionSettings.needsSetup(d, localTokenExists: false))
         #expect(!ConnectionSettings.needsSetup(d, localTokenExists: true))
         ConnectionSettings.load(d).save(d)
@@ -861,7 +957,7 @@ git commit -m "Service: import by upload (<= 300 MB) and ask the Studio's iCloud
     }
 
     @Test func theFormSaysWhatIsMissing() {
-        var form = ConnectionForm(settings: ConnectionSettings.load(defaults()), hasSavedKey: false)
+        var form = ConnectionForm(settings: ConnectionSettings.load(testDefaults()), hasSavedKey: false)
         #expect(form.problem == nil)
         form.mode = .anotherMac
         #expect(form.problem == "Enter the Studio's address, e.g. https://mac-studio.tailnet.ts.net.")
@@ -946,23 +1042,12 @@ git commit -m "App: connection setting (This Mac | Another Mac) and the remote k
 - [ ] **Step 1: Write the failing tests**
 
 ```swift
-@Suite("Remote client") struct RemoteClientTests {
-    private func remote(_ server: StubServer) -> APIClient {
-        let store = RemoteKeyStore(url: FileManager.default.temporaryDirectory.appending(path: "rk-\(UUID().uuidString)"))
-        try? store.save("k-123")
-        return APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(store),
-                         transport: { try await server.handle($0) })
-    }
-    private func local(_ server: StubServer) -> APIClient {
-        APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
-                  transport: { try await server.handle($0) })
-    }
-
+@Suite("Remote client") struct RemoteClientTests {   // remoteClient, localClient, tempDir: RemoteTestSupport.swift
     @Test(arguments: Refusal.allCases.filter { ![.badRemoteKey, .loginNotAllowed].contains($0) })
     func refusalCodesBecomeTheirOwnMessages(_ refusal: Refusal) async throws {
         let server = StubServer()
         await server.on("GET /studio/books", status: 403, json: #"{"error":{"message":"x","type":"permission_error","code":"\#(refusal.rawValue)"}}"#)
-        await #expect(throws: APIClientError.refused(refusal)) { _ = try await remote(server).books() }
+        await #expect(throws: APIClientError.refused(refusal)) { _ = try await remoteClient(server).books() }
     }
 
     @Test func theZoteroKeyMessageIsTheSpecs() {
@@ -972,17 +1057,17 @@ git commit -m "App: connection setting (This Mac | Another Mac) and the remote k
     @Test func aRemote401IsABadRemoteKeyAndALocal401IsTheAPIToken() async throws {
         let server = StubServer()
         await server.on("GET /studio/books", status: 401, json: #"{"error":{"message":"Missing or invalid API key"}}"#)
-        await #expect(throws: APIClientError.refused(.badRemoteKey)) { _ = try await remote(server).books() }
-        await #expect(throws: APIClientError.unauthorized) { _ = try await local(server).books() }
+        await #expect(throws: APIClientError.refused(.badRemoteKey)) { _ = try await remoteClient(server).books() }
+        await #expect(throws: APIClientError.unauthorized) { _ = try await localClient(server).books() }
         await server.on("GET /studio/books", status: 403, json: #"{"error":{"message":"not allowed","type":"permission_error"}}"#)
-        await #expect(throws: APIClientError.refused(.loginNotAllowed)) { _ = try await remote(server).books() }
+        await #expect(throws: APIClientError.refused(.loginNotAllowed)) { _ = try await remoteClient(server).books() }
     }
 
     @Test func uploadSendsTheFileUnderItsName() async throws {
         let server = StubServer(); try await server.on("POST /studio/books/upload", fixture: "book")
         let file = FileManager.default.temporaryDirectory.appending(path: "up-\(UUID().uuidString).epub")
         try Data("epub-bytes".utf8).write(to: file)
-        _ = try await remote(server).uploadBook(fileURL: file, name: "Snow & Ice — été.epub")
+        _ = try await remoteClient(server).uploadBook(fileURL: file, name: "Snow & Ice — été.epub")
         let req = try #require(await server.last)
         #expect(req.httpBody == Data("epub-bytes".utf8))
         #expect(req.value(forHTTPHeaderField: "X-Filename") == "Snow%20%26%20Ice%20%E2%80%94%20%C3%A9t%C3%A9.epub")
@@ -1010,7 +1095,7 @@ git commit -m "App: connection setting (This Mac | Another Mac) and the remote k
 
     @Test func askingTheStudioToDownloadFromICloud() async throws {
         let server = StubServer(); await server.on("POST /studio/discovered/d_2/download", json: #"{"requested": true}"#)
-        #expect(try await remote(server).requestDiscoveredDownload("d_2"))
+        #expect(try await remoteClient(server).requestDiscoveredDownload("d_2"))
     }
 }
 ```
@@ -1036,11 +1121,14 @@ git commit -m "App: clear messages for remote refusals; upload a book; ask the S
 ### Task 7: Remote mode in AppState (app)
 
 **Files:**
-- Create: `apps/Lectern/Sources/LecternKit/Remote/AppState+Remote.swift`:
-  - `isRemote`, `controls`;
-  - `connect(client:)`;
-  - `adopt(_:)`.
+- Create: `apps/Lectern/Sources/LecternKit/Remote/AppState+Remote.swift`: `isRemote`, `controls`, `connect(client:)`.
 - Create: `apps/Lectern/Sources/LecternKit/Remote/RemoteUI.swift`: `ControlsShown`, `ConnectionCopy`.
+- Create: `apps/Lectern/Sources/LecternKit/Studio/SettingsDraft.swift`: `SettingsDraft`.
+- Modify: `apps/Lectern/Sources/LecternKit/Studio/SettingsView.swift`: `@State private var draft: SettingsDraft`.
+  - `.onChange(of: state.connectionGeneration)` and `.onChange(of: state.prefs)` both call `draft.sync(prefs:
+    state.prefs, generation: state.connectionGeneration)`.
+  - Save calls `state.updatePrefs(prefs, generation: draft.generation)` and is disabled unless `draft.canSave(…)`.
+  - `init(draft: StudioPrefs?)` (snapshots) becomes `SettingsDraft(prefs: draft, generation: 0)`.
 - Modify: `apps/Lectern/Sources/LecternKit/GPUMonitor.swift`: `StatusGPUSource`, and `GPUMonitor.setSource(_:)`
   (`source` becomes a `var`).
 - Modify: `apps/Lectern/Sources/LecternKit/AppState.swift`:
@@ -1051,7 +1139,11 @@ git commit -m "App: clear messages for remote refusals; upload a book; ask the S
   - `reconnect(baseURL:)` becomes `connect(client: APIClient(baseURL: baseURL))`;
   - `importBook(at:)` uploads when `isRemote`;
   - `ensureImported` asks the Studio when `isRemote`;
-  - `message(_:)` uses `ConnectionCopy.unreachable(remote:)` for `.unreachable`.
+  - `message(_:)` uses `ConnectionCopy.unreachable(remote:)` for `.unreachable`;
+  - `adopt(_:)` lives here, not in the extension, because it clears the `private` `audioFiles`;
+  - `public private(set) var connectionGeneration = 0`;
+  - `updatePrefs(_ new: StudioPrefs, generation: Int? = nil)`: when `generation` is given and differs from
+    `connectionGeneration`, it returns without sending.
 - Create: `apps/Lectern/Tests/LecternKitTests/RemoteModeTests.swift`
 
 **Interfaces:**
@@ -1061,15 +1153,33 @@ git commit -m "App: clear messages for remote refusals; upload a book; ask the S
   - `public var controls: ControlsShown { ControlsShown(remote: isRemote) }`;
   - `public func connect(client: APIClient)`: `stop()`, `adopt(client)`, `start()`;
   - `func adopt(_ client: APIClient)` (internal, so tests never open the event stream):
-    - swaps the client;
-    - empties every per-server state: `status`, `books`, `covers`, `sectionTexts`, `takes`, `jobs`, `queue`,
-      `libraryInfo`, `readings`, `readingProblems`, `importSteps`, `selectedBookID`;
+    - calls `stopLive()` and `player.stop()`, then swaps the client;
+    - empties every per-server state:
+      - `status`, `prefs`, `voices`, `palette`;
+      - `books`, `covers`, `sectionTexts`, `selectedBookID`, `selectedSectionID`;
+      - `takes`, `selectedTakeID`, `passages`, `comparison`;
+      - `jobs`, `queue`, `libraryInfo`, `libraryFetchedAt`, `librarySelection`, `importSteps`;
+      - `readings`, `readingProblems`, `readerItem`;
+      - `alignAsked`, `alignJobs`, `live`, `liveRequests` (each cancelled), `liveAhead`;
+      - `audioFiles`, whose temp files are deleted;
+    - increments `connectionGeneration`, so a Settings draft taken from the old Studio can never be saved to the new
+      one (switching Studio → This Mac must never write the Studio's folders into this Mac's settings);
     - sets `connection = .connecting` and `loadedStudioData = false`;
     - unless preview, calls `gpu.setSource(client.isRemote ? statusGPU : IOKitGPUSource())`.
+- Produces `public struct SettingsDraft: Equatable, Sendable`:
+  - `public var prefs: StudioPrefs?` and `public private(set) var generation: Int`;
+  - `init(prefs: StudioPrefs?, generation: Int)`;
+  - `mutating func sync(prefs current: StudioPrefs?, generation now: Int)`:
+    - another generation: the draft is replaced by `current` and takes `now`;
+    - the same generation: the draft follows `current` only while it is untouched (nil or equal to the previous
+      `current`), as today's `.onChange` does;
+  - `func canSave(current: StudioPrefs?, generation now: Int) -> Bool`: `prefs != nil && generation == now && prefs
+    != current`.
 - Produces `public final class StatusGPUSource: GPUUtilizationSource, @unchecked Sendable` with `update(_ percent:
   Double?)` and `utilization() -> Double?` (the last value, behind a lock).
 - Produces `GPUMonitor.setSource(_ source: any GPUUtilizationSource)`: replaces the source and clears the history.
-- Produces `public struct ControlsShown: Equatable, Sendable` with `init(remote: Bool)` and three flags, all `!remote`:
+- Produces `public struct ControlsShown: Equatable, Sendable` with three stored flags. `init(remote: Bool)` is
+  declared in an **extension**, so the memberwise init the tests use stays. All three flags are `!remote`:
   - `serviceControls`: Start, Stop and Restart Service, Open Log, Copy API Key;
   - `finderActions`: Show in Finder, Open in Books, the Export menu;
   - `folderSettingsEditable`.
@@ -1084,7 +1194,6 @@ git commit -m "App: clear messages for remote refusals; upload a book; ask the S
 
 ```swift
 @MainActor @Suite("Remote mode") struct RemoteModeTests {
-    private func remoteClient(_ server: StubServer) -> APIClient { /* as RemoteClientTests.remote */ }
     private func state(_ client: APIClient) -> AppState {
         AppState(client: client, readerMemory: ReaderMemory(defaults: nil))   // no gpuSource: the remote one is chosen
     }
@@ -1102,8 +1211,28 @@ git commit -m "App: clear messages for remote refusals; upload a book; ask the S
     @Test func connectingElsewhereForgetsTheOldStudio() throws {
         let s = state(remoteClient(StubServer()))
         s.books = [Book(id: "b_1", title: "Snow", author: "A")]; s.libraryInfo = LibraryInfo(); s.status = try status(.remote)
-        s.adopt(APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent")))
-        #expect(s.books.isEmpty && s.libraryInfo == nil && s.status == nil && !s.isRemote)
+        s.prefs = try decodeFixture(StudioPrefs.self, "settings")
+        s.readings["b_1/s05"] = try decodeFixture(SectionReading.self, "reading_words")
+        let before = s.connectionGeneration
+        s.adopt(localClient(StubServer()))
+        #expect(s.books.isEmpty && s.libraryInfo == nil && s.status == nil && s.prefs == nil && s.readings.isEmpty)
+        #expect(s.voices.isEmpty && s.palette == nil && s.passages.isEmpty && s.live == nil && s.alignJobs.isEmpty)
+        #expect(!s.isRemote && s.connectionGeneration == before + 1)
+    }
+
+    @Test func theStudiosFoldersAreNeverSavedOnThisMac() async throws {
+        let here = StubServer(); try await here.on("PATCH /studio/settings", fixture: "settings")
+        let s = state(remoteClient(StubServer()))
+        s.prefs = try decodeFixture(StudioPrefs.self, "settings")
+        var draft = SettingsDraft(prefs: s.prefs, generation: s.connectionGeneration)
+        draft.prefs?.outputDir = "/Volumes/Studio/Audiobooks"            // edited while connected to the Studio
+        #expect(draft.canSave(current: s.prefs, generation: s.connectionGeneration))
+        s.adopt(localClient(here))                                       // Settings › Connection › This Mac
+        #expect(!draft.canSave(current: s.prefs, generation: s.connectionGeneration))
+        await s.updatePrefs(draft.prefs!, generation: draft.generation)  // a Save that raced the switch
+        #expect(await here.requests.isEmpty)
+        draft.sync(prefs: s.prefs, generation: s.connectionGeneration)
+        #expect(draft.prefs == nil && draft.generation == s.connectionGeneration)
     }
 
     @Test func aRemoteImportUploadsAndALocalOneSendsThePath() async throws {
@@ -1114,8 +1243,7 @@ git commit -m "App: clear messages for remote refusals; upload a book; ask the S
         await state(remoteClient(server)).importBook(at: file)
         #expect(await server.requests.map { "\($0.httpMethod!) \($0.url!.path)" }.contains("POST /studio/books/upload"))
         let localServer = StubServer(); try await localServer.on("POST /studio/books", fixture: "book")
-        await state(APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
-                              transport: { try await localServer.handle($0) })).importBook(at: file)
+        await state(localClient(localServer)).importBook(at: file)
         #expect(await localServer.last?.url?.path == "/studio/books")
     }
 
@@ -1159,7 +1287,7 @@ Run: `swift test --package-path apps/Lectern --filter RemoteModeTests` → FAIL 
 
 ```bash
 git add apps/Lectern
-git commit -m "App: remote mode (who is calling, GPU from the Studio, uploads, iCloud on the Studio)"
+git commit -m "App: remote mode (who is calling, GPU from the Studio, uploads, iCloud on the Studio, clean switches)"
 ```
 
 ---
@@ -1171,10 +1299,12 @@ git commit -m "App: remote mode (who is calling, GPU from the Studio, uploads, i
   - The "Connection" section has a segmented `Picker` over "This Mac" and "Another Mac".
   - Another Mac shows an address `TextField`, with the prompt `https://mac-studio.tailnet.ts.net`, and a
     `SecureField("Remote key")`; when a key is saved, its prompt is "Saved: paste a new one to replace it".
+  - `hasSavedKey` is `state.remoteKeyStore.read() != nil`. The view never names `RemoteKeyStore.standard`, so the
+    remote snapshot shows the preview's saved key.
   - The form's `problem` in red, then "Connect". Connect does four things in order:
-    - `RemoteKeyStore.standard.save(key)`, when a key was typed;
+    - `state.remoteKeyStore.save(key)`, when a key was typed;
     - `settings.save(.standard)`;
-    - `state.connect(client: settings.client())`;
+    - `state.connect(client: settings.client(keyStore: state.remoteKeyStore))`;
     - clears the key field.
   - This Mac keeps today's address field and "API key file".
   - Remote: the output folder and Apple Books folder fields are disabled, with "Change these on the Studio" under them,
@@ -1190,14 +1320,21 @@ git commit -m "App: remote mode (who is calling, GPU from the Studio, uploads, i
 - Modify: `HomeView.swift` (Start Service buttons; Show in Finder), `LibrarySidebar.swift` (the "Service not running"
   line), `BookActions.swift` (Show in Finder / Open in Books), `LibraryView.swift` (toolbar Finder/Books buttons),
   `RenderingView.swift` (Finder and Books buttons) and `RenderView.swift` (Show in Finder). Each is gated by `controls`.
+- Modify: `apps/Lectern/Sources/LecternKit/AppState.swift`:
+  - `init(…, remoteKeyStore: RemoteKeyStore = .standard)` stores the store and reads nothing;
+  - `public var remoteKeyStore: RemoteKeyStore`: for a remote client, the store its own token provider reads
+    (`RemoteKeyStore(url: client.tokenProvider.fileURL)`), else the one given at init.
 - Modify: `apps/Lectern/Sources/Lectern/LecternApp.swift`:
-  - `AppDelegate.state` uses `AppState(client: ConnectionSettings.load(.standard).client())`;
+  - `AppDelegate.state` uses `AppState(client: ConnectionSettings.load(.standard).client(), remoteKeyStore:
+    .standard)`;
   - `LaunchActions` calls `@Environment(\.openSettings)` once at launch when
     `ConnectionSettings.needsSetup(.standard, localTokenExists: FileManager.default.fileExists(atPath:
     APIClient.defaultTokenURL.path))`.
-- Modify: `apps/Lectern/Sources/LecternKit/PreviewData.swift`: `appState(…, remote: Bool = false)`. Remote builds the
-  client with `token: .remoteKey(RemoteKeyStore(url: <temp path that does not exist>))` at
-  `https://mac-studio.example.ts.net` and sets `status.caller = .remote`.
+- Modify: `apps/Lectern/Sources/LecternKit/PreviewData.swift`: `appState(…, remote: Bool = false)`. Remote mode:
+  - saves "demo-remote-key" into a `RemoteKeyStore` under `FileManager.default.temporaryDirectory/lectern-demo-<UUID>/`;
+  - builds the client with `token: .remoteKey(thatStore)` at `https://mac-studio.example.ts.net`, and passes the same
+    store as `remoteKeyStore`;
+  - sets `status.caller = .remote`.
 - Modify: `apps/Lectern/Sources/Lectern/Snapshot.swift`: after `settings-<suffix>`, host two views of a second state
   `PreviewData.appState(remote: true)`:
   - `SettingsView(draft:)` → `settings-remote-<suffix>.png`;
@@ -1274,7 +1411,11 @@ def test_client_install_builds_the_app_and_never_touches_the_service(monkeypatch
     monkeypatch.setattr(cli, "_quit_app_copies", lambda *a, **k: 0)
     monkeypatch.setattr(cli, "ensure_launcher", lambda: pytest.fail("client install made the service launcher"))
     monkeypatch.setattr(cli, "install_service", lambda *a, **k: pytest.fail("client install installed the service"))
-    monkeypatch.setattr(cli, "launchctl", lambda *a, **k: calls.append(a) or type("R", (), {"returncode": 0, "stderr": ""})())
+    def fake_launchctl(*a, **k):                   # `print` answers 1 ("not loaded"), or _wait_unloaded spins 60 s
+        calls.append(a)
+        return type("R", (), {"returncode": 1 if a and a[0] == "print" else 0, "stderr": "", "stdout": ""})()
+    monkeypatch.setattr(cli, "launchctl", fake_launchctl)
+    monkeypatch.setattr(cli, "_wait_unloaded", lambda *a, **k: None)
     assert cli.main(["menubar", "--client"]) == 0
     assert (tmp_path / "menubar.plist").exists()
     assert not any(cli.LABEL in " ".join(a) or str(cli.PLIST) in " ".join(a) for a in calls)
@@ -1324,11 +1465,14 @@ git commit -m "lectern menubar --client and scripts/package-app.sh for the other
   - state on the Mac: `remote.token` on the Studio, `remote.key` on the client, `<data>/uploads/` (transient);
   - the `/studio` API list gains `books/upload` and `discovered/{id}/download`.
 - Modify: the spec: append "Decisions made in the build (Part 1)" listing:
-  - `local_only` is checked per endpoint, and settings compare values because the app sends its whole form;
+  - `local_only` is checked per endpoint and first, before any disk access; settings compare values because the app
+    sends its whole form, and unchanged folders skip the home check;
   - no remote key on the Studio → `remote_not_configured`;
+  - while `remote.token` exists the service never binds beyond loopback, even with `LECTERN_ALLOW_NONLOCAL=1`;
+  - switching connections clears every per-Studio state, and a Settings draft from the old Studio cannot be saved;
   - the remote key is not accepted locally;
   - 300 MB = 300 MiB;
-  - GPU sampled on demand at most every 2 s;
+  - GPU sampled only for remote callers, at most every 5 s, with `close_fds=False` (cost unmeasured until deploy);
   - Apple Books folders are zipped with `ditto` before upload;
   - the app has no service launch-at-login control to hide.
 - Screenshots: `results/app/` and `results/app/_archive/pre-remote-part1/`.
@@ -1454,20 +1598,24 @@ git commit -m "Tests: audio routes answer ranges for local and remote callers; S
 **Files:**
 - Create: `apps/Lectern/Sources/LecternKit/Remote/RangeStreaming.swift`
 - Modify: `apps/Lectern/Tests/LecternKitTests/APIClientTests.swift` `StubServer`:
+  - `Reply` gains `var ranged = false`;
   - `func on(_ key: String, ranged bytes: Data, contentType: String)`;
-  - `func replaceRanged(_ key: String, bytes: Data)`;
+  - `func replaceRanged(_ key: String, bytes: Data)`: swaps the body of that key's ranged reply;
+  - `func calls(_ key: String) -> Int`: the requests recorded so far for `"METHOD /path"`;
   - ranged replies answer `Range: bytes=a-b` / `bytes=a-` with 206, the slice, `Content-Range: bytes a-b/total` and
     `Accept-Ranges: bytes`;
   - a range past the end gets 416;
   - with no Range header they answer 200 and the whole body.
+  - Task 13 adds a per-call hook and Task 19 sequenced replies, each where it is first needed.
 - Create: `apps/Lectern/Tests/LecternKitTests/RangeStreamingTests.swift`
 
 **Interfaces:**
 - Produces `public struct ByteRange: Equatable, Sendable`:
   - `start: Int64`, `end: Int64?` (inclusive; nil = to the end);
   - `header: String`, giving `"bytes=0-99"` or `"bytes=100-"`.
-- Produces `public struct ContentRange: Equatable, Sendable`: `start`, `end`, `total: Int64?`, and `init?(header:
-  String)` for `"bytes 0-99/1000"` and `"bytes 0-99/*"`.
+- Produces `public struct ContentRange: Equatable, Sendable`: `start`, `end`, `total: Int64?`. `init?(header:
+  String)`, for `"bytes 0-99/1000"` and `"bytes 0-99/*"`, is declared in an **extension**, so the memberwise
+  `ContentRange(start:end:total:)` the tests use stays.
 - Produces `public enum RangePlan`:
   - `static let streamChunk: Int64 = 512 * 1024`;
   - `static let downloadChunk: Int64 = 8 * 1024 * 1024`;
@@ -1515,16 +1663,14 @@ git commit -m "Tests: audio routes answer ranges for local and remote callers; S
         #expect(ContentRange(header: "bytes 5-9/*")?.total == nil && ContentRange(header: "items 1-2/3") == nil)
     }
 
-    private func client(_ server: StubServer) -> APIClient { /* remote client as in RemoteClientTests */ }
-
     @Test func aStreamReadsEveryByteWithTheKeyInTheHeader() async throws {
         let bytes = Data((0..<1_300_000).map { UInt8($0 % 251) })
         let server = StubServer(); await server.on("GET /studio/books/b_1/chapters/s01/audio", ranged: bytes, contentType: "audio/mp4")
-        let streamer = RangeStreamer(path: "/studio/books/b_1/chapters/s01/audio", client: client(server))
+        let streamer = RangeStreamer(path: "/studio/books/b_1/chapters/s01/audio", client: remoteClient(server))
         let info = try await streamer.info()
         #expect(info.length == 1_300_000 && info.uti == AVFileType.m4a.rawValue)
         let got = Locked(Data())
-        try await streamer.read(offset: 0, length: nil, total: info.length) { got.withLock { $0.append($1) }; return true }
+        try await streamer.read(offset: 0, length: nil, total: info.length) { data in got.withLock { $0.append(data) }; return true }
         #expect(got.value == bytes)
         for req in await server.requests {
             #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer k-123")
@@ -1535,7 +1681,7 @@ git commit -m "Tests: audio routes answer ranges for local and remote callers; S
     @Test func aFileReplacedMidStreamIsReported() async throws {
         let server = StubServer(); let path = "/studio/books/b_1/chapters/s01/audio"
         await server.on("GET \(path)", ranged: Data(count: 1_100_000), contentType: "audio/mp4")
-        let streamer = RangeStreamer(path: path, client: client(server))
+        let streamer = RangeStreamer(path: path, client: remoteClient(server))
         let total = try await streamer.info().length
         await #expect(throws: RangeStreamError.changed) {
             try await streamer.read(offset: 0, length: nil, total: total) { _ in
@@ -1547,13 +1693,11 @@ git commit -m "Tests: audio routes answer ranges for local and remote callers; S
     @Test func aProxyThatIgnoresRangesStillWorks() async throws {
         let server = StubServer()
         await server.on("GET /studio/takes/t_1/audio", bytes: Data((0..<100).map(UInt8.init)), contentType: "audio/mp4")
-        let r = try await client(server).fetchRange(path: "/studio/takes/t_1/audio", range: ByteRange(start: 10, end: 19))
+        let r = try await remoteClient(server).fetchRange(path: "/studio/takes/t_1/audio", range: ByteRange(start: 10, end: 19))
         #expect(r.data == Data((10..<20).map(UInt8.init)) && r.range == ContentRange(start: 10, end: 19, total: 100))
     }
 }
 ```
-
-(`Locked<T>` is a small lock box in the test file, as in `DiscoveredImporterTests`' `Downloads`.)
 
 - [ ] **Step 2: Run them to see them fail**
 
@@ -1581,6 +1725,10 @@ git commit -m "App: byte-range reads with the key in the header (stream chunks, 
   - `load(file:)` calls it;
   - `public private(set) var source: AudioSource?`;
   - a strong `streamLoader` reference, released by `stop()` and by the next load.
+- Modify: `apps/Lectern/Tests/LecternKitTests/APIClientTests.swift` `StubServer`: `func onRequest(_ hook: @escaping
+  @Sendable (isolated StubServer, URLRequest) -> Void)`. It runs after each request is recorded and before the
+  failure or reply is looked up, so it may change the table (`replaceRanged`, `on`) or call `failAll` for that very
+  request.
 - Create: `apps/Lectern/Tests/LecternKitTests/StreamingAudioTests.swift`
 
 **Interfaces:**
@@ -1591,9 +1739,12 @@ git commit -m "App: byte-range reads with the key in the header (stream chunks, 
   - `static let scheme = "lectern-stream"`;
   - `static func url(forPath path: String) -> URL`: `lectern-stream://studio<path>`;
   - `static func path(of url: URL) -> String?`;
-  - `@MainActor static func asset(path: String, client: APIClient) -> (asset: AVURLAsset, loader: AnyObject)`.
+  - `@MainActor static func asset(path: String, client: APIClient, onChanged: (@MainActor @Sendable () -> Void)? =
+    nil) -> (asset: AVURLAsset, loader: AnyObject)`.
 - Produces `final class StreamingResourceLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable`:
-  - `init(streamer: RangeStreamer)`;
+  - `init(streamer: RangeStreamer, onChanged: (@MainActor @Sendable () -> Void)?)`;
+  - the first `RangeStreamError.changed` (the Studio re-rendered the file mid-stream) calls `onChanged` once, on the
+    main actor, and fails that loading request; later requests fail without calling it again;
   - the delegate queue is `DispatchQueue(label: "local.lectern.stream")`;
   - `shouldWaitForLoadingOfRequestedResource` returns true and starts one `Task` per loading request, kept by
     `ObjectIdentifier`;
@@ -1612,15 +1763,20 @@ git commit -m "App: byte-range reads with the key in the header (stream chunks, 
 
 ```swift
 @Suite("Streaming audio") struct StreamingAudioTests {
-    /// 2 s of AAC in an .m4a, written with AVAudioFile (no fixture file, no ffmpeg).
-    private func m4a() throws -> Data {
-        let url = FileManager.default.temporaryDirectory.appending(path: "tone-\(UUID().uuidString).m4a")
-        let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
-                                                              AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1])
-        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 88_200)!
-        buffer.frameLength = 88_200
-        for i in 0..<88_200 { buffer.floatChannelData![0][i] = 0.2 * sin(Float(i) * 0.05) }
-        try file.write(from: buffer)
+    /// AAC in an .m4a, written with AVAudioFile (no fixture file, no ffmpeg). The file is closed before it is read:
+    /// AVAudioFile writes the moov atom on close, so reading it while open gives an unplayable file.
+    private func m4a(seconds: Double = 2) throws -> Data {
+        let url = tempDir().appending(path: "tone.m4a")
+        let frames = AVAudioFrameCount(44_100 * seconds)
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
+                                                                  AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1])
+            let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames)!
+            buffer.frameLength = frames
+            for i in 0..<Int(frames) { buffer.floatChannelData![0][i] = 0.2 * sin(Float(i) * 0.05) }
+            try file.write(from: buffer)
+            file.close()
+        }
         return try Data(contentsOf: url)
     }
 
@@ -1640,6 +1796,20 @@ git commit -m "App: byte-range reads with the key in the header (stream chunks, 
         let reqs = await server.requests
         #expect(!reqs.isEmpty && reqs.allSatisfy { $0.value(forHTTPHeaderField: "Range") != nil })
         #expect(reqs.allSatisfy { !($0.url?.absoluteString.contains("k-123") ?? true) })
+    }
+
+    @MainActor @Test func aStreamWhoseFileIsReplacedReportsTheChange() async throws {
+        let server = StubServer(); let path = "/studio/books/b_1/chapters/s01/audio"
+        let (two, three) = (try m4a(seconds: 2), try m4a(seconds: 3))
+        await server.on("GET \(path)", ranged: two, contentType: "audio/mp4")
+        await server.onRequest { server, _ in      // the 2nd request (the first data read, after info) sees a new file
+            if server.calls("GET \(path)") == 2 { server.replaceRanged("GET \(path)", bytes: three) }
+        }
+        let changed = Locked(0)
+        let (asset, loader) = StreamingAudio.asset(path: path, client: remoteClient(server)) { changed.withLock { $0 += 1 } }
+        _ = try? await asset.load(.duration)
+        _ = loader
+        #expect(changed.value == 1)
     }
 }
 ```
@@ -1669,7 +1839,10 @@ git commit -m "App: stream chapter and take audio with Range requests (AVAssetRe
 - Modify: `apps/Lectern/Sources/LecternKit/AppState.swift`:
   - `play(take:)`, through `AudioSourcing.take` (remote takes stream; `prefetchComparison` skips remote);
   - `playChapter(bookID:sectionID:title:)`.
-- Modify: `apps/Lectern/Sources/LecternKit/Studio/ReaderState.swift` `playReader`: through `AudioSourcing.chapter`.
+- Modify: `apps/Lectern/Sources/LecternKit/Studio/ReaderState.swift`:
+  - `playReader`: through `AudioSourcing.chapter`; a `.stream` passes `onChanged`;
+  - new `reloadChangedChapter`.
+- Modify: `apps/Lectern/Sources/LecternKit/Studio/ReaderModel.swift`: `ReaderDocument.resumeTime(after:at:)`.
 - Create: `apps/Lectern/Tests/LecternKitTests/PlaybackRoutingTests.swift`
 - Modify: `docs/AUDIOBOOKS.md` "Using the Studio from another Mac": listening streams (play within ~2 s, seek
   anywhere); read-along and live reading work as on the Studio.
@@ -1689,8 +1862,24 @@ git commit -m "App: stream chapter and take audio with Range requests (AVAssetRe
   Bool = true, waveform: Bool = false) async throws`:
   - `.file` loads the file;
   - `.download` calls `client.downloadAudio(path:)` then loads the file;
-  - `.stream` calls `StreamingAudio.asset(path:client:)` then `player.load(asset:…)`.
+  - `.stream` calls `StreamingAudio.asset(path:client:onChanged:)` then `player.load(asset:…)`;
+  - it gains a last parameter `onChanged: (@MainActor @Sendable () -> Void)? = nil`, passed to a stream.
 - Part 3 passes `downloaded:`; this task always passes nil.
+- Produces `ReaderDocument.resumeTime(after old: ReaderDocument, at seconds: Double) -> Double`:
+  - It finds the sentence playing at `seconds` in `old`: the `PlaybackCursor` segment, then the last sentence of that
+    segment with `t0 <= seconds`.
+  - It finds the same paragraph in `self` by `paragraphId` and returns that sentence index's `t0`, through
+    `startTime(segment:target: .sentence(i))`. Failing that, the paragraph's `startS`; else 0.
+  - The book's words never change, so a re-render has the same paragraphs and sentences, with new times.
+- Produces `AppState.reloadChangedChapter(bookID: String, sectionID: String, at seconds: Double) async -> Double?`, for
+  a chapter re-rendered while it streams:
+  1. Keeps the old document and drops `readings[key]`.
+  2. `await loadReading(bookID:sectionID:)` fetches the new reading.
+  3. `player.stop()`, so `playReader` loads the new stream rather than seeking in the failed item.
+  4. `playReader(new, at: new.resumeTime(after: old, at: seconds))`.
+  5. Returns that time, or nil when the chapter no longer plays.
+- `playReader`'s `onChanged` is `{ [weak self] in Task { await self?.reloadChangedChapter(bookID:sectionID:at:
+  self?.player.currentTime ?? 0) } }`. The loader calls it at most once per stream, so a reload never loops.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1707,13 +1896,40 @@ git commit -m "App: stream chapter and take audio with Range requests (AVAssetRe
     }
 
     @Test func aRemoteReaderStreamsEvenWhenTheStudioPathExistsHere() async throws {
-        let here = FileManager.default.temporaryDirectory.appending(path: "same-path-\(UUID().uuidString).m4a")
+        let here = tempDir().appending(path: "same-path.m4a")
         try Data("not the studio's file".utf8).write(to: here)
         var reading = try decodeFixture(SectionReading.self, "reading_words"); reading.audio?.file = here.path
         let server = StubServer()
         let state = AppState(client: remoteClient(server), readerMemory: ReaderMemory(defaults: nil))
         await state.playReader(ReaderDocument(bookID: "b_ab12cd34", reading: reading), at: 0)
         #expect(state.player.source == .stream(path: "/studio/books/b_ab12cd34/chapters/s05/audio"))
+    }
+
+    /// One paragraph of three sentences; `starts` are their `t0` in the render `jobID`.
+    private static func reading(jobID: String, starts: [Double]) -> SectionReading {
+        let sentences = starts.enumerated().map { i, t in TextTiming(start: i * 5, end: i * 5 + 4, t0: t, t1: t + 3) }
+        let segment = TakeSegment(paragraphId: "p1", startS: 0, endS: starts.last! + 3, text: "One. Two. Six.", cues: [],
+                                  sentences: sentences)
+        return SectionReading(sectionId: "s01", rendered: true,
+                              audio: ReadingAudio(file: "/Studio/x.m4a", url: "/studio/books/b_1/chapters/s01/audio",
+                                                  durationS: starts.last! + 3, jobId: jobID),
+                              timing: .sentences, segments: [segment])
+    }
+
+    @Test func aChapterReRenderedWhileStreamingResumesAtTheSameSentence() async throws {
+        let old = Self.reading(jobID: "j_1", starts: [0, 4.0, 8.0])
+        let new = Self.reading(jobID: "j_2", starts: [0, 5.5, 11.0])        // re-rendered slower
+        let server = StubServer()
+        await server.on("GET /studio/books/b_1/sections/s01/reading",
+                        json: String(decoding: try StudioJSON.encoder().encode(new), as: UTF8.self))
+        let state = AppState(client: remoteClient(server), readerMemory: ReaderMemory(defaults: nil))
+        state.readings["b_1/s01"] = old
+        let resumed = await state.reloadChangedChapter(bookID: "b_1", sectionID: "s01", at: 6.0)   // in sentence 2
+        #expect(resumed == 5.5)
+        #expect(state.readings["b_1/s01"]?.audio?.jobId == "j_2")
+        #expect(state.player.source == .stream(path: "/studio/books/b_1/chapters/s01/audio"))
+        let (o, n) = (ReaderDocument(bookID: "b_1", reading: old), ReaderDocument(bookID: "b_1", reading: new))
+        #expect(n.resumeTime(after: o, at: 9.0) == 11.0 && n.resumeTime(after: o, at: 0.5) == 0)
     }
 
     @Test func aRemoteTakeStreams() async throws {
@@ -1724,8 +1940,6 @@ git commit -m "App: stream chapter and take audio with Range requests (AVAssetRe
     }
 }
 ```
-
-(`remoteClient` is a file-private helper like the ones in Task 6.)
 
 - [ ] **Step 2: Run them to see them fail**
 
@@ -1739,7 +1953,7 @@ Run: `swift test --package-path apps/Lectern --filter PlaybackRoutingTests` → 
 
 ```bash
 git add apps/Lectern docs/AUDIOBOOKS.md
-git commit -m "App: remote chapters and takes stream; the reader never opens a Studio path"
+git commit -m "App: remote chapters and takes stream; a re-render mid-stream resumes at the same sentence"
 ```
 
 ---
@@ -1751,7 +1965,7 @@ git commit -m "App: remote chapters and takes stream; the reader never opens a S
 - Modify: the spec: append "Decisions made in the build (Part 2)":
   - 512 KiB stream chunks;
   - a 200 reply to a Range request is sliced;
-  - a length change mid-stream ends it;
+  - a length change mid-stream reloads the chapter's reading and stream and resumes at the same sentence;
   - remote takes stream with no waveform;
   - a remote reader never opens `audio.file`.
 
@@ -1867,7 +2081,8 @@ git commit -m "GET /studio/books/{id}/source; the app fetches files to disk in r
 - Modify: `apps/Lectern/Sources/LecternKit/Models.swift`: `LibraryItem.updatedAt: Double?` and `stale: Bool`, both
   lenient (default nil / false); `init` gains `updatedAt: Double? = nil, stale: Bool = false`.
 - Modify: `apps/Lectern/Sources/LecternKit/APIClient.swift`: `patchLibrary`.
-- Create: `apps/Lectern/Tests/LecternKitTests/Fixtures/library_item_stale.json`
+- Create: `apps/Lectern/Tests/LecternKitTests/Fixtures/library_item_stale.json`: key and `book_id` `b_off1`, status
+  `reading`, `updated_at` 2000, `stale` true (Task 22 reuses it).
 - Modify: `apps/Lectern/Tests/LecternKitTests/DecodingTests.swift`, `RemoteClientTests.swift`
 - Modify: `docs/AUDIOBOOKS.md` "The library API": `changed_at`, `updated_at`, `stale`.
 
@@ -1930,8 +2145,8 @@ def test_library_changes_compare_their_times(lib_api):
 }
 // RemoteClientTests.swift
 @Test func patchingWithATimeSendsIt() async throws {
-    let server = StubServer(); try await server.on("PATCH /studio/library/b_1", fixture: "library_item_stale")
-    _ = try await remote(server).patchLibrary("b_1", status: .some(nil), tags: nil, changedAt: 1500)
+    let server = StubServer(); try await server.on("PATCH /studio/library/b_off1", fixture: "library_item_stale")
+    _ = try await remoteClient(server).patchLibrary("b_off1", status: .some(nil), tags: nil, changedAt: 1500)
     let body = try #require(bodyJSON(await server.last))
     #expect(body["status"] is NSNull && body["changed_at"] as? Double == 1500 && body["tags"] == nil)
 }
@@ -1960,7 +2175,8 @@ git commit -m "Library: changed_at last-write-wins, updated_at on items, stale a
 **Files:**
 - Create: `apps/Lectern/Sources/LecternKit/Offline/OfflineStore.swift`
 - Modify: `apps/Lectern/Sources/LecternKit/Format.swift`: `Format.bytes`.
-- Create: `apps/Lectern/Tests/LecternKitTests/OfflineStoreTests.swift`, `OfflineTestSupport.swift`
+- Create: `apps/Lectern/Tests/LecternKitTests/OfflineStoreTests.swift`
+- Modify: `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift`: the offline helpers below.
 
 **Interfaces:**
 - Produces the layout under `root = <base>/<server-key>/`:
@@ -1990,7 +2206,9 @@ git commit -m "Library: changed_at last-write-wins, updated_at on items, stale a
 
 - Produces `public struct OfflineStore: Sendable`:
   - `static var defaultBase: URL`, i.e. `~/Library/Application Support/Lectern/Offline`;
-  - `init(baseURL: URL, base: URL = defaultBase)`;
+  - `init(baseURL: URL, base: URL)`: `base` has no default, so no caller reaches the real folder by accident. The
+    init only computes paths and does no file I/O; folders appear with the first write. Only the running app in
+    remote mode passes `defaultBase` (Task 21).
   - `let root: URL`;
   - `static func serverKey(for baseURL: URL) -> String`: the first 16 hex characters of SHA-256 over
     `scheme://host[:port]`, lowercased, with the default port dropped and any path and trailing slash ignored;
@@ -2016,16 +2234,16 @@ git commit -m "Library: changed_at last-write-wins, updated_at on items, stale a
   - `badge(bookID:book:updating:) -> DownloadBadge?`;
   - `size(bookID:) -> Int64`, `totalSize() -> Int64`;
   - `remove(bookID:) throws`;
-  - `discardPartials(bookID:)`, which deletes `*.part` anywhere under the book;
+  - `discardPartials(bookID:)`: deletes, anywhere under the book, `*.part` files, staged chapter audio
+    (`chapters/*.next.m4a`) and `source.part/` (Task 19's staging names);
   - `saveLibrary(_:)` and `library() -> LibraryInfo?`.
 - Produces `Format.bytes(_ n: Int64) -> String`: `ByteCountFormatter`, `.file` style, so `18_400_000` → "18.4 MB".
-- Produces test support in `OfflineTestSupport.swift`:
-  - `tempDir() -> URL`;
+- Adds to `RemoteTestSupport.swift` (`tempDir()` is already there):
   - `offlineBook(id: String = "b_off1", rendered: [String: String]) -> Book`: sections `s01`, `s02` and `s03`; those
     in `rendered` get `RenderedChapter(file: "/Studio/x.m4a", durationS: 2, finishedAt: 0, jobId: <job>)`;
   - `offlineReading(_ sid: String, jobID: String, timing: ReadingTiming = .words) -> SectionReading`: one segment, and
     `audio.url = "/studio/books/b_off1/chapters/<sid>/audio"`;
-  - `json(_ value: some Encodable) -> Data`, through `StudioJSON.encode`;
+  - `encoded(_ value: some Encodable) -> Data`, through `StudioJSON.encoder()`;
   - `tinyEPUB() throws -> Data`: a folder with `META-INF/container.xml`, `OEBPS/ch1.xhtml` and
     `OEBPS/css/style.css`, zipped with `ditto -c -k`.
 
@@ -2040,6 +2258,12 @@ git commit -m "Library: changed_at last-write-wins, updated_at on items, stale a
         #expect(a != OfflineStore.serverKey(for: URL(string: "http://127.0.0.1:8000")!) && a.count == 16)
     }
 
+    @Test func makingAStoreTouchesNoDisk() {
+        let base = tempDir().appending(path: "never")
+        _ = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: base)
+        #expect(!FileManager.default.fileExists(atPath: base.path))
+    }
+
     @Test func writesArePrivateAtomicAndInsideTheBook() throws {
         let store = OfflineStore(baseURL: URL(string: "https://studio.example.ts.net")!, base: tempDir())
         try store.write(Data("x".utf8), "chapters/s01.m4a", bookID: "b_off1")
@@ -2052,7 +2276,7 @@ git commit -m "Library: changed_at last-write-wins, updated_at on items, stale a
     @Test func aChapterCountsOnlyWhenItsTimingsMatchItsAudio() throws {
         let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: tempDir())
         try store.write(Data("a".utf8), "chapters/s01.m4a", bookID: "b_off1")
-        try store.write(json(offlineReading("s01", jobID: "j_1")), "chapters/s01.reading.json", bookID: "b_off1")
+        try store.write(encoded(offlineReading("s01", jobID: "j_1")), "chapters/s01.reading.json", bookID: "b_off1")
         var m = OfflineManifest(bookId: "b_off1", source: "epub", downloadedAt: 1, pages: [:],
                                 chapters: ["s01": OfflineChapter(jobId: "j_1", bytes: 1, durationS: 2, timing: .words, downloadedAt: 1)])
         try store.saveManifest(m)
@@ -2062,7 +2286,10 @@ git commit -m "Library: changed_at last-write-wins, updated_at on items, stale a
     }
 
     @Test func staleAndBadges() throws {
-        let store = /* manifest with s01 j_1, s02 j_1 */
+        let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: tempDir())
+        let stored = OfflineChapter(jobId: "j_1", bytes: 1, durationS: 2, timing: .words, downloadedAt: 1)
+        try store.saveManifest(OfflineManifest(bookId: "b_off1", source: "epub", downloadedAt: 1, pages: [:],
+                                               chapters: ["s01": stored, "s02": stored]))
         let book = offlineBook(rendered: ["s01": "j_2", "s02": "j_1", "s03": "j_1"])
         #expect(store.staleChapters(bookID: "b_off1", book: book) == ["s01"])
         #expect(store.badge(bookID: "b_off1", book: book, updating: false) == .updateAvailable(1))
@@ -2074,23 +2301,33 @@ git commit -m "Library: changed_at last-write-wins, updated_at on items, stale a
     }
 
     @Test func resourcesStayInsideTheSource() throws {
-        /* source/OEBPS/css/style.css, source/OEBPS/ch1.xhtml, a symlink source/OEBPS/escape -> /etc/hosts */
+        let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: tempDir())
+        try store.write(Data("body{}".utf8), "source/OEBPS/css/style.css", bookID: "b_off1")
+        try store.write(Data("<html/>".utf8), "source/OEBPS/ch1.xhtml", bookID: "b_off1")
+        try store.write(Data("a{}".utf8), "x.css", bookID: "b_off1")             // in the book, but outside source/
+        let outside = tempDir().appending(path: "outside.css"); try Data("b{}".utf8).write(to: outside)
+        try FileManager.default.createSymbolicLink(at: store.root.appending(path: "b_off1/source/OEBPS/css/evil.css"),
+                                                   withDestinationURL: outside)
         #expect(store.resource(bookID: "b_off1", epubPath: "OEBPS/css/style.css")?.1 == "text/css")
-        for bad in ["../manifest.json", "OEBPS/%2E%2E/%2E%2E/manifest.json", "OEBPS/escape", "OEBPS/ch1.xhtml", "/etc/hosts"] {
+        // Every bad path has an allowed extension and names a real file, so only confinement can refuse it.
+        for bad in ["OEBPS/css/evil.css", "../x.css", "OEBPS/%2E%2E/%2E%2E/x.css", "OEBPS/../../x.css", outside.path] {
             #expect(store.resource(bookID: "b_off1", epubPath: bad) == nil, "\(bad)")
         }
+        #expect(store.resource(bookID: "b_off1", epubPath: "OEBPS/ch1.xhtml") == nil)  // pages come from pages/, not here
     }
 
     @Test func removeAndSizes() throws {
-        /* two files of 10 and 20 bytes */
+        let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: tempDir())
+        try store.write(Data(count: 10), "cover", bookID: "b_off1")
+        try store.write(Data(count: 20), "chapters/s01.m4a", bookID: "b_off1")
         #expect(store.size(bookID: "b_off1") == 30 && store.totalSize() == 30)
+        try store.saveManifest(OfflineManifest(bookId: "b_off1", source: "epub", downloadedAt: 1, pages: [:], chapters: [:]))
+        #expect(store.bookIDs() == ["b_off1"])
         try store.remove(bookID: "b_off1"); #expect(store.bookIDs().isEmpty && store.totalSize() == 0)
         #expect(Format.bytes(18_400_000) == "18.4 MB")
     }
 }
 ```
-
-(The bodies elided with `/* … */` build their files with `store.write` and `FileManager`, as described.)
 
 - [ ] **Step 2: Run them to see them fail**
 
@@ -2113,6 +2350,12 @@ git commit -m "App: offline store per Studio (manifest, private atomic writes, s
 
 **Files:**
 - Create: `apps/Lectern/Sources/LecternKit/Offline/DownloadManager.swift`
+- Modify: `apps/Lectern/Tests/LecternKitTests/APIClientTests.swift` `StubServer`, which now needs sequenced replies:
+  - `Reply` gains makers `static func json(_ text: String, status: Int = 200) -> Reply` and `static func ranged(_
+    bytes: Data, contentType: String) -> Reply`;
+  - `func on(_ key: String, sequence: [Reply])`: the n-th call to `key` (by `calls(key)`) gets `sequence[n]`, and the
+    last one repeats. A sequence wins over the table; registering anything else for the key clears it.
+- Modify: `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift`: `OfflineStudio` and `stubOfflineStudio`.
 - Create: `apps/Lectern/Tests/LecternKitTests/DownloadManagerTests.swift`
 
 **Interfaces:**
@@ -2121,13 +2364,15 @@ git commit -m "App: offline store per Studio (manifest, private atomic writes, s
   - Task 18: `OfflineStore`, `OfflineManifest`;
   - `APIClient.coverData`, `bookResource(path:)`.
 - Produces `public enum DownloadJob: Codable, Equatable, Sendable { case book(bookID: String), chapter(bookID: String,
-  sectionID: String) }`.
+  sectionID: String) }`, and `public struct DownloadQueueFile: Codable, Equatable { var jobs: [DownloadJob] }`, the
+  contents of `<root>/queue.json`.
 - Produces `public enum EPUBArchive { public static func extract(_ zip: URL, to folder: URL) throws }`:
   `/usr/bin/ditto -x -k zip folder`, throwing on a non-zero status.
 - Produces `@MainActor @Observable public final class DownloadManager`:
-  - `init(store: OfflineStore, client: APIClient, extract: @escaping @Sendable (URL, URL) throws -> Void =
-    EPUBArchive.extract)`;
-  - `public private(set) var queue: [DownloadJob]`, persisted in `<root>/queue.json` under the key `"jobs"`;
+  - `init(store: OfflineStore, client: APIClient, chunk: Int64 = RangePlan.downloadChunk, extract: @escaping
+    @Sendable (URL, URL) throws -> Void = EPUBArchive.extract)`. The init does no file I/O; `resume()` reads
+    `queue.json`.
+  - `public private(set) var queue: [DownloadJob]`, written to `queue.json` (0600, atomic) on every change;
   - `public private(set) var current: DownloadJob?`, `public private(set) var fraction: Double`;
   - `public private(set) var lastError: String?`;
   - `public var onChange: (@MainActor (String) -> Void)?`, called with a book id after each finished job;
@@ -2136,14 +2381,15 @@ git commit -m "App: offline store per Studio (manifest, private atomic writes, s
   - `func downloadAllRendered(_ book: Book)`: every section with `rendered`, skipping chapters stored with the same
     `jobId`;
   - `func update(_ book: Book)`: queues `staleChapters`;
-  - `func cancel(bookID: String)`: removes the book's jobs, cancels the current one, and discards `.part` files;
+  - `func cancel(bookID: String)`: removes the book's jobs, cancels the running one between chunks, and calls
+    `store.discardPartials`;
   - `func remove(bookID: String) throws`: cancel, then `store.remove`;
   - `func resume()`:
     - reads `queue.json`;
     - `discardPartials` for every queued book;
     - processes the queue in order, one job at a time;
     - an `APIClientError.unreachable` stops processing and keeps the job and the rest;
-  - `func idle() async`, which returns once the queue is empty or stopped (tests).
+  - `func idle() async`, which returns once the queue is empty or stopped (Task 20 extends it).
 - A `.book` job runs these steps:
   1. `rawJSON("/studio/books/{id}")` → `book.json`, decoded to `Book`.
   2. When `hasCover`, `coverData` → `cover`.
@@ -2154,30 +2400,50 @@ git commit -m "App: offline store per Studio (manifest, private atomic writes, s
      - `downloadFile("/studio/books/{id}/source")` into a temp `.epub`, extracted into `source.part/`, which is then
        renamed to `source/` (replacing an old one); the zip is deleted.
   5. Save the manifest. Existing `chapters` entries are kept.
-- A `.chapter` job runs this algorithm (it is what keeps renders unmixed):
+- A `.chapter` job runs this algorithm. It is what keeps renders unmixed (Review Focus 1):
   1. `r1 = rawJSON(".../sections/{sid}/reading")`, decoded. It must be playable with `audio.jobId` and `audio.url`,
-     else fail the job with "This chapter isn't rendered on the Studio.".
-  2. `downloadFile(r1.audio.url, to: chapters/<sid>.m4a)`. It writes `.part` and renames; a `.changed` error counts as
-     a mismatch.
-  3. `r2 = rawJSON(reading)`. If `r2.audio.jobId != r1.audio.jobId`, or step 2 saw `.changed`, restart at step 1,
-     once. A second mismatch fails with "The chapter changed on the Studio while downloading; try again.".
-  4. `store.write(r2 raw, "chapters/<sid>.reading.json")`. Then
-     `manifest.chapters[sid] = OfflineChapter(jobId:, bytes:, durationS: r2.audio.durationS, timing: r2.timing,
-     downloadedAt: now)` and save.
-  5. A replacement of a stale chapter writes to the same names. The old m4a and reading stay in place until steps 2
-     and 4 rename over them. A failure leaves the old pair and the manifest untouched.
+     else fail the job with "This chapter isn't rendered on the Studio.". When the manifest already has this
+     chapter with `r1`'s `jobId` and `chapterAudio` finds it, the job is done (nothing is fetched again).
+  2. `downloadFile(r1.audio.url, to: chapters/<sid>.next.m4a, chunk: chunk)`. That is a staging name: the stored
+     `chapters/<sid>.m4a` is untouched. A `RangeStreamError.changed` counts as a mismatch.
+  3. `r2 = rawJSON(reading)`. If `r2.audio.jobId != r1.audio.jobId`, or step 2 saw `.changed`, delete the staged file
+     and restart at step 1, once. A second mismatch fails with "The chapter changed on the Studio while downloading;
+     try again.".
+  4. Commit in this order:
+     - write `r2`'s raw JSON over `chapters/<sid>.reading.json` (atomic);
+     - rename `chapters/<sid>.next.m4a` over `chapters/<sid>.m4a`;
+     - `manifest.chapters[sid] = OfflineChapter(jobId:, bytes:, durationS: r2.audio.durationS, timing: r2.timing,
+       downloadedAt: now)`, then save the manifest.
+  5. Why this order: a crash between the writes leaves a reading or audio whose `jobId` differs from the manifest's.
+     `chapterAudio` then answers nil (Task 18) and the chapter is fetched again, so stored audio and timings never
+     disagree. A failed or cancelled job deletes the staged file and leaves the old pair and the manifest untouched.
+- Produces, in `RemoteTestSupport.swift`:
+  - `enum OfflineStudio { static func audio(_ job: String, size: Int = 300_000) -> Data }`: deterministic bytes that
+    differ per job (each byte is `UInt8(truncatingIfNeeded: i &+ job.utf8.reduce(0) { $0 &+ Int($1) })`);
+  - `func stubOfflineStudio(_ server: StubServer, rendered: [String: String] = ["s01": "j_1", "s02": "j_1"], timing:
+    ReadingTiming = .words, audioSize: Int = 300_000) async throws`. It registers book `b_off1`:
+    - `GET /studio/books/b_off1`: `encoded(offlineBook(rendered: rendered))`, with `hasCover` true and source epub;
+    - `GET /studio/books/b_off1/cover`: a few bytes, `image/png`;
+    - `GET /studio/books/b_off1/sections/<sid>` for s01–s03: `{"id":"<sid>","title":"<sid>","paragraphs":[]}`;
+    - `GET /studio/books/b_off1/pages/s01`: `<p data-pid="p1">One.</p>` as `text/html`, with headers `X-Epub-Path:
+      OEBPS/ch1.xhtml` and `Content-Location: /studio/books/b_off1/epub/OEBPS/ch1.xhtml`. Other pages are 404.
+    - `GET /studio/books/b_off1/source`: ranged `tinyEPUB()`, `application/epub+zip`;
+    - for each rendered sid: `…/sections/<sid>/reading` answers `encoded(offlineReading(sid, jobID: job, timing:
+      timing))`, and `…/chapters/<sid>/audio` answers ranged `OfflineStudio.audio(job, size: audioSize)`, `audio/mp4`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```swift
 @MainActor @Suite("Downloads") struct DownloadManagerTests {
-    /// Registers book b_off1 (s01, s02 rendered by j_1), its cover, sections, pages (s01 only; s02 404) and source.
-    private func studio(_ server: StubServer, rendered: [String: String] = ["s01": "j_1", "s02": "j_1"]) async throws { … }
+    private let base = URL(string: "https://s.ts.net")!
+    private func reading(_ sid: String, _ job: String) -> String {
+        String(decoding: encoded(offlineReading(sid, jobID: job)), as: UTF8.self)
+    }
 
     @Test func aBookIsStoredForReadingOffline() async throws {
-        let server = StubServer(); try await studio(server)
-        let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: tempDir())
-        let downloads = DownloadManager(store: store, client: remoteClient(server))
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let store = OfflineStore(baseURL: base, base: tempDir())
+        let downloads = DownloadManager(store: store, client: remoteClient(server), chunk: 100_000)
         downloads.downloadBook("b_off1"); await downloads.idle()
         let m = try #require(store.manifest(bookID: "b_off1"))
         #expect(m.pages == ["s01": "OEBPS/ch1.xhtml"] && store.book(id: "b_off1")?.id == "b_off1")
@@ -2187,54 +2453,130 @@ git commit -m "App: offline store per Studio (manifest, private atomic writes, s
     }
 
     @Test func aChapterIsStoredWithItsTimings() async throws {
-        /* downloadChapters(["s01"]) with no manifest yet: the book is fetched first */
-        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s01") != nil)
-        #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.jobId == "j_1")
-        #expect(requests.firstIndex(of: "GET /studio/books/b_off1") ?? 99 < requests.firstIndex(of: "GET /studio/books/b_off1/chapters/s01/audio") ?? -1)
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let store = OfflineStore(baseURL: base, base: tempDir())
+        let downloads = DownloadManager(store: store, client: remoteClient(server), chunk: 100_000)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()     // no manifest yet
+        let audio = try #require(store.chapterAudio(bookID: "b_off1", sectionID: "s01"))
+        #expect(try Data(contentsOf: audio) == OfflineStudio.audio("j_1"))
+        let stored = try #require(store.manifest(bookID: "b_off1")?.chapters["s01"])
+        #expect(stored.jobId == "j_1" && stored.bytes == 300_000 && stored.timing == .words)
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.audio?.jobId == "j_1")
+        let paths = await server.requests.map { $0.url!.path }
+        #expect(paths.firstIndex(of: "/studio/books/b_off1")! < paths.firstIndex(of: "/studio/books/b_off1/chapters/s01/audio")!)
     }
 
-    @Test func aRenderFinishingMidDownloadIsNotMixed() async throws {
-        /* the reading answers j_1 for its first call and j_2 afterwards; the audio route switches to j_2's bytes
-           after its first chunk */
+    /// Review Focus 1: the Studio finishes render j_2 of s01 while j_1 is half downloaded.
+    @Test(arguments: [true, false])
+    func aRenderFinishingMidDownloadIsNotMixed(sameLength: Bool) async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let audioKey = "GET /studio/books/b_off1/chapters/s01/audio"
+        let readingKey = "GET /studio/books/b_off1/sections/s01/reading"
+        let j2 = OfflineStudio.audio("j_2", size: sameLength ? 300_000 : 250_000)
+        let j2Reading = reading("s01", "j_2")
+        await server.onRequest { server, request in
+            // audio call 1 is info (bytes=0-1), call 2 the first chunk; just before call 3 the new render lands
+            if "GET \(request.url!.path)" == audioKey && server.calls(audioKey) == 3 {
+                server.replaceRanged(audioKey, bytes: j2)
+                server.on(readingKey, json: j2Reading)
+            }
+        }
+        let store = OfflineStore(baseURL: base, base: tempDir())
+        let downloads = DownloadManager(store: store, client: remoteClient(server), chunk: 100_000)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
+        let audio = try #require(store.chapterAudio(bookID: "b_off1", sectionID: "s01"))
+        #expect(try Data(contentsOf: audio) == j2)             // never j_1's first chunk followed by j_2's rest
         #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.jobId == "j_2")
-        #expect(try Data(contentsOf: store.chapterAudio(bookID: "b_off1", sectionID: "s01")!) == j2Bytes)
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.audio?.jobId == "j_2")   // timings name this audio
+        #expect(downloads.lastError == nil)
     }
 
     @Test func aFailedUpdateKeepsTheOldCopy() async throws {
-        /* s01 stored with j_1; the Studio now has j_2, but its audio answers 500 */
-        downloads.update(offlineBook(rendered: ["s01": "j_2"])); await downloads.idle()
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let store = OfflineStore(baseURL: base, base: tempDir())
+        let downloads = DownloadManager(store: store, client: remoteClient(server), chunk: 100_000)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()     // j_1 stored
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: reading("s01", "j_2"))
+        await server.on("GET /studio/books/b_off1/chapters/s01/audio", status: 500, json: #"{"error":{"message":"boom"}}"#)
+        downloads.update(offlineBook(rendered: ["s01": "j_2", "s02": "j_1"])); await downloads.idle()
         #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.jobId == "j_1")
-        #expect(try Data(contentsOf: store.chapterAudio(bookID: "b_off1", sectionID: "s01")!) == j1Bytes)
+        let audio = try #require(store.chapterAudio(bookID: "b_off1", sectionID: "s01"))
+        #expect(try Data(contentsOf: audio) == OfflineStudio.audio("j_1"))
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.audio?.jobId == "j_1")
         #expect(downloads.lastError != nil)
+        #expect(!FileManager.default.fileExists(atPath: store.root.appending(path: "b_off1/chapters/s01.next.m4a").path))
     }
 
     @Test func downloadsRunOneAtATimeInOrder() async throws {
-        /* downloadChapters(["s01", "s02"]): every s02 request comes after the last s01 request */
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let downloads = DownloadManager(store: OfflineStore(baseURL: base, base: tempDir()), client: remoteClient(server),
+                                        chunk: 100_000)
+        downloads.downloadChapters(["s01", "s02"], bookID: "b_off1"); await downloads.idle()
+        let paths = await server.requests.map { $0.url!.path }
+        let lastS01 = try #require(paths.lastIndex { $0.contains("/s01/") })
+        let firstS02 = try #require(paths.firstIndex { $0.contains("/s02/") })
+        #expect(lastS01 < firstS02)
     }
 
     @Test func aRestartSkipsFinishedChaptersAndRedoesHalfWrittenOnes() async throws {
-        /* queue.json holds [chapter s01, chapter s02]; s01 is stored with j_1; chapters/s02.m4a.part exists */
-        let downloads = DownloadManager(store: store, client: remoteClient(server)); downloads.resume(); await downloads.idle()
-        #expect(!requests.contains("GET /studio/books/b_off1/chapters/s01/audio"))
-        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil)
-        #expect(!FileManager.default.fileExists(atPath: store.root.appending(path: "b_off1/chapters/s02.m4a.part").path))
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let store = OfflineStore(baseURL: base, base: tempDir())
+        let first = DownloadManager(store: store, client: remoteClient(server), chunk: 100_000)
+        first.downloadChapters(["s01"], bookID: "b_off1"); await first.idle()             // book and s01 stored
+        // As a quit mid-download leaves it: both chapters still queued, s02 half written.
+        try JSONEncoder().encode(DownloadQueueFile(jobs: [.chapter(bookID: "b_off1", sectionID: "s01"),
+                                                          .chapter(bookID: "b_off1", sectionID: "s02")]))
+            .write(to: store.root.appending(path: "queue.json"))
+        let half = store.root.appending(path: "b_off1/chapters/s02.next.m4a.part")
+        try Data(count: 1234).write(to: half)
+        let before = await server.requests.count
+        let second = DownloadManager(store: store, client: remoteClient(server), chunk: 100_000)
+        second.resume(); await second.idle()
+        let after = await server.requests.dropFirst(before).map { $0.url!.path }
+        #expect(!after.contains("/studio/books/b_off1/chapters/s01/audio"))               // finished: not fetched again
+        #expect(after.contains("/studio/books/b_off1/chapters/s02/audio"))
+        let audio = try #require(store.chapterAudio(bookID: "b_off1", sectionID: "s02"))
+        #expect(try Data(contentsOf: audio) == OfflineStudio.audio("j_1"))
+        #expect(!FileManager.default.fileExists(atPath: half.path) && second.queue.isEmpty)
     }
 
     @Test func losingTheStudioKeepsTheQueue() async throws {
-        /* server.failAll(URLError(.cannotConnectToHost)) */
+        let server = StubServer(); await server.failAll(URLError(.cannotConnectToHost))
+        let store = OfflineStore(baseURL: base, base: tempDir())
+        let downloads = DownloadManager(store: store, client: remoteClient(server), chunk: 100_000)
         downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
-        #expect(downloads.queue.count == 2 && downloads.lastError == nil)   // the book and the chapter wait
+        #expect(downloads.queue == [.book(bookID: "b_off1"), .chapter(bookID: "b_off1", sectionID: "s01")])
+        #expect(downloads.lastError == nil && downloads.current == nil)
+        let saved = try JSONDecoder().decode(DownloadQueueFile.self, from: Data(contentsOf: store.root.appending(path: "queue.json")))
+        #expect(saved.jobs == downloads.queue)
     }
 
-    @Test func cancelLeavesNoPartAndRemoveDeletes() async throws { … }
+    @Test func cancelLeavesNoPartAndRemoveDeletes() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server, audioSize: 2_000_000)   // 20 chunks a chapter
+        let store = OfflineStore(baseURL: base, base: tempDir())
+        let downloads = DownloadManager(store: store, client: remoteClient(server), chunk: 100_000)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
+        let s02 = "GET /studio/books/b_off1/chapters/s02/audio"
+        await server.onRequest { server, _ in
+            if server.calls(s02) == 3 { Task { @MainActor in downloads.cancel(bookID: "b_off1") } }
+        }
+        downloads.downloadChapters(["s02"], bookID: "b_off1"); await downloads.idle()
+        #expect(downloads.queue.isEmpty && store.chapterAudio(bookID: "b_off1", sectionID: "s02") == nil)
+        #expect(await server.calls(s02) < 21)                                              // stopped mid-transfer
+        let leftovers = (FileManager.default.enumerator(atPath: store.root.path)?.allObjects as? [String] ?? [])
+            .filter { $0.hasSuffix(".part") || $0.hasSuffix(".next.m4a") }
+        #expect(leftovers.isEmpty && store.chapterAudio(bookID: "b_off1", sectionID: "s01") != nil)
+        try downloads.remove(bookID: "b_off1")
+        #expect(store.bookIDs().isEmpty && !FileManager.default.fileExists(atPath: store.root.appending(path: "b_off1").path))
+    }
 }
 ```
 
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `swift test --package-path apps/Lectern --filter DownloadManagerTests` → FAIL.
+Run: `swift test --package-path apps/Lectern --filter DownloadManagerTests` → FAIL (does not compile).
 
-- [ ] **Step 3: Implement** the manager as in Interfaces.
+- [ ] **Step 3: Implement** the manager and the `StubServer` sequences as in Interfaces.
 
 - [ ] **Step 4: Run to see them pass**, then the whole app suite.
 
@@ -2254,44 +2596,108 @@ git commit -m "App: download books and chapters for offline (sequential, resumab
 - Create: `apps/Lectern/Tests/LecternKitTests/AlignFollowUpTests.swift`
 
 **Interfaces:**
-- Consumes: `APIClient.align(bookID:sectionID:)`, `job(id:)` and `rawJSON` (reading).
-- Produces `DownloadManager.aligns: [ChapterRef]`, persisted in `queue.json` under `"aligns"`, where `public struct
-  ChapterRef: Codable, Hashable, Sendable { bookID, sectionID }`.
-- Produces `DownloadManager.alignPoll: Double = 10`, `sleep: @Sendable (Double) async throws -> Void` (injectable).
+- Consumes: `APIClient.align(bookID:sectionID:)`, `job(id:)` and `rawJSON` (reading); `StubServer.on(_:sequence:)`
+  (Task 19).
+- Produces `DownloadManager.aligns: [ChapterRef]`, where `public struct ChapterRef: Codable, Hashable, Sendable {
+  bookID, sectionID }`. It is persisted as `DownloadQueueFile.aligns: [ChapterRef]`, which decodes as `[]` when
+  missing (a `queue.json` from Task 19).
+- Produces `DownloadManager.alignPoll: Double = 10` and `var sleep: @Sendable (Double) async throws -> Void =
+  { try await Task.sleep(for: .seconds($0)) }`. Tests set `sleep = { _ in }`.
+- Produces `idle()`, which now also waits for the queued and running aligns. It returns when both queues are empty,
+  or when processing stopped on `unreachable`.
 - Behavior:
-  - A chapter stored with `timing.canImprove` is appended to `aligns`.
-  - One align at a time: `align` → poll `job(id:)` every `alignPoll` s until it is no longer active.
+  - A chapter stored with `timing.canImprove` (paragraphs or sentences) is appended to `aligns`.
+  - One align at a time: `align` → `sleep(alignPoll)` → `job(id:)`, repeated while `status.isActive`.
+  - Aligns run after the download queue is empty, so downloads are never held up by a slow align.
   - On `done`: `rawJSON(reading)`. When its `audio.jobId` equals the manifest's `jobId` for that chapter, write the
-    reading JSON over the stored one (atomically) and set the manifest's `timing`; otherwise leave it.
+    reading JSON over the stored one (atomic) and set the manifest's `timing`; otherwise leave both.
   - Only then is the next align asked for.
   - A failed or cancelled job, `http(404,…)` or `http(409,…)` drops that chapter. A 409 whose message contains "turned
     off" drops every queued align, because word timing is off on the Studio.
-  - `unreachable` waits for `resume()`.
+  - `unreachable` keeps the aligns for `resume()`.
   - No change to `jobs.py`: these aligns keep today's priority.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```swift
 @MainActor @Suite("Align after download") struct AlignFollowUpTests {
+    private func job(_ id: String, _ status: JobStatus) throws -> StubServer.Reply {
+        var j = try decodeFixture(JobSummary.self, "job"); j.id = id; j.kind = .align; j.status = status
+        return .json(String(decoding: encoded(j), as: UTF8.self))
+    }
+    private func words(_ sid: String, _ job: String) -> StubServer.Reply {
+        .json(String(decoding: encoded(offlineReading(sid, jobID: job, timing: .words)), as: UTF8.self))
+    }
+    private func paragraphs(_ sid: String, _ job: String) -> StubServer.Reply {
+        .json(String(decoding: encoded(offlineReading(sid, jobID: job, timing: .paragraphs)), as: UTF8.self))
+    }
+    private func manager(_ server: StubServer) -> (DownloadManager, OfflineStore) {
+        let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: tempDir())
+        let downloads = DownloadManager(store: store, client: remoteClient(server), chunk: 100_000)
+        downloads.sleep = { _ in }
+        return (downloads, store)
+    }
+
     @Test func oneAlignAtATimeThenTheBetterTimingsReplaceTheStoredOnes() async throws {
-        /* s01 and s02 rendered by j_1 with paragraph timing; align s01 answers job a_1, which is "running" for
-           one poll, then "done"; the reading then has words */
+        let server = StubServer(); try await stubOfflineStudio(server, timing: .paragraphs)
+        for (sid, job) in [("s01", "a_1"), ("s02", "a_2")] {
+            await server.on("POST /studio/books/b_off1/sections/\(sid)/align", sequence: [try self.job(job, .queued)])
+            await server.on("GET /studio/jobs/\(job)", sequence: [try self.job(job, .running), try self.job(job, .done)])
+            // the download reads the reading twice (r1, r2), and the follow-up once more after the align
+            await server.on("GET /studio/books/b_off1/sections/\(sid)/reading",
+                            sequence: [paragraphs(sid, "j_1"), paragraphs(sid, "j_1"), words(sid, "j_1")])
+        }
+        let (downloads, store) = manager(server)
         downloads.downloadChapters(["s01", "s02"], bookID: "b_off1"); await downloads.idle()
-        let posts = requests.filter { $0.hasPrefix("POST") }
-        #expect(posts == ["POST /studio/books/b_off1/sections/s01/align", "POST /studio/books/b_off1/sections/s02/align"])
-        #expect(requests.firstIndex(of: "POST /studio/books/b_off1/sections/s02/align")! > requests.lastIndex(of: "GET /studio/jobs/a_1")!)
-        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.timing == .words)
-        #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.timing == .words)
+        let calls = await server.requests.map { "\($0.httpMethod!) \($0.url!.path)" }
+        #expect(calls.filter { $0.hasPrefix("POST") } == ["POST /studio/books/b_off1/sections/s01/align",
+                                                         "POST /studio/books/b_off1/sections/s02/align"])
+        let secondAlign = try #require(calls.firstIndex(of: "POST /studio/books/b_off1/sections/s02/align"))
+        #expect(secondAlign > calls.lastIndex(of: "GET /studio/jobs/a_1")!)               // one at a time
+        #expect(calls.lastIndex(of: "GET /studio/books/b_off1/chapters/s02/audio")! < calls.firstIndex(of: "POST /studio/books/b_off1/sections/s01/align")!)
+        for sid in ["s01", "s02"] {
+            #expect(store.reading(bookID: "b_off1", sectionID: sid)?.timing == .words)
+            #expect(store.manifest(bookID: "b_off1")?.chapters[sid]?.timing == .words)
+            #expect(store.chapterAudio(bookID: "b_off1", sectionID: sid) != nil)        // still a matching pair
+        }
+        #expect(downloads.aligns.isEmpty)
     }
 
     @Test func timingsForAnotherRenderAreNotStored() async throws {
-        /* after the align, the reading names j_2 */
+        let server = StubServer(); try await stubOfflineStudio(server, rendered: ["s01": "j_1"], timing: .paragraphs)
+        await server.on("POST /studio/books/b_off1/sections/s01/align", sequence: [try job("a_1", .queued)])
+        await server.on("GET /studio/jobs/a_1", sequence: [try job("a_1", .done)])
+        await server.on("GET /studio/books/b_off1/sections/s01/reading",           // re-rendered as j_2 meanwhile
+                        sequence: [paragraphs("s01", "j_1"), paragraphs("s01", "j_1"), words("s01", "j_2")])
+        let (downloads, store) = manager(server)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
         #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.timing == .paragraphs)
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.audio?.jobId == "j_1")
+        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s01") != nil)
     }
 
     @Test func wordTimingOffStopsAsking() async throws {
-        /* align answers 409 "Word timing is turned off (studio.align_words)." */
-        #expect(requests.filter { $0.hasSuffix("/align") }.count == 1 && downloads.aligns.isEmpty)
+        let server = StubServer(); try await stubOfflineStudio(server, timing: .paragraphs)
+        for sid in ["s01", "s02"] {
+            await server.on("POST /studio/books/b_off1/sections/\(sid)/align", status: 409,
+                            json: #"{"error":{"message":"Word timing is turned off (studio.align_words).","type":"invalid_request_error"}}"#)
+        }
+        let (downloads, _) = manager(server)
+        downloads.downloadChapters(["s01", "s02"], bookID: "b_off1"); await downloads.idle()
+        #expect(await server.requests.filter { $0.url!.path.hasSuffix("/align") }.count == 1 && downloads.aligns.isEmpty)
+    }
+
+    @Test func losingTheStudioMidAlignKeepsTheAlignForLater() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server, rendered: ["s01": "j_1"], timing: .paragraphs)
+        await server.on("POST /studio/books/b_off1/sections/s01/align", sequence: [try job("a_1", .queued)])
+        await server.onRequest { server, request in              // the Studio goes away while the align runs
+            if request.url!.path == "/studio/jobs/a_1" { server.failAll(URLError(.notConnectedToInternet)) }
+        }
+        let (downloads, store) = manager(server)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
+        #expect(downloads.aligns == [ChapterRef(bookID: "b_off1", sectionID: "s01")])
+        let saved = try JSONDecoder().decode(DownloadQueueFile.self, from: Data(contentsOf: store.root.appending(path: "queue.json")))
+        #expect(saved.jobs.isEmpty && saved.aligns == downloads.aligns)
     }
 }
 ```
@@ -2317,69 +2723,104 @@ git commit -m "App: downloaded chapters ask for word timings one at a time and t
 **Files:**
 - Create: `apps/Lectern/Sources/LecternKit/Offline/AppState+Offline.swift`
 - Modify: `apps/Lectern/Sources/LecternKit/AppState.swift`:
-  - `init(…, offlineBase: URL? = nil)`;
-  - `public private(set) var offline: OfflineStore`, `downloads: DownloadManager`;
+  - `init(…, offlineBase: URL? = nil)`. It is nil by default: previews, the demo and tests get no store unless a
+    test passes a temp base. Only the running app passes `OfflineStore.defaultBase`.
+  - `public private(set) var offline: OfflineStore?` and `downloads: DownloadManager?`:
+    - created only for a remote client when `offlineBase` is non-nil;
+    - creating them does no file I/O (Tasks 18 and 19);
+    - `start()` calls `downloads?.resume()`, the first read of the store;
   - `public var workOffline = false`;
   - `downloadBadges`, `chapterDownloads`, `downloadsTotalBytes`;
   - offline branches in `refreshBooks`, `refreshLibrary`, `loadSection` and `loadCover`;
   - `handle(.connection)`: on unreachable while remote, `enterOffline()`; on reachable again after offline,
-    `Task { await flushPending(); downloads.resume() }`. `flushPending` arrives in Task 22; until then the hook calls
-    `downloads.resume()` only.
-- Modify: `apps/Lectern/Sources/LecternKit/Remote/AppState+Remote.swift` `adopt`: rebuild `offline` and `downloads` for
-  the new client's base URL.
+    `Task { await flushPending(); downloads?.resume() }`. `flushPending` arrives in Task 22; until then the hook calls
+    `downloads?.resume()` only.
+- Modify: `adopt(_:)` in `AppState.swift` (Task 7): rebuilds `offline` and `downloads` for the new client, by the
+  same rule (remote and `offlineBase` set), and cancels the old manager's running job.
+- Modify: `apps/Lectern/Sources/Lectern/LecternApp.swift`: `AppDelegate` passes `offlineBase: OfflineStore.defaultBase`.
+  That is the only place the real `~/Library/Application Support/Lectern/Offline` is named, and it is used only in
+  remote mode.
 - Modify: `apps/Lectern/Sources/LecternKit/Studio/ReaderState.swift`:
-  - `loadReading`: offline, from `offline.reading`; not downloaded → a not-rendered reading plus
+  - `loadReading`: offline, from `offline?.reading`; not downloaded → a not-rendered reading plus
     `readingProblems[key] = "This chapter isn't downloaded."`;
-  - `playReader`: `downloaded:` = `offline.chapterAudio` when the stored `jobId` equals the reading's `audio.jobId`.
+  - `playReader`: `downloaded:` = `offline?.chapterAudio` when the stored `jobId` equals the reading's `audio.jobId`.
     Online with a stale copy, it streams the Studio's current render; offline it plays the stored copy.
 - Modify: `apps/Lectern/Sources/LecternKit/Studio/ReaderOriginalView.swift` `bookPageFetcher`: when `isOffline`, pages
-  come from `offline.page` (through `BookPageScheme.based(…, location:, bookID:)`) and `epub/…` resources from
-  `offline.resource`; anything else throws `URLError(.fileDoesNotExist)`.
+  come from `offline?.page` (through `BookPageScheme.based(…, location:, bookID:)`) and `epub/…` resources from
+  `offline?.resource`; anything else throws `URLError(.fileDoesNotExist)`.
 - Modify: `apps/Lectern/Sources/LecternKit/Studio/ReaderLive.swift`: offline, live reading fails at once with "Needs
   the Studio".
 - Create: `apps/Lectern/Tests/LecternKitTests/OfflineModeTests.swift`
+- Modify: `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift`: `@MainActor func offlineAppState(_ server:
+  StubServer = StubServer()) throws -> (AppState, OfflineStore)` (body below), shared with Task 22.
 
 **Interfaces:**
 - Produces:
-  - `public var isOffline: Bool { isRemote && (workOffline || connection is .unreachable) }`;
+  - `public var isOffline: Bool`: `isRemote && (offline != nil || isPreview) && (workOffline || connection is
+    .unreachable)`. Without a store there is nothing to read offline; the demo sets the offline state directly for its
+    snapshot;
   - `public func setWorkOffline(_ on: Bool)`: on calls `stop()` then `enterOffline()`; off calls `start()`;
   - `func enterOffline()`:
     - `books` = the stored books;
-    - `libraryInfo` = `offline.library()` with items limited to stored book ids;
+    - `libraryInfo` = `offline?.library()` with items limited to stored book ids;
     - covers from the store;
     - `refreshDownloadState()`;
   - `public func refreshDownloadState(bookID: String? = nil)`, which fills `downloadBadges: [String: DownloadBadge]`,
     `chapterDownloads: [String: ChapterDownload]` (key `"book/section"`) and `downloadsTotalBytes: Int64` from the store
-    and `downloads.current`;
+    and `downloads?.current`;
   - `public enum ChapterDownload: Equatable, Sendable { case queued, downloading(Double), downloaded(bytes: Int64),
     updateAvailable(bytes: Int64) }`;
-  - `refreshLibrary()` online also calls `offline.saveLibrary(info)` when any book is stored;
-  - `downloads.onChange` calls `refreshDownloadState(bookID:)`.
+  - `refreshLibrary()` online also calls `offline?.saveLibrary(info)` when any book is stored;
+  - `downloads?.onChange` calls `refreshDownloadState(bookID:)`.
 - Listening position stays per Mac (`ReaderMemory`), with no sync.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```swift
+// RemoteTestSupport.swift
+/// A remote AppState whose offline base is a temp folder holding b_off1 (s01 stored, j_1) and its library item.
+@MainActor func offlineAppState(_ server: StubServer = StubServer()) throws -> (AppState, OfflineStore) {
+        let base = tempDir()
+        let store = OfflineStore(baseURL: URL(string: "https://studio.example.ts.net")!, base: base)  // remoteClient's
+        try store.write(encoded(offlineBook(rendered: ["s01": "j_1"])), "book.json", bookID: "b_off1")
+        try store.write(Data(#"{"id":"s01","title":"s01","paragraphs":[]}"#.utf8), "sections/s01.json", bookID: "b_off1")
+        try store.write(OfflineStudio.audio("j_1"), "chapters/s01.m4a", bookID: "b_off1")
+        try store.write(encoded(offlineReading("s01", jobID: "j_1")), "chapters/s01.reading.json", bookID: "b_off1")
+        try store.write(Data(#"<p data-pid="p1">One.</p>"#.utf8), "pages/s01.html", bookID: "b_off1")
+        try store.write(Data("body{}".utf8), "source/OEBPS/css/style.css", bookID: "b_off1")
+        try store.saveManifest(OfflineManifest(bookId: "b_off1", source: "epub", downloadedAt: 1,
+                                               pages: ["s01": "OEBPS/ch1.xhtml"],
+                                               chapters: ["s01": OfflineChapter(jobId: "j_1", bytes: 300_000, durationS: 2,
+                                                                                timing: .words, downloadedAt: 1)]))
+        try store.saveLibrary(LibraryInfo(items: [LibraryItem(key: "b_off1", kind: "book", title: "Offline")]))
+        return (AppState(client: remoteClient(server), readerMemory: ReaderMemory(defaults: nil), offlineBase: base), store)
+}
+
 @MainActor @Suite("Offline mode") struct OfflineModeTests {
-    /// A remote AppState whose offline base is a temp folder holding b_off1 (s01 stored, j_1) and its library item.
-    private func offlineState(_ server: StubServer = StubServer()) throws -> (AppState, OfflineStore) { … }
+
+    @Test func noStoreUnlessAskedAndMakingOneTouchesNoDisk() {
+        #expect(AppState(client: remoteClient(StubServer()), readerMemory: ReaderMemory(defaults: nil)).offline == nil)
+        let base = tempDir().appending(path: "Offline")
+        let s = AppState(client: remoteClient(StubServer()), readerMemory: ReaderMemory(defaults: nil), offlineBase: base)
+        #expect(s.offline != nil && !FileManager.default.fileExists(atPath: base.path))
+        #expect(AppState(client: localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil), offlineBase: base).offline == nil)
+    }
 
     @Test func aRemoteAppWithoutTheStudioIsOfflineALocalOneNever() throws {
-        let (s, _) = try offlineState()
+        let (s, _) = try offlineAppState()
         s.handle(.connection(.unreachable("no route"))); #expect(s.isOffline)
-        let local = AppState(client: APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent")),
-                             readerMemory: ReaderMemory(defaults: nil), offlineBase: tempDir())
+        let local = AppState(client: localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil), offlineBase: tempDir())
         local.handle(.connection(.unreachable("no route"))); #expect(!local.isOffline)
     }
 
     @Test func offlineTheLibraryIsTheDownloadedBooks() throws {
-        let (s, _) = try offlineState()
+        let (s, _) = try offlineAppState()
         s.handle(.connection(.unreachable("x")))
         #expect(s.books.map(\.id) == ["b_off1"] && s.libraryInfo?.items.map(\.key) == ["b_off1"])
     }
 
     @Test func offlineTheReaderPlaysTheStoredChapter() async throws {
-        let (s, store) = try offlineState(); s.setWorkOffline(true)
+        let (s, store) = try offlineAppState(); s.setWorkOffline(true)
         await s.loadReading(bookID: "b_off1", sectionID: "s01")
         let doc = try #require(s.readerDocument(bookID: "b_off1", sectionID: "s01"))
         await s.playReader(doc, at: 0)
@@ -2387,7 +2828,7 @@ git commit -m "App: downloaded chapters ask for word timings one at a time and t
     }
 
     @Test func offlinePagesAndResourcesComeFromTheStore() async throws {
-        let (s, _) = try offlineState(); s.setWorkOffline(true)
+        let (s, _) = try offlineAppState(); s.setWorkOffline(true)
         let fetch = s.bookPageFetcher()
         let (page, _) = try await fetch("/studio/books/b_off1/pages/s01")
         #expect(String(decoding: page, as: UTF8.self).contains(#"<base href="lectern-book://book/studio/books/b_off1/epub/OEBPS/ch1.xhtml">"#))
@@ -2397,7 +2838,7 @@ git commit -m "App: downloaded chapters ask for word timings one at a time and t
     }
 
     @Test func onlineAStaleCopyIsNotPlayedForTheNewRender() async throws {
-        let (s, store) = try offlineState()                        // s01 stored with j_1
+        let (s, store) = try offlineAppState()                        // s01 stored with j_1
         let doc = ReaderDocument(bookID: "b_off1", reading: offlineReading("s01", jobID: "j_2"))
         await s.playReader(doc, at: 0)
         #expect(s.player.source == .stream(path: "/studio/books/b_off1/chapters/s01/audio"))
@@ -2459,7 +2900,7 @@ git commit -m "App: offline mode reads books, pages, timings and audio from the 
 ```swift
 @MainActor @Suite("Offline changes") struct PendingChangesTests {
     @Test func anOfflineStatusChangeShowsAtOnceAndWaits() async throws {
-        let (s, store) = try offlineState(); s.setWorkOffline(true)
+        let (s, store) = try offlineAppState(); s.setWorkOffline(true)
         await s.setReadingStatus(.finished, keys: ["b_off1"])
         #expect(s.libraryItem(bookID: "b_off1")?.status == .finished)
         let pending = PendingChanges(url: store.root.appending(path: "pending.json")).load()
@@ -2467,23 +2908,46 @@ git commit -m "App: offline mode reads books, pages, timings and audio from the 
         #expect(try FileManager.default.attributesOfItem(atPath: store.root.appending(path: "pending.json").path)[.posixPermissions] as? Int == 0o600)
     }
 
+    private func change(_ t: Double, status: ReadingStatus? = .finished, tags: [String]? = nil) -> PendingChange {
+        PendingChange(key: "b_off1", setsStatus: status != nil, status: status, tags: tags, changedAt: t)
+    }
+
     @Test func reconnectingSendsChangesInOrderWithTheirTimes() async throws {
-        /* two changes (status at t=100, tags at t=200); the Studio answers both */
-        let sent = await pending.flush { change in try await client.patchLibrary(change.key, status: .some(change.status), tags: change.tags, changedAt: change.changedAt) }
+        let server = StubServer(); try await server.on("PATCH /studio/library/b_off1", fixture: "library_item_stale")
+        let client = remoteClient(server)
+        let pending = PendingChanges(url: tempDir().appending(path: "pending.json"))
+        try pending.append(change(100)); try pending.append(change(200, status: nil, tags: ["Later"]))
+        let sent = await pending.flush { c in
+            try await client.patchLibrary(c.key, status: c.setsStatus ? .some(c.status) : nil, tags: c.tags, changedAt: c.changedAt)
+        }
         #expect(sent == 2 && pending.load().isEmpty)
+        let bodies = await server.requests.compactMap { bodyJSON($0) }
         #expect(bodies.map { $0["changed_at"] as? Double } == [100, 200])
+        #expect(bodies[0]["status"] as? String == "finished" && bodies[1]["status"] == nil)
+        #expect(bodies[1]["tags"] as? [String] == ["Later"])
     }
 
     @Test func aStaleAnswerKeepsTheStudiosRecord() async throws {
-        /* the PATCH answers library_item_stale.json (status reading, stale true) */
-        await s.flushPending()
-        #expect(s.libraryItem(bookID: "b_off1")?.status == .reading)
+        let server = StubServer(); try await server.on("PATCH /studio/library/b_off1", fixture: "library_item_stale")
+        let (s, store) = try offlineAppState(server); s.setWorkOffline(true)
+        await s.setReadingStatus(.finished, keys: ["b_off1"])                 // offline: shown at once, queued
+        await s.flushPending()                                                  // (setWorkOffline(false) would open SSE)
+        #expect(s.libraryItem(bookID: "b_off1")?.status == .reading)          // the Studio's later change wins
+        #expect(PendingChanges(url: store.root.appending(path: "pending.json")).load().isEmpty)
     }
 
     @Test func aDeletedItemDropsItsChangeAndALostConnectionKeepsTheRest() async throws {
-        /* change 1 → 404, change 2 → URLError(.notConnectedToInternet), change 3 never sent */
+        let pending = PendingChanges(url: tempDir().appending(path: "pending.json"))
+        for t in [100.0, 200, 300] { try pending.append(change(t)) }
+        let tries = Locked<[Double]>([])
+        let send: @Sendable (PendingChange) async throws -> LibraryItem? = { c in
+            tries.withLock { $0.append(c.changedAt) }
+            if c.changedAt == 100 { throw APIClientError.http(status: 404, message: "gone") }   // deleted on the Studio
+            throw APIClientError.unreachable("no route")                                       // then the link drops
+        }
         #expect(await pending.flush(send: send) == 1)
-        #expect(pending.load().map(\.changedAt) == [200, 300])
+        #expect(pending.load().map(\.changedAt) == [200, 300] && tries.value == [100, 200])   // in order, no loop
+        #expect(await pending.flush(send: send) == 0 && tries.value == [100, 200, 200])      // the next flush tries once
     }
 }
 ```
@@ -2591,7 +3055,9 @@ git commit -m "App: Download for Offline, Download All Rendered, Downloaded filt
   - each page's EPUB path is kept in the manifest;
   - offline resources are only CSS, images and fonts;
   - the download queue persists in `queue.json`;
-  - a chapter is taken only when its timings name its audio's render;
+  - a chapter is taken only when its timings name its audio's render; its audio is staged as `<sid>.next.m4a` and
+    committed reading-first;
+  - downloads and the offline store exist only in remote mode, and creating them touches no disk;
   - online, a stale copy is not played for the new render;
   - pending changes are sent in order, one per change;
   - "Update Download" is the manual update.
@@ -2700,6 +3166,10 @@ def test_browse_is_off_for_remote_callers_until_turned_on_here(shelf):
     assert c.get("/studio/settings").json()["remote_browse"] is False
     r = c.patch("/studio/settings", json={"remote_browse": True}, headers=remote_headers())
     assert (r.status_code, r.json()["error"]["code"]) == (403, "local_only")
+    r = c.patch("/studio/settings", json={"batch_holdoff_s": 5}, headers=remote_headers())   # remote_browse absent
+    assert r.status_code == 200 and r.json()["remote_browse"] is False
+    current = c.get("/studio/settings").json()
+    assert c.patch("/studio/settings", json=current, headers=remote_headers()).status_code == 200   # same value
     assert c.patch("/studio/settings", json={"remote_browse": True}).json()["remote_browse"] is True
     assert c.get("/studio/files", headers=remote_headers()).status_code == 200
 
@@ -2717,7 +3187,8 @@ def test_browse_content_serves_ranges_and_logs_no_path(shelf, caplog):
     r = c.get("/studio/files/content", params={"path": f"{name}/01 – Snow.m4a"}, headers={**remote_headers(), "Range": "bytes=0-9"})
     assert r.status_code == 206 and r.content == b"a" * 10
     assert c.get("/studio/files/content", params={"path": name}).status_code == 400
-    assert "Yosemite" not in caplog.text and "Snow" not in caplog.text
+    ours = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("lectern"))   # httpx logs URLs
+    assert "Yosemite" not in ours and "Snow" not in ours
 ```
 
 - [ ] **Step 2: Run them to see them fail.** `uv run pytest tests/studio/test_api_browse.py -q` → FAIL.
