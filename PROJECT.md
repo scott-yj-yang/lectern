@@ -21,7 +21,7 @@ of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
 | Module | Role |
 |---|---|
 | `server.py` | entry point launchd runs; sets offline/telemetry env, starts uvicorn (refuses to start beside unmigrated data) |
-| `app.py` | FastAPI app: `/health`, `/v1/models`, `/v1/audio/voices`, `/v1/audio/speech`, `/admin/*`; mounts the Studio router; auth (token + Tailscale identity); model id `lectern` plus the aliases in `legacy.py` |
+| `app.py` | FastAPI app: `/health`, `/v1/models`, `/v1/audio/voices`, `/v1/audio/speech`, `/admin/*`; mounts the Studio router; auth (api.token; from an allowed Tailscale login the remote key; `/studio` is local or remote-with-key, see `remote.py`); model id `lectern` plus the aliases in `legacy.py` |
 | `runtime.py` | **the GPU runtime**: one worker thread owns every model; interactive lane (FIFO) before batch lane (priority heap); hold-off, per-frame preemption, memory-yield hooks, idle unload |
 | `engines.py` | MLX engines (Drama 3 BF16/int8): load, synthesize, `synthesize_unit` for the Studio |
 | `normalize.py` | scientific-text normalization (symbols, units, Greek, notation) |
