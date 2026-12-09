@@ -273,11 +273,27 @@ class StudioServices:
         take = {"id": take_id, "book_id": book_id, "number": number, "name": None, "created_at": time.time(),
                 "status": "queued", "favorite": False, "settings": settings, "passage": passage, "duration_s": 0.0,
                 "audio_url": f"/studio/takes/{take_id}/audio", "segments": [], "checks": {}, "job_id": None}
-        job = self.manager.submit("take", book_id, {"passage": passage, "settings": settings}, take_id=take_id,
-                                  book_title=book.title, author=book.author)
-        take["job_id"] = job.id
-        self.store.write_json(f"takes/{take_id}/take.json", take)
-        return take, job
+        # The record exists before its job does: the worker updates it from its first step.
+        with self._take_lock:
+            self.store.write_json(f"takes/{take_id}/take.json", take)
+        try:
+            job = self.manager.submit("take", book_id, {"passage": passage, "settings": settings}, take_id=take_id,
+                                      book_title=book.title, author=book.author)
+        except Exception:
+            shutil.rmtree(self.store.path(f"takes/{take_id}"), ignore_errors=True)
+            raise
+        return self.patch_take(take_id, job_id=job.id) or take, job
+
+    def patch_take(self, take_id: str, **fields) -> dict | None:
+        """Set fields of a take's record, under the lock every writer of it holds. A record that is gone
+        (the take or its book was deleted) stays gone: returns None."""
+        with self._take_lock:
+            take = self.store.read_json(f"takes/{take_id}/take.json")
+            if take is None:
+                return None
+            take.update(fields)
+            self.store.write_json(f"takes/{take_id}/take.json", take)
+            return take
 
     def with_pauses(self, settings: dict | None) -> dict:
         """Settings with the voice and the sentence pause made explicit (a take or render records
@@ -605,6 +621,36 @@ class StudioServices:
                           "duration_s": round(spans[-1][1], 3), "job_id": job.id},
                 "timing": timing, "aligning": self.chapter_aligning(book_id, section_id, job.id) is not None,
                 "segments": segments}
+
+    def transcripts(self, book_id: str, sections: list[str] | None = None) -> dict:
+        """The speech checks of the rendered chapters (`sections`, default all), one row per narrated unit
+        of each chapter's newest rendered file: the unit's book text, what Drama 3 was given (`tts_text`),
+        what Whisper heard (`heard`; None when the check was off) and how they differed. For the export
+        to a file the user names (`lectern studio transcripts`); never logged. `missing` counts units
+        whose stored record is gone. KeyError: no such book or section."""
+        book = self.store.book(book_id)
+        wanted = [book.section(sid) for sid in sections] if sections else list(book.sections)
+        rendered = self.section_states(book_id)[0]
+        rows, missing = [], 0
+        for section in wanted:
+            chapter = rendered.get(section.id)
+            if chapter is None:
+                continue
+            job = self.manager.job(chapter["job_id"])
+            units, _cues, units_dir = self.render_plan(job, section)
+            voice = (job.payload.get("settings") or {}).get("voice")
+            for u in units:
+                meta = self.store.read_json(units_dir.relative_to(self.store.root) / f"{u.file_stem}.json")
+                if meta is None:
+                    missing += 1
+                    continue
+                rows.append({"book_id": book_id, "section_id": section.id, "job_id": job.id, "unit": u.key,
+                             "paragraph_id": u.paragraph_id, "kind": u.kind, "voice": voice, "text": u.plain_text,
+                             "tts_text": meta.get("tts_text"), "heard": meta.get("heard"), "wer": meta.get("wer"),
+                             "errors": meta.get("errors"), "ok": meta.get("ok"), "problem": meta.get("problem"),
+                             "attempts": meta.get("attempts"), "duration_s": meta.get("duration_s"),
+                             "audio": str(units_dir / f"{u.file_stem}.flac")})
+        return {"book_id": book_id, "units": rows, "missing": missing}
 
     def book_updated_at(self, book_id: str) -> float:
         meta = self.store.book_meta(book_id)
@@ -937,10 +983,7 @@ class TakePipeline:
         yield Step("package", "package", package, "none")
 
     def _set_take(self, take_id: str, **fields) -> None:
-        store = self.s.store
-        take = store.read_json(f"takes/{take_id}/take.json") or {}
-        take.update(fields)
-        store.write_json(f"takes/{take_id}/take.json", take)
+        self.s.patch_take(take_id, **fields)
 
 
 # ---- render --------------------------------------------------------------------------

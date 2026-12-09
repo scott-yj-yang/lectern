@@ -5,8 +5,12 @@
   lectern menubar
   lectern cache-clear | token [--show | --rotate]
   lectern doctor | contract-test [VOICE...] | benchmark [ARGS...]
-  lectern studio import PATH | books | sample BOOK --section S --paras A:B --expr 0,35,60,85
-              | render BOOK [--sections s07,s08] [--from-take T] [--wait] | jobs | calibrate [--wait] | status
+  lectern studio books | sections BOOK | import PATH… | render BOOK… [--sections s03-s07] [--todo] [--wait]
+              | jobs | job JOB | wait JOB… | pause|resume|cancel [JOB…|--book B|--all] | queue [order|hold|release]
+              | include|exclude BOOK SECTION… | takes BOOK [--export DIR] | delete ID… | outputs BOOK
+              | transcripts BOOK --out FILE.jsonl | sample BOOK --section S --paras A:B --expr 0,35,60,85
+              | reingest BOOK | calibrate | status | align-takes          (every one takes --json)
+  lectern mcp            the same operations as an MCP server on stdin/stdout (docs/AGENTS.md)
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ import urllib.request
 from pathlib import Path
 
 from .config import LOG_DIR, PROJECT_ROOT, load_settings
+from . import studio_cli
 
 LABEL = "local.lectern.gateway"
 PLIST = Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
@@ -491,19 +496,19 @@ def _err(body) -> str:
     return str(body)[:200]
 
 
-def _wait_job(job_id: str, quiet: bool = False) -> dict:
+def _wait_job(job_id: str, quiet: bool = False, stream=None) -> dict:
     import time
     last = None
     while True:
         code, job = api("GET", f"/studio/jobs/{job_id}", timeout=15)
         if code != 200:
-            print(f"  job {job_id}: {_err(job)}")
+            print(f"  job {job_id}: {_err(job)}", file=stream or sys.stdout)
             return {"status": "failed"}
         line = f"  {job['status']:8} {job.get('phase', '')} {job.get('progress', 0):.0%} {job.get('current') or ''}"
         if job.get("pause_reason"):
             line += f" (paused: {job['pause_reason']}{' – ' + job['message'] if job.get('message') else ''})"
         if line != last and not quiet:
-            print(line, flush=True)
+            print(line, flush=True, file=stream or sys.stdout)
             last = line
         if job["status"] in ("done", "failed", "cancelled") or (job["status"] == "paused" and job.get("pause_reason") != "take"):
             return job
@@ -524,18 +529,17 @@ def studio_sample(a) -> int:
 
     start, end = _parse_paras(a.paras)
     passage = {"section_id": a.section.lower(), "start": start, "end": end}
+    say = (lambda msg: print(msg, file=sys.stderr, flush=True)) if a.json else print
     takes = []
     for expr in [int(x) for x in a.expr.split(",")]:
         settings = {"voice": a.voice, "expressiveness": expr, "direction": a.direction or ""}
         code, job = api("POST", f"/studio/books/{a.book}/takes", {"passage": passage, "settings": settings}, timeout=30)
         if code != 200:
-            print(f"take (expressiveness {expr}) refused: {_err(job)}")
-            return 1
-        print(f"take {job['take_id']} · expressiveness {expr}")
-        final = _wait_job(job["id"])
+            return studio_cli.fail(a, f"take (expressiveness {expr}) refused: {_err(job)}")
+        say(f"take {job['take_id']} · expressiveness {expr}")
+        final = _wait_job(job["id"], stream=sys.stderr if a.json else None)
         if final["status"] != "done":
-            print(f"  stopped: {final['status']} {final.get('message') or ''}")
-            return 1
+            return studio_cli.fail(a, f"  stopped: {final['status']} {final.get('message') or ''}")
         code, take = api("GET", f"/studio/takes/{job['take_id']}")
         takes.append(take)
     suffix = f"-{passage['section_id']}-p{start}-{end}"
@@ -553,81 +557,27 @@ def studio_sample(a) -> int:
                 + ". Expressiveness 0 is the plain read (baseline).")
     page = write_sample_report(out, takes, audio, title, subtitle)
     _archive_runs(SAMPLES_DIR, out, suffix)
-    print(f"report: {page}")
+    if a.json:
+        studio_cli.emit({"report": str(page), "folder": str(out), "takes": [t["id"] for t in takes]})
+    else:
+        print(f"report: {page}")
     return 0
 
 
 def cmd_studio(a) -> int:
-    if a.studio_cmd == "import":
-        code, book = api("POST", "/studio/books", {"path": str(Path(a.path).expanduser().resolve())}, timeout=120)
-        if code != 200:
-            print(f"import failed: {_err(book)}")
-            return 1
-        inc = [s for s in book["sections"] if s["include"]]
-        print(f"{book['id']}  {book['title']} — {book['author']}: {len(inc)} of {len(book['sections'])} sections, "
-              f"{book['words_included']:,} words, ≈ {book['est_audio_s'] / 3600:.1f} h of audio")
-        for s in book["sections"]:
-            mark = "✓" if s["include"] else "·"
-            print(f"  {mark} {s['id']} {(s['label'] + ' · ') if s['label'] else ''}{s['title'][:60]:60} "
-                  f"{s['words']:>6} words {'' if s['include'] else '(' + (s['reason'] or 'off') + ')'}")
-        return 0
-    if a.studio_cmd == "reingest":
-        code, book = api("POST", f"/studio/books/{a.book}/reingest", timeout=120)
-        if code != 200:
-            print(f"reingest refused: {_err(book)}")
-            return 1
-        print(f"{book['id']}  {book['title']} — {book['author']}: read again ({len(book['sections'])} sections)")
-        return 0
-    if a.studio_cmd == "books":
-        code, body = api("GET", "/studio/books")
-        for b in body.get("books", []) if code == 200 else []:
-            print(f"{b['id']}  {b['status']:9} {b['title']} — {b['author']} ({b['words_included']:,} words)")
-        return 0 if code == 200 else 1
+    if a.studio_cmd in studio_cli.COMMANDS:
+        return studio_cli.run(a, api, poll_s=POLL_S)
     if a.studio_cmd == "sample":
         return studio_sample(a)
-    if a.studio_cmd == "render":
-        settings = {"voice": a.voice, "expressiveness": a.expr, "direction": a.direction or ""}
-        body = {"settings": None if a.from_take else settings,
-                "sections": [x.strip().lower() for x in a.sections.split(",")] if a.sections else None,
-                "from_take": a.from_take}
-        code, job = api("POST", f"/studio/books/{a.book}/renders", body)
-        if code != 200:
-            print(f"render refused: {_err(job)}")
-            return 1
-        print(f"render job {job['id']} queued")
-        if a.wait:
-            final = _wait_job(job["id"])
-            print(f"output: {(final.get('output') or {}).get('m4b')}")
-            return 0 if final["status"] == "done" else 1
-        return 0
-    if a.studio_cmd == "jobs":
-        code, body = api("GET", "/studio/jobs")
-        for j in body.get("jobs", []) if code == 200 else []:
-            print(f"{j['id']}  {j['kind']:9} {j['status']:9} {j['phase']:8} {j['progress']:.0%}  {j.get('book_title') or ''}")
-        return 0 if code == 200 else 1
-    if a.studio_cmd == "calibrate":
-        code, job = api("POST", "/studio/calibrate", {})
-        if code != 200:
-            print(f"calibration refused: {_err(job)}")
-            return 1
-        print(f"calibration job {job['id']} queued")
-        if a.wait:
-            final = _wait_job(job["id"])
-            print(f"report: {(final.get('output') or {}).get('folder')}")
-            return 0 if final["status"] == "done" else 1
-        return 0
     if a.studio_cmd == "align-takes":
         return studio_align_takes(a)
-    if a.studio_cmd == "status":
-        code, st = api("GET", "/studio/status")
-        if code != 200:
-            print(f"service unreachable: {_err(st)}")
-            return 1
-        print(json.dumps(st, indent=2) if a.json else
-              f"models: {[m['key'] for m in st['models']['loaded']] or 'none'} · LLM loaded: {st['llm']['loaded']} · "
-              f"Zotero active: {st['zotero']['active']} · job: {(st['job'] or {}).get('id', 'none')}")
-        return 0
     return 1
+
+
+def cmd_mcp(a) -> int:
+    """An MCP server on stdin/stdout: the batch operations as tools for an AI agent (docs/AGENTS.md)."""
+    from .mcp_server import serve
+    return serve(sys.stdin, sys.stdout)
 
 
 def takes_missing_words(takes: list[dict]) -> list[dict]:
@@ -640,26 +590,30 @@ def studio_align_takes(a) -> int:
     """Word timings for existing takes, one at a time on the service's batch lane."""
     code, body = api("GET", "/studio/books")
     if code != 200:
-        print(f"service unreachable: {_err(body)}")
-        return 1
+        return studio_cli.fail(a, f"service unreachable: {_err(body)}")
     books = [b for b in body["books"] if not a.book or b["id"] == a.book]
     todo = []
     for b in books:
         code, takes = api("GET", f"/studio/books/{b['id']}/takes")
         todo += takes_missing_words(takes.get("takes", [])) if code == 200 else []
+    say = (lambda msg: print(msg, file=sys.stderr, flush=True)) if a.json else print
+    result = {"aligned": [], "failed": []}
     if not todo:
-        print("every finished take has word timings")
-        return 0
-    failed = 0
+        say("every finished take has word timings")
     for n, take in enumerate(todo, 1):
         t0 = time.monotonic()
         code, out = api("POST", f"/studio/takes/{take['id']}/align", {}, timeout=900)
         ok = code == 200
-        failed += not ok
         words = sum(len(seg.get("words") or []) for seg in out.get("segments", [])) if ok else 0
-        print(f"[{n}/{len(todo)}] {take['id']} {take['passage'].get('title', '')}: "
-              + (f"{words} words timed ({time.monotonic() - t0:.1f} s)" if ok else f"failed: {_err(out)}"))
-    return 1 if failed else 0
+        if ok:
+            result["aligned"].append({"take_id": take["id"], "words": words})
+        else:
+            result["failed"].append({"take_id": take["id"], "error": _err(out)})
+        say(f"[{n}/{len(todo)}] {take['id']} {take['passage'].get('title', '')}: "
+            + (f"{words} words timed ({time.monotonic() - t0:.1f} s)" if ok else f"failed: {_err(out)}"))
+    if a.json:
+        studio_cli.emit(result)
+    return 1 if result["failed"] else 0
 
 
 # ---- doctor ----------------------------------------------------------------------
@@ -710,12 +664,9 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("voices", nargs="*")
     sp = sub.add_parser("benchmark")
     sp.add_argument("args", nargs=argparse.REMAINDER)
-    sp = sub.add_parser("studio", help="Audiobook Studio: import books, make samples, render audiobooks")
+    sp = sub.add_parser("studio", help="Audiobook Studio: books, sections, renders, jobs, the queue, takes, outputs")
     ss = sp.add_subparsers(dest="studio_cmd", required=True)
-    ss.add_parser("import").add_argument("path")
-    ss.add_parser("books")
-    ss.add_parser("reingest", help="read a book again from its stored copy (after a fix to how books are read)"
-                  ).add_argument("book")
+    studio_cli.add_parsers(ss)
     x = ss.add_parser("sample", help="one take per expressiveness value + an HTML comparison page")
     x.add_argument("book")
     x.add_argument("--section", required=True)
@@ -723,19 +674,11 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--expr", default="0,30,60,100")
     x.add_argument("--voice")
     x.add_argument("--direction")
-    x = ss.add_parser("render")
-    x.add_argument("book")
-    x.add_argument("--sections", help="comma-separated section ids (default: all included)")
-    x.add_argument("--from-take", dest="from_take")
-    x.add_argument("--expr", type=int, default=35)
-    x.add_argument("--voice")
-    x.add_argument("--direction")
-    x.add_argument("--wait", action="store_true")
-    ss.add_parser("jobs")
-    ss.add_parser("calibrate").add_argument("--wait", action="store_true")
-    ss.add_parser("status").add_argument("--json", action="store_true")
-    ss.add_parser("align-takes", help="add word timings to takes made before they existed").add_argument(
-        "--book", help="only this book's takes")
+    x.add_argument("--json", action="store_true")
+    x = ss.add_parser("align-takes", help="add word timings to takes made before they existed")
+    x.add_argument("--book", help="only this book's takes")
+    x.add_argument("--json", action="store_true")
+    sub.add_parser("mcp", help="MCP server on stdin/stdout: Studio batch control for AI agents (docs/AGENTS.md)")
     a = p.parse_args(argv)
     handler = globals()["cmd_" + a.cmd.replace("-", "_")]
     return handler(a)

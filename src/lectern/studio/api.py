@@ -444,6 +444,18 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             return Response(status_code=499)
         return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
+    @router.get("/books/{book_id}/transcripts")
+    async def transcripts(book_id: str, sections: str | None = None):
+        """Per narrated unit of the rendered chapters (`sections`: comma-separated ids, default all): the
+        book's words, what Drama 3 was given and what Whisper heard. For `lectern studio transcripts`,
+        which writes them to a file the user names."""
+        b = get_book(book_id)
+        wanted = [x.strip().lower() for x in sections.split(",") if x.strip()] if sections else None
+        unknown = sorted(set(wanted or []) - {s.id for s in b.sections})
+        if unknown:
+            raise api_error(400, f"Unknown sections: {', '.join(unknown)}", param="sections")
+        return await asyncio.to_thread(services.transcripts, book_id, wanted)
+
     def epub_source(book_id: str):
         b = get_book(book_id)
         path = store.book_dir(book_id) / "source.epub"
