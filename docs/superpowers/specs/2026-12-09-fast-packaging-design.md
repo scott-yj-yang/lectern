@@ -42,7 +42,10 @@ The gain rule is today's: `TARGET_LUFS − I`, clamped to ±30 dB, 0 for silence
 numpy agrees with today's gain within 0.05 LU, is 3× faster than the `ebur128` filter and reports
 finer than its 0.1 LU steps, so it is the one. scipy (already installed by mlx-audio) becomes a direct
 dependency; `uv lock --offline` adds only its two lines. The bench repeats the comparison on all 17
-chapters, and a test compares it with `loudnorm` on test signals (limit ±0.2 LU).
+chapters, and a test compares it with `loudnorm` on test signals (limit ±0.2 LU). `loudnorm` leaves the last
+seconds of its input out of `input_i`: on 30 s speech-like test signals it read 0.24–0.34 LU low, and
+with 5 s of silence appended (which BS.1770 gates out) it came within 0.04 LU of the meter. On a
+chapter (35–85 min, ending in 2.5 s of silence) the effect is negligible; the test pads its input.
 
 **Decode a chapter in one pass.** One ffmpeg per chapter reads every unit through the concat demuxer
 as 16-bit PCM (the units are 16-bit FLAC, so nothing is lost). Each unit's length and rate come from
