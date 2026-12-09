@@ -25,14 +25,17 @@ extension AppState {
         guard let index = plan.index(of: ref) ?? plan.firstIndex(atOrAfter: ref.segment) else { return }
         if follow { readerFollow.follow() }
         readerItem = item
+        readerEnded = nil
         let sentence = plan.pieces[index].contains(ref) ? ref.sentence : nil
         if var session = live, session.documentID == document.id {
             for dropped in session.jump(to: index, sentence: sentence) { cancelLiveRequest(dropped) }
             live = session
         } else {
             stopLive()
-            live = LiveSession(bookID: document.bookID, sectionID: document.sectionID, documentID: document.id, plan: plan,
-                               current: index, startSentence: sentence, voice: readerPlace(bookID: document.bookID).liveVoice)
+            var session = LiveSession(bookID: document.bookID, sectionID: document.sectionID, documentID: document.id, plan: plan,
+                                      current: index, startSentence: sentence, voice: readerPlace(bookID: document.bookID).liveVoice)
+            if let ahead = liveAhead.removeValue(forKey: "\(document.id)#\(index)") { session.ready[index] = ahead }
+            live = session
         }
         let title = book(id: document.bookID)?.sections.first { $0.id == document.sectionID }?.shortTitle ?? document.sectionID
         if isPreview {
@@ -190,6 +193,27 @@ extension AppState {
         live = session
         enqueueLive()
         pumpLive()
+        if session.plan.pieces.count - session.current <= 2 { Task { await readNextChapterAhead(after: session) } }
+    }
+
+    /// Near the end of a chapter read live, the next chapter's first piece is asked for (when it
+    /// will be read live too), so going on into it starts at once.
+    func readNextChapterAhead(after session: LiveSession) async {
+        guard readerContinues, !isPreview, let book = book(id: session.bookID),
+              let next = ReaderNavigation.nextToContinue(after: session.sectionID, in: book), next.rendered == nil else { return }
+        await loadSection(bookID: book.id, sectionID: next.id)
+        guard let document = readerDocument(bookID: book.id, sectionID: next.id), document.isLive,
+              let first = LivePlan(segments: document.segments).pieces.first else { return }
+        let key = "\(document.id)#0"
+        guard liveAhead[key] == nil, live?.documentID != document.id else { return }
+        do {
+            let piece = try await client.live(bookID: book.id, sectionID: next.id, paragraphID: first.paragraphID,
+                                              startSentence: first.start, endSentence: first.end, voice: session.requestedVoice)
+            let file = piece.audio.isEmpty ? nil : Self.writeLiveAudio(piece)
+            liveAhead = [key: LiveAudio(sentences: piece.sentences, durationS: piece.durationS, file: file)]
+        } catch {
+            // Quiet: going on asks for it again.
+        }
     }
 
     /// What the player says when a piece couldn't be read.

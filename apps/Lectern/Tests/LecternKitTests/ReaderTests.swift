@@ -223,14 +223,36 @@ struct ReaderTests {
         #expect(rows.count == PreviewData.book.sections.count)
     }
 
-    @Test func theNextRenderedChapterInBookOrder() {
+    @Test func theNextChapterToGoOnToInBookOrder() {
         let book = PreviewData.book
-        #expect(ReaderNavigation.nextRendered(after: "s03", in: book)?.id == "s04")
-        #expect(ReaderNavigation.nextRendered(after: "s07", in: book) == nil)   // ch. 6 onward isn't rendered
-        #expect(ReaderNavigation.nextRendered(after: "s99", in: book) == nil)
+        #expect(ReaderNavigation.nextToContinue(after: "s03", in: book)?.id == "s04")
+        #expect(ReaderNavigation.nextToContinue(after: "s07", in: book)?.id == "s08")   // not rendered: read live
+        #expect(ReaderNavigation.nextToContinue(after: "s19", in: book) == nil)        // only switched-off sections follow
+        #expect(ReaderNavigation.nextToContinue(after: "s99", in: book) == nil)
         var skipping = book
-        skipping.sections[2].include = false                                      // ch. 2 switched off
-        #expect(ReaderNavigation.nextRendered(after: "s03", in: skipping)?.id == "s05")
+        skipping.sections[2].include = false                                            // ch. 2 switched off
+        skipping.sections[3].words = 0                                                  // ch. 3 has no text
+        #expect(ReaderNavigation.nextToContinue(after: "s03", in: skipping)?.id == "s06")
+    }
+
+    @Test func whatHappensAtAChaptersEnd() {
+        let next = PreviewData.book.sections[2]
+        #expect(ReaderAdvance.decide(continues: true, next: next, pageShowsEnded: true) == .next(sectionID: next.id, movePage: true))
+        #expect(ReaderAdvance.decide(continues: true, next: next, pageShowsEnded: false) == .next(sectionID: next.id, movePage: false))
+        #expect(ReaderAdvance.decide(continues: false, next: next, pageShowsEnded: true) == .stop)
+        #expect(ReaderAdvance.decide(continues: true, next: nil, pageShowsEnded: true) == .stop)
+    }
+
+    @Test func goingOnToTheNextChapterIsAPreferenceOnByDefault() throws {
+        let defaults = try #require(UserDefaults(suiteName: "reader-tests-\(UUID().uuidString)"))
+        let memory = ReaderMemory(defaults: defaults)
+        #expect(memory.continuesToNextChapter)
+        memory.continuesToNextChapter = false
+        #expect(!ReaderMemory(defaults: defaults).continuesToNextChapter)
+        let state = AppState(preview: true, readerMemory: ReaderMemory(defaults: defaults))
+        #expect(!state.readerContinues)
+        state.setReaderContinues(true)
+        #expect(ReaderMemory(defaults: defaults).continuesToNextChapter)
     }
 
     /// Ch. 2 is rendered too in the demo book, but the demo has no text for it: give it a reading.
@@ -255,28 +277,85 @@ struct ReaderTests {
         #expect(state.readerMemory.paragraph(bookID: bookID) == "s04.title")
     }
 
-    @Test func goingOnWhileYouReadElsewhereLeavesThePage() async throws {
+    @Test func scrolledAwayInTheChapterThatEndsThePageStillGoesOn() async throws {
         let state = PreviewData.appState(tab: .read)
         let bookID = PreviewData.bookID
         await state.openReaderSection("s03", bookID: bookID)
         let ch1 = try #require(state.readerDocument(bookID: bookID, sectionID: "s03"))
         await state.playReader(ch1, at: 0)
-        state.readerFollow.userScrolled()
+        state.readerFollow.userScrolled()          // reading ahead in ch. 1 while it plays
         renderedChapterTwo(in: state)
         await state.continueReading(after: try #require(ch1.item))
         #expect(state.player.item == .chapter(bookID: bookID, sectionID: "s04"))
-        #expect(state.readerPlace(bookID: bookID).sectionID == "s03")
+        #expect(state.readerPlace(bookID: bookID).sectionID == "s04")
+        #expect(state.readerFollow.isFollowing)
+    }
+
+    @Test func goingOnWhileYouReadAnotherChapterLeavesThePage() async throws {
+        let state = PreviewData.appState(tab: .read)
+        let bookID = PreviewData.bookID
+        await state.openReaderSection("s03", bookID: bookID)
+        let ch1 = try #require(state.readerDocument(bookID: bookID, sectionID: "s03"))
+        await state.playReader(ch1, at: 0)
+        await state.openReaderSection("s05", bookID: bookID)
+        renderedChapterTwo(in: state)
+        await state.continueReading(after: try #require(ch1.item))
+        #expect(state.player.item == .chapter(bookID: bookID, sectionID: "s04"))
+        #expect(state.readerPlace(bookID: bookID).sectionID == "s05")
         #expect(!state.readerFollow.isFollowing)
     }
 
-    @Test func theLastRenderedChapterStops() async throws {
+    @Test func aChapterThatIsntRenderedIsReadLiveNext() async throws {
         let state = PreviewData.appState(tab: .read)
-        await state.openReaderSection("s05", bookID: PreviewData.bookID)
-        let ch3 = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s05"))
-        await state.playReader(ch3, at: 700)
-        // Ch. 4 and 5 are rendered but the demo service has no reading for them: nothing to play.
-        await state.continueReading(after: try #require(ch3.item))
-        #expect(state.player.item == ch3.item)
+        let bookID = PreviewData.bookID
+        let segments = PreviewData.readerSegments(title: "Chapter 5. The Forests.", sectionID: "s07",
+                                                  paragraphs: [SectionParagraph(id: "s07.p001", kind: .text, text: "Short.")], words: true)
+        state.readings[AppState.readingKey(bookID, "s07")] = SectionReading(
+            sectionId: "s07", rendered: true, audio: ReadingAudio(file: "/tmp/05.m4a", durationS: 5), timing: .words, segments: segments)
+        state.sectionTexts["\(bookID)/s08"] = SectionText(id: "s08", title: "Ch. 6", paragraphs: [
+            SectionParagraph(id: "s08.p001", kind: .text, text: "One sentence. Two sentences.")])
+        await state.openReaderSection("s07", bookID: bookID)
+        let ch5 = try #require(state.readerDocument(bookID: bookID, sectionID: "s07"))
+        await state.playReader(ch5, at: 4)
+        await state.continueReading(after: try #require(ch5.item))
+        #expect(state.player.item == .live(bookID: bookID, sectionID: "s08"))
+        #expect(state.live?.current == 0)                                       // its title first
+        #expect(state.readerPlace(bookID: bookID).sectionID == "s08")
+        // At the end of a chapter read live it goes on the same way.
+        state.livePieceEnded(.live(bookID: bookID, sectionID: "s08"), piece: try #require(state.live?.plan.pieces.count) - 1)
+        for _ in 0..<100 where state.readerPlace(bookID: bookID).sectionID == "s08" { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(state.readerPlace(bookID: bookID).sectionID == "s09")
+        #expect(state.player.item == .live(bookID: bookID, sectionID: "s09"))
+    }
+
+    @Test func withGoingOnOffPlaybackStopsAndOffersTheNextChapter() async throws {
+        let state = PreviewData.appState(tab: .read)
+        let bookID = PreviewData.bookID
+        state.setReaderContinues(false)
+        await state.openReaderSection("s03", bookID: bookID)
+        let ch1 = try #require(state.readerDocument(bookID: bookID, sectionID: "s03"))
+        await state.playReader(ch1, at: 0)
+        renderedChapterTwo(in: state)
+        await state.continueReading(after: try #require(ch1.item))
+        #expect(state.player.item == ch1.item)
+        #expect(state.readerEnded == AppState.readingKey(bookID, "s03"))
+        #expect(state.readerPlace(bookID: bookID).sectionID == "s03")
+        await state.playReader(ch1, at: 0)
+        #expect(state.readerEnded == nil)
+    }
+
+    @Test func chaptersByKeyboard() async throws {
+        let state = PreviewData.appState(tab: .read)
+        let bookID = PreviewData.bookID
+        await state.openReaderSection("s05", bookID: bookID)
+        #expect(state.canGoToReaderChapter(1) && state.canGoToReaderChapter(-1))
+        await state.goToReaderChapter(1)
+        #expect(state.readerPlace(bookID: bookID).sectionID == "s06")
+        await state.goToReaderChapter(-1)
+        await state.goToReaderChapter(-1)
+        #expect(state.readerPlace(bookID: bookID).sectionID == "s04")
+        state.tab = .tune
+        #expect(!state.canGoToReaderChapter(1))
     }
 
     // MARK: Alignment
@@ -364,6 +443,25 @@ struct ReaderTests {
         await state.playReader(doc, segment: 0, target: nil)
         #expect(await bodies(server).count > asked)
         #expect(state.live?.failure == nil)
+    }
+
+    @Test func nearTheEndOfAChapterReadLiveTheNextOnesStartIsReadAhead() async throws {
+        let server = StubServer()
+        try await server.on("POST /studio/books/\(PreviewData.bookID)/sections/s09/live", fixture: "live_piece")
+        let state = liveState(server)
+        state.sectionTexts["\(PreviewData.bookID)/s08"] = SectionText(id: "s08", title: "Ch. 6", paragraphs: [
+            SectionParagraph(id: "s08.p001", kind: .text, text: "One sentence. Two sentences.")])
+        let ch6 = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s08"))
+        let session = LiveSession(bookID: PreviewData.bookID, sectionID: "s08", documentID: ch6.id,
+                                  plan: LivePlan(segments: ch6.segments), current: 1)
+        await state.readNextChapterAhead(after: session)
+        let asked = try #require(await bodies(server).first)
+        #expect(asked["paragraph_id"] as? String == "s09.title")
+        let ch7 = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s09"))
+        state.readerItem = ch6.item
+        await state.playLive(ch7, from: SentenceRef(segment: 0, sentence: 0))
+        #expect(state.live?.ready[0] != nil)                              // here before it is asked for
+        #expect(await bodies(server).filter { $0["paragraph_id"] as? String == "s09.title" }.count == 1)
     }
 
     @Test func anOlderServiceShowsTheTextOnly() async throws {

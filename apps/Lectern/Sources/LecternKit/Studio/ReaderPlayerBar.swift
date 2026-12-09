@@ -47,10 +47,19 @@ struct ReaderPlayerBar: View {
                 }
             }
             VStack(alignment: .leading, spacing: 5) {
-                Text(title(playing: playing))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(canPlay ? look.ink : look.secondaryInk)
-                    .lineLimit(1)
+                HStack(spacing: 8) {
+                    Text(title(playing: playing))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(canPlay ? look.ink : look.secondaryInk)
+                        .lineLimit(1)
+                    if let next = upNext(playing: playing) {
+                        Text("Next: \(next.shortTitle)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(look.secondaryInk)
+                            .lineLimit(1)
+                            .help("At the end of this chapter the voice goes on into \(next.displayTitle) (⋯ › Continue to Next Chapter)")
+                    }
+                }
                 if live {
                     liveLine(loaded: loaded)
                 } else if canPlay {
@@ -119,6 +128,19 @@ struct ReaderPlayerBar: View {
         }
         .font(.system(size: 10.5).monospacedDigit())
         .foregroundStyle(look.secondaryInk)
+    }
+
+    /// The chapter the voice goes on into, shown near the end of the one playing (its last 20 s;
+    /// read live, its last piece) while going on is turned on.
+    private func upNext(playing: AudioPlayer.Item?) -> BookSection? {
+        guard state.readerContinues, let (bookID, sectionID) = playing?.chapter, bookID == book.id else { return nil }
+        let nearEnd: Bool
+        if playing?.isLive == true {
+            nearEnd = state.live.map { $0.sectionID == sectionID && $0.isLast($0.current) } ?? false
+        } else {
+            nearEnd = player.duration > 0 && player.duration - player.currentTime < 20
+        }
+        return nearEnd ? ReaderNavigation.nextToContinue(after: sectionID, in: book) : nil
     }
 
     /// Live: what the voice is doing (loading, reading, why it stopped) over a bar of how far it is

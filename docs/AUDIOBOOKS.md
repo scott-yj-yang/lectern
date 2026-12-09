@@ -124,8 +124,17 @@ toolbar:
 In a rendered chapter, click a sentence (a ▶ shows beside the one under the pointer) to play the
 chapter's `.m4a` from there. The sentence being read is highlighted — and the word, once the
 chapter is timed — and the page follows the voice; scroll away and it stops following until you
-click **Back to playing**. At the end of a chapter it goes on to the next rendered one. It
-remembers, per book, the chapter and paragraph you were at, the view, the look and the text size.
+click **Back to playing**. It remembers, per book, the chapter and paragraph you were at, the
+view, the look and the text size.
+
+**Chapter to chapter.** At the end of a chapter the voice goes on into the next one: its rendered
+audio, or read live when it isn't rendered (sections left out of the audiobook, like front matter
+and tables, are passed over). The page goes along: it opens the new chapter and follows the voice,
+even if you had scrolled within the chapter that ended (if you were reading another chapter it stays
+there; *Back to Playing* takes you to the voice). Near a chapter's end the player shows *Next: …*;
+the end of every chapter has a *Next* button; **⌘]** / **⌘[** open the next / previous chapter.
+To stop at the end of each chapter instead, turn off **⋯ › Continue to Next Chapter** (then *Next: …*
+shows over the page when the chapter ends).
 
 **Tune This Passage.** In the Text view, drag across sentences or ⇧-click one to select whole
 sentences (a plain click still plays, live in a chapter that isn't rendered, and clears the

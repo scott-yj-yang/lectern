@@ -163,24 +163,73 @@ struct ReaderTextView: View {
 
     /// The end of the chapter: on to the next section.
     @ViewBuilder private var footer: some View {
+        ReaderNextChapter(book: book, section: section, look: look)
+            .padding(.leading, ReaderLook.gutter)
+            .padding(.top, 36)
+    }
+}
+
+/// The end of a chapter: "· · ·" and the next section as a button you can't miss (it opens it and,
+/// while the voice reads this chapter, playback goes on into it anyway).
+struct ReaderNextChapter: View {
+    @Environment(AppState.self) private var state
+    var book: Book
+    var section: BookSection
+    var look: ReaderLook
+    @State private var hovered = false
+
+    var body: some View {
         if let next = ReaderNavigation.neighbor(of: section.id, in: book, offset: 1) {
             VStack(spacing: 14) {
                 Text("· · ·").font(look.fonts.body).foregroundStyle(look.secondaryInk)
                 Button {
                     Task { await state.openReaderSection(next.id, bookID: book.id) }
                 } label: {
-                    HStack(spacing: 6) {
-                        Text("Next: \(next.displayTitle)")
-                        Image(systemName: "arrow.right")
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Next")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .textCase(.uppercase)
+                                .tracking(0.8)
+                                .foregroundStyle(look.secondaryInk)
+                            Text(next.displayTitle)
+                                .font(look.fonts.heading)
+                                .foregroundStyle(look.ink)
+                                .lineLimit(2)
+                            Text(Self.detail(next, continues: state.readerContinues))
+                                .font(.system(size: 11))
+                                .foregroundStyle(look.secondaryInk)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "arrow.right.circle.fill")
+                            .font(.system(size: 24))
+                            .foregroundStyle(look.accent)
                     }
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(look.accent)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: 440)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(look.ink.opacity(hovered ? 0.07 : 0.04)))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(look.hairline))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { hovered = $0 }
+                .help("Open \(next.displayTitle) (⌘])")
             }
             .frame(maxWidth: .infinity)
-            .padding(.leading, ReaderLook.gutter)
-            .padding(.top, 36)
         }
+    }
+
+    /// "Rendered · 41:15", "Read live by Drama 3", "Not in the audiobook"; and whether the voice goes on.
+    static func detail(_ next: BookSection, continues: Bool) -> String {
+        let what: String
+        if let rendered = next.rendered {
+            what = rendered.durationS > 0 ? "Rendered · \(Format.clock(rendered.durationS))" : "Rendered"
+        } else if !next.include {
+            what = "Left out of the audiobook · read live"
+        } else {
+            what = "Not rendered · read live"
+        }
+        return continues && next.include && next.words > 0 ? what + " · plays next" : what
     }
 }

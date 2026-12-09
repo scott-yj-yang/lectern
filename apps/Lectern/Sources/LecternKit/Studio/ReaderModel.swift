@@ -70,6 +70,7 @@ public final class ReaderMemory {
     public static let placePrefix = "reader.place."
     public static let paragraphPrefix = "reader.paragraph."
     public static let lookKey = "reader.look"
+    public static let continueKey = "reader.continue"
 
     /// nil: kept in memory only (previews, `--demo`, tests).
     private let defaults: UserDefaults?
@@ -114,6 +115,12 @@ public final class ReaderMemory {
     public func saveParagraph(_ paragraphID: String, bookID: String) {
         guard paragraph(bookID: bookID) != paragraphID else { return }
         set(paragraphID, Self.paragraphPrefix + bookID)
+    }
+
+    /// At a chapter's end, go on into the next one (on unless you turned it off).
+    public var continuesToNextChapter: Bool {
+        get { (value(Self.continueKey) as? Bool) ?? true }
+        set { set(newValue, Self.continueKey) }
     }
 
     /// The book was deleted.
@@ -263,11 +270,12 @@ public enum ReaderNavigation {
         return book.firstReadableSection
     }
 
-    /// The next included chapter with a rendered file after this one, in book order (playback
-    /// goes on to it when a chapter ends).
-    public static func nextRendered(after sectionID: String, in book: Book) -> BookSection? {
+    /// The chapter playback goes on to when one ends: the next included section with text, in
+    /// book order; it plays its rendered file, or is read live. Sections switched off for the
+    /// audiobook (front matter, tables) are passed over.
+    public static func nextToContinue(after sectionID: String, in book: Book) -> BookSection? {
         guard let i = book.sections.firstIndex(where: { $0.id == sectionID }) else { return nil }
-        return book.sections[(i + 1)...].first { $0.include && $0.rendered != nil }
+        return book.sections[(i + 1)...].first { $0.include && $0.words > 0 }
     }
 
     /// The section before (-1) or after (+1) this one, for the chapter arrows.
@@ -280,6 +288,20 @@ public enum ReaderNavigation {
     public static func openingParagraph(remembered: String?, sectionID: String) -> String? {
         guard let id = remembered, id.hasPrefix(sectionID + ".") else { return nil }
         return id
+    }
+}
+
+/// What happens when a chapter has played to its end (chapter-to-chapter round).
+public enum ReaderAdvance: Equatable, Sendable {
+    /// Playback stops: going on is turned off, or nothing follows ("Next: …" shows over the page).
+    case stop
+    /// The next chapter plays; the page goes with it when it showed the chapter that ended (even
+    /// if you had scrolled in it), else it stays where you are reading.
+    case next(sectionID: String, movePage: Bool)
+
+    public static func decide(continues: Bool, next: BookSection?, pageShowsEnded: Bool) -> ReaderAdvance {
+        guard continues, let next else { return .stop }
+        return .next(sectionID: next.id, movePage: pageShowsEnded)
     }
 }
 

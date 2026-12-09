@@ -31,6 +31,7 @@ struct ReaderView: View {
                         content(section: section, document: document, view: place.view, look: look)
                     }
                     backToPlaying(look: look)
+                    if let section { chapterEnded(section: section, look: look) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 ReaderPlayerBar(book: book, document: document, look: look)
@@ -54,6 +55,33 @@ struct ReaderView: View {
                 .id(document.id)
         } else {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// Playback stopped at this chapter's end (going on is off): the next chapter, one click away.
+    @ViewBuilder private func chapterEnded(section: BookSection, look: ReaderLook) -> some View {
+        if state.readerEnded == AppState.readingKey(book.id, section.id), state.readerPlayingItem()?.chapter?.sectionID == section.id,
+           !state.player.isPlaying,
+           let next = ReaderNavigation.nextToContinue(after: section.id, in: book) ?? ReaderNavigation.neighbor(of: section.id, in: book, offset: 1) {
+            Button {
+                Task {
+                    await state.openReaderSection(next.id, bookID: book.id)
+                    if let document = state.readerDocument(bookID: book.id, sectionID: next.id) {
+                        await state.playReader(document, segment: 0, target: nil)
+                    }
+                }
+            } label: {
+                Label("Next: \(next.shortTitle)", systemImage: "arrow.right.circle.fill")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .background(Capsule().fill(look.chrome).shadow(color: .black.opacity(0.18), radius: 6, y: 2))
+                    .overlay(Capsule().strokeBorder(look.hairline))
+                    .foregroundStyle(look.ink)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 16)
+            .help("Play the next chapter (⌘] opens it)")
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }
 
@@ -249,8 +277,8 @@ private struct ReaderToolbar: View {
         HStack(spacing: 12) {
             HStack(spacing: 2) {
                 iconButton("sidebar.leading", help: showsContents ? "Hide contents" : "Show contents") { showsContents.toggle() }
-                iconButton("chevron.left", help: "Previous section", disabled: neighbor(-1) == nil) { go(-1) }
-                iconButton("chevron.right", help: "Next section", disabled: neighbor(1) == nil) { go(1) }
+                iconButton("chevron.left", help: "Previous section (⌘[)", disabled: neighbor(-1) == nil) { go(-1) }
+                iconButton("chevron.right", help: "Next section (⌘])", disabled: neighbor(1) == nil) { go(1) }
             }
             Text(section?.shortTitle ?? "")
                 .font(.system(size: 12))
@@ -282,6 +310,7 @@ private struct ReaderToolbar: View {
                 HStack(spacing: 7) {
                     ForEach(ReaderTheme.allCases) { theme in themeSwatch(theme) }
                 }
+                optionsMenu
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -305,6 +334,22 @@ private struct ReaderToolbar: View {
                 .help("Make the selected sentences the passage on Tune, to try takes of them")
                 .fixedSize()
         }
+    }
+
+    /// ⋯: going on into the next chapter at a chapter's end.
+    private var optionsMenu: some View {
+        Menu {
+            Toggle("Continue to Next Chapter", isOn: Binding(get: { state.readerContinues }, set: { state.setReaderContinues($0) }))
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.system(size: 13))
+                .foregroundStyle(look.ink.opacity(0.75))
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .help("Reading options")
     }
 
     private func neighbor(_ offset: Int) -> BookSection? {

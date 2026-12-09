@@ -191,6 +191,7 @@ extension AppState {
     public func playReader(_ document: ReaderDocument, at seconds: Double, follow: Bool = true) async {
         guard let item = document.item, let audio = document.audio else { return }
         stopLive()
+        readerEnded = nil
         if follow { readerFollow.follow() }
         readerItem = item
         if player.item == item {
@@ -241,23 +242,59 @@ extension AppState {
         }
     }
 
-    /// A chapter the Read page played came to its end: on with the next rendered chapter. The
-    /// page goes with it while it follows the voice.
+    /// A chapter the Read page played came to its end: on with the next chapter (`continueReading`).
     func playbackFinished(_ item: AudioPlayer.Item) {
         guard item == readerItem else { return }
         Task { await continueReading(after: item) }
     }
 
+    /// Goes on into the next chapter with text: its rendered file, else read live. The page goes
+    /// with it when it showed the chapter that ended (and follows the voice again); with going on
+    /// turned off (or nothing next) playback stops and the page offers the next chapter.
     func continueReading(after item: AudioPlayer.Item) async {
-        guard item == readerItem, case .chapter(let bookID, let sectionID) = item, let book = book(id: bookID),
-              let next = ReaderNavigation.nextRendered(after: sectionID, in: book) else { return }
-        let follows = readerFollow.isFollowing && readerSection(of: book)?.id == sectionID
-        await loadReading(bookID: bookID, sectionID: next.id)
-        guard let reading = reading(bookID: bookID, sectionID: next.id), reading.isPlayable else { return }
-        if follows {
-            changeReaderPlace(bookID: bookID) { $0.sectionID = next.id }
-            if let first = reading.segments.first { rememberReaderParagraph(first.paragraphId, bookID: bookID) }
+        guard item == readerItem, let (bookID, sectionID) = item.chapter, let book = book(id: bookID) else { return }
+        let pageShowsEnded = readerSection(of: book)?.id == sectionID
+        let next = ReaderNavigation.nextToContinue(after: sectionID, in: book)
+        guard case .next(let nextID, let movePage) = ReaderAdvance.decide(continues: readerContinues, next: next,
+                                                                          pageShowsEnded: pageShowsEnded) else {
+            readerEnded = Self.readingKey(bookID, sectionID)
+            return
         }
-        await playReader(ReaderDocument(bookID: bookID, reading: reading), at: 0, follow: follows)
+        if movePage {
+            changeReaderPlace(bookID: bookID) { $0.sectionID = nextID }
+            readerFollow.follow()
+        }
+        await loadReader(bookID: bookID, sectionID: nextID)
+        guard item == readerItem, let document = readerDocument(bookID: bookID, sectionID: nextID), document.isPlayable else {
+            readerEnded = Self.readingKey(bookID, sectionID)
+            return
+        }
+        if movePage, let first = document.segments.first { rememberReaderParagraph(first.paragraphId, bookID: bookID) }
+        if document.isLive {
+            await playLive(document, from: SentenceRef(segment: 0, sentence: 0), follow: movePage)
+        } else {
+            await playReader(document, at: 0, follow: movePage)
+        }
+    }
+
+    /// Turns going on into the next chapter on or off (remembered).
+    public func setReaderContinues(_ on: Bool) {
+        readerContinues = on
+        readerMemory.continuesToNextChapter = on
+    }
+
+    // MARK: Chapters by keyboard
+
+    /// The Read page shows a book and has a chapter before (-1) or after (+1) the one it shows.
+    public func canGoToReaderChapter(_ offset: Int) -> Bool {
+        guard page == .book, tab == .read, let book = selectedBook, let section = readerSection(of: book) else { return false }
+        return ReaderNavigation.neighbor(of: section.id, in: book, offset: offset) != nil
+    }
+
+    /// ⌘[ / ⌘] (and the toolbar's arrows): the previous or next section on the Read page.
+    public func goToReaderChapter(_ offset: Int) async {
+        guard let book = selectedBook, let section = readerSection(of: book),
+              let next = ReaderNavigation.neighbor(of: section.id, in: book, offset: offset) else { return }
+        await openReaderSection(next.id, bookID: book.id)
     }
 }
