@@ -1196,12 +1196,9 @@ class RenderPipeline:
         if messages:
             raise PackagingFailed("; ".join(messages))
 
-    def _drop_failures(self, job_id: str, key: str | None = None) -> None:
+    def _drop_failures(self, job_id: str) -> None:
         with self._failures_lock:
-            if key is None:
-                self._failures.pop(job_id, None)
-            else:
-                self._failures.get(job_id, {}).pop(key, None)
+            self._failures.pop(job_id, None)
 
     def _sections(self, ctx: JobContext) -> tuple[object, list[Section]]:
         """The render's sections: fixed by its plan once Extract ran (include flags changed later,
@@ -1370,8 +1367,7 @@ class RenderPipeline:
                 self._report(c, sid, f"Packaging chapter {n + 1} ({sid}) failed: {type(exc).__name__}: {exc}")
 
         def hand_out(c: JobContext, section: Section) -> None:
-            # A chapter handed out again is packaged again: what failed before no longer counts.
-            self._drop_failures(job.id, section.id)
+            # A failure kept for the chapter stays: this may return its still-running task, not a new one.
             pool.submit(job.id, section.id, lambda: package_task(c, section))
 
         # Running again (after a pause, a failure or a restart): failures kept so far were raised already or
@@ -1415,6 +1411,12 @@ class RenderPipeline:
             c.set_current("Packaging the last chapters")
             pool.wait(job.id)
             self._raise_failures(job.id)
+            # A failure cleared when this run started can belong to a task that was still running then (the
+            # hand-out got that task back, not a new one): never finish with a chapter left unpackaged.
+            left = [f"Chapter {targets[s.id][0] + 1} ({s.id}) was not packaged; resume the render to package it again"
+                    for s in sections if not packaged(s.id)]
+            if left:
+                raise PackagingFailed("; ".join(left))
             c.set_current("Building the audiobook (.m4b)")
             # After any background rebuild of the file (and its follow-up), so none lands after this one.
             pool.rebuild_now(str(m4b), lambda: rebuild_m4b(c, final=True))
