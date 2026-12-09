@@ -217,3 +217,22 @@ so updates never prompt.
 
 File layout inside LecternKit, view composition, exact copy beyond the error codes, download
 concurrency (sequential is fine), how the app detects "unreachable" (existing connection state).
+
+## Decisions made in the build (Part 1)
+
+- `local_only` is checked per endpoint and first, before any disk access. Settings compare values, because the app
+  sends its whole form; unchanged folders skip the home check.
+- No remote key on the Studio gives `remote_not_configured`.
+- While `remote.token` exists the service never binds beyond loopback, even with `LECTERN_ALLOW_NONLOCAL=1`.
+- Switching connections clears every per-Studio state, and a Settings draft from the old Studio cannot be saved.
+- The remote key is not accepted locally.
+- 300 MB means 300 MiB.
+- GPU sampled only for remote callers, at most every 2 s (the spec's interval), with `close_fds=False` (cost
+  unmeasured until deploy).
+- Apple Books folders are zipped with `ditto` before upload.
+- The app has no service launch-at-login control to hide.
+- Remote Settings saves leave out the Studio's folder keys (they are read-only remotely).
+- In Settings › Connection, "Connect" applies both modes (it replaces "Apply" for This Mac, so a remote setup can
+  switch back).
+- Answers from a previous connection are dropped (a generation check on every request whose answer is stored).
+- Host suffixes other than `:<digits>` after a loopback host count as remote.
