@@ -12,6 +12,11 @@ actor StubServer {
     private(set) var requests: [URLRequest] = []
     private var replies: [String: Reply] = [:]
     private var failure: URLError?
+    private var hook: (@Sendable (isolated StubServer, URLRequest) -> Void)?
+
+    /// Runs after each request is recorded and before its failure or reply is looked up, so it may change the table
+    /// (`replaceRanged`, `on`) or call `failAll` for that very request.
+    func onRequest(_ hook: @escaping @Sendable (isolated StubServer, URLRequest) -> Void) { self.hook = hook }
 
     func on(_ key: String, status: Int = 200, json: String) { replies[key] = Reply(status: status, body: Data(json.utf8)) }
     func on(_ key: String, status: Int = 200, fixture name: String) throws { replies[key] = Reply(status: status, body: try fixture(name)) }
@@ -45,6 +50,7 @@ actor StubServer {
 
     func handle(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         requests.append(request)
+        hook?(self, request)
         if let failure { throw failure }
         let key = Self.key(of: request)
         let reply = replies[key] ?? Reply(status: 404, body: Data(#"{"detail":"Not Found"}"#.utf8))
