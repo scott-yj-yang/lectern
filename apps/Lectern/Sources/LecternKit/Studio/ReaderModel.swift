@@ -41,13 +41,20 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
     /// nil: light or dark with the app.
     public var theme: ReaderTheme?
     public var textSize: Double
+    /// The voice chapters that aren't rendered are read live with (nil: the book's own, which the
+    /// service picks: its last render or take, else the Studio default).
+    public var liveVoice: String?
+    /// Scroll or Pages (the Text view; the Original view scrolls).
+    public var layout: ReaderLayout
 
     public init(sectionID: String? = nil, view: ReaderViewMode = .text, theme: ReaderTheme? = nil,
-                textSize: Double = ReaderTextSize.standard) {
+                textSize: Double = ReaderTextSize.standard, liveVoice: String? = nil, layout: ReaderLayout = .scroll) {
         self.sectionID = sectionID
         self.view = view
         self.theme = theme
         self.textSize = textSize
+        self.liveVoice = liveVoice
+        self.layout = layout
     }
 
     public init(from decoder: any Decoder) throws {
@@ -56,6 +63,8 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
         view = ((try? c.decodeIfPresent(ReaderViewMode.self, forKey: .view)) ?? nil) ?? .text
         theme = (try? c.decodeIfPresent(ReaderTheme.self, forKey: .theme)) ?? nil
         textSize = ReaderTextSize.clamped(((try? c.decodeIfPresent(Double.self, forKey: .textSize)) ?? nil) ?? ReaderTextSize.standard)
+        liveVoice = (try? c.decodeIfPresent(String.self, forKey: .liveVoice)) ?? nil
+        layout = ((try? c.decodeIfPresent(ReaderLayout.self, forKey: .layout)) ?? nil) ?? .scroll
     }
 }
 
@@ -65,6 +74,7 @@ public final class ReaderMemory {
     public static let placePrefix = "reader.place."
     public static let paragraphPrefix = "reader.paragraph."
     public static let lookKey = "reader.look"
+    public static let continueKey = "reader.continue"
 
     /// nil: kept in memory only (previews, `--demo`, tests).
     private let defaults: UserDefaults?
@@ -91,13 +101,13 @@ public final class ReaderMemory {
         }
         guard let data = value(Self.lookKey) as? Data,
               let look = try? JSONDecoder().decode(ReaderPlace.self, from: data) else { return ReaderPlace() }
-        return ReaderPlace(view: look.view, theme: look.theme, textSize: look.textSize)
+        return ReaderPlace(view: look.view, theme: look.theme, textSize: look.textSize, layout: look.layout)
     }
 
     public func save(_ place: ReaderPlace, bookID: String) {
         guard let data = try? JSONEncoder().encode(place) else { return }
         set(data, Self.placePrefix + bookID)
-        let look = ReaderPlace(view: place.view, theme: place.theme, textSize: place.textSize)
+        let look = ReaderPlace(view: place.view, theme: place.theme, textSize: place.textSize, layout: place.layout)
         if let lookData = try? JSONEncoder().encode(look) { set(lookData, Self.lookKey) }
     }
 
@@ -111,6 +121,12 @@ public final class ReaderMemory {
         set(paragraphID, Self.paragraphPrefix + bookID)
     }
 
+    /// At a chapter's end, go on into the next one (on unless you turned it off).
+    public var continuesToNextChapter: Bool {
+        get { (value(Self.continueKey) as? Bool) ?? true }
+        set { set(newValue, Self.continueKey) }
+    }
+
     /// The book was deleted.
     public func forget(bookID: String) {
         set(nil, Self.placePrefix + bookID)
@@ -119,16 +135,18 @@ public final class ReaderMemory {
 }
 
 /// A chapter as the Read page shows it: its newest rendered file's segments (times on that
-/// file), or the section's text when it has none (nothing to play).
+/// file), or, when it has none, the section's text, read live by Drama 3 (live-reading round).
 public struct ReaderDocument: Equatable, Sendable {
     public var bookID: String
     public var sectionID: String
-    /// Every paragraph in reading order; a rendered chapter's spoken title (`sNN.title`) first
-    /// when it was read.
+    /// Every paragraph in reading order; the spoken title (`sNN.title`) first when a render read
+    /// it, or when the chapter is read live and has one.
     public var segments: [TakeSegment]
     public var audio: ReadingAudio?
     public var timing: ReadingTiming
     public var aligning: Bool
+    /// Nothing rendered: read live, piece by piece (`LivePlan`), sentence by sentence.
+    public var isLive: Bool
 
     public init(bookID: String, reading: SectionReading) {
         self.bookID = bookID
@@ -137,25 +155,37 @@ public struct ReaderDocument: Equatable, Sendable {
         audio = reading.isPlayable ? reading.audio : nil
         timing = reading.timing
         aligning = reading.aligning
+        isLive = false
     }
 
-    /// A chapter that isn't rendered: its text, nothing timed (its sentences can be selected).
-    public init(bookID: String, text: SectionText) {
+    /// A chapter that isn't rendered: its text, read live, its spoken `title` first ("": none), as
+    /// a render reads it. Its sentences can be selected like a rendered chapter's.
+    public init(bookID: String, text: SectionText, title: String) {
         self.bookID = bookID
         sectionID = text.id
-        segments = text.segments
+        let n = title.unicodeScalars.count
+        let heading = TakeSegment(paragraphId: "\(text.id).title", startS: 0, endS: 0, text: title, cues: [], kind: .heading,
+                                  sentences: [TextTiming(start: 0, end: n, t0: 0, t1: 0)])
+        segments = (n > 0 ? [heading] : []) + text.segments
         audio = nil
         timing = .paragraphs
         aligning = false
+        isLive = true
     }
 
-    public var isPlayable: Bool { audio != nil && !segments.isEmpty }
+    public var isPlayable: Bool { (audio != nil || isLive) && !segments.isEmpty }
 
-    /// The player item its times are on (nil: nothing to play).
-    public var item: AudioPlayer.Item? { isPlayable ? .chapter(bookID: bookID, sectionID: sectionID) : nil }
+    /// Played from its rendered file (times on it).
+    var isRendered: Bool { audio != nil && !segments.isEmpty }
+
+    /// The player item it plays as (nil: nothing to play).
+    public var item: AudioPlayer.Item? {
+        guard isPlayable else { return nil }
+        return isLive ? .live(bookID: bookID, sectionID: sectionID) : .chapter(bookID: bookID, sectionID: sectionID)
+    }
 
     /// What its paragraphs' drawings are kept for (a new render or new timings draw them again).
-    public var id: String { "\(bookID)/\(sectionID)/\(audio?.jobId ?? (isPlayable ? "audio" : "text"))" }
+    public var id: String { "\(bookID)/\(sectionID)/\(isLive ? "live" : (audio?.jobId ?? "audio"))" }
 
     /// The spoken title's index (`sNN.title`, sent as a heading): the page shows it as the
     /// chapter heading.
@@ -168,22 +198,40 @@ public struct ReaderDocument: Equatable, Sendable {
         return segments.firstIndex { $0.paragraphId == id }
     }
 
-    /// Where a click plays from: the sentence's start (its paragraph's while only paragraphs are
-    /// timed), else the paragraph's. nil when the chapter has nothing to play.
+    /// Where a click plays from in a rendered chapter: the sentence's start (its paragraph's while
+    /// only paragraphs are timed), else the paragraph's. nil when it has no file to play.
     public func startTime(segment: Int, target: TextTarget?) -> Double? {
-        guard isPlayable, segments.indices.contains(segment) else { return nil }
+        guard isRendered, segments.indices.contains(segment) else { return nil }
         return SeekTarget.time(for: target, in: segments[segment])
     }
 
     /// Where Play starts when nothing is loaded: the paragraph you are reading, else the start.
     public func startTime(fromParagraph id: String?) -> Double {
-        guard isPlayable, let i = index(ofParagraph: id), i > (titleIndex ?? -1) else { return 0 }
+        guard isRendered, let i = index(ofParagraph: id), i > (titleIndex ?? -1) else { return 0 }
         return segments[i].startS
     }
 
-    /// What the text highlights at a time.
+    /// Where a click reads from in a chapter read live: the sentence clicked, else its paragraph's
+    /// first. nil when it isn't read live.
+    public func liveStart(segment: Int, target: TextTarget?) -> SentenceRef? {
+        guard isLive, segments.indices.contains(segment), !segments[segment].sentences.isEmpty else { return nil }
+        if case .sentence(let s)? = target, segments[segment].sentences.indices.contains(s) {
+            return SentenceRef(segment: segment, sentence: s)
+        }
+        return SentenceRef(segment: segment, sentence: 0)
+    }
+
+    /// Where Play reads from in a chapter read live: the paragraph you are reading, else the start
+    /// (its title first).
+    public func liveStart(fromParagraph id: String?) -> SentenceRef {
+        guard let i = index(ofParagraph: id), i > (titleIndex ?? -1) else { return SentenceRef(segment: 0, sentence: 0) }
+        return SentenceRef(segment: i, sentence: 0)
+    }
+
+    /// What the text highlights at a time in its rendered file (a live chapter's cursor comes
+    /// from its `LiveSession`).
     public func cursor(at time: Double) -> PlaybackCursor? {
-        isPlayable ? PlaybackCursor(segments: segments, time: time) : nil
+        isRendered ? PlaybackCursor(segments: segments, time: time) : nil
     }
 
     /// The sentence a click picks (ready for a run of them: the passage picker).
@@ -195,7 +243,7 @@ public struct ReaderDocument: Equatable, Sendable {
 
     /// The paragraph playing at a time (your place moves with the voice while you listen).
     public func paragraphID(at time: Double) -> String? {
-        guard isPlayable, let i = CueLayout.segmentIndex(at: time, in: segments) else { return nil }
+        guard isRendered, let i = CueLayout.segmentIndex(at: time, in: segments) else { return nil }
         return segments[i].paragraphId
     }
 }
@@ -226,11 +274,12 @@ public enum ReaderNavigation {
         return book.firstReadableSection
     }
 
-    /// The next included chapter with a rendered file after this one, in book order (playback
-    /// goes on to it when a chapter ends).
-    public static func nextRendered(after sectionID: String, in book: Book) -> BookSection? {
+    /// The chapter playback goes on to when one ends: the next included section with text, in
+    /// book order; it plays its rendered file, or is read live. Sections switched off for the
+    /// audiobook (front matter, tables) are passed over.
+    public static func nextToContinue(after sectionID: String, in book: Book) -> BookSection? {
         guard let i = book.sections.firstIndex(where: { $0.id == sectionID }) else { return nil }
-        return book.sections[(i + 1)...].first { $0.include && $0.rendered != nil }
+        return book.sections[(i + 1)...].first { $0.include && $0.words > 0 }
     }
 
     /// The section before (-1) or after (+1) this one, for the chapter arrows.
@@ -243,6 +292,20 @@ public enum ReaderNavigation {
     public static func openingParagraph(remembered: String?, sectionID: String) -> String? {
         guard let id = remembered, id.hasPrefix(sectionID + ".") else { return nil }
         return id
+    }
+}
+
+/// What happens when a chapter has played to its end (chapter-to-chapter round).
+public enum ReaderAdvance: Equatable, Sendable {
+    /// Playback stops: going on is turned off, or nothing follows ("Next: …" shows over the page).
+    case stop
+    /// The next chapter plays; the page goes with it when it showed the chapter that ended (even
+    /// if you had scrolled in it), else it stays where you are reading.
+    case next(sectionID: String, movePage: Bool)
+
+    public static func decide(continues: Bool, next: BookSection?, pageShowsEnded: Bool) -> ReaderAdvance {
+        guard continues, let next else { return .stop }
+        return .next(sectionID: next.id, movePage: pageShowsEnded)
     }
 }
 

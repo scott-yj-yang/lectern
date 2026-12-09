@@ -193,3 +193,38 @@ def test_generate_unit_never_sends_a_chunk_without_words(monkeypatch):
                          should_stop=lambda: False)
     assert model.targets == ["[with rising excitement] Passing the Cathedral.", "Gliding water."]
     assert unit.chunks == 2 and len(unit.chunk_starts) == 2
+
+
+# ---- live reading: one chunk (or more) per sentence, each sentence's span in the audio --------
+
+def test_pieces_are_chunked_apart_and_their_spans_returned():
+    model = FakeModel()
+    pieces = ["Few visitors ever see avalanches.", "[pause] ", "In all my mountaineering I have had one ride!"]
+    unit = generate_unit(model, " ".join(pieces), np.zeros(10, np.float32), "ref", pinned=None, previous=None,
+                         should_stop=lambda: False, pieces=pieces, sentence_pause_s=0.0)
+    # Each piece with words is its own chunk (never merged with the next sentence); markup alone is never spoken.
+    assert model.targets == [pieces[0], pieces[2]]
+    assert model.histories[1] == [pieces[0]]                     # history still runs across the pieces
+    sr = 44100
+    chunk_s = 5 * 1024 / sr
+    assert len(unit.piece_spans) == 3
+    assert unit.piece_spans[0] == pytest.approx((0.0, chunk_s))
+    assert unit.piece_spans[1] == pytest.approx((chunk_s, chunk_s))   # nothing said: an empty span where it stands
+    assert unit.piece_spans[2] == pytest.approx((chunk_s, 2 * chunk_s))
+
+
+def test_a_long_piece_spans_all_of_its_chunks():
+    model = FakeModel()
+    long_sentence = "When the avalanche started I threw myself on my back, " * 8 + "and it stopped."
+    unit = generate_unit(model, long_sentence, np.zeros(10, np.float32), "ref", pinned=None, previous=None,
+                         should_stop=lambda: False, pieces=["Short one.", long_sentence], sentence_pause_s=0.6)
+    assert len(model.targets) >= 3 and model.targets[0] == "Short one."
+    (a0, a1), (b0, b1) = unit.piece_spans
+    assert a0 == 0.0 and b0 > a1                                  # the sentence pause sits between them
+    assert b1 == pytest.approx(unit.audio.size / 44100)
+
+
+def test_without_pieces_no_spans():
+    unit = generate_unit(FakeModel(), LONG, np.zeros(10, np.float32), "ref", pinned=None, previous=None,
+                         should_stop=lambda: False)
+    assert unit.piece_spans == []

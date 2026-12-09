@@ -163,10 +163,26 @@ public final class AppState {
     @ObservationIgnored public let readerMemory: ReaderMemory
     /// The chapter the Read page played last: at its end playback goes on to the next one.
     var readerItem: AudioPlayer.Item?
+    /// At a chapter's end, go on into the next one (the reader's ⋯ menu; saved in `readerMemory`).
+    public internal(set) var readerContinues = true
+    /// The chapter ("book/section") whose playback ended without going on: "Next: …" shows over it.
+    public internal(set) var readerEnded: String?
+    /// The Read page shows the book's contents beside the text (its toolbar's first button).
+    public var readerShowsContents = true
+    /// Pages: the chapter ("book/section") to open at its last page (you turned back into it).
+    @ObservationIgnored var readerOpensAtEnd: String?
     /// Chapters already asked to be aligned this session (asked once).
     @ObservationIgnored var alignAsked: Set<String> = []
     /// Align jobs we started, to the reading they time.
     @ObservationIgnored var alignJobs: [String: String] = [:]
+    /// The chapter read live (live-reading round): its pieces, what has come and what is on its way.
+    public var live: LiveSession?
+    /// Requests for the live session's pieces, by piece.
+    @ObservationIgnored var liveRequests: [Int: Task<Void, Never>] = [:]
+    /// Bumped when a live session ends: answers to an older one are dropped.
+    @ObservationIgnored var liveGeneration = 0
+    /// The next chapter's first piece, read ahead near a live chapter's end ("document#piece").
+    @ObservationIgnored var liveAhead: [String: LiveAudio] = [:]
 
     // Jobs and settings
     public var jobs: [String: JobSummary] = [:]
@@ -199,7 +215,9 @@ public final class AppState {
         self.isPreview = preview
         self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : IOKitGPUSource()), history: gpuHistory)
         self.readerMemory = readerMemory ?? ReaderMemory(defaults: preview ? nil : .standard)
+        readerContinues = self.readerMemory.continuesToNextChapter
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }
+        player.onPieceEnded = { [weak self] item, piece in self?.livePieceEnded(item, piece: piece) }
     }
 
     // MARK: - Live updates

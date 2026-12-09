@@ -44,6 +44,31 @@ class FakeEngine(Engine):
         return UnitAudio(audio=audio, sample_rate=self.sample_rate, first=turn, last=turn, chunks=1,
                          chunk_starts=[0.0])
 
+    piece_calls: list = []
+
+    def synthesize_pieces(self, pieces, voice, *, sentence_pause_s=0.0):
+        """Like Drama3Engine.synthesize_pieces: each piece its own audio, joined with the sentence
+        pause, and every piece's (start, end) in the result."""
+        from lectern.studio.synth import UnitAudio, has_words
+
+        FakeEngine.piece_calls.append({"pieces": list(pieces), "voice": voice.id, "sentence_pause_s": sentence_pause_s})
+        out, spans, t = [], [], 0
+        for piece in pieces:
+            if not has_words(piece):
+                spans.append((t / self.sample_rate, t / self.sample_rate))
+                continue
+            if out:
+                gap = np.zeros(int(self.sample_rate * sentence_pause_s), dtype=np.float32)
+                out.append(gap)
+                t += len(gap)
+            audio = self.synthesize(piece, voice)
+            spans.append((t / self.sample_rate, (t + len(audio)) / self.sample_rate))
+            out.append(audio)
+            t += len(audio)
+        audio = np.concatenate(out) if out else np.zeros(0, dtype=np.float32)
+        return UnitAudio(audio=audio, sample_rate=self.sample_rate, first=None, last=None, chunks=len(out),
+                         chunk_starts=[s for s, _ in spans], piece_spans=spans)
+
     def synthesize(self, text, voice):
         FakeEngine.calls.append((voice.id if voice else "design", text))
         if text.startswith("SILENT"):
@@ -112,6 +137,7 @@ def settings(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(runtime_mod.psutil, "virtual_memory", lambda: type("VM", (), {"available": 10**12, "total": 10**12})())
     FakeEngine.calls = []
     FakeEngine.unit_calls = []
+    FakeEngine.piece_calls = []
     return load_settings(cfg)
 
 

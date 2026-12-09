@@ -17,7 +17,7 @@ struct ReaderOriginalView: View {
         let text = document.map { TimedText(id: $0.id, segments: $0.segments, audio: $0.item) }
         let playing = text.map { $0.isLoaded(in: player) && player.isPlaying } ?? false
         TimelineView(.animation(minimumInterval: 1.0 / 10, paused: !playing)) { _ in
-            let cursor = text?.cursor(in: player)
+            let cursor = document.flatMap { state.readerCursor(for: $0) }
             BookPageView(
                 bookID: book.id, sectionID: section.id, sync: ReaderPageSync(document: document),
                 highlight: ReaderPageHighlight(cursor: cursor, document: document), following: state.readerFollow.isFollowing,
@@ -32,9 +32,8 @@ struct ReaderOriginalView: View {
     private func handle(_ event: BookPageView.Event) {
         switch event {
         case .play(let pid, let sentence):
-            guard let document, let i = document.index(ofParagraph: pid),
-                  let start = document.startTime(segment: i, target: sentence.map { .sentence($0) }) else { return }
-            Task { await state.playReader(document, at: start) }
+            guard let document, let i = document.index(ofParagraph: pid) else { return }
+            Task { await state.playReader(document, segment: i, target: sentence.map { .sentence($0) }) }
         case .scrolled:
             state.readerFollow.userScrolled()
         case .top(let pid):

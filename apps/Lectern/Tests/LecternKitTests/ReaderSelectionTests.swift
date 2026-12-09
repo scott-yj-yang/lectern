@@ -35,7 +35,7 @@ struct ReaderSelectionTests {
         state.changeReaderSelection(rendered) { $0.click(ref(1, 0), extend: false) }
         #expect(state.readerSelection(for: rendered)?.range == SentenceRange(ref(1, 0)))
         // The same chapter as text only (another layout of segments) has no selection.
-        let text = ReaderDocument(bookID: bookID, text: try #require(state.sectionText(bookID: bookID, sectionID: "s05")))
+        let text = ReaderDocument(bookID: bookID, text: try #require(state.sectionText(bookID: bookID, sectionID: "s05")), title: "")
         #expect(state.readerSelection(for: text) == nil)
         #expect(state.readerSelectedSentences(in: text) == nil)
         state.clearReaderSelection()
@@ -43,8 +43,8 @@ struct ReaderSelectionTests {
     }
 
     @Test func aChapterThatIsntRenderedCanBeSelected() throws {
-        let doc = ReaderDocument(bookID: PreviewData.bookID, text: PreviewData.bigTreesText)
-        #expect(!doc.isPlayable)
+        let doc = ReaderDocument(bookID: PreviewData.bookID, text: PreviewData.bigTreesText, title: "")
+        #expect(doc.isLive)                                      // read live; ⇧-click and drags still select
         #expect(doc.segments.allSatisfy { !$0.sentences.isEmpty })
         #expect(doc.sentence(segment: 1, target: .sentence(2)) == ref(1, 2))
         let section = try #require(PreviewData.book.sections.first { $0.id == "s09" })

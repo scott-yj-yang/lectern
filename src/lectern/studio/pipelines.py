@@ -175,6 +175,7 @@ class StudioServices:
     checker: object
     manager: object = None
     aligner: object = None
+    live: object = None            # live.LiveReader: the Read page's live pieces (set by the app)
     palette_path: Path = PROJECT_ROOT / "config" / "cues.toml"
     results_dir: Path = PROJECT_ROOT / "results"
     _palette: Palette | None = None

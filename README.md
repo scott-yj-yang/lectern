@@ -111,10 +111,16 @@ folder or the `.m4b` in Books, or delete.
 
 **Read along.** Read the book in the app — the extracted text in a calm serif column, or the
 EPUB's original pages — and click any sentence of a rendered chapter to hear the audiobook from
-there, with the sentence and word highlighted and the page following the voice. Select a few
-sentences and *Tune This Passage* takes them straight to Tune.
+there, with the sentence and word highlighted and the page following the voice. A chapter that
+isn't rendered yet plays too: Drama 3 reads it live, like OpenReader in Zotero (no LLM, no job;
+renders pause while you listen). At a chapter's end it goes on into the next one. Scroll, or turn
+**Pages** like in Books — two side by side on a wide window, turned with the arrow keys, a swipe or
+a click in the margin, and turned for you as the voice reads. Select a few sentences and *Tune
+This Passage* takes them straight to Tune.
 
 <p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the contents with rendered chapters marked, the chapter text with the sentence and word being read highlighted, and the chapter's player"></p>
+
+<p align="center"><img src="docs/images/read-pages.png" width="860" alt="The Read page in Pages: the chapter as two pages side by side, the sentence and word being read highlighted, page numbers under the pages"></p>
 
 Under the hood: cue calibration measured on this Mac (which cues Drama 3 actually honors), a
 Whisper check of every paragraph (regenerated once above 12 % word errors), word timings from a

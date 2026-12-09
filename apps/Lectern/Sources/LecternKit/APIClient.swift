@@ -218,6 +218,16 @@ public actor APIClient {
         try await send(JobSummary.self, "POST", "/studio/books/\(bookID)/sections/\(sectionID)/align", json: Empty())
     }
 
+    /// Reads sentences [startSentence, endSentence) of a paragraph (or the spoken title, `sNN.title`)
+    /// now (live reading): Drama 3 on the service's interactive lane, like OpenReader. `voice` nil:
+    /// the book's voice. Long timeout: Drama 3 may have to load first (and a render's LLM unload).
+    public func live(bookID: String, sectionID: String, paragraphID: String, startSentence: Int, endSentence: Int,
+                     voice: String?) async throws -> LivePiece {
+        try await send(LivePiece.self, "POST", "/studio/books/\(bookID)/sections/\(sectionID)/live",
+                       json: LiveBody(paragraphId: paragraphID, startSentence: startSentence, endSentence: endSentence, voice: voice),
+                       timeout: 300)
+    }
+
     /// A book page or one of its EPUB resources (`/studio/books/{id}/pages/{sid}`,
     /// `/studio/books/{id}/epub/{path}`), for the Read page's Original view.
     public func bookResource(path: String) async throws -> BookResource {
@@ -386,6 +396,7 @@ public struct BookResource: Sendable, Equatable {
 // MARK: - Request bodies
 
 private struct Empty: Encodable {}
+private struct LiveBody: Encodable { let paragraphId: String; let startSentence: Int; let endSentence: Int; let voice: String? }
 private struct ImportBody: Encodable { let path: String }
 private struct IncludeBody: Encodable { let include: [String: Bool] }
 private struct TakeBody: Encodable { let passage: Passage; let settings: StyleSettings }
