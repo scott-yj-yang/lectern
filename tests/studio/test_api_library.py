@@ -168,3 +168,13 @@ def test_a_scan_and_an_import_leave_apple_books_untouched(lib_api):
     c.post(f"/studio/discovered/{c.get('/studio/library').json()['items'][0]['key']}/import")
     c.get(f"/studio/discovered/{c.get('/studio/library').json()['items'][0]['key']}/cover")
     assert {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in ab.rglob("*")} == before
+
+
+def test_a_failed_scan_answers_plainly_and_logs_no_path(lib_api, monkeypatch, caplog):
+    c, tmp_path, ab = lib_api
+    def boom():
+        raise PermissionError(13, "Permission denied", str(ab / "Secret Title.epub"))
+    monkeypatch.setattr(c.app.state.studio.discovery, "scan_now", boom)
+    r = c.post("/studio/discovery/scan")
+    assert r.status_code == 500 and "Secret" not in r.text and r.json()["error"]["code"] == "scan_failed"
+    assert "Secret Title" not in caplog.text

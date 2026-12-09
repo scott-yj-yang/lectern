@@ -201,6 +201,15 @@ def _current_stamp(path: Path, kind: str, prev: dict) -> list[int] | None:
     return _stat_key(path)
 
 
+def _safe_stamp(path: Path, kind: str, prev: dict) -> list[int] | None:
+    """The entry's stamp now, or None when it can't be had (one unreadable book never stops a scan: it is
+    read again, and listed as unreadable if that fails too)."""
+    try:
+        return _current_stamp(path, kind, prev)
+    except OSError:
+        return None
+
+
 def _listing(folder: Path) -> list[tuple[str, str, Path]]:
     """(name, kind, path) for each entry a scan looks at. Raises OSError when the folder can't be listed."""
     real: list[tuple[str, str, Path]] = []
@@ -288,7 +297,7 @@ def scan(folder: Path, previous: dict | None, *, books: list[dict], keep: set[st
         reuse = (prev is not None and prev.get("stamp") is not None and prev.get("availability") != "missing"
                  and (prev.get("availability") == "in_icloud") == (kind == "placeholder")
                  and (kind == "placeholder" or prev.get("kind") == parsed_kind)
-                 and _current_stamp(path, kind, prev) == prev["stamp"])
+                 and _safe_stamp(path, kind, prev) == prev["stamp"])
         fields = {k: prev.get(k) for k in _PARSED} if reuse else _parse(path, name, kind, read)
         entries[eid] = {"name": name, **fields,
                         "first_seen": prev.get("first_seen", now) if prev else now, "last_seen": now,

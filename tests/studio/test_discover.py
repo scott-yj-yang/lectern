@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import time
@@ -145,6 +146,22 @@ def test_a_downloaded_placeholder_is_read_as_a_book(tmp_path):
     make_epub_folder(ab, [("C", ["x."])], name="Cloud.epub", title="Cloud")
     e = _scan(ab, first, now=200.0)["entries"][entry_id("Cloud.epub")]
     assert (e["availability"], e["kind"], e["title"], e["first_seen"]) == ("available", "epub_folder", "Cloud", 100.0)
+
+
+def test_one_book_that_cannot_be_stat_ed_does_not_stop_the_scan(tmp_path):
+    ab = make_apple_books(tmp_path)
+    locked = make_epub_folder(ab, [("C", ["x."])], name="A.epub")
+    make_epub_folder(ab, [("C", ["x."])], name="B.epub")
+    first = _scan(ab)
+    os.chmod(locked / "OEBPS", 0)
+    try:
+        second = _scan(ab, first, now=200.0)
+    finally:
+        os.chmod(locked / "OEBPS", 0o755)
+    assert second["scan_error"] is None
+    assert second["entries"][entry_id("A.epub")]["availability"] == "unreadable"
+    assert second["entries"][entry_id("B.epub")]["availability"] == "available"
+    assert _scan(ab, second)["entries"][entry_id("A.epub")]["availability"] == "available"   # and it recovers
 
 
 def test_a_cover_outside_the_book_is_ignored(tmp_path):
