@@ -51,6 +51,7 @@ STUDIO_DEFAULTS: dict[str, Any] = {
     "discover_apple_books": True,   # list the books in Apple Books' iCloud folder (read only; imported on open)
     "apple_books_dir": "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents",
     "discover_interval_s": 300,     # how often discovery looks at that folder again
+    "package_workers": 6,           # chapters packaged at once (repackaging); clamped to 1-16
 }
 
 

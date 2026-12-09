@@ -34,6 +34,7 @@ from .assemble import audio_encoding, concat, encode_m4a, build_m4b, flac_sample
 from .checks import compare, speech_failed, word_error_rate
 from .cues import Cue, Palette, escape_book_text, load_palette, normalize_protected, render_tts_text
 from .enrich import Enricher, cue_density, make_windows
+from .packaging import PackagePool
 from .jobs import TERMINAL, JobContext, JobRecord, Step, StepInterrupted
 from .synth import Turn
 from .textmodel import WORDS_PER_MINUTE, Paragraph, Section
@@ -227,6 +228,8 @@ class StudioServices:
     _palette: Palette | None = None
     _take_lock: threading.Lock = field(default_factory=threading.Lock)
     _checks_cache: dict = field(default_factory=dict)
+    _package_pool: object = None
+    _package_lock: threading.Lock = field(default_factory=threading.Lock)
 
     @property
     def studio(self) -> dict:
@@ -255,6 +258,13 @@ class StudioServices:
         if vid not in self.settings.voices:
             raise ValueError(f"unknown voice {vid!r}")
         return self.settings.voices[vid]
+
+    def package_pool(self) -> PackagePool:
+        with self._package_lock:
+            if self._package_pool is None:
+                workers = min(16, max(1, int(self.studio.get("package_workers", 6))))
+                self._package_pool = PackagePool(workers)
+            return self._package_pool
 
     def output_folder(self, author: str, title: str) -> Path:
         name = _safe_name(f"{author} – {title}")
