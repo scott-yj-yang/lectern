@@ -59,3 +59,9 @@ def make_epub_folder(tmp_path: Path, chapters: list[tuple[str, list[str]]], *, n
 @pytest.fixture
 def epub_factory(tmp_path):
     return lambda chapters, **kw: make_epub(tmp_path, chapters, **kw)
+
+
+@pytest.fixture
+def store(tmp_path):
+    from lectern.studio.store import Store
+    return Store(tmp_path / "studio")

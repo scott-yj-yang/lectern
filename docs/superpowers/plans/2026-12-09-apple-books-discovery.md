@@ -181,7 +181,7 @@ git commit -m "ingest: OPF helpers that read an unpacked EPUB without packing it
     - `tags() -> list[str]`: the union, sorted case-insensitively.
   - A record whose status is None, whose tags are empty and whose `last_opened_at` is None is not stored.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_status_and_tags_round_trip(store):
@@ -227,21 +227,21 @@ def test_empty_records_are_not_kept(store):
 
 The `store` fixture is `Store(tmp_path / "studio")`. Add it to `tests/studio/conftest.py` if no equivalent exists.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run pytest -q tests/studio/test_library.py`
 Expected: FAIL (`ModuleNotFoundError: lectern.studio.library`).
 
-- [ ] **Step 3: Implement `library.py`**
+- [x] **Step 3: Implement `library.py`**
 
 Every method reads, changes and writes the file inside the lock (read-modify-write never happens outside it).
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: `uv run pytest -q tests/studio/test_library.py`
 Expected: 5 passed.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/lectern/studio/library.py tests/studio/test_library.py tests/studio/conftest.py
