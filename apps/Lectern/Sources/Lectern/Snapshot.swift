@@ -102,6 +102,20 @@ enum Snapshot {
                 window.setContentSize(NSSize(width: 1240, height: 1180))
                 state.goRendering()
                 await shot("studio-rendering")
+                // Every render paused by you: the first shows with its Resume button; Resume All.
+                if demo, appearance == .aqua {
+                    let saved = (state.queue, state.jobs)
+                    var q = state.liveQueue
+                    q.held = false
+                    for i in q.jobs.indices {
+                        q.jobs[i].job.status = .paused
+                        q.jobs[i].job.pauseReason = .user
+                        state.jobs[q.jobs[i].id] = q.jobs[i].job
+                    }
+                    state.queue = q
+                    await shot("studio-rendering-paused")
+                    (state.queue, state.jobs) = saved
+                }
                 window.setContentSize(NSSize(width: 1240, height: 740))
                 state.goLibrary()
                 state.librarySelection = [PreviewData.bookID, PreviewData.secondBook.id]

@@ -98,7 +98,10 @@ between two paragraphs. The **Rendering** page (sidebar, with a live badge) show
   Drag a row (or use the arrows, *Run Next*, *Remove*) to reorder; the running render always
   finishes first. Pause one render (*Paused by you*: it is skipped and has no times until you
   resume it) or the whole queue with **Pause Queue** — the paragraph being read finishes, then
-  nothing new starts until *Resume Queue*. The queue and its pause survive restarts.
+  nothing new starts until *Resume Queue*. The queue and its pause survive restarts. When you
+  paused every render, the first one shows at the top with its **Resume** button and the page's
+  button becomes **Resume All** (each render goes back in line where it was and picks up at the
+  paragraph where it stopped).
 * **History** — renders that finished, failed or were cancelled, with their report.
 
 The panel in the menu bar shows the same: the running render, GPU %, and *Then 2 more · all

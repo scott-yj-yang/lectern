@@ -21,14 +21,39 @@ extension JobSummary {
     public var isQueueKind: Bool { kind == .render || kind == .calibrate }
 }
 
+/// The Rendering page's queue button.
+public enum QueueControl: Equatable, Sendable {
+    /// "Pause Queue": the running render stops after its paragraph; nothing new starts.
+    case pauseQueue
+    /// "Resume Queue": undoes Pause Queue.
+    case resumeQueue
+    /// "Resume All": every render you paused (Pause on each job) goes back in line.
+    case resumeAll
+}
+
 extension RenderQueue {
     /// The jobs under way at the top of the queue (or stopped there by "Pause Queue", which go on
     /// first when you resume): nothing is moved above them.
     public var pinnedIDs: Set<String> { Set(jobs.prefix { $0.job.isUnderWay || $0.job.pauseReason == .held }.map(\.id)) }
 
     /// What the Rendering page shows as "now": the first job not paused by you (the running one,
-    /// or the one "Pause Queue" stopped, or the next to start).
-    public var current: QueuedJob? { jobs.first { !$0.job.isPausedByUser } }
+    /// or the one "Pause Queue" stopped, or the next to start). When you paused every one: the
+    /// first of them, so its Resume button is where you look.
+    public var current: QueuedJob? { jobs.first { !$0.job.isPausedByUser } ?? jobs.first }
+
+    /// The renders you paused, in run order.
+    public var pausedByUser: [QueuedJob] { jobs.filter { $0.job.isPausedByUser } }
+
+    /// Renders are queued and you paused every one: nothing starts until you resume one.
+    public var allPausedByUser: Bool { !jobs.isEmpty && jobs.allSatisfy { $0.job.isPausedByUser } }
+
+    /// The Rendering page's queue button: what gets renders going again, else Pause Queue.
+    /// Held comes first: with the queue held, resuming the renders you paused would start nothing.
+    public var control: QueueControl? {
+        guard !jobs.isEmpty else { return nil }
+        if held { return .resumeQueue }
+        return allPausedByUser ? .resumeAll : .pauseQueue
+    }
 
     /// Everything else, in run order.
     public var upNext: [QueuedJob] {
@@ -266,6 +291,7 @@ public enum QueueText {
         guard let queue, !queue.jobs.isEmpty else { return "Nothing is rendering" }
         var text = "\(queue.jobs.count) render\(queue.jobs.count == 1 ? "" : "s")"
         if queue.held { return text + " · queue paused" }
+        if queue.allPausedByUser { return text + (queue.jobs.count == 1 ? " · paused by you" : " · all paused by you") }
         if let finish = queue.estFinishAt { text += " · queue finishes ≈ \(Format.clockTime(finish, now: now, calendar: calendar, locale: locale))" }
         return text
     }

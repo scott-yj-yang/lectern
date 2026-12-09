@@ -42,26 +42,34 @@ struct RenderingView: View {
                 Text(QueueText.summary(queue, now: state.now)).font(.system(size: 12.5)).foregroundStyle(.secondary)
             }
             Spacer()
-            if !queue.jobs.isEmpty { QueueHoldButton(held: queue.held) }
+            if let control = queue.control { QueueControlButton(control: control) }
         }
         .accessibilityElement(children: .contain)
     }
 }
 
-/// "Pause Queue" / "Resume Queue".
-private struct QueueHoldButton: View {
+/// "Pause Queue" / "Resume Queue" / "Resume All" (every render paused by you).
+private struct QueueControlButton: View {
     @Environment(AppState.self) private var state
-    var held: Bool
+    var control: QueueControl
 
     var body: some View {
-        Button {
-            Task { await state.setQueueHeld(!held) }
-        } label: {
-            Label(held ? "Resume Queue" : "Pause Queue", systemImage: held ? "play.fill" : "pause.fill")
+        switch control {
+        case .pauseQueue:
+            Button { Task { await state.setQueueHeld(true) } } label: { Label("Pause Queue", systemImage: "pause.fill") }
+                .controlSize(.regular)
+                .help("The render stops after its paragraph and nothing new starts until you resume (takes still run)")
+        case .resumeQueue:
+            Button { Task { await state.setQueueHeld(false) } } label: { Label("Resume Queue", systemImage: "play.fill") }
+                .controlSize(.regular)
+                .buttonStyle(.borderedProminent)
+                .help("Go on with the render that stopped and the ones after it")
+        case .resumeAll:
+            Button { Task { await state.resumeAll() } } label: { Label("Resume All", systemImage: "play.fill") }
+                .controlSize(.regular)
+                .buttonStyle(.borderedProminent)
+                .help("Resume every render you paused, in queue order; each picks up where it stopped")
         }
-        .controlSize(.regular)
-        .help(held ? "Go on with the render that stopped and the ones after it"
-                   : "The render stops after its paragraph and nothing new starts until you resume (takes still run)")
     }
 }
 
@@ -163,6 +171,7 @@ private struct NowRenderingCard: View {
     }
 
     private func heading(_ job: JobSummary) -> String {
+        if job.isPausedByUser { return "Paused" }
         if job.status == .running || job.status == .waiting || job.status == .paused { return "Now rendering" }
         if job.pauseReason == .held { return "Stopped" }
         return "Next up"
@@ -201,6 +210,8 @@ private struct NowRenderingCard: View {
             return "Queue paused: this render starts when you resume the queue."
         }
         switch job.status {
+        case .paused where job.pauseReason == .user:
+            return "Paused by you. Resume picks it up at the paragraph where it stopped."
         case .paused where job.pauseReason == .zotero: return "Paused: you're reading in Zotero. It picks up after a quiet minute."
         case .waiting: return PauseText.describe(job)
         case .paused: return PauseText.describe(job)
@@ -269,7 +280,10 @@ private struct NowRenderingCard: View {
 
     private func actions(_ job: JobSummary, book: Book?) -> some View {
         HStack(spacing: 8) {
-            if job.status == .paused || job.isPausedByUser {
+            if job.isPausedByUser {
+                Button { Task { await state.resume(job) } } label: { Label("Resume", systemImage: "play.fill") }
+                    .buttonStyle(.borderedProminent)
+            } else if job.status == .paused {
                 Button { Task { await state.resume(job) } } label: { Label("Resume", systemImage: "play.fill") }
             } else if job.status.isActive {
                 Button { Task { await state.pause(job) } } label: { Label("Pause", systemImage: "pause.fill") }
@@ -544,7 +558,7 @@ private struct QueueCard: View {
     var body: some View {
         let upNext = queue.upNext
         RenderingCard(title: "Up next", detail: detail(upNext)) {
-            if queue.held { QueueHoldButton(held: true).controlSize(.small) }
+            if queue.held { QueueControlButton(control: .resumeQueue).controlSize(.small) }
         } content: {
             VStack(alignment: .leading, spacing: 6) {
                 if queue.held {
