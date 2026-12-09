@@ -468,9 +468,11 @@ def test_sections_say_what_is_queued_rendered_and_needs_attention(api, monkeypat
 
     def broken(*a, **k):
         raise RuntimeError("disk full")
-    monkeypatch.setattr(pipelines, "encode_m4a", broken)
+    monkeypatch.setattr(pipelines, "package_chapter_file", broken)
     job2 = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s02"]}).json()
-    assert _wait_job(c, job2["id"], timeout=60)["status"] == "failed"
+    failed = _wait_job(c, job2["id"], timeout=60)
+    assert failed["status"] == "failed" and failed["message"].startswith("PackagingFailed")
+    assert "disk full" in failed["message"]
     s02 = {s["id"]: s for s in c.get(f"/studio/books/{book['id']}").json()["sections"]}["s02"]
     assert s02["render_state"]["state"] == "failed" and "disk full" in s02["render_state"]["message"]
 

@@ -71,6 +71,21 @@ class NotRendered(Exception):
     """The chapter has no rendered file (yet, or any more)."""
 
 
+class PackagingFailed(RuntimeError):
+    """A render's chapter (or its .m4b) failed while packaged in the background; raised by the render's next
+    step, so the job fails as before and Resume packages the chapter again."""
+
+
+def _known(manager, job_id: str) -> bool:
+    """Whether the manager still knows the job (False once its book was deleted: writing anything of it
+    then would bring its removed folder back)."""
+    try:
+        manager.job(job_id)
+    except KeyError:
+        return False
+    return True
+
+
 # ---- units ------------------------------------------------------------------------------
 
 @dataclass
@@ -799,8 +814,9 @@ class StudioServices:
         return self.store.reingest_book(book_id)
 
     def delete_book(self, book_id: str, wait_s: float = 30.0) -> None:
-        """Cancel the book's jobs and remove the book with its takes, jobs and narrated units
-        (finished audiobooks in the output folder are left alone)."""
+        """Cancel the book's jobs, wait (up to `wait_s`) until they and their background packaging have let go,
+        and remove the book with its takes, jobs and narrated units (finished audiobooks in the output folder
+        are left alone)."""
         jobs = [j for j in self.manager.jobs() if j.book_id == book_id]
         for j in jobs:
             self.manager.cancel(j.id)
@@ -810,6 +826,22 @@ class StudioServices:
         deadline = time.monotonic() + wait_s
         while (active := self.manager.active()) is not None and active.id in ids and time.monotonic() < deadline:
             time.sleep(0.05)
+        # Their chapters packaged in the background write the job's records too: let them finish, and no
+        # background rebuild of the book's .m4b be queued or running (its failure would be reported on the job).
+        pool = self._package_pool
+        if pool is not None:
+            for j in jobs:
+                pool.wait(j.id, timeout=max(0.0, deadline - time.monotonic()))
+            keys: list[str] = []
+            try:
+                keys.append(str(self.m4b_path(self.store.book(book_id))))
+                output = self.store.book_meta(book_id).get("output") or {}
+            except KeyError:
+                output = {}
+            if output.get("m4b") and str(output["m4b"]) not in keys:
+                keys.append(str(output["m4b"]))
+            for key in keys:
+                pool.rebuild_now(key, lambda: None)
         for j in jobs:
             self.manager.forget(j.id)
             shutil.rmtree(self.store.path(f"jobs/{j.id}"), ignore_errors=True)
@@ -1137,8 +1169,39 @@ class TakePipeline:
 # ---- render --------------------------------------------------------------------------
 
 class RenderPipeline:
+    """A book's chapters: extract, enrich in batches, narrate every unit; each narrated chapter is handed to the
+    packaging pool (`package:{sid}`) and packaged there while the next one is narrated, then marked done and the
+    .m4b rebuilt in the background; `package:m4b` packages whatever is left and builds the .m4b once more."""
+
     def __init__(self, services: StudioServices):
         self.s = services
+        # What failed in the background, per job id and key (a chapter's section id, or "m4b"), across runs of
+        # the job: raised by its next step.
+        self._failures: dict[str, dict[str, str]] = {}
+        self._failures_lock = threading.Lock()
+
+    def _report(self, c: JobContext, key: str, message: str) -> None:
+        """A background failure (called while handling it): logged with ids only, kept for the job's next step
+        and shown on the job at once; only logged for a job the manager no longer knows (book deleted)."""
+        log.exception("job %s: background packaging (%s) failed", c.job.id, key)
+        if not _known(self.s.manager, c.job.id):
+            return
+        with self._failures_lock:
+            self._failures.setdefault(c.job.id, {})[key] = message
+        c.emit(message)
+
+    def _raise_failures(self, job_id: str) -> None:
+        with self._failures_lock:
+            messages = list(self._failures.pop(job_id, {}).values())
+        if messages:
+            raise PackagingFailed("; ".join(messages))
+
+    def _drop_failures(self, job_id: str, key: str | None = None) -> None:
+        with self._failures_lock:
+            if key is None:
+                self._failures.pop(job_id, None)
+            else:
+                self._failures.get(job_id, {}).pop(key, None)
 
     def _sections(self, ctx: JobContext) -> tuple[object, list[Section]]:
         """The render's sections: fixed by its plan once Extract ran (include flags changed later,
@@ -1207,7 +1270,16 @@ class RenderPipeline:
         align = bool(self.s.studio.get("align_renders", False))
         plans = {s.id: render_units(s, cues, settings, self.s.section_breaks(book.id, s)) for s in sections}
         folder = self.s.output_folder(book.author, book.title)
-        chapter_files: list[tuple[Path, str]] = []
+        pool, m4b = self.s.package_pool(), self.s.m4b_path(book)
+        gaps = {s.id: chapter_gaps(plans[s.id]) for s in sections}
+        # Each chapter's place in the render, its file and its track number: numbered by its place among the
+        # book's readable sections, so partial renders line up.
+        planned = {s.id for s in sections}
+        targets: dict[str, tuple[int, Path, int]] = {}
+        for n, section in enumerate(sections):
+            number = _chapter_number(book, section.id, planned)
+            name = _safe_name(f"{number:02d} – {section.title or section.label or section.id}") + ".m4a"
+            targets[section.id] = (n, folder / name, number)
 
         def rebuild_m4b(c: JobContext, *, final: bool) -> None:
             # The .m4b always covers the whole book: every readable chapter that has been rendered
@@ -1232,11 +1304,90 @@ class RenderPipeline:
                 if not complete:
                     c.emit(f"The .m4b has {len(files)} of {wanted} chapters; render the rest to complete it")
 
+        def current(record: dict | None, sid: str) -> bool:
+            """Whether a package record describes the file this render makes of the chapter now."""
+            return bool(record) and (record.get("layout") == PAUSE_LAYOUT and record.get("encoding") == audio_encoding()
+                                     and record.get("gaps") == [round(float(g), 6) for g in gaps[sid]])
+
+        def chapter_file(sid: str) -> Path:
+            """Where the chapter's file is: the one recorded once it was done (numbers shift when the readable
+            sections change), else where this render puts it."""
+            n, path, _number = targets[sid]
+            recorded = job.chapters[n].get("file")
+            return Path(recorded) if recorded else path
+
+        def packaged(sid: str) -> bool:
+            """Done, its file in place and its package record current: nothing left to package."""
+            return (job.chapters[targets[sid][0]].get("status") == "done" and chapter_file(sid).exists()
+                    and current(self.s.package_record(job.id, sid), sid))
+
+        def save(c: JobContext) -> None:
+            for _attempt in range(4):
+                try:
+                    c.save()
+                    return
+                except RuntimeError:     # the job thread changed the record while it was being serialized
+                    continue
+            log.warning("job %s: not saved from the packaging pool; its next step saves it", c.job.id)
+
+        def background_rebuild(c: JobContext) -> None:
+            try:
+                rebuild_m4b(c, final=False)
+            except Exception as exc:  # noqa: BLE001 - reported on the job, raised by its next step
+                self._report(c, "m4b", f"Updating the audiobook (.m4b) failed: {type(exc).__name__}: {exc}")
+
+        def package_task(c: JobContext, section: Section) -> None:
+            # A pool thread, while the job thread narrates: never change the record's dicts in place (the job
+            # thread serializes them); replace the chapter's dict and rebind `output` instead.
+            sid = section.id
+            n, _path, number = targets[sid]
+            units, units_dir = plans[sid], jdir / "units" / sid
+            try:
+                record = self.s.package_record(c.job.id, sid)
+                out = chapter_file(sid)
+                if current(record, sid) and out.exists():
+                    if c.job.chapters[n].get("status") == "done":
+                        return
+                    duration = float(record["duration_s"])
+                else:
+                    made = package_chapter_file([units_dir / f"{u.file_stem}.flac" for u in units], gaps[sid], out,
+                                                title=section.spoken_title or section.title, album=book.title,
+                                                artist=book.author, track=number, previous=record)
+                    if not _known(self.s.manager, c.job.id):
+                        return
+                    self.s.write_package_record(c.job.id, sid, gaps[sid], made.duration_s, c.job.id,
+                                                loudness=made.loudness)
+                    duration = made.duration_s
+                if not _known(self.s.manager, c.job.id):
+                    return
+                c.job.chapters[n] = {**c.job.chapters[n], "status": "done", "progress": 1.0,
+                                     "duration_s": round(duration, 1), "file": str(out), "finished_at": time.time(),
+                                     **chapter_checks(store, units, units_dir)}
+                c.job.output = {**c.job.output, "folder": str(folder)}
+                save(c)
+                pool.rebuild(str(m4b), lambda: background_rebuild(c))
+            except Exception as exc:  # noqa: BLE001 - reported on the job, raised by its next step
+                self._report(c, sid, f"Packaging chapter {n + 1} ({sid}) failed: {type(exc).__name__}: {exc}")
+
+        def hand_out(c: JobContext, section: Section) -> None:
+            # A chapter handed out again is packaged again: what failed before no longer counts.
+            self._drop_failures(job.id, section.id)
+            pool.submit(job.id, section.id, lambda: package_task(c, section))
+
+        # Running again (after a pause, a failure or a restart): failures kept so far were raised already or
+        # came while the job was stopped (their events are on it), and every chapter they concern is handed
+        # out again here or by package:m4b. A hand-off marks `package:{sid}` done, not the chapter.
+        self._drop_failures(job.id)
+        for section in sections:
+            if f"package:{section.id}" in job.done and job.chapters[targets[section.id][0]].get("status") != "done":
+                hand_out(ctx, section)
+
         for n, section in enumerate(sections):
             units = plans[section.id]
             units_dir = jdir / "units" / section.id
             for i, unit in enumerate(units):
                 def narrate(c: JobContext, section=section, units=units, i=i, units_dir=units_dir, n=n):
+                    self._raise_failures(job.id)
                     c.set_current(f"Ch. {section.label.replace('Chapter ', '') + ' · ' if section.label else ''}"
                                   f"{section.title}")
                     meta = narrate_unit(self.s, c, units, i, units_dir, settings.get("voice"), priority=1,
@@ -1249,31 +1400,25 @@ class RenderPipeline:
                     c.set_eta(max(0, total_words - done_words) * _seconds_per_word(c.job))
                 yield Step("narrate", f"narrate:{section.id}:{unit.key}", narrate, "tts")
 
-            # Package each chapter as soon as it is narrated, so it can be played right away.
-            # Numbered by its place among the book's readable sections, so partial renders line up.
-            number = _chapter_number(book, section.id, {x.id for x in sections})
-            name = _safe_name(f"{number:02d} – {section.title or section.label or section.id}") + ".m4a"
-            path = folder / name
-            chapter_files.append((path, section.spoken_title or section.title))
-
-            def package_chapter(c: JobContext, section=section, n=n, path=path, units_dir=units_dir, number=number):
-                c.set_current(f"Packaging chapter {n + 1} of {len(sections)}")
-                gaps = chapter_gaps(plans[section.id])
-                audio, sr, _spans = assemble_units(plans[section.id], units_dir, gaps=gaps)
-                duration = encode_m4a(audio, sr, path, title=section.spoken_title or section.title, album=book.title,
-                                      artist=book.author, track=number)
-                self.s.write_package_record(job.id, section.id, gaps, duration, job.id)
-                c.job.chapters[n].update({"status": "done", "progress": 1.0, "duration_s": round(duration, 1),
-                                          "file": str(path), "finished_at": time.time(),
-                                          **chapter_checks(store, plans[section.id], units_dir)})
-                c.job.output["folder"] = str(folder)
-                c.set_current(f"Updating the audiobook (.m4b) with chapter {n + 1}")
-                rebuild_m4b(c, final=False)
+            # Packaged as soon as it is narrated, so it can be played right away, but in the background: the
+            # next chapter is narrated meanwhile. The chapter stays running at 100 % until it is done.
+            def package_chapter(c: JobContext, section=section):
+                self._raise_failures(job.id)
+                hand_out(c, section)
             yield Step("package", f"package:{section.id}", package_chapter, "none")
 
         def package_book(c: JobContext):
+            self._raise_failures(job.id)
+            for section in sections:
+                if not packaged(section.id):
+                    hand_out(c, section)
+            c.set_current("Packaging the last chapters")
+            pool.wait(job.id)
+            self._raise_failures(job.id)
             c.set_current("Building the audiobook (.m4b)")
-            rebuild_m4b(c, final=True)
+            # After any background rebuild of the file (and its follow-up), so none lands after this one.
+            pool.rebuild_now(str(m4b), lambda: rebuild_m4b(c, final=True))
+            self._drop_failures(job.id)     # a failed background rebuild is superseded (its event stays)
             self.s.runtime.submit("studio:asr-unload", self.s.unload_checkers,
                                   lane="batch").future.result()
         yield Step("package", "package:m4b", package_book, "none")
@@ -1338,11 +1483,14 @@ class RepackagePipeline:
         yield Step("package", "repackage:m4b", book, "none")
 
     def _chapter(self, c: JobContext, sid: str) -> None:
+        # A pool thread. Nothing of a job the manager no longer knows (its book was deleted) is written: its
+        # record, events or state would bring the removed folder back.
         book = self.s.store.book(c.job.book_id)
         section = book.section(sid)
         rendered = self.s.section_states(book.id)[0].get(sid)
         if rendered is None:
-            c.emit(f"{sid}: no rendered file any more; nothing to repackage")
+            if _known(self.s.manager, c.job.id):
+                c.emit(f"{sid}: no rendered file any more; nothing to repackage")
             return
         render = self.s.manager.job(rendered["job_id"])
         record = self.s.package_record(render.id, sid) or {}
@@ -1351,8 +1499,9 @@ class RepackagePipeline:
         units, _cues, units_dir = self.s.render_plan(render, section, self.s.section_breaks(book.id, section))
         missing = [u.key for u in units if not (units_dir / f"{u.file_stem}.flac").exists()]
         if missing or not units:
-            c.emit(f"{sid}: {len(missing)} narrated paragraph(s) are missing, so its file is kept as it was "
-                   "(render the chapter again)")
+            if _known(self.s.manager, c.job.id):
+                c.emit(f"{sid}: {len(missing)} narrated paragraph(s) are missing, so its file is kept as it was "
+                       "(render the chapter again)")
             return
         path = Path(rendered["file"])
         tags = probe_tags(path)
@@ -1361,6 +1510,8 @@ class RepackagePipeline:
                                         title=tags.get("title") or section.spoken_title or section.title,
                                         album=tags.get("album") or book.title, artist=tags.get("artist") or book.author,
                                         track=_track(tags.get("track")), previous=record)
+        if not (_known(self.s.manager, render.id) and _known(self.s.manager, c.job.id)):
+            return
         self.s.write_package_record(render.id, sid, gaps, packaged.duration_s, c.job.id, loudness=packaged.loudness)
         # A pool thread: replace the chapter's dict instead of adding to it while another thread serializes it.
         for k, ch in enumerate(render.chapters):
