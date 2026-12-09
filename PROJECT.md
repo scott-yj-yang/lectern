@@ -102,6 +102,7 @@ discovered/{id}/import, discovered/unhide` ·
 | `…/APIClient.swift`, `EventStream.swift` | HTTP client (token from `~/Library/Application Support/lectern/api.token`, or the remote key when connected to another Mac), SSE |
 | `…/Remote/` | the connection to another Mac: `RemoteKey` (`remote.key`, 0600), `Connection` (This Mac / Another Mac), `ConnectionApply` (Connect), `AppState+Remote`, `RemoteUI` (what is hidden when remote) |
 | `…/Remote/RangeStreaming.swift`, `StreamingAudio.swift`, `AudioSource.swift` | streaming over the connection: Range GETs in 512 KiB chunks (`fetchRange`, `RangeStreamer`, `RangePlan`; a changed file is detected by the `Content-Range` total), an `AVAssetResourceLoader` delegate that plays them, and `AudioSource` / `AudioSourcing` / `AppState.play` choosing a local file or a stream |
+| `…/Offline/` | the offline library of a Studio: `OfflineStore` (per-Studio folder, manifest, private atomic writes, stale chapters) and `DownloadManager` (one download at a time from `queue.json`; a chapter's audio is staged and taken only when its reading names the same render before and after) |
 | `…/AppState.swift` | the observable app state: status, books, jobs, takes, selection, player |
 | `…/AudioPlayer.swift` | playback (word highlighting polls it at ~30 Hz while playing); an `AVQueuePlayer`, so live pieces queue back to back |
 | `…/GPUMonitor.swift` | GPU utilization from IOKit (`IOAccelerator` → `PerformanceStatistics`), sampled every 2 s, 10-minute history |
@@ -130,6 +131,7 @@ so it can be tested without UI.
 | Remote key, on the Studio (made by `lectern remote-key`) | `~/Library/Application Support/lectern/remote.token` (0600) |
 | Remote key, on the client Mac | `~/Library/Application Support/Lectern/remote.key` (0600, directory 0700) |
 | Uploads from a remote client (transient; removed after import) | `<data>/uploads/` (0700) |
+| Offline library on the client Mac: per book `book.json`, `cover`, `sections/`, `pages/`, `source/`, `chapters/<sid>.m4a` + `.reading.json`, `manifest.json`; the download queue `queue.json` | `~/Library/Application Support/Lectern/Offline/<server-key>/` (files 0600, folders 0700) |
 | Studio data: books, takes, jobs (a render's narrated units in `jobs/<id>/units/<sid>/`, how each chapter file is laid out in `jobs/<id>/package/<sid>.json`), enrichment cache, `settings.json`, `queue.json`, `discovery.json` (Apple Books listing), `library.json` (reading status, tags) | `~/Library/Application Support/lectern/studio/` |
 | Apple Books' library (read only, never written) | `~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents/` |
 | Finished audiobooks | `~/Audiobooks/<Author> – <Title>/` |

@@ -156,3 +156,81 @@ func tinyEPUB() throws -> Data {
     try ditto.run(); ditto.waitUntilExit()
     return try Data(contentsOf: zip)
 }
+
+// MARK: - Download helpers (a Studio serving book b_off1, and a download manager on a temp store)
+
+/// What the Studio serves as a chapter's audio in the download tests: deterministic bytes that differ per render job.
+enum OfflineStudio {
+    static func audio(_ job: String, size: Int = 300_000) -> Data {
+        let seed = job.utf8.reduce(0) { $0 &+ Int($1) }
+        return Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &+ seed) })
+    }
+}
+
+/// Book b_off1 as `stubOfflineStudio` lists it: `offlineBook` with a cover, from an EPUB.
+func offlineStudioBook(rendered: [String: String] = ["s01": "j_1", "s02": "j_1"],
+                       durationS: [String: Double] = [:]) -> Book {
+    var book = offlineBook(rendered: rendered, durationS: durationS)
+    book.hasCover = true
+    book.source = "epub"
+    return book
+}
+
+/// A value as the Studio's JSON text (for `StubServer.on(_:json:)` and `Reply.json`).
+func jsonText(_ value: some Encodable) throws -> String { String(decoding: try encoded(value), as: UTF8.self) }
+
+/// A chapter's reading (`offlineReading`) as the Studio's JSON text.
+func readingJSON(_ sid: String, _ job: String, timing: ReadingTiming = .words, durationS: Double = 2) throws -> String {
+    try jsonText(offlineReading(sid, jobID: job, timing: timing, durationS: durationS))
+}
+
+/// Registers book b_off1 on `server`: the book (`offlineStudioBook`), its cover, sections s01–s03, the page of s01 (the
+/// other pages are 404), the stored EPUB (`tinyEPUB`, ranged), and for each rendered section its reading and its audio
+/// (`OfflineStudio.audio`, ranged).
+func stubOfflineStudio(_ server: StubServer, rendered: [String: String] = ["s01": "j_1", "s02": "j_1"],
+                       timing: ReadingTiming = .words, audioSize: Int = 300_000) async throws {
+    let book = "/studio/books/b_off1"
+    await server.on("GET \(book)", json: try jsonText(offlineStudioBook(rendered: rendered)))
+    await server.on("GET \(book)/cover", bytes: Data([0x89, 0x50, 0x4e, 0x47]), contentType: "image/png")
+    for sid in ["s01", "s02", "s03"] {
+        await server.on("GET \(book)/sections/\(sid)", json: #"{"id":"\#(sid)","title":"\#(sid)","paragraphs":[]}"#)
+    }
+    await server.on("GET \(book)/pages/s01", bytes: Data(#"<p data-pid="p1">One.</p>"#.utf8), contentType: "text/html",
+                    headers: ["X-Epub-Path": "OEBPS/ch1.xhtml", "Content-Location": "\(book)/epub/OEBPS/ch1.xhtml"])
+    await server.on("GET \(book)/source", ranged: try tinyEPUB(), contentType: "application/epub+zip")
+    for (sid, job) in rendered {
+        await server.on("GET \(book)/sections/\(sid)/reading", json: try readingJSON(sid, job, timing: timing))
+        await server.on("GET \(book)/chapters/\(sid)/audio", ranged: OfflineStudio.audio(job, size: audioSize),
+                        contentType: "audio/mp4")
+    }
+}
+
+/// A store under `tempDir()` and a download manager on it that talks to `server` (or `client`), in 100 kB chunks: a
+/// 300 kB chapter is three.
+@MainActor func offlineDownloads(_ server: StubServer, client: APIClient? = nil,
+                                 chunk: Int64 = 100_000) -> (DownloadManager, OfflineStore) {
+    let store = OfflineStore(baseURL: URL(string: "https://s.ts.net")!, base: tempDir())
+    return (DownloadManager(store: store, client: client ?? remoteClient(server), chunk: chunk), store)
+}
+
+/// A remote client that awaits `after(request)` once the stub has answered and before the answer reaches the caller: a
+/// step the test takes at an exact point of a transfer, not racing it.
+func steppedClient(_ server: StubServer, after: @escaping @Sendable (URLRequest) async -> Void) -> APIClient {
+    APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
+              transport: { request in
+                  let reply = try await server.handle(request)
+                  await after(request)
+                  return reply
+              })
+}
+
+/// The store's `queue.json`, read with the manager's own coder.
+func savedQueue(_ store: OfflineStore) throws -> DownloadQueueFile {
+    try DownloadQueueFile.decoded(from: Data(contentsOf: store.root.appending(path: "queue.json")))
+}
+
+/// Every `*.part` file, `*.part` folder and staged chapter (`*.next.m4a`) under the store.
+func leftovers(_ store: OfflineStore) -> [String] {
+    (FileManager.default.enumerator(atPath: store.root.path)?.allObjects as? [String] ?? [])
+        .filter { $0.hasSuffix(".part") || $0.hasSuffix(".next.m4a") }
+}

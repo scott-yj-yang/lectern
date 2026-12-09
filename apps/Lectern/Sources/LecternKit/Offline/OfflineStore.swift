@@ -256,6 +256,79 @@ public struct OfflineStore: Sendable {
         for url in doomed { try? fm.removeItem(at: url) }
     }
 
+    // MARK: Downloads in progress (DownloadManager)
+
+    /// Writes `<root>/<name>`, the store's own bookkeeping (`queue.json`), as privately and atomically as every other file.
+    func writeRootFile(_ data: Data, name: String) throws {
+        try Self.checkComponent(name)
+        try writeFile(data, to: root.appending(path: name))
+    }
+
+    /// `chapters/<sid>.next.m4a`, where a chapter's audio downloads before it replaces the stored copy; its folders are
+    /// made (0700). `discardPartials` deletes what an interrupted download leaves there.
+    func stagedChapterAudio(bookID: String, sectionID: String) throws -> URL {
+        let staged = try chapterAudioFile(bookID, sectionID, staged: true)
+        try makeFolders(above: staged)
+        return staged
+    }
+
+    /// Renames the staged audio over `chapters/<sid>.m4a` (0600).
+    func commitStagedChapterAudio(bookID: String, sectionID: String) throws {
+        let staged = try chapterAudioFile(bookID, sectionID, staged: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staged.path)
+        guard rename(staged.path, try chapterAudioFile(bookID, sectionID, staged: false).path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    /// Where the book's stored copy is staged, both emptied first and their folders made (0700): the downloaded zip
+    /// (`source.epub.part`) and the folder it is extracted into (`source.part/`). `discardPartials` deletes both.
+    func sourceStaging(bookID: String) throws -> (zip: URL, folder: URL) {
+        let (zip, folder, _) = try sourceFiles(bookID)
+        try makeFolders(above: zip)
+        try? FileManager.default.removeItem(at: zip)
+        try? FileManager.default.removeItem(at: folder)
+        return (zip, folder)
+    }
+
+    /// Makes the extracted `source.part/` private (folders 0700, files 0600; links are left alone, never followed), puts
+    /// it in place of `source/` and deletes the zip.
+    func commitSource(bookID: String) throws {
+        let (zip, folder, source) = try sourceFiles(bookID)
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
+        let walker = fm.enumerator(at: folder, includingPropertiesForKeys: keys)
+        while let url = walker?.nextObject() as? URL {
+            let values = try url.resourceValues(forKeys: Set(keys))
+            if values.isSymbolicLink == true { continue }
+            if values.isDirectory == true {
+                try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+            } else if values.isRegularFile == true {
+                try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            }
+        }
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        if fm.fileExists(atPath: source.path) {
+            _ = try fm.replaceItemAt(source, withItemAt: folder)
+            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: source.path)   // keeps the old folder's mode
+        } else {
+            try fm.moveItem(at: folder, to: source)
+        }
+        try? fm.removeItem(at: zip)
+    }
+
+    private func chapterAudioFile(_ bookID: String, _ sectionID: String, staged: Bool) throws -> URL {
+        try Self.checkComponent(bookID)
+        try Self.checkComponent(sectionID)
+        return bookDir(bookID).appending(path: "chapters").appending(path: sectionID + (staged ? ".next.m4a" : ".m4a"))
+    }
+
+    private func sourceFiles(_ bookID: String) throws -> (zip: URL, folder: URL, source: URL) {
+        try Self.checkComponent(bookID)
+        let dir = bookDir(bookID)
+        return (dir.appending(path: "source.epub.part"), dir.appending(path: "source.part"), dir.appending(path: "source"))
+    }
+
     // MARK: Helpers
 
     private static let plainEncoder: JSONEncoder = {
@@ -275,7 +348,8 @@ public struct OfflineStore: Sendable {
         fileURL(bookID, rel).flatMap { try? Data(contentsOf: $0) }
     }
 
-    private static func isSafe(_ component: String) -> Bool {
+    /// One path component that stays where it is put: not empty, `.`, `..`, and no `/` or NUL.
+    static func isSafe(_ component: String) -> Bool {
         !component.isEmpty && component != "." && component != ".." && !component.contains("/") && !component.contains("\0")
     }
 
