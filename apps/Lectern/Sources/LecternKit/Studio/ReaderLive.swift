@@ -208,8 +208,10 @@ extension AppState {
         let key = "\(document.id)#0"
         guard liveAhead[key] == nil, live?.documentID != document.id else { return }
         do {
-            let piece = try await client.live(bookID: book.id, sectionID: next.id, paragraphID: first.paragraphID,
-                                              startSentence: first.start, endSentence: first.end, voice: session.requestedVoice)
+            let piece = try await fromService {
+                try await $0.live(bookID: book.id, sectionID: next.id, paragraphID: first.paragraphID,
+                                  startSentence: first.start, endSentence: first.end, voice: session.requestedVoice)
+            }
             let file = piece.audio.isEmpty ? nil : Self.writeLiveAudio(piece)
             liveAhead = [key: LiveAudio(sentences: piece.sentences, durationS: piece.durationS, file: file)]
         } catch {

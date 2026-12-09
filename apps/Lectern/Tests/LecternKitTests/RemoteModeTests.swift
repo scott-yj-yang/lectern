@@ -1,10 +1,19 @@
+import AppKit
 import Foundation
 import Testing
 @testable import LecternKit
 
 @MainActor @Suite("Remote mode") struct RemoteModeTests {
+    /// No gpuSource: the remote one is chosen. Imports wait 10 ms between scans, and asking this Mac's iCloud (the
+    /// real Apple Books folder, `brctl`) is a tripwire.
     private func state(_ client: APIClient) -> AppState {
-        AppState(client: client, readerMemory: ReaderMemory(defaults: nil))   // no gpuSource: the remote one is chosen
+        let s = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
+        s.importPollInterval = 0.01
+        s.requestLocalICloudDownload = { _, _ in
+            Issue.record("This Mac's iCloud was asked for a book: tests never touch the real Apple Books folder")
+            throw CocoaError(.featureUnsupported)
+        }
+        return s
     }
     private func status(_ caller: CallerKind?, gpu: Double? = nil) throws -> StudioStatus {
         var s = try decodeFixture(StudioStatus.self, "status_idle"); s.caller = caller; s.gpuPercent = gpu; return s
@@ -22,11 +31,45 @@ import Testing
         s.books = [Book(id: "b_1", title: "Snow", author: "A")]; s.libraryInfo = LibraryInfo(); s.status = try status(.remote)
         s.prefs = try decodeFixture(StudioPrefs.self, "settings")
         s.readings["b_1/s05"] = try decodeFixture(SectionReading.self, "reading_words")
+        // Everything else read from the old Studio, so each reset below is seen to happen.
+        s.voices = [Voice(id: "studio-voice", name: "Studio", model: "drama3")]
+        s.palette = try decodeFixture(Palette.self, "palette")
+        s.passages["b_1"] = Passage(sectionId: "s05", start: 0, end: 1, title: "Snow", words: 10)
+        s.live = LiveSession(bookID: "b_1", sectionID: "s05", documentID: "d", plan: LivePlan(segments: []), current: 0)
+        s.alignJobs["j_align"] = "b_1/s05"; s.alignAsked = ["b_1/s05"]
+        s.covers["b_1"] = NSImage(size: NSSize(width: 1, height: 1))
+        s.sectionTexts["b_1/s05"] = try decodeFixture(SectionText.self, "section")
+        let takes = try decodeFixture(TakesResponse.self, "takes").takes
+        let take = try #require(takes.first)
+        s.takes["b_1"] = takes; s.selectedTakeID = take.id; s.comparison.toggle(take)
+        let job = try decodeFixture(JobSummary.self, "job")
+        s.jobs[job.id] = job; s.queue = try decodeFixture(RenderQueue.self, "queue")
+        s.importSteps["d_1"] = .preparing; s.librarySelection = ["b_1"]; s.libraryFetchedAt = 1
+        s.readingProblems["b_1/s05"] = "Its narrated files are gone."
+        s.readerItem = .chapter(bookID: "b_1", sectionID: "s05")
+        s.liveAhead["d#0"] = LiveAudio(sentences: [], durationS: 1, file: nil)
+        s.selectedSectionID = "s05"
+        #expect(!s.voices.isEmpty && s.palette != nil && !s.passages.isEmpty && s.live != nil && s.comparison != TakeComparison())
         let before = s.connectionGeneration
         s.adopt(localClient(StubServer()))
         #expect(s.books.isEmpty && s.libraryInfo == nil && s.status == nil && s.prefs == nil && s.readings.isEmpty)
         #expect(s.voices.isEmpty && s.palette == nil && s.passages.isEmpty && s.live == nil && s.alignJobs.isEmpty)
+        #expect(s.alignAsked.isEmpty && s.covers.isEmpty && s.sectionTexts.isEmpty && s.selectedSectionID == nil)
+        #expect(s.takes.isEmpty && s.selectedTakeID == nil && s.comparison == TakeComparison())
+        #expect(s.jobs.isEmpty && s.queue == nil && s.importSteps.isEmpty && s.librarySelection.isEmpty && s.libraryFetchedAt == nil)
+        #expect(s.readingProblems.isEmpty && s.readerItem == nil && s.liveAhead.isEmpty)
         #expect(!s.isRemote && s.connectionGeneration == before + 1)
+    }
+
+    @Test func aSwitchForgetsTheOldStudiosVoices() async throws {
+        let s = state(remoteClient(StubServer()))
+        s.draft.voice = "studio-only"; s.renderDraft.voice = "studio-only"   // a voice only the Studio has
+        let here = StubServer()
+        await here.on("GET /studio/settings", json: #"{"batch_holdoff_s":60,"enrich_holdoff_s":300,"output_dir":"~/A","asr_check":true,"llm_model":"m","default_voice":"here-voice"}"#)
+        s.adopt(localClient(here))
+        #expect(s.draft == .defaults() && s.renderDraft == .defaults())
+        await s.loadStudioData()
+        #expect(s.draft.voice == "here-voice" && s.renderDraft.voice == "here-voice")   // this Mac's default voice
     }
 
     @Test func aSwitchAlsoForgetsChoicesMadeOnTheOldStudio() throws {
@@ -51,12 +94,7 @@ import Testing
     @Test func anAnswerFromTheOldStudioIsDroppedAfterASwitch() async throws {
         let old = StubServer(); try await old.on("GET /studio/books", fixture: "books")
         let gate = RequestGate()
-        let client = APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
-                               transport: { request in
-                                   if request.url?.path == "/studio/books" { await gate.hold() }   // on its way back
-                                   return try await old.handle(request)
-                               })
-        let s = state(client)
+        let s = state(gatedClient(old, holding: "/studio/books", gate: gate))
         s.handle(.event(.status(try status(.remote))))
         let load = try #require(s.studioDataTask)
         #expect(await eventually { await gate.held > 0 })
@@ -65,6 +103,47 @@ import Testing
         await gate.open()
         await load.value
         #expect(s.books.isEmpty && !s.libraryLoaded && s.selectedBookID == nil && s.studioDataTask == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func aQueueAnswerFromTheOldStudioIsDropped(_ oldHasQueue: Bool) async throws {
+        let old = StubServer()
+        if oldHasQueue { try await old.on("GET /studio/queue", fixture: "queue") }        // else 404: an older service
+        let gate = RequestGate()
+        let s = state(gatedClient(old, holding: "/studio/queue", gate: gate))
+        let refresh = Task { await s.refreshQueue() }
+        #expect(await eventually { await gate.held > 0 })
+        s.adopt(localClient(StubServer()))
+        await gate.open()
+        await refresh.value
+        #expect(s.queue == nil && s.jobs.isEmpty && s.queueSupported && s.alert == nil)
+    }
+
+    @Test func aReadingFromTheOldStudioIsDroppedAndNoAlignIsAsked() async throws {
+        let path = "/studio/books/b_ab12cd34/sections/s05/reading"
+        let old = StubServer(); try await old.on("GET \(path)", fixture: "reading_sentences")   // sentence timings: wants aligning
+        let gate = RequestGate()
+        let s = state(gatedClient(old, holding: path, gate: gate))
+        let load = Task { await s.loadReading(bookID: "b_ab12cd34", sectionID: "s05") }
+        #expect(await eventually { await gate.held > 0 })
+        let here = StubServer()
+        s.adopt(localClient(here))
+        await gate.open()
+        await load.value
+        #expect(s.readings.isEmpty && s.alignAsked.isEmpty && s.jobs.isEmpty)
+        #expect(await here.requests.isEmpty)                                     // no align asked of this Mac's service
+    }
+
+    @Test func anErrorFromTheOldStudioIsNotShownOnTheNewOne() async throws {
+        let old = StubServer()                                                    // answers 404 to the book
+        let gate = RequestGate()
+        let s = state(gatedClient(old, holding: "/studio/books/b_1", gate: gate))
+        let load = Task { await s.reloadBook(id: "b_1") }
+        #expect(await eventually { await gate.held > 0 })
+        s.adopt(localClient(StubServer()))
+        await gate.open()
+        await load.value
+        #expect(s.alert == nil && s.books.isEmpty)
     }
 
     @Test func theStudiosFoldersAreNeverSavedOnThisMac() async throws {
@@ -180,17 +259,20 @@ import Testing
         #expect(asked)
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func aSwitchStopsAnImportWaitingOnTheOldStudio() async throws {
+    @Test func aSwitchStopsAnImportWaitingOnTheOldStudio() async throws {
         let server = StubServer()
         await server.on("POST /studio/discovered/d_2/import", status: 409, json: #"{"error":{"message":"in iCloud","code":"in_icloud"}}"#)
         await server.on("POST /studio/discovered/d_2/download", json: #"{"requested": true}"#)
         let s = state(remoteClient(server))
         let item = LibraryItem(key: "d_2", kind: "discovered", name: "Cloud.epub", title: "Cloud", availability: .inIcloud)
-        let opening = Task { await s.ensureImported(item) }
+        let done = Locked(false)
+        let opening = Task { let id = await s.ensureImported(item); done.withLock { $0 = true }; return id }
         #expect(await eventually { await server.requests.contains { $0.url?.path == "/studio/discovered/d_2/download" } })
         s.adopt(localClient(StubServer()))
-        #expect(await opening.value == nil)          // ends at its next wait (one 2 s interval), not after 5 minutes
+        let stopped = await eventually { done.value }    // at its next wait, not after the importer's 5 minutes
+        opening.cancel()                                   // matters only if it didn't stop: nothing outlives the test
+        #expect(stopped)
+        #expect(await opening.value == nil)
         #expect(s.importSteps.isEmpty && s.alert == nil)
     }
 
@@ -228,4 +310,13 @@ private func uploadZips(named name: String) -> [URL] {
     return dirs.filter { $0.lastPathComponent.hasPrefix("lectern-upload-") }
         .map { $0.appending(path: name) }
         .filter { FileManager.default.fileExists(atPath: $0.path) }
+}
+
+/// A remote client whose requests to `path` wait for `gate` (an answer on its way back while the app switches).
+private func gatedClient(_ server: StubServer, holding path: String, gate: RequestGate) -> APIClient {
+    APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
+              transport: { request in
+                  if request.url?.path == path { await gate.hold() }
+                  return try await server.handle(request)
+              })
 }

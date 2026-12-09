@@ -157,6 +157,13 @@ public final class AppState {
     public var librarySelection: Set<String> = []
     /// Listed Apple Books books being opened (imported), by item key: "Preparing…", "Downloading from iCloud…".
     public var importSteps: [String: ImportStep] = [:]
+    /// Seconds an import waiting on iCloud lets pass between looks at the library (tests shorten it).
+    @ObservationIgnored var importPollInterval = 2.0
+    /// Asks this Mac's iCloud to download a listed book (its Apple Books folder, the entry's name). Tests replace it,
+    /// so they never touch the real Apple Books folder or `brctl`.
+    @ObservationIgnored var requestLocalICloudDownload: @Sendable (_ folder: String, _ name: String) throws -> Void = { folder, name in
+        try ICloudDownload.request(folder: folder, name: name)
+    }
     /// New Tag… or Manage Tags… (the Studio window shows the sheet while set).
     public var tagSheet: TagSheet?
     /// Books "Add to Render Queue…" was chosen for (the sheet shows while set).
@@ -246,7 +253,8 @@ public final class AppState {
         let stream = EventStream(client: client).updates()
         streamTask = Task { [weak self] in
             for await update in stream {
-                guard let self else { return }
+                // Cancelled by `stop()`: an update already handed over belongs to the service left behind.
+                guard let self, !Task.isCancelled else { return }
                 self.handle(update)
             }
         }
@@ -293,6 +301,8 @@ public final class AppState {
         selectedTakeID = nil
         passages = [:]
         comparison = TakeComparison()
+        draft = .defaults()          // its voice may exist only there; the new service's default voice comes in
+        renderDraft = .defaults()    // with its settings (`loadStudioData` applies it to untouched drafts)
         renderFromTake = nil
         renderSelections = [:]
         renderPages = [:]
@@ -326,6 +336,17 @@ public final class AppState {
         loadedStudioData = false
         statusGPU.update(nil)
         if !isPreview { gpu.setSource(Self.gpuSource(for: client, statusGPU: statusGPU)) }
+    }
+
+    /// Sends a request to the service connected now. Its answer (or error) is handed back only if that service is
+    /// still the one connected when it comes; after a switch (`adopt`) it is dropped as a `CancellationError`, which
+    /// `report` and `try?` pass over. Every request whose answer is written into the state goes through here.
+    func fromService<T>(_ request: (APIClient) async throws -> T) async throws -> T {
+        let generation = connectionGeneration
+        let result: Result<T, any Error>
+        do { result = .success(try await request(client)) } catch { result = .failure(error) }
+        guard generation == connectionGeneration else { throw CancellationError() }
+        return try result.get()
     }
 
     func handle(_ update: StreamUpdate) {
@@ -364,7 +385,8 @@ public final class AppState {
         jobs[job.id] = job
         if status?.job?.id == job.id { status?.job = job }
         if let previous, previous.status != job.status, !job.status.isActive, job.status != .unknown {
-            Task { await jobFinished(job) }
+            let generation = connectionGeneration
+            Task { if generation == connectionGeneration { await jobFinished(job) } }
         }
         if job.kind == .render, let bookID = job.bookId {
             // Chapters it just finished: the Read page can play them now.
@@ -408,6 +430,7 @@ public final class AppState {
     /// whether the library loaded.
     @discardableResult
     public func loadStudioData() async -> Bool {
+        let generation = connectionGeneration
         async let booksTask: Bool = refreshBooks()
         async let paletteTask = try? client.palette()
         async let voicesTask = try? client.voices()
@@ -415,8 +438,8 @@ public final class AppState {
         async let jobsTask = try? client.jobs()
         let loaded = await booksTask
         let (paletteRead, voicesRead, prefsRead, jobsRead) = await (paletteTask, voicesTask, prefsTask, jobsTask)
-        // Cancelled by a switch to another service (`adopt`): answers already on their way back are dropped.
-        guard !Task.isCancelled else { return false }
+        // Another service now (`adopt`): answers from the old one are dropped.
+        guard generation == connectionGeneration else { return false }
         if let p = paletteRead { palette = p }
         if let v = voicesRead { voices = v }
         if let p = prefsRead {
@@ -430,6 +453,7 @@ public final class AppState {
         // cancelled or re-saved while the app wasn't listening).
         for job in jobsRead ?? [] { jobs[job.id] = job }
         await refreshQueue()
+        guard generation == connectionGeneration else { return false }
         settleLanding()
         if loaded { awaitingLanding = false }
         return loaded
@@ -437,7 +461,7 @@ public final class AppState {
 
     public func refreshStatus() async {
         do {
-            let s = try await client.status()
+            let s = try await fromService { try await $0.status() }
             handle(.event(.status(s)))
             if !connection.isReachable { connection = .polling }
         } catch {
@@ -522,13 +546,12 @@ public final class AppState {
 
     @discardableResult
     public func refreshBooks() async -> Bool {
+        let generation = connectionGeneration
         do {
-            let fresh = try await client.books()
-            try Task.checkCancellation()   // a cancelled load (another service now) writes nothing
-            books = fresh
+            books = try await fromService { try await $0.books() }
             libraryLoaded = true
             await refreshLibrary()
-            try Task.checkCancellation()
+            guard generation == connectionGeneration else { return false }
             if selectedBookID == nil || book(id: selectedBookID) == nil { selectedBookID = books.first?.id }
             for b in books where b.hasCover && covers[b.id] == nil { Task { await loadCover(bookID: b.id) } }
             if let id = selectedBookID { await selectBook(id) }
@@ -576,7 +599,7 @@ public final class AppState {
     /// `/studio/library`: then `libraryInfo` stays nil and the Library shows the books alone.
     public func refreshLibrary() async {
         guard !isPreview else { return }
-        if let info = try? await client.library(), !Task.isCancelled {
+        if let info = try? await fromService({ try await $0.library() }) {
             libraryInfo = info
             libraryFetchedAt = Date().timeIntervalSince1970
         }
@@ -612,7 +635,7 @@ public final class AppState {
     private func markOpened(bookID: String) {
         guard libraryInfo != nil, !isPreview else { return }
         Task {
-            if let item = try? await client.markOpened(bookID) { applyLibraryItems([item]) }
+            if let item = try? await fromService({ try await $0.markOpened(bookID) }) { applyLibraryItems([item]) }
         }
     }
 
@@ -623,7 +646,7 @@ public final class AppState {
         guard let next = LibraryModel.statusOnPlay(libraryItem(bookID: bookID)?.status) else { return }
         if isPreview { return previewChange([bookID]) { $0.status = next } }
         do {
-            applyLibraryItems([try await client.setStatus(bookID, next)])
+            applyLibraryItems([try await fromService { try await $0.setStatus(bookID, next) }])
         } catch {
             report(error)
         }
@@ -641,9 +664,9 @@ public final class AppState {
         if isPreview { return previewChange(keys) { $0.status = status } }
         do {
             if keys.count == 1 {
-                applyLibraryItems([try await client.setStatus(keys[0], status)])
+                applyLibraryItems([try await fromService { try await $0.setStatus(keys[0], status) }])
             } else {
-                applyLibraryItems(try await client.batchLibrary(keys: keys, status: .some(status), addTags: [], removeTags: []))
+                applyLibraryItems(try await fromService { try await $0.batchLibrary(keys: keys, status: .some(status), addTags: [], removeTags: []) })
             }
         } catch {
             report(error)
@@ -665,7 +688,7 @@ public final class AppState {
             }
         }
         do {
-            applyLibraryItems(try await client.batchLibrary(keys: keys, status: .none, addTags: add, removeTags: remove))
+            applyLibraryItems(try await fromService { try await $0.batchLibrary(keys: keys, status: .none, addTags: add, removeTags: remove) })
         } catch {
             report(error)
         }
@@ -673,7 +696,7 @@ public final class AppState {
 
     public func renameTag(from old: String, to new: String) async {
         do {
-            _ = try await client.renameTag(from: old, to: new)
+            _ = try await fromService { try await $0.renameTag(from: old, to: new) }
             await refreshLibrary()
         } catch {
             report(error)
@@ -682,7 +705,7 @@ public final class AppState {
 
     public func deleteTag(_ name: String) async {
         do {
-            _ = try await client.deleteTag(name)
+            _ = try await fromService { try await $0.deleteTag(name) }
             await refreshLibrary()
         } catch {
             report(error)
@@ -692,7 +715,7 @@ public final class AppState {
     /// Remove for listed books: hidden from the library (Apple Books keeps them; Settings › Show Again).
     public func removeListed(keys: [String]) async {
         for key in keys {
-            do { try await client.removeDiscovered(key) } catch { report(error) }
+            do { try await fromService { try await $0.removeDiscovered(key) } } catch { report(error) }
             librarySelection.remove(key)
         }
         await refreshLibrary()
@@ -701,7 +724,7 @@ public final class AppState {
     /// Settings › Apple Books: Show Again.
     public func showRemovedListed() async {
         do {
-            _ = try await client.unhideDiscovered()
+            _ = try await fromService { try await $0.unhideDiscovered() }
             await refreshLibrary()
         } catch {
             report(error)
@@ -711,7 +734,7 @@ public final class AppState {
     /// Settings › Apple Books: Scan Now.
     public func scanAppleBooks() async {
         do {
-            try await client.scanAppleBooks()
+            try await fromService { try await $0.scanAppleBooks() }
             await refreshLibrary()
         } catch {
             report(error)
@@ -727,7 +750,8 @@ public final class AppState {
     /// A listed book's cover, read by the service from Apple Books (rows ask as they appear).
     public func loadLibraryCover(_ item: LibraryItem) async {
         guard item.isListed, item.hasCover, covers[item.key] == nil, !isPreview,
-              let data = try? await client.discoveredCoverData(item.key), let image = NSImage(data: data) else { return }
+              let data = try? await fromService({ try await $0.discoveredCoverData(item.key) }), let image = NSImage(data: data)
+        else { return }
         covers[item.key] = image
     }
 
@@ -744,19 +768,21 @@ public final class AppState {
         let folder = prefs?.appleBooksDir ?? StudioPrefs.defaultAppleBooksDir
         let remote = isRemote
         let generation = connectionGeneration
+        let requestLocal = requestLocalICloudDownload
         let importer = DiscoveredImporter(
             importEntry: { key in try await client.importDiscovered(key) },
             requestDownload: { item in
                 // Remotely the book is in the Studio's iCloud: the Studio asks for it (this Mac's folder isn't it).
                 if remote { _ = try await client.requestDiscoveredDownload(item.key) }
-                else { try ICloudDownload.request(folder: folder, name: item.name ?? item.title) }
+                else { try requestLocal(folder, item.name ?? item.title) }
             },
             refresh: { try await client.scanAppleBooks(); return try await client.library().items },
             sleep: { [weak self] seconds in
                 try await Task.sleep(for: .seconds(seconds))
                 // Another service now: stop waiting on the old one's scans.
                 if await self?.connectionGeneration != generation { throw CancellationError() }
-            })
+            },
+            interval: importPollInterval)
         let key = item.key
         importSteps[key] = item.availability == .inIcloud ? .downloading : .preparing
         let result = await importer.run(item) { step in
@@ -770,7 +796,7 @@ public final class AppState {
             librarySelection.remove(key)
             if book.hasCover && covers[book.id] == nil { await loadCover(bookID: book.id) }
             await refreshLibrary()
-            return book.id
+            return generation == connectionGeneration ? book.id : nil   // not opened on another service
         case .failure(let failure):
             importSteps[key] = .failed(failure.message)
             alert = failure.message
@@ -794,14 +820,15 @@ public final class AppState {
     public func selectBook(_ id: String?) async {
         selectedBookID = id
         guard let id else { return }
+        let generation = connectionGeneration
         if selectedTakeID.map({ tid in takes(for: id).contains { $0.id == tid } }) != true { selectedTakeID = nil }
         async let detail: Void = reloadBook(id: id)
         async let takesLoad: Void = loadTakes(bookID: id)
         _ = await (detail, takesLoad)
-        if passages[id] == nil, !Task.isCancelled {
+        if passages[id] == nil, generation == connectionGeneration {
             if let take = selectedTake ?? takes(for: id).first {
                 passages[id] = take.passage
-            } else if let suggestion = try? await client.passages(bookID: id, mode: .suggest).first, !Task.isCancelled {
+            } else if let suggestion = try? await fromService({ try await $0.passages(bookID: id, mode: .suggest) }).first {
                 passages[id] = suggestion
             }
         }
@@ -809,9 +836,7 @@ public final class AppState {
 
     public func reloadBook(id: String) async {
         do {
-            let fresh = try await client.book(id: id)
-            try Task.checkCancellation()
-            replace(fresh)
+            replace(try await fromService { try await $0.book(id: id) })
         } catch {
             report(error)
         }
@@ -822,7 +847,8 @@ public final class AppState {
     }
 
     public func loadCover(bookID: String) async {
-        guard let data = try? await client.coverData(bookID: bookID), let image = NSImage(data: data) else { return }
+        guard let data = try? await fromService({ try await $0.coverData(bookID: bookID) }), let image = NSImage(data: data)
+        else { return }
         covers[bookID] = image
     }
 
@@ -841,6 +867,7 @@ public final class AppState {
             guard generation == connectionGeneration else { return }   // another service now
             replace(book)
             if book.hasCover { await loadCover(bookID: book.id) }
+            guard generation == connectionGeneration else { return }
             await open(bookID: book.id, tab: .chapters)
         } catch {
             report(error)
@@ -849,7 +876,7 @@ public final class AppState {
 
     public func deleteBook(_ id: String) async {
         do {
-            try await client.deleteBook(id: id)
+            try await fromService { try await $0.deleteBook(id: id) }
             books.removeAll { $0.id == id }
             takes[id] = nil
             renderSelections[id] = nil
@@ -890,9 +917,13 @@ public final class AppState {
               let si = books[bi].sections.firstIndex(where: { $0.id == section.id }) else { return }
         books[bi].sections[si].include = include  // optimistic
         do {
-            replace(try await client.setIncluded(bookID: bookID, [section.id: include]))
+            replace(try await fromService { try await $0.setIncluded(bookID: bookID, [section.id: include]) })
         } catch {
-            books[bi].sections[si].include = !include
+            // Found again: the list may have changed meanwhile (or be another service's after a switch).
+            if let bi = books.firstIndex(where: { $0.id == bookID }),
+               let si = books[bi].sections.firstIndex(where: { $0.id == section.id }) {
+                books[bi].sections[si].include = !include
+            }
             report(error)
         }
     }
@@ -904,7 +935,7 @@ public final class AppState {
     public func loadSection(bookID: String, sectionID: String) async {
         guard !isPreview, sectionText(bookID: bookID, sectionID: sectionID) == nil else { return }
         do {
-            sectionTexts["\(bookID)/\(sectionID)"] = try await client.section(bookID: bookID, sectionID: sectionID)
+            sectionTexts["\(bookID)/\(sectionID)"] = try await fromService { try await $0.section(bookID: bookID, sectionID: sectionID) }
         } catch {
             report(error)
         }
@@ -916,7 +947,7 @@ public final class AppState {
         guard !isPreview, let book = book(id: bookID) else { return }
         for section in book.includedSections where sectionText(bookID: bookID, sectionID: section.id) == nil {
             do {
-                sectionTexts["\(bookID)/\(section.id)"] = try await client.section(bookID: bookID, sectionID: section.id)
+                sectionTexts["\(bookID)/\(section.id)"] = try await fromService { try await $0.section(bookID: bookID, sectionID: section.id) }
             } catch {
                 report(error)
                 return
@@ -928,8 +959,7 @@ public final class AppState {
 
     public func loadTakes(bookID: String) async {
         do {
-            let list = try await client.takes(bookID: bookID).sorted { $0.number > $1.number }
-            try Task.checkCancellation()
+            let list = try await fromService { try await $0.takes(bookID: bookID) }.sorted { $0.number > $1.number }
             takes[bookID] = list
             if bookID == selectedBookID {
                 if selectedTakeID == nil { selectedTakeID = list.first { $0.isPlayable }?.id }
@@ -957,7 +987,7 @@ public final class AppState {
     public func surpriseMe() async {
         guard let id = selectedBookID else { return }
         do {
-            if let p = try await client.passages(bookID: id, mode: .random).first { passages[id] = p }
+            if let p = try await fromService({ try await $0.passages(bookID: id, mode: .random) }).first { passages[id] = p }
         } catch {
             report(error)
         }
@@ -966,7 +996,8 @@ public final class AppState {
     public func generateTake() async {
         guard let bookID = selectedBookID, let passage = passages[bookID] else { return }
         do {
-            merge(try await client.createTake(bookID: bookID, passage: passage, settings: draft))
+            let settings = draft
+            merge(try await fromService { try await $0.createTake(bookID: bookID, passage: passage, settings: settings) })
         } catch {
             report(error)
         }
@@ -975,7 +1006,7 @@ public final class AppState {
     public func setFavorite(_ take: Take, _ favorite: Bool) async {
         update(take) { $0.favorite = favorite }  // optimistic
         do {
-            replace(try await client.setFavorite(takeID: take.id, favorite))
+            replace(try await fromService { try await $0.setFavorite(takeID: take.id, favorite) })
         } catch {
             update(take) { $0.favorite = take.favorite }
             report(error)
@@ -988,7 +1019,7 @@ public final class AppState {
         let newName = trimmed?.isEmpty == false ? trimmed : nil
         update(take) { $0.name = newName }  // optimistic
         do {
-            replace(try await client.renameTake(takeID: take.id, name: newName))
+            replace(try await fromService { try await $0.renameTake(takeID: take.id, name: newName) })
         } catch {
             update(take) { $0.name = take.name }
             report(error)
@@ -998,7 +1029,7 @@ public final class AppState {
     /// Removes a take and its audio (after you confirmed).
     public func deleteTake(_ take: Take) async {
         do {
-            try await client.deleteTake(takeID: take.id)
+            _ = try await fromService { try await $0.deleteTake(takeID: take.id) }
         } catch {
             report(error)
             return
@@ -1058,7 +1089,7 @@ public final class AppState {
         for id in [comparison.a, comparison.b].compactMap({ $0 }) where audioFiles[id] == nil {
             guard let take = takes(for: selectedBookID).first(where: { $0.id == id }), let path = take.audioUrl else { continue }
             Task {
-                if let file = try? await client.downloadAudio(path: path) { audioFiles[id] = file }
+                if let file = try? await fromService({ try await $0.downloadAudio(path: path) }) { audioFiles[id] = file }
             }
         }
     }
@@ -1089,7 +1120,7 @@ public final class AppState {
         do {
             let file: URL
             if let cached = audioFiles[take.id] { file = cached } else {
-                file = try await client.downloadAudio(path: path)
+                file = try await fromService { try await $0.downloadAudio(path: path) }
                 audioFiles[take.id] = file
             }
             player.load(file: file, item: .take(take.id), title: take.displayName, startAt: seconds, autoplay: autoplay, waveform: true)
@@ -1104,7 +1135,7 @@ public final class AppState {
 
     public func playChapter(bookID: String, sectionID: String, title: String) async {
         do {
-            let file = try await client.downloadAudio(path: "/studio/books/\(bookID)/chapters/\(sectionID)/audio")
+            let file = try await fromService { try await $0.downloadAudio(path: "/studio/books/\(bookID)/chapters/\(sectionID)/audio") }
             player.load(file: file, item: .chapter(bookID: bookID, sectionID: sectionID), title: title)
         } catch {
             report(error)
@@ -1170,9 +1201,10 @@ public final class AppState {
             switch renderStyle {
             case .fromTake:
                 guard let take = renderTake(bookID: book.id) else { return }
-                job = try await client.startRender(bookID: book.id, settings: nil, sections: sections, fromTake: take.id)
+                job = try await fromService { try await $0.startRender(bookID: book.id, settings: nil, sections: sections, fromTake: take.id) }
             case .custom:
-                job = try await client.startRender(bookID: book.id, settings: renderDraft, sections: sections, fromTake: nil)
+                let settings = renderDraft
+                job = try await fromService { try await $0.startRender(bookID: book.id, settings: settings, sections: sections, fromTake: nil) }
             }
             merge(job)
             renderSelections[book.id] = nil  // the next setup offers what is still not rendered
@@ -1192,7 +1224,7 @@ public final class AppState {
         var queued = 0
         for r in requests where !r.sections.isEmpty {
             do {
-                merge(try await client.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake))
+                merge(try await fromService { try await $0.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake) })
                 renderSelections[r.bookID] = nil
                 queued += 1
                 await reloadBook(id: r.bookID)
@@ -1229,8 +1261,7 @@ public final class AppState {
     public func refreshQueue() async {
         guard !isPreview else { return }
         do {
-            let fresh = try await client.queue()
-            try Task.checkCancellation()
+            let fresh = try await fromService { try await $0.queue() }
             queue = fresh
             queueSupported = true
             // Jobs the stream hasn't told us about yet (the stream stays the newer source for the rest).
@@ -1284,7 +1315,9 @@ public final class AppState {
             return
         }
         do {
-            queue = try await client.reorderQueue(jobIDs: ids)
+            queue = try await fromService { try await $0.reorderQueue(jobIDs: ids) }
+        } catch is CancellationError {
+            // Another service now: the old queue isn't put back.
         } catch {
             queue = before
             report(error)
@@ -1324,7 +1357,7 @@ public final class AppState {
             return
         }
         do {
-            queue = held ? try await client.holdQueue() : try await client.releaseQueue()
+            queue = try await fromService { held ? try await $0.holdQueue() : try await $0.releaseQueue() }
         } catch {
             report(error)
         }
@@ -1348,7 +1381,7 @@ public final class AppState {
 
     private func control(_ job: JobSummary, _ action: (APIClient) async throws -> JobSummary) async {
         do {
-            merge(try await action(client))
+            merge(try await fromService { try await action($0) })
         } catch {
             report(error)
         }
@@ -1374,12 +1407,10 @@ public final class AppState {
     /// only on the Studio, and a stale value would be refused.
     public func updatePrefs(_ new: StudioPrefs, generation: Int? = nil) async {
         if let generation, generation != connectionGeneration { return }
-        let sentTo = connectionGeneration
+        let omitted = isRemote ? StudioPrefs.localOnlyKeys : []
         do {
             let before = prefs
-            let saved = try await client.updatePrefs(new, omitting: isRemote ? StudioPrefs.localOnlyKeys : [])
-            guard sentTo == connectionGeneration else { return }
-            prefs = saved
+            prefs = try await fromService { try await $0.updatePrefs(new, omitting: omitted) }
             if before?.discoverAppleBooks != new.discoverAppleBooks || before?.appleBooksDir != new.appleBooksDir {
                 await refreshLibrary()   // on or off at once; the books found by the scan it started a moment later
                 Task {
@@ -1409,7 +1440,7 @@ public final class AppState {
         actionNote = note
         defer { actionNote = nil }
         do {
-            try await action(client)
+            try await fromService { try await action($0) }
         } catch {
             report(error)
         }
