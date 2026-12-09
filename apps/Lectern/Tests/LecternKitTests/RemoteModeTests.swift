@@ -319,6 +319,11 @@ import Testing
         #expect(s.remoteKeyStore.url != RemoteKeyStore.standard.url)
         #expect(s.client.baseURL.absoluteString == "https://mac-studio.example.ts.net")
         #expect(!PreviewData.appState().isRemote)
+        // Demo and snapshot runs never look at this Mac's real remote.key.
+        let plain = PreviewData.appState()
+        #expect(plain.remoteKeyStore.url != RemoteKeyStore.standard.url && plain.remoteKeyStore.read() == nil)
+        // Remote previews reuse one path, so runs don't pile up key files.
+        #expect(PreviewData.appState(remote: true).remoteKeyStore.url == s.remoteKeyStore.url)
     }
 
     @Test func aLiveReadingProblemNamesTheStudioWhenRemote() {

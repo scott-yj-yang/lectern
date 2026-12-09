@@ -111,7 +111,7 @@ private struct ServiceStrip: View {
             } else {
                 pill(dot: Tint.red, icon: "power",
                      state.connection.isReachable ? "Service starting…" : ConnectionCopy.serviceDownTitle(remote: state.isRemote),
-                     help: state.isRemote ? "The Studio talks to the Lectern service on the Mac Studio over Tailscale"
+                     help: state.isRemote ? "The Studio talks to the Lectern service on the Studio over Tailscale"
                                           : "The Studio talks to the Lectern service on this Mac")
                 if !state.connection.isReachable {
                     if state.isRemote {

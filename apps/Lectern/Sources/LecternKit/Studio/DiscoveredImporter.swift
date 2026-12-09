@@ -40,12 +40,15 @@ public struct DiscoveredImporter: Sendable {
     public var sleep: @Sendable (Double) async throws -> Void
     public var interval: Double
     public var timeout: Double
+    /// Talking to another Mac's Studio: its wording, not this Mac's.
+    public var remote: Bool
 
     public init(importEntry: @escaping @Sendable (String) async throws -> Book,
                 requestDownload: @escaping @Sendable (LibraryItem) async throws -> Void,
                 refresh: @escaping @Sendable () async throws -> [LibraryItem],
                 sleep: @escaping @Sendable (Double) async throws -> Void,
-                interval: Double = 2.0, timeout: Double = 300.0) {
+                interval: Double = 2.0, timeout: Double = 300.0, remote: Bool = false) {
+        self.remote = remote
         self.importEntry = importEntry
         self.requestDownload = requestDownload
         self.refresh = refresh
@@ -56,11 +59,12 @@ public struct DiscoveredImporter: Sendable {
 
     /// Why a download didn't start: the Studio's own words when it answered (`download_refused` names the Studio's
     /// Books), else this Mac's wording.
-    static func downloadFailure(_ error: any Error) -> String {
+    static func downloadFailure(_ error: any Error, remote: Bool = false) -> String {
         switch error as? APIClientError {
         case .http(_, let message)?: return message
         case .refused(let refusal)?: return refusal.message
-        case .unreachable?, .unauthorized?: return (error as? LocalizedError)?.errorDescription ?? downloadRefused
+        case .unreachable?: return ConnectionCopy.unreachable(remote: remote)
+        case .unauthorized?: return (error as? LocalizedError)?.errorDescription ?? downloadRefused
         default: return downloadRefused
         }
     }
@@ -76,7 +80,7 @@ public struct DiscoveredImporter: Sendable {
             } catch APIClientError.http(status: 409, _) {
                 if !asked {
                     await progress(.downloading)
-                    do { try await requestDownload(item) } catch { return .failure(ImportFailure(message: Self.downloadFailure(error))) }
+                    do { try await requestDownload(item) } catch { return .failure(ImportFailure(message: Self.downloadFailure(error, remote: remote))) }
                     asked = true
                 }
                 // Wait for a scan to see the book on this Mac.

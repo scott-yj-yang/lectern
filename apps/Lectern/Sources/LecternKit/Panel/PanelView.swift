@@ -94,7 +94,7 @@ struct PanelHeader: View {
         case .unreachable: return ConnectionCopy.serviceDownTitle(remote: state.isRemote)
         case .live, .polling: break
         }
-        guard let s = state.status else { return "Connecting to the service…" }
+        guard let s = state.status else { return state.isRemote ? "Connecting to the Studio…" : "Connecting to the service…" }
         if s.isLoadingModel { return "Loading Drama 3… (about 15 s)" }
         if s.zotero.active { return "Reading for Zotero" }
         if s.models.loaded.isEmpty { return "Ready · loads on the next request" }
@@ -155,7 +155,8 @@ struct ServiceDownCard: View {
                         .foregroundStyle(Tint.orange)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Can't read the service's status").font(.system(size: 13, weight: .semibold))
-                        Text("The service is running but its answer wasn't understood. The details are above; the log may say more.")
+                        Text(state.isRemote ? "The Studio answered, but its answer wasn't understood. The details are above; check that it runs the same Lectern version."
+                                            : "The service is running but its answer wasn't understood. The details are above; the log may say more.")
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

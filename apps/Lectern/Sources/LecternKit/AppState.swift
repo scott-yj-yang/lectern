@@ -790,7 +790,7 @@ public final class AppState {
                 // Another service now: stop waiting on the old one's scans.
                 if await self?.connectionGeneration != generation { throw CancellationError() }
             },
-            interval: importPollInterval)
+            interval: importPollInterval, remote: remote)
         let key = item.key
         importSteps[key] = item.availability == .inIcloud ? .downloading : .preparing
         let result = await importer.run(item) { step in

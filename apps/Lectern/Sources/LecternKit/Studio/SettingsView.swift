@@ -11,13 +11,20 @@ public struct SettingsView: View {
     /// can't wait for `onAppear`).
     @State private var editedForm: ConnectionForm?
     @State private var connectionError: String?
+    /// Whether a remote key is saved: read when the view appears or the connection changes, not on every redraw.
+    @State private var hasSavedKey = false
+    /// Where the connection setting is kept (previews get a throwaway suite, never this Mac's settings).
+    private let defaults: UserDefaults
     @State private var scanning = false
 
-    public init() {}
+    public init() { defaults = .standard }
 
-    /// Opens with these settings already in the form (snapshots, which can't wait for `onAppear`).
-    public init(draft: StudioPrefs?) {
+    /// Opens with these settings already in the form (snapshots, which can't wait for `onAppear`); they read neither
+    /// this Mac's connection settings nor its remote key: `hasSavedKey` is what the preview says.
+    public init(draft: StudioPrefs?, hasSavedKey: Bool = false) {
         _draft = State(initialValue: SettingsDraft(prefs: draft, generation: 0))
+        _hasSavedKey = State(initialValue: hasSavedKey)
+        defaults = UserDefaults(suiteName: "lectern-preview-\(UUID().uuidString)") ?? .standard
     }
 
     public var body: some View {
@@ -184,7 +191,7 @@ public struct SettingsView: View {
 
     /// The settings as saved, with what the app is connected to now taking precedence over a stale mode.
     private var savedSettings: ConnectionSettings {
-        var settings = ConnectionSettings.load(.standard)
+        var settings = ConnectionSettings.load(defaults)
         if state.client.isRemote {
             settings.mode = .anotherMac
             settings.remoteAddress = state.client.baseURL
@@ -196,7 +203,7 @@ public struct SettingsView: View {
     }
 
     private var initialForm: ConnectionForm {
-        ConnectionForm(settings: savedSettings, hasSavedKey: state.remoteKeyStore.read() != nil)
+        ConnectionForm(settings: savedSettings, hasSavedKey: hasSavedKey)
     }
 
     private var form: Binding<ConnectionForm> {
@@ -204,6 +211,7 @@ public struct SettingsView: View {
     }
 
     private func resetConnection() {
+        hasSavedKey = state.remoteKeyStore.read() != nil
         editedForm = initialForm
         urlDraft = savedSettings.localURL.absoluteString
         connectionError = nil
@@ -257,22 +265,13 @@ public struct SettingsView: View {
     /// Saves the key (if one was typed) and the setting, then talks to that service from now on.
     private func connect() {
         let current = form.wrappedValue
-        guard canConnect(current), var settings = current.settings(base: ConnectionSettings.load(.standard)) else { return }
-        if current.mode == .thisMac, let url = localURLDraft { settings.localURL = url }
-        let store = state.remoteKeyStore
-        let typed = current.key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if current.mode == .anotherMac, !typed.isEmpty {
-            do { try store.save(typed) } catch {
-                connectionError = "The remote key couldn't be saved on this Mac."
-                return
-            }
+        guard canConnect(current) else { return }
+        if let error = ConnectionApply.run(form: current, localURL: localURLDraft, defaults: defaults, state: state) {
+            connectionError = error
+            return
         }
-        settings.save(.standard)
-        state.connect(client: settings.client(keyStore: store))
         // `connect` bumps the generation (which resets the form); this also clears the key typed here.
-        editedForm = nil
-        urlDraft = settings.localURL.absoluteString
-        connectionError = nil
+        resetConnection()
     }
 }
 

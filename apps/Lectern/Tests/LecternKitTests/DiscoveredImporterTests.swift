@@ -94,6 +94,13 @@ private func importer(_ log: Log, importEntry: @escaping @Sendable (String) asyn
         #expect(result == .failure(ImportFailure(message: DiscoveredImporter.downloadRefused)))
     }
 
+    @Test func aLocalFailureKeepsThisMacsWording() {
+        #expect(DiscoveredImporter.downloadFailure(APIClientError.unreachable("x"), remote: false) == "The Lectern service is not running.")
+        #expect(DiscoveredImporter.downloadFailure(APIClientError.unreachable("x"), remote: true) == ConnectionCopy.unreachable(remote: true))
+        #expect(DiscoveredImporter.downloadFailure(CocoaError(.fileReadNoPermission)) == DiscoveredImporter.downloadRefused)
+        #expect(DiscoveredImporter.downloadFailure(APIClientError.refused(.localOnly)) == Refusal.localOnly.message)
+    }
+
     @Test func aDownloadTheStudioRefusesKeepsTheStudiosMessage() async {
         let studio = "macOS on the Studio didn't start downloading this book; open it once in Books on the Studio, then try again."
         let failing = DiscoveredImporter(importEntry: { _ in throw APIClientError.http(status: 409, message: "in iCloud") },
