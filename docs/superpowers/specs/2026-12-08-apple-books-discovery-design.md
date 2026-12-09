@@ -216,3 +216,34 @@ filter and manage them apart from the books he imported by hand.
 - Which iCloud download mechanism to use.
 - Whether to carry status across renames.
 - Whether the Home page shows Reading books.
+
+## Decisions made in the build (2026-12-09)
+
+Calls the spec left open, and the few places the build went past it. Each can be revised.
+
+- **Tag filters match all selected tags** (AND), case-insensitively; *Auto-discovered* is one of the choices.
+- **`last_opened_at`** is stamped when the app opens a book (`PATCH /studio/library/{key}` with `{"opened": true}`),
+  quietly, from `open(bookID:tab:)`. It feeds the *Recently Opened* sort.
+- **iCloud download:** `FileManager.startDownloadingUbiquitousItem(at:)`, falling back to `/usr/bin/brctl download`;
+  the app then scans every 2 s for up to 5 minutes. Not exercised live (no placeholders on this Mac on 2026-12-09).
+  A folder that still holds `.icloud` files inside it (half downloaded) also answers 409 `in_icloud`
+  (`ingest.InICloudError`), so the same download-and-wait path covers it.
+- **Status is not carried across renames:** a renamed book in Apple Books is a new entry plus a missing one.
+- **The Home page is unchanged** (no Reading shelf).
+- **A placeholder whose plist can't be read** is still listed as *In iCloud* (its file name says so), with no size.
+  A folder that can't be listed for another reason gives `scan_error.code = "unreadable"`; the previous entries stay.
+- **Linking** compares names in NFC and titles/authors with NFKC + casefold + collapsed spaces; a book whose author
+  is "Unknown author" matches an entry without one. A change sent to a `d_` key whose entry became a book applies to
+  the book.
+- **The scan is cheap to repeat:** an entry is re-read only when its package file's (or file's) mtime/size, or its
+  `iTunesMetadata.plist`'s mtime, changes; a failed read leaves no stamp, so the next scan tries again. The book list
+  the scan links against is read from each `book.json` and cached by mtime. `GET /library` never waits for a scan.
+- **Settings:** a discovery setting wakes the scanner only when its value changes (the app sends every setting back
+  on each save). `apple_books_dir` must be inside the home folder, like `output_dir`.
+- **App copy beyond the fixed list:** the reading filter is labelled *Reading* (its column's name, so it isn't confused
+  with the render *Status* column); sorts are *Recently Added*, *Recently Opened*, *Title*, *Author*, *Render Status*;
+  an unopened listed book's status cell says *In Apple Books*; an unreadable one says *Can't be read*; a book opened
+  from Apple Books says *From Apple Books* in its page's subtitle (matched ones: *Also in Apple Books*).
+- **Sidebar:** the Library badge counts books plus listed books.
+- **Tests:** a conftest tripwire refuses to list any folder named `iCloud~com~apple~iBooks`, so no test can read the
+  real library.

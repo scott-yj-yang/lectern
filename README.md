@@ -105,9 +105,12 @@ Renders survive restarts and step aside for Zotero.
 **Manage the library.** One table of every book with its status (*In queue #2*, *Rendering 41%*,
 *Needs attention*, *Partly rendered*, *Done*…), chapters rendered, audio length and last activity.
 Search, filter and sort; select several books to add them to the render queue in one go, open the
-folder or the `.m4b` in Books, or delete.
+folder or the `.m4b` in Books, or delete. **Your Apple Books library shows up on its own**: Lectern
+lists the books Apple Books syncs through iCloud without copying them, and imports one when you open
+it. Give every book a reading status (*To read*, *Reading*, *Finished*, *Abandoned*) and your own
+tags, and filter, sort or group by them.
 
-<p align="center"><img src="docs/images/library.png" width="860" alt="The Library: every book with its status, chapters rendered, audio length and last activity"></p>
+<p align="center"><img src="docs/images/library.png" width="860" alt="The Library: every book and every book listed from Apple Books, with reading status, tags, render status, chapters rendered, audio length and last activity"></p>
 
 **Read along.** Read the book in the app — the extracted text in a calm serif column, or the
 EPUB's original pages — and click any sentence of a rendered chapter to hear the audiobook from

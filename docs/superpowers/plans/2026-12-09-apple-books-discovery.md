@@ -1153,14 +1153,14 @@ git commit -m "App: Library filters, tags and status; book page status; Apple Bo
   - move superseded PNGs to `results/app/_archive/pre-apple-books/` (move, never delete);
   - run `scripts/readme-images.sh`.
 
-- [ ] **Step 1: Write the docs and regenerate the screenshots**
+- [x] **Step 1: Write the docs and regenerate the screenshots**
 
-- [ ] **Step 2: Run both suites and the rename check**
+- [x] **Step 2: Run both suites and the rename check**
 
 Run: `uv run pytest -q && swift test --package-path apps/Lectern && uv run python scripts/rename_to_lectern.py --check`
 Expected: all pass; the rename check finds nothing.
 
-- [ ] **Step 3: Check the logs rule**
+- [x] **Step 3: Check the logs rule**
 
 Run: `grep -nE "log(ger)?\.(info|warning|error|debug)" src/lectern/studio/discover.py src/lectern/studio/library.py src/lectern/studio/library_api.py`
 Expected: every call formats counts, ids or exception type names only.

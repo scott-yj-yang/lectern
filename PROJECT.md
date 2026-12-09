@@ -60,6 +60,9 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 | `jobs.py` | `JobManager`: picks the next job (takes > chapter align > renders > calibration; renders by `queue_pos`), waits for Zotero, swaps LLM ↔ Drama 3, pause/resume/cancel, queue hold, resume after restart |
 | `pipelines.py` | `TakePipeline`, `RenderPipeline`, `CalibratePipeline`, `AlignPipeline`; `StudioServices` (what the API calls: takes, renders, queue view, section states, reading); `plan_units`, `render_units`, `narrate_unit`, `unit_spans`, `take_segments` |
 | `pages.py` | original EPUB pages for the Read page: `data-pid` on the elements ingest read, cleaning, manifest-only resources |
+| `discover.py` | Apple Books discovery: `scan` lists the iCloud folder from metadata alone (incremental, read-only; `FolderPackage` + the OPF helpers in `ingest.py`), links entries to books; `Discovery` runs it in its own thread (`studio-discovery`) and keeps `discovery.json` |
+| `library.py` | reading status and tags per library key (`b_…` book, `d_…` listed entry) in `library.json`; tag rules, rename/merge, batch |
+| `library_api.py` | `/studio/library`, `/studio/discovery/scan`, `/studio/discovered/*`: one list of books and listed entries, import on open; included by `api.py`'s router |
 | `api.py` | the router; thin — logic belongs in `StudioServices` |
 | `cues.py` | cue grammar, palette (`config/cues.toml`), rendering cues into TTS text, escaping book brackets |
 | `enrich.py` / `llm.py` | windows of paragraphs → LLM edits → applied cues; cache per window |
@@ -74,10 +77,12 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 `GET status, events (SSE), books, books/{id}, books/{id}/sections/{sid}, books/{id}/sections/{sid}/reading,
 books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/passages, books/{id}/transcripts,
 books/{id}/cover, books/{id}/takes, takes/{id}, takes/{id}/audio, books/{id}/chapters/{sid}/audio,
-queue, jobs, jobs/{id}, palette, settings` ·
+queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover` ·
 `POST books, books/{id}/reingest, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/sections/{sid}/live, books/{id}/renders, queue/order, queue/hold,
-queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy` ·
-`PATCH books/{id}/sections, takes/{id}, settings` · `DELETE books/{id}, takes/{id}`
+queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy, library/batch, library/tags/rename, discovery/scan,
+discovered/{id}/import, discovered/unhide` ·
+`PATCH books/{id}/sections, takes/{id}, settings, library/{key}` ·
+`DELETE books/{id}, takes/{id}, library/tags/{name}, discovered/{id}`
 
 ## App: `apps/Lectern/`
 
@@ -94,7 +99,8 @@ queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy` ·
 | `…/Studio/` | Home, Rendering (queue + status), Library, Chapters, Tune (enriched text, timing, player), takes library, Render (chapter picker, plan), settings, commands |
 | `…/Studio/RenderingView.swift`, `QueueModel.swift` | the Rendering page: now rendering, System (GPU, memory, models), Up Next (reorder, hold), History; queue order, start/finish times, speed |
 | `…/Studio/ChapterPicker.swift`, `RenderScope.swift`, `ChapterStates.swift` | the Render page's *What to render* (still to do / needs attention / choose) and chapter list: per-chapter state, search, keyboard; why a chapter needs attention |
-| `…/Studio/LibraryView.swift`, `LibraryModel.swift`, `BookActions.swift` | the Library table (status, search, filter, sort, multi-select), Add to Render Queue, the book menu shared by Home, sidebar and Library |
+| `…/Studio/LibraryView.swift`, `LibraryModel.swift`, `BookActions.swift` | the Library table (books and books listed from Apple Books: reading status, tags, render status; search, filters, sort, groups, multi-select), Add to Render Queue, the book menu shared by Home, sidebar and Library; what the sidebar lists; the playback → Reading rule |
+| `…/Studio/LibraryTagging.swift`, `DiscoveredImporter.swift` | Set Status and Tags menus, tag chips, New Tag / Manage Tags sheets; opening a listed Apple Books book (import, iCloud download and wait) |
 | `…/Studio/Reader*.swift` | the Read page: `ReaderModel` (pure: what plays, what's highlighted, follow, next chapter, remembered place), `ReaderTextView` (timed text), `ReaderOriginalView` + `ReaderPage`/`ReaderPageScript` (EPUB pages in a WKWebView, `lectern-book://`, offline), `ReaderPlayerBar`, `ReaderLive` (AppState: reading a chapter live), `ReaderPaging` (pure: Scroll/Pages, spread geometry, turning, following, the paged text's offsets) + `ReaderPagesView` (Pages: TextKit, one text container per page) |
 | `…/Studio/LiveReading.swift` | live reading, pure: `LivePiece` (the service's answer), `LivePlan` (a chapter's pieces, the prefetch window), `LiveSession` (what to ask for, what is highlighted), `LiveStatus` (the player's words) |
 | `…/Studio/Timing.swift`, `EnrichedTextView.swift`, `CueLayout.swift` | timed text shared by Tune and Read: `TimedText`, `TimedParagraph` + `TimedTextStyle`, `PlaybackCursor`, `TextHitMap`, `TextFollow` |
@@ -111,7 +117,8 @@ so it can be tested without UI.
 | What | Where |
 |---|---|
 | API token | `~/Library/Application Support/lectern/api.token` (0600) |
-| Studio data: books, takes, jobs, enrichment cache, `settings.json`, `queue.json` | `~/Library/Application Support/lectern/studio/` |
+| Studio data: books, takes, jobs, enrichment cache, `settings.json`, `queue.json`, `discovery.json` (Apple Books listing), `library.json` (reading status, tags) | `~/Library/Application Support/lectern/studio/` |
+| Apple Books' library (read only, never written) | `~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents/` |
 | Finished audiobooks | `~/Audiobooks/<Author> – <Title>/` |
 | Model weights (pinned) | `~/.cache/huggingface/hub/` |
 | Logs | `~/Library/Logs/lectern/` (`lectern.log`, `launchd.*.log`, `menubar.*.log`) |
