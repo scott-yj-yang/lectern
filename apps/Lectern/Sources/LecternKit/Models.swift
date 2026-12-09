@@ -759,6 +759,10 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable, Hashable 
     public var addedAt: Double?
     public var firstSeen: Double?
     public var lastOpenedAt: Double?
+    /// When the Studio's record of status and tags last changed (nil: never, or an older Studio).
+    public var updatedAt: Double?
+    /// Set on an answer to a change that was not applied because the Studio's record is newer.
+    public var stale: Bool
     public var renderStatus: BookStatus?
 
     public var id: String { key }
@@ -769,7 +773,8 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable, Hashable 
                 author: String? = nil, hasCover: Bool = false, coverUrl: String? = nil, status: ReadingStatus? = nil,
                 tags: [String] = [], autoDiscovered: Bool = false, link: String? = nil,
                 availability: Availability? = nil, addedAt: Double? = nil, firstSeen: Double? = nil,
-                lastOpenedAt: Double? = nil, renderStatus: BookStatus? = nil) {
+                lastOpenedAt: Double? = nil, updatedAt: Double? = nil, stale: Bool = false,
+                renderStatus: BookStatus? = nil) {
         self.key = key
         self.kind = kind
         self.bookId = bookId ?? (kind == "book" ? key : nil)
@@ -786,6 +791,8 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable, Hashable 
         self.addedAt = addedAt
         self.firstSeen = firstSeen
         self.lastOpenedAt = lastOpenedAt
+        self.updatedAt = updatedAt
+        self.stale = stale
         self.renderStatus = renderStatus
     }
 
@@ -807,6 +814,8 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable, Hashable 
         addedAt = (try? c.decodeIfPresent(Double.self, forKey: .addedAt)) ?? nil
         firstSeen = (try? c.decodeIfPresent(Double.self, forKey: .firstSeen)) ?? nil
         lastOpenedAt = (try? c.decodeIfPresent(Double.self, forKey: .lastOpenedAt)) ?? nil
+        updatedAt = (try? c.decodeIfPresent(Double.self, forKey: .updatedAt)) ?? nil
+        stale = ((try? c.decodeIfPresent(Bool.self, forKey: .stale)) ?? nil) ?? false
         renderStatus = (try? c.decodeIfPresent(BookStatus.self, forKey: .renderStatus)) ?? nil
     }
 }

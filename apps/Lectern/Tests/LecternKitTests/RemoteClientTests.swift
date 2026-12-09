@@ -96,4 +96,11 @@ import Testing
         let server = StubServer(); try await server.on("POST /studio/discovered/d_2/download", fixture: "discovered_download")
         #expect(try await remoteClient(server).requestDiscoveredDownload("d_2"))
     }
+
+    @Test func patchingWithATimeSendsIt() async throws {
+        let server = StubServer(); try await server.on("PATCH /studio/library/b_off1", fixture: "library_item_stale")
+        _ = try await remoteClient(server).patchLibrary("b_off1", status: .some(nil), tags: nil, changedAt: 1500)
+        let body = try #require(bodyJSON(await server.last))
+        #expect(body["status"] is NSNull && body["changed_at"] as? Double == 1500 && body["tags"] == nil)
+    }
 }

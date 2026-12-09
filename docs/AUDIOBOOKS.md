@@ -319,8 +319,8 @@ All under `/studio`, with the API token on this Mac or the remote key from anoth
 | Method and path | Does |
 |---|---|
 | `GET /library` | `{scanned_at, scan_error: {code, message} \| null, discover_enabled, entries, removed, tags, items}` |
-| `PATCH /library/{key}` | `{status?: "to_read"\|"reading"\|"finished"\|"abandoned"\|null, tags?: [str], opened?: bool}` → the item (`status` left out keeps it; `null` clears it) |
-| `POST /library/batch` | `{keys (1–1000), status?, add_tags?, remove_tags?}` → `{items}` |
+| `PATCH /library/{key}` | `{status?: "to_read"\|"reading"\|"finished"\|"abandoned"\|null, tags?: [str], opened?: bool, changed_at?: number}` → `{...item, stale}` (`status` left out keeps it; `null` clears it) |
+| `POST /library/batch` | `{keys (1–1000), status?, add_tags?, remove_tags?, changed_at?}` → `{items: [{...item, stale}]}` |
 | `POST /library/tags/rename` | `{from, to}` → `{changed}` (merges into `to` where it exists) |
 | `DELETE /library/tags/{name}` | → `{changed}` |
 | `POST /discovery/scan` | scans now → `{scanned_at, entries, available, in_icloud, protected, unreadable, missing, removed, error}` (`{enabled: false}` when off) |
@@ -332,8 +332,11 @@ All under `/studio`, with the API token on this Mac or the remote key from anoth
 An item is `{key, kind: "book"|"discovered", book_id, name, title, author, has_cover, cover_url,
 status, tags, auto_discovered, link: "opened"|"matched"|null, availability:
 "available"|"in_icloud"|"protected"|"unreadable"|"missing"|null, added_at, first_seen, last_opened_at,
-render_status}`. `key` is the book id (`b_…`), or the entry id (`d_…`) of a listed book not opened yet;
-a listed book linked to a book appears once, as the book. `GET/PATCH /settings` also carry
+render_status, updated_at}`. `key` is the book id (`b_…`), or the entry id (`d_…`) of a listed book not opened yet;
+a listed book linked to a book appears once, as the book. Last write wins: `changed_at` (epoch seconds, when
+the change was made, e.g. offline) is compared with the item's `updated_at` (when its status or tags last
+changed, or null); a record changed strictly later is left alone and the answer carries `stale: true`
+(otherwise `false`; without `changed_at` a change always applies, stamped now). `GET/PATCH /settings` also carry
 `discover_apple_books` (bool), `apple_books_dir` (inside your home folder) and `discover_interval_s`
 (60–86400).
 

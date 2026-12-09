@@ -1,0 +1,21 @@
+{
+  "key": "b_off1",
+  "kind": "book",
+  "book_id": "b_off1",
+  "name": null,
+  "title": "Rain",
+  "author": "B. Writer",
+  "has_cover": false,
+  "cover_url": null,
+  "status": "reading",
+  "tags": ["Book club"],
+  "auto_discovered": false,
+  "link": null,
+  "availability": null,
+  "added_at": 1796808344.376801,
+  "first_seen": null,
+  "last_opened_at": null,
+  "updated_at": 2000,
+  "render_status": "new",
+  "stale": true
+}

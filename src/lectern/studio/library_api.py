@@ -41,6 +41,7 @@ class PatchBody(BaseModel):
     status: Status | None = None
     tags: list[str] | None = Field(default=None, max_length=100)
     opened: bool = False
+    changed_at: float | None = Field(default=None, ge=0)   # when the change was made (an offline one); last write wins
 
 
 class BatchBody(BaseModel):
@@ -49,6 +50,7 @@ class BatchBody(BaseModel):
     status: Status | None = None
     add_tags: list[str] = Field(default_factory=list, max_length=100)
     remove_tags: list[str] = Field(default_factory=list, max_length=100)
+    changed_at: float | None = Field(default=None, ge=0)
 
 
 class RenameBody(BaseModel):
@@ -138,7 +140,7 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
                         "auto_discovered": link == "opened", "link": link,
                         "availability": e.get("availability") if e else None,
                         "added_at": b["meta"].get("added_at"), "first_seen": None,
-                        "last_opened_at": rec.get("last_opened_at"),
+                        "last_opened_at": rec.get("last_opened_at"), "updated_at": rec.get("updated_at"),
                         "render_status": b["meta"].get("status", "new")})
         show = disc_enabled() or hidden
         for eid, e in entries.items():
@@ -152,7 +154,8 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
                         "status": rec.get("status"), "tags": rec.get("tags") or [],
                         "auto_discovered": True, "link": None, "availability": e.get("availability"),
                         "added_at": None, "first_seen": e.get("first_seen"),
-                        "last_opened_at": rec.get("last_opened_at"), "render_status": None})
+                        "last_opened_at": rec.get("last_opened_at"), "updated_at": rec.get("updated_at"),
+                        "render_status": None})
         return out, idx
 
     def resolve(keys: list[str]) -> list[str]:
@@ -211,10 +214,11 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
         def change() -> dict:
             (target,) = resolve([key])
             try:
-                library().patch(target, status=status, tags=body.tags, opened=body.opened)
+                changed = library().patch(target, status=status, tags=body.tags, opened=body.opened,
+                                          changed_at=body.changed_at)
             except LibraryError as exc:
                 raise api_error(400, str(exc), code="invalid_library_change")
-            return items_for([target])[0]
+            return {**items_for([target])[0], "stale": bool(changed.get("stale"))}
         return await asyncio.to_thread(change)
 
     @router.post("/library/batch")
@@ -224,11 +228,12 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
         def change() -> dict:
             targets = resolve(body.keys)
             try:
-                library().batch(targets, status=status, add_tags=body.add_tags, remove_tags=body.remove_tags)
+                changed = library().batch(targets, status=status, add_tags=body.add_tags,
+                                          remove_tags=body.remove_tags, changed_at=body.changed_at)
             except LibraryError as exc:
                 raise api_error(400, str(exc), code="invalid_library_change")
             log.info("library: batch change on %d items", len(targets))
-            return {"items": items_for(targets)}
+            return {"items": [{**i, "stale": bool(changed[i["key"]].get("stale"))} for i in items_for(targets)]}
         return await asyncio.to_thread(change)
 
     @router.post("/library/tags/rename")
