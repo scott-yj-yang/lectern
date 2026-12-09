@@ -41,9 +41,14 @@ from .textmodel import sentence_spans as _sentence_spans
 
 log = logging.getLogger("lectern.studio.pipelines")
 
+# Pauses between units, in seconds (the paragraph pause is a setting, 0.75 s by default). Measured on
+# Ace and changed 2026-12-09 (docs/superpowers/specs/2026-12-09-chapter-pauses-design.md): the pause
+# after a heading was 0.9 s, only 0.15 s longer than between paragraphs; a section break (an ornament
+# or <hr> between paragraphs, which ingest skips) had none of its own.
 GAP_PART = 0.25
 GAP_BEFORE_HEADING = 1.2
-GAP_AFTER_HEADING = 0.9
+GAP_AFTER_HEADING = 1.2
+GAP_SECTION_BREAK = GAP_BEFORE_HEADING
 GAP_AFTER_TITLE = 1.8
 GAP_CHAPTER_END = 2.5
 MAX_UNIT_BYTES = 1200
@@ -108,13 +113,17 @@ def _part_cues(cues: list[Cue], a: int, b: int) -> list[Cue]:
 
 def plan_units(section: Section, cues: dict[str, list[Cue]], *, read_titles: bool = True,
                paragraph_pause_s: float = 0.75, max_bytes: int = MAX_UNIT_BYTES,
-               paragraphs: list[Paragraph] | None = None) -> list[Unit]:
+               paragraphs: list[Paragraph] | None = None, breaks: set[str] | frozenset = frozenset()) -> list[Unit]:
+    """A section's narration units and the pause after each. `breaks`: ids of paragraphs that follow a
+    section break in the book (`pages.section_breaks`); the pause before them is at least a heading's."""
     units: list[Unit] = []
     if read_titles and section.spoken_title:
         title = section.spoken_title
         units.append(Unit(f"{section.id}.title", f"{section.id}.title", "title", escape_book_text(title), title,
                           GAP_AFTER_TITLE))
     for p in (section.paragraphs if paragraphs is None else paragraphs):
+        if p.id in breaks and units:
+            units[-1].gap_after_s = max(units[-1].gap_after_s, GAP_SECTION_BREAK)
         if p.kind != "text":
             if units:
                 units[-1].gap_after_s = max(units[-1].gap_after_s, GAP_BEFORE_HEADING)
