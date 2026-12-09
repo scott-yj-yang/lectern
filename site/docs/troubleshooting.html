@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Troubleshooting Lectern</title>
+  <meta name="description" content="Symptoms, likely causes and fixes for Lectern, OpenReader and the Audiobook Studio.">
+  <meta name="theme-color" content="#f5f6f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#172030" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="masthead">
+  <div class="wrap masthead__inner">
+    <a class="brand" href="../" aria-label="Lectern home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path class="desk" d="M3.5 13.2 27.8 6.4v4.1L3.5 17.3Z" stroke-width="1.8" stroke-linejoin="round"/><path class="stand" d="M16 15.6V27.2M9.6 27.6h12.8" stroke-width="2.8" stroke-linecap="round"/></svg>
+      Lectern
+    </a>
+    <nav class="sitenav" aria-label="Site">
+      <ul>
+        <li><a href="install.html">Install</a></li>
+        <li><a href="zotero.html">Zotero</a></li>
+        <li><a href="studio.html"><span class="long">Audiobook </span>Studio</a></li>
+        <li><a href="./" aria-current="true">Docs</a></li>
+        <li><a href="https://github.com/scott-yj-yang/lectern">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="docnav" aria-label="Documentation">
+    <div class="docnav__inner">
+      <details open>
+        <summary>Documentation pages</summary>
+        <ul>
+          <li><a href="./">Overview</a></li>
+          <li><a href="install.html">Install</a></li>
+          <li><a href="zotero.html">Zotero and OpenReader</a></li>
+          <li><a href="studio.html">Audiobook Studio</a></li>
+          <li><a href="cli.html">Command line</a></li>
+          <li><a href="troubleshooting.html" aria-current="page">Troubleshooting</a></li>
+          <li><a href="upgrading.html">Upgrading</a></li>
+          <li><a href="privacy.html">Privacy and how it works</a></li>
+        </ul>
+      </details>
+    </div>
+  </nav>
+
+  <main id="main" class="doc">
+<h1>Troubleshooting</h1>
+    <p class="lead">Start with <code>lectern doctor</code>. It checks dependencies, the GPU, weights, memory, disk, the service, the API (including a request shaped like OpenReader’s) and Tailscale, and usually points at the problem.</p>
+
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#zotero">Zotero and the service</a></li>
+        <li><a href="#studio">Audiobook Studio</a></li>
+        <li><a href="#upgrade">After an upgrade</a></li>
+        <li><a href="#logs">Logs</a></li>
+        <li><a href="#request">Check a single request</a></li>
+        <li><a href="#offline">Offline use</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="zotero">Zotero and the service</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">What you see</th><th scope="col">Likely cause</th><th scope="col">Fix</th></tr></thead>
+        <tbody>
+          <tr><td>OpenReader: “Cannot reach …”</td><td>The service is down, or Tailscale is off on the device you’re reading on.</td><td><code>lectern status</code>; on the other device, <code>curl https://&lt;mac&gt;.&lt;tailnet&gt;.ts.net/health</code></td></tr>
+          <tr><td>OpenReader: “the server rejected the API key (401)”</td><td>The token is missing or was rotated.</td><td><code>lectern token --show</code> and paste it into OpenReader’s API key.</td></tr>
+          <tr><td>403 “This tailnet identity is not allowed”</td><td>The request came through Tailscale from a login not in <code>config/local.toml</code>.</td><td>Add the login to <code>allowed_tailscale_logins</code>, then <code>lectern restart</code>.</td></tr>
+          <tr><td>“Unknown voice ‘x’. Available voices: […]”</td><td>A typo in OpenReader’s Voices field, or that voice’s model isn’t installed.</td><td>Use an id from the list, or leave Voices empty.</td></tr>
+          <tr><td>The first sentence after a break takes 15–30 s</td><td>Drama 3 was released after the idle timeout and is loading.</td><td>Press <em>Load now</em> in the menu bar before reading, or lengthen the timeout: <code>lectern idle 2h</code>.</td></tr>
+          <tr><td><em>Test connection</em> times out</td><td>Drama 3 wasn’t in memory; the test allows only 15 s.</td><td>Press <em>Load now</em> (or <code>lectern load drama3-bf16</code>) and test again.</td></tr>
+          <tr><td>Playback pauses between sentences above about 1.7×</td><td>Drama 3 BF16 generates at a real-time factor of about 0.58.</td><td>Use <code>drama3-narrator-int8</code> (about 1.9–2×), or listen a little slower.</td></tr>
+          <tr><td>A sentence sounds wrong and <em>Retry</em> plays the same audio</td><td>The server cache returns the stored clip.</td><td><code>lectern cache-clear</code></td></tr>
+          <tr><td>A technical term is mispronounced</td><td>The model’s reading.</td><td>Add it to <code>config/pronunciations.toml</code>, or use OpenReader’s <em>Replacements</em>.</td></tr>
+          <tr><td>503 “insufficient_memory”</td><td>macOS reports less free memory than the model needs plus 4 GB.</td><td>Close large apps, or <code>lectern unload</code>; check <code>lectern status</code>.</td></tr>
+          <tr><td>503 “queue_full”</td><td>More than 16 requests waiting, such as several devices prefetching at once.</td><td>Transient; OpenReader retries.</td></tr>
+          <tr><td>The menu bar icon is missing</td><td>It was quit.</td><td>Open <em>Lectern</em> from Spotlight or <code>~/Applications</code>, or run <code>lectern menubar</code>. Errors go to <code>~/Library/Logs/lectern/menubar.err.log</code>.</td></tr>
+          <tr><td>Nothing works after the Mac restarted</td><td>With FileVault on, nothing starts until you log in.</td><td>Log in once. For a planned restart, <code>sudo fdesetup authrestart</code> skips the unlock screen once.</td></tr>
+          <tr><td>The service keeps restarting</td><td>A crash loop; launchd retries every 15 s.</td><td><code>lectern logs</code> and <code>~/Library/Logs/lectern/launchd.err.log</code></td></tr>
+          <tr><td>Port 8000 is already in use</td><td>Another local server.</td><td>Change <code>server.port</code> in <code>config/local.toml</code>, and the Tailscale Serve target.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="studio">Audiobook Studio</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">What you see</th><th scope="col">Fix</th></tr></thead>
+        <tbody>
+          <tr><td>“LM Studio is not reachable”</td><td>Open LM Studio and turn on its local server (port 1234), then <em>Resume</em> the job.</td></tr>
+          <tr><td>“Not enough free memory to load the LLM”</td><td>Close other large apps or unload other LM Studio models; the Studio needs about 32 GB free for the language model.</td></tr>
+          <tr><td>“This PDF has no text layer”</td><td>Scanned PDFs aren’t supported (no OCR).</td></tr>
+          <tr><td>“This EPUB is DRM-protected”</td><td>Only DRM-free books can be read.</td></tr>
+          <tr><td>Punctuation shows as “â€™” or “wasnât”</td><td>The book was imported before Lectern read undeclared chapter files as UTF-8. Run <code>lectern studio reingest BOOK</code>: it reads the book again from its stored copy and keeps your chapter choices. A book with rendered chapters is left as it is; import it again as a new copy instead.</td></tr>
+          <tr><td>“Some of this book’s files are still in iCloud”</td><td>The Apple Books copy isn’t fully on this Mac. Open the book in Books once so it downloads, then import it again.</td></tr>
+          <tr><td>A paragraph sounds wrong</td><td>Chapters with paragraphs that failed the speech check twice show under <em>needs attention</em> on the Render page; the ⓘ lists them. Listen, and render the chapter again if needed (or <code>lectern studio render BOOK --sections sNN</code>).</td></tr>
+          <tr><td>A chapter says “File missing”</td><td>Its <code>.m4a</code> was deleted or moved out of the book’s folder. Put it back, or render the chapter again.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="upgrade">After an upgrade</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">What you see</th><th scope="col">Fix</th></tr></thead>
+        <tbody>
+          <tr><td>The service won’t start, and <code>launchd.err.log</code> says “run <code>lectern migrate</code>”</td><td>The code is Lectern but your data is still in the old folder. Run <code>lectern migrate --dry-run</code>, then <code>lectern migrate</code> (<a href="upgrading.html">Upgrading</a>).</td></tr>
+          <tr><td><code>lectern migrate</code> or <code>lectern install</code> says REFUSED</td><td>A render, take or calibration is running or waiting. Pause it on the Rendering page, or pause the queue, and run it again; or use <code>lectern migrate --force</code> (a render resumes after the move).</td></tr>
+          <tr><td><code>lectern migrate</code> says STOP: both data folders exist</td><td>Something created <code>~/Library/Application Support/lectern</code> before the migration. Look inside; if it holds only a fresh token, move it aside and run <code>lectern migrate</code> again.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="logs">Logs</h2>
+    <ul>
+      <li><code>lectern logs -f</code>: the service log, one line per request (voice, characters, a hash of the text, generation time, audio duration, real-time factor; never the text itself).</li>
+      <li><code>~/Library/Logs/lectern/launchd.err.log</code>: warnings and crashes.</li>
+    </ul>
+
+    <h2 id="request">Check a single request</h2>
+    <p>This sends one sentence to the service on the Mac and prints the response headers, which report the cache state, generation seconds and audio seconds:</p>
+<pre data-copy><code>TOKEN=$(lectern token --show)
+curl -s -o /tmp/t.mp3 -D - -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"lectern","voice":"drama3-narrator","input":"Proprioception was impaired."}' \
+  http://127.0.0.1:8000/v1/audio/speech | grep -i '^x-atts'</code></pre>
+
+    <h2 id="offline">Offline use</h2>
+    <p>The service runs with Hugging Face downloads switched off and finds every model in the local cache by its pinned revision. If <code>lectern doctor</code> reports a model as missing, run <code>scripts/install.sh</code> again while online.</p>
+
+  <nav class="pager" aria-label="Previous and next page">
+    <a class="prev" href="cli.html"><span>Previous</span><strong>Command line</strong></a>
+    <a class="next" href="upgrading.html"><span>Next</span><strong>Upgrading</strong></a>
+  </nav>
+  </main>
+</div>
+
+<footer class="site-foot">
+  <div class="wrap site-foot__grid">
+    <div>
+      <p><strong>Built with Fish Audio.</strong> Drama 3 is © Fish Audio and used under the Fish Audio Community License (personal, non-commercial use).</p>
+      <p>Screenshots use demo data; the sample books in them come from Project Gutenberg.</p>
+    </div>
+    <ul>
+      <li><a href="install.html">Install</a></li>
+      <li><a href="zotero.html">Zotero setup</a></li>
+      <li><a href="studio.html">Audiobook Studio</a></li>
+      <li><a href="cli.html">Command line</a></li>
+      <li><a href="troubleshooting.html">Troubleshooting</a></li>
+      <li><a href="upgrading.html">Upgrading</a></li>
+      <li><a href="privacy.html">Privacy and how it works</a></li>
+      <li><a href="https://github.com/scott-yj-yang/lectern">Source on GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

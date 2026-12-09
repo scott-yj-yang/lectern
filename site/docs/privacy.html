@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy and how Lectern works</title>
+  <meta name="description" content="What stays on your Mac, how Lectern shares the GPU between Zotero and audiobooks, and the models and their licences.">
+  <meta name="theme-color" content="#f5f6f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#172030" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="masthead">
+  <div class="wrap masthead__inner">
+    <a class="brand" href="../" aria-label="Lectern home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path class="desk" d="M3.5 13.2 27.8 6.4v4.1L3.5 17.3Z" stroke-width="1.8" stroke-linejoin="round"/><path class="stand" d="M16 15.6V27.2M9.6 27.6h12.8" stroke-width="2.8" stroke-linecap="round"/></svg>
+      Lectern
+    </a>
+    <nav class="sitenav" aria-label="Site">
+      <ul>
+        <li><a href="install.html">Install</a></li>
+        <li><a href="zotero.html">Zotero</a></li>
+        <li><a href="studio.html"><span class="long">Audiobook </span>Studio</a></li>
+        <li><a href="./" aria-current="true">Docs</a></li>
+        <li><a href="https://github.com/scott-yj-yang/lectern">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="docnav" aria-label="Documentation">
+    <div class="docnav__inner">
+      <details open>
+        <summary>Documentation pages</summary>
+        <ul>
+          <li><a href="./">Overview</a></li>
+          <li><a href="install.html">Install</a></li>
+          <li><a href="zotero.html">Zotero and OpenReader</a></li>
+          <li><a href="studio.html">Audiobook Studio</a></li>
+          <li><a href="cli.html">Command line</a></li>
+          <li><a href="troubleshooting.html">Troubleshooting</a></li>
+          <li><a href="upgrading.html">Upgrading</a></li>
+          <li><a href="privacy.html" aria-current="page">Privacy and how it works</a></li>
+        </ul>
+      </details>
+    </div>
+  </nav>
+
+  <main id="main" class="doc">
+<h1>Privacy and how it works</h1>
+    <p class="lead">Lectern is one service on one Mac. It reads to you from Zotero and renders audiobooks on the same GPU. After the one-time model downloads, nothing leaves the Mac except audio sent back to your own devices over your tailnet.</p>
+
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#private">What stays on your Mac</a></li>
+        <li><a href="#access">Who can reach it</a></li>
+        <li><a href="#how">How it fits together</a></li>
+        <li><a href="#gpu">Sharing the GPU</a></li>
+        <li><a href="#memory">Memory</a></li>
+        <li><a href="#models">Models and licences</a></li>
+        <li><a href="#measured">What was measured</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="private">What stays on your Mac</h2>
+    <ul>
+      <li><strong>All the models run locally.</strong> Drama 3 runs with MLX on the Apple GPU, the cue model in LM Studio, and Whisper and the aligner through mlx-audio. After the one-time downloads, the service runs with downloads switched off, from weights pinned to exact revisions.</li>
+      <li><strong>Logs never contain your text.</strong> They record the voice, the character count, timings and a short hash of the text.</li>
+      <li><strong>Your files are private to your user.</strong> The token, cache, voices and Studio data are readable only by you (files 0600, folders 0700).</li>
+      <li><strong>Books stay where you put them.</strong> The Studio writes only under your home folder, and the Read page shows an EPUB’s original pages offline, with page scripts off and only the book’s own files loading.</li>
+    </ul>
+
+    <h2 id="access">Who can reach it</h2>
+    <ul>
+      <li>The service listens on <code>127.0.0.1:8000</code> only, so it isn’t reachable on your local network.</li>
+      <li>Your other devices reach it through Tailscale Serve: your tailnet only, no Funnel, nothing on the internet, no router ports.</li>
+      <li>Every request needs the bearer token. Requests that come through Tailscale must also come from a login in your allowlist; Tailscale adds that identity itself and strips any copy a client sends, so it can’t be faked from the tailnet.</li>
+      <li>The Studio’s API answers this Mac only: requests carrying a Tailscale identity are refused.</li>
+    </ul>
+    <p><a href="install.html#other-devices">Set up access from your other devices</a></p>
+
+    <h2 id="how">How it fits together</h2>
+    <figure class="diagram" aria-labelledby="diagram-caption">
+      <div class="diagram__scroll">
+        <svg viewBox="0 0 760 300" role="img" aria-labelledby="diagram-title diagram-desc">
+          <title id="diagram-title">How Lectern is put together</title>
+          <desc id="diagram-desc">Zotero with OpenReader sends speech requests on the interactive lane straight to the GPU runtime. The menu bar app and Audiobook Studio talk to the Studio API on this Mac only; its job manager sends book work on the batch lane, which waits for Zotero. The GPU runtime runs Drama 3. The job manager also uses LM Studio for cues and Whisper plus a forced aligner for checks, and writes audiobooks to the Audiobooks folder.</desc>
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0 0 10 5 0 10z" class="d-arrowhead"/>
+            </marker>
+          </defs>
+          <rect class="d-frame" x="214" y="14" width="532" height="272" rx="10"/>
+          <text class="d-label d-dim" x="230" y="38">Lectern service, 127.0.0.1:8000</text>
+
+          <rect class="d-box d-zotero" x="14" y="62" width="168" height="56" rx="6"/>
+          <text class="d-text d-on-mark" x="98" y="86" text-anchor="middle">Zotero +</text>
+          <text class="d-text d-on-mark" x="98" y="105" text-anchor="middle">OpenReader</text>
+
+          <rect class="d-box" x="14" y="190" width="168" height="56" rx="6"/>
+          <text class="d-text" x="98" y="214" text-anchor="middle">Menu bar app +</text>
+          <text class="d-text" x="98" y="233" text-anchor="middle">Audiobook Studio</text>
+
+          <rect class="d-box" x="240" y="190" width="120" height="56" rx="6"/>
+          <text class="d-text" x="300" y="223" text-anchor="middle">Studio API</text>
+
+          <rect class="d-box" x="398" y="190" width="130" height="56" rx="6"/>
+          <text class="d-text" x="463" y="214" text-anchor="middle">Job manager</text>
+          <text class="d-small" x="463" y="233" text-anchor="middle">takes, render queue</text>
+
+          <rect class="d-box d-strong" x="398" y="62" width="130" height="56" rx="6"/>
+          <text class="d-text" x="463" y="86" text-anchor="middle">GPU runtime</text>
+          <text class="d-small" x="463" y="105" text-anchor="middle">one model owner</text>
+
+          <rect class="d-box" x="574" y="62" width="156" height="56" rx="6"/>
+          <text class="d-text" x="652" y="86" text-anchor="middle">Drama 3 BF16</text>
+          <text class="d-small" x="652" y="105" text-anchor="middle">MLX</text>
+
+          <rect class="d-box" x="574" y="146" width="156" height="44" rx="6"/>
+          <text class="d-text" x="652" y="173" text-anchor="middle">LM Studio: cues</text>
+
+          <rect class="d-box" x="574" y="206" width="156" height="44" rx="6"/>
+          <text class="d-text" x="652" y="233" text-anchor="middle">Whisper + aligner</text>
+
+          <path class="d-line d-zline" d="M182 90H396" marker-end="url(#arrow)"/>
+          <text class="d-small d-left" x="236" y="80">interactive lane: always first</text>
+
+          <path class="d-line" d="M182 218H238" marker-end="url(#arrow)"/>
+          <text class="d-small" x="210" y="270" text-anchor="middle">/studio/*: this Mac only</text>
+          <path class="d-line" d="M360 218H396" marker-end="url(#arrow)"/>
+          <path class="d-line" d="M463 190V120" marker-end="url(#arrow)"/>
+          <text class="d-small" x="455" y="160" text-anchor="end">batch lane:</text>
+          <text class="d-small" x="455" y="176" text-anchor="end">waits for Zotero</text>
+          <path class="d-line" d="M528 90H572" marker-end="url(#arrow)"/>
+          <path class="d-line" d="M528 206L572 172" marker-end="url(#arrow)"/>
+          <path class="d-line" d="M528 228H572" marker-end="url(#arrow)"/>
+        </svg>
+      </div>
+      <figcaption id="diagram-caption">One worker owns the GPU. Zotero’s requests take the interactive lane; book work takes the batch lane and yields between audio frames. Finished books are written to <code>~/Audiobooks</code>.</figcaption>
+    </figure>
+
+    <h2 id="gpu">Sharing the GPU</h2>
+    <p>A single worker runs every model call, from two lanes:</p>
+    <ul>
+      <li><strong>Interactive</strong>: OpenReader’s speech requests and the menu bar’s controls. They always run first.</li>
+      <li><strong>Batch</strong>: all Audiobook Studio work, with takes before renders before calibration. A batch job starts only when no Zotero request has arrived or finished for 60 seconds, so book work pauses while you read.</li>
+    </ul>
+    <p>While narrating a book, the worker checks before every generated audio frame (about 46 ms of audio) whether Zotero is waiting. If it is, the paragraph is abandoned and redone after the hold-off. A render evicts Drama 3 for the language model only after 5 minutes without Zotero.</p>
+    <p class="source">Tested by reading 25 sentences during a render: no stalls or errors, and request times within 0.15 s of reading alone: <a href="https://github.com/scott-yj-yang/lectern/blob/master/results/PRIORITY.md">results/PRIORITY.md</a></p>
+
+    <h2 id="memory">Memory</h2>
+    <ul>
+      <li><strong>Loaded on demand.</strong> Nothing is loaded at start-up. A model loads on its first request and is released after 30 minutes without one; under macOS memory pressure an idle model goes sooner (10 minutes at warn, 1 minute at critical). Never while a job runs or waits.</li>
+      <li><strong>Never two big models at once.</strong> The language model (about 30 GB) and Drama 3 BF16 (about 77 GB) are swapped, not held together. Before any model loads, the Studio’s language model is unloaded, so Zotero can always take the memory back.</li>
+      <li><strong>No swapping instead of waiting.</strong> Before a load, macOS must report enough free memory for the model plus 4 GB; otherwise the service answers 503 rather than pushing the Mac into swap.</li>
+      <li><strong>Jobs survive restarts.</strong> Every job step has a stable key, so a render resumes at the paragraph where it stopped. The Mac is kept awake while a job runs.</li>
+    </ul>
+    <p>No system settings are changed: no wired-memory limit, no sleep settings.</p>
+
+    <h2 id="models">Models and licences</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Model</th><th scope="col">Used for</th><th scope="col">Source, pinned</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Fish Audio Drama 3, BF16</th><td>Every voice (default)</td><td><code>mlx-community/fish-audio-drama-3-bf16</code> @ <code>8c5496f</code>, converted from <code>fishaudio/drama-3</code> @ <code>78e5ab7</code>. 72.4 GB on disk.</td></tr>
+          <tr><th scope="row">Fish Audio Drama 3, 8-bit experts</th><td><code>drama3-narrator-int8</code></td><td>Built on your Mac from <code>fishaudio/drama-3</code> @ <code>78e5ab7</code> with mlx-audio’s converter. 42 GB.</td></tr>
+          <tr><th scope="row">Whisper large-v3-turbo</th><td>Checking every narrated paragraph</td><td><code>mlx-community/whisper-large-v3-turbo-asr-fp16</code> @ <code>624c19c</code></td></tr>
+          <tr><th scope="row">Qwen3-ForcedAligner 0.6B, 8-bit</th><td>Word timings (Apache-2.0)</td><td><code>mlx-community/Qwen3-ForcedAligner-0.6B-8bit</code> @ <code>0e1a68e</code></td></tr>
+          <tr><th scope="row">Qwen3.8 27B</th><td>Placing cues in audiobooks</td><td><code>qwen3.8-27b-mlx</code> in LM Studio</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Drama 3 is a 35-billion-parameter mixture-of-experts model (3 billion active per token) with a 44.1 kHz codec. Each voice comes from a reference clip and its exact transcript, encoded once and reused for every sentence, so the voice stays consistent.</p>
+    <h3>The Fish Audio Community License</h3>
+    <p>Drama 3 is © Fish Audio and used under the Fish Audio Community License v1.0. The parts that matter here:</p>
+    <ul>
+      <li>It grants a free licence for research and non-commercial purposes, and personal use is non-commercial. Reading papers for your own research on your own hardware fits.</li>
+      <li>Offering the model to other people as a service isn’t covered, which is one reason for the token and the tailnet allowlist.</li>
+      <li>No imitating an identifiable person without consent, which is why the voices are synthetic: the narrator was designed with Qwen3-TTS VoiceDesign reading an original passage, and the other voices by Drama 3 itself. No using outputs to train other speech models, and no stripping watermarks.</li>
+      <li>Using it for an organisation’s internal operations could count as commercial use. This is not legal advice.</li>
+    </ul>
+    <p>The weights are downloaded at install time and aren’t part of the repository. Details and the full review: <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/MODELS.md">docs/MODELS.md</a>.</p>
+
+    <h2 id="measured">What was measured</h2>
+    <p>Claims on this site come from measurements in the repository, each with its method and raw data:</p>
+    <ul>
+      <li><a href="https://github.com/scott-yj-yang/lectern/blob/master/results/BENCHMARKS.md">results/BENCHMARKS.md</a>: speed, memory, load times and the normalization test, on an M4 Max with 128 GB. It also lists what was <em>not</em> measured, such as stalls during continuous Drama 3 reading and the 8-bit build’s quality against BF16.</li>
+      <li><a href="https://github.com/scott-yj-yang/lectern/blob/master/results/PRIORITY.md">results/PRIORITY.md</a>: reading in Zotero during a render.</li>
+      <li><a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/AUDIOBOOKS.md">docs/AUDIOBOOKS.md</a>: sentence pauses, word-timing validation and render estimates.</li>
+      <li><a href="https://github.com/scott-yj-yang/lectern/blob/master/config/cues.toml">config/cues.toml</a>: which cues passed calibration, and why the others didn’t.</li>
+    </ul>
+
+  <nav class="pager" aria-label="Previous and next page">
+    <a class="prev" href="upgrading.html"><span>Previous</span><strong>Upgrading</strong></a>
+  </nav>
+  </main>
+</div>
+
+<footer class="site-foot">
+  <div class="wrap site-foot__grid">
+    <div>
+      <p><strong>Built with Fish Audio.</strong> Drama 3 is © Fish Audio and used under the Fish Audio Community License (personal, non-commercial use).</p>
+      <p>Screenshots use demo data; the sample books in them come from Project Gutenberg.</p>
+    </div>
+    <ul>
+      <li><a href="install.html">Install</a></li>
+      <li><a href="zotero.html">Zotero setup</a></li>
+      <li><a href="studio.html">Audiobook Studio</a></li>
+      <li><a href="cli.html">Command line</a></li>
+      <li><a href="troubleshooting.html">Troubleshooting</a></li>
+      <li><a href="upgrading.html">Upgrading</a></li>
+      <li><a href="privacy.html">Privacy and how it works</a></li>
+      <li><a href="https://github.com/scott-yj-yang/lectern">Source on GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

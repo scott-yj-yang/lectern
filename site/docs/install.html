@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install Lectern</title>
+  <meta name="description" content="Install Lectern on an Apple Silicon Mac: requirements, the installer, the menu bar app, LM Studio and remote access.">
+  <meta name="theme-color" content="#f5f6f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#172030" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../assets/site.css">
+  <script src="../assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="masthead">
+  <div class="wrap masthead__inner">
+    <a class="brand" href="../" aria-label="Lectern home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path class="desk" d="M3.5 13.2 27.8 6.4v4.1L3.5 17.3Z" stroke-width="1.8" stroke-linejoin="round"/><path class="stand" d="M16 15.6V27.2M9.6 27.6h12.8" stroke-width="2.8" stroke-linecap="round"/></svg>
+      Lectern
+    </a>
+    <nav class="sitenav" aria-label="Site">
+      <ul>
+        <li><a href="install.html" aria-current="page">Install</a></li>
+        <li><a href="zotero.html">Zotero</a></li>
+        <li><a href="studio.html"><span class="long">Audiobook </span>Studio</a></li>
+        <li><a href="./">Docs</a></li>
+        <li><a href="https://github.com/scott-yj-yang/lectern">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap docs">
+  <nav class="docnav" aria-label="Documentation">
+    <div class="docnav__inner">
+      <details open>
+        <summary>Documentation pages</summary>
+        <ul>
+          <li><a href="./">Overview</a></li>
+          <li><a href="install.html" aria-current="page">Install</a></li>
+          <li><a href="zotero.html">Zotero and OpenReader</a></li>
+          <li><a href="studio.html">Audiobook Studio</a></li>
+          <li><a href="cli.html">Command line</a></li>
+          <li><a href="troubleshooting.html">Troubleshooting</a></li>
+          <li><a href="upgrading.html">Upgrading</a></li>
+          <li><a href="privacy.html">Privacy and how it works</a></li>
+        </ul>
+      </details>
+    </div>
+  </nav>
+
+  <main id="main" class="doc">
+<h1>Install Lectern</h1>
+    <p class="lead">Lectern runs on one Apple Silicon Mac: a background service that owns the GPU, the <code>lectern</code> command, and a menu bar app with the Audiobook Studio. Setting it up takes a clone, one script and two commands.</p>
+
+    <nav class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#before">Before you start</a></li>
+        <li><a href="#install">Install</a></li>
+        <li><a href="#lm-studio">LM Studio for audiobooks</a></li>
+        <li><a href="#other-devices">Use it from your other devices</a></li>
+        <li><a href="#uninstall">Uninstall</a></li>
+      </ul>
+    </nav>
+
+    <h2 id="before">Before you start</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">You need</th><th scope="col">Because</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">An Apple Silicon Mac with a lot of memory</th><td>Drama 3 BF16 holds 72.7 GB and peaks at 76.9 GB while it speaks; the 8-bit build holds 42.5 GB. Lectern was developed on an M4 Max with 128 GB (<a href="https://github.com/scott-yj-yang/lectern/blob/master/results/BENCHMARKS.md">measurements</a>).</td></tr>
+          <tr><th scope="row">macOS 26</th><td>The app is built for it.</td></tr>
+          <tr><th scope="row"><a href="https://docs.astral.sh/uv/">uv</a></th><td>Installs the locked Python environment.</td></tr>
+          <tr><th scope="row">ffmpeg</th><td>Encodes audio. <code>brew install ffmpeg</code> if you use Homebrew.</td></tr>
+          <tr><th scope="row">Xcode 26</th><td>Builds the menu bar app and the Audiobook Studio.</td></tr>
+          <tr><th scope="row">More than 100 GB free</th><td>Drama 3 BF16 is 72.4 GB on disk, and the installer stops if your home volume has less than 100 GB free. The 8-bit build adds 42 GB, plus the official weights it is converted from.</td></tr>
+          <tr><th scope="row"><a href="https://lmstudio.ai">LM Studio</a> with <code>qwen3.8-27b-mlx</code></th><td>Adds the delivery cues in the Audiobook Studio. It needs about 32 GB free when it loads.</td></tr>
+          <tr><th scope="row">Zotero with OpenReader</th><td>Only if you want papers read aloud.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="install">Install</h2>
+    <ol class="steps">
+      <li>
+        <h3>Get the code</h3>
+<pre data-copy><code>git clone https://github.com/scott-yj-yang/lectern.git
+cd lectern</code></pre>
+        <p>Keep this folder where it is. The service runs from it, so moving or deleting it stops Lectern.</p>
+      </li>
+      <li>
+        <h3>Run the installer</h3>
+<pre data-copy><code>scripts/install.sh --int8</code></pre>
+        <p>The installer sets up the locked Python environment from <code>uv.lock</code>, downloads each model at its pinned revision, creates private folders for your data, logs and cache, links <code>lectern</code> into <code>~/.local/bin</code>, and starts the service as a launchd agent. Nothing needs <code>sudo</code>.</p>
+        <p><code>--int8</code> also builds the faster 8-bit Drama 3 from the official weights (the conversion runs in a throwaway environment with PyTorch). Leave it off if the BF16 voice is enough.</p>
+        <p class="note">If your shell can’t find <code>lectern</code>, add <code>~/.local/bin</code> to your <code>PATH</code>.</p>
+      </li>
+      <li>
+        <h3>Build the menu bar app</h3>
+<pre data-copy><code>lectern menubar</code></pre>
+        <p>This builds <code>~/Applications/Lectern.app</code>. The waveform in the menu bar starts at login; open <em>Lectern</em> from Spotlight or <code>~/Applications</code> to get the Audiobook Studio. The service keeps running whether the app is open or not.</p>
+      </li>
+      <li>
+        <h3>Check everything</h3>
+<pre data-copy><code>lectern doctor</code></pre>
+        <p>It checks dependencies, the GPU, weights, memory, disk, the service, the API (including a request shaped like OpenReader’s) and Tailscale. Add <code>--synth</code> to also synthesize a test sentence.</p>
+      </li>
+    </ol>
+    <p>Nothing is loaded at start-up: the first sentence loads Drama 3, which takes about 15–20 seconds. Next, <a href="zotero.html">connect Zotero</a> or open the <a href="studio.html">Audiobook Studio</a>.</p>
+
+    <h2 id="lm-studio">LM Studio for audiobooks</h2>
+    <p>The Studio uses a language model in LM Studio to place pauses and pacing cues. Install LM Studio, download <code>qwen3.8-27b-mlx</code>, and turn on its local server (port 1234). The Studio loads and unloads only its own instance, named <code>atts-enricher</code>, so your own LM Studio chats are left alone, and it never keeps the language model and Drama 3 in memory together.</p>
+    <h3>Word timings (optional)</h3>
+    <p>Word-by-word highlighting in Tune and Read comes from Qwen3-ForcedAligner 0.6B (8-bit, 1.3 GB, Apache-2.0). The installer doesn’t download it; this fetches it at the revision Lectern pins:</p>
+<pre data-copy><code>uv run hf download mlx-community/Qwen3-ForcedAligner-0.6B-8bit \
+  --revision 0e1a68e91d815300c7c9754b2a7639378b23db15</code></pre>
+    <p>Without it, takes are still made and highlight by sentence.</p>
+
+    <h2 id="other-devices">Use it from your other devices</h2>
+    <p>Lectern listens on <code>127.0.0.1</code> only, so nothing on your network can reach it. To listen from a laptop or another Mac, publish it to your own tailnet with Tailscale Serve: HTTPS, tailnet only, no Funnel, no router ports.</p>
+    <ol>
+      <li>In the Tailscale admin console, turn on HTTPS certificates (DNS → HTTPS Certificates). This publishes the Mac’s MagicDNS name, and only the name, in public Certificate Transparency logs.</li>
+      <li>On the Mac running Lectern:
+<pre data-copy><code>tailscale serve --bg --https=443 http://127.0.0.1:8000</code></pre>
+        The route survives reboots. The very first HTTPS request can take about 30 seconds while the certificate is issued.</li>
+      <li>Allow only your own Tailscale login, then restart the service:
+<pre><code><span class="c"># config/local.toml (not tracked by git)</span>
+[auth]
+allowed_tailscale_logins = ["you@example.com"]</code></pre>
+<pre data-copy><code>lectern restart</code></pre>
+      </li>
+    </ol>
+    <p>On the other device, use <code>https://&lt;mac&gt;.&lt;tailnet&gt;.ts.net</code> as OpenReader’s base URL, with the same token. Requests then need both the token and an allowed login. If someone else’s device shares your tailnet, the allowlist keeps them out, which also keeps you within the Fish Audio Community License: it doesn’t cover offering Drama 3 to other people as a service.</p>
+
+    <h2 id="uninstall">Uninstall</h2>
+<pre data-copy><code>lectern uninstall</code></pre>
+    <p>This stops the service and removes the launchd agents and the app. <code>scripts/uninstall.sh</code> also removes the Tailscale Serve route and the <code>lectern</code> link, and deletes data only with a flag, saying what it deletes as it goes:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th scope="col">Flag</th><th scope="col">Also deletes</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><code>--cache</code></th><td>Cached audio in <code>~/Library/Caches/lectern</code></td></tr>
+          <tr><th scope="row"><code>--models</code></th><td>The downloaded and converted model weights</td></tr>
+          <tr><th scope="row"><code>--all</code></th><td>Everything above, plus <code>~/Library/Application Support/lectern</code> (the token <strong>and your Studio library: books, takes and jobs</strong>), the logs and the Python environment</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Finished audiobooks in <code>~/Audiobooks</code> are not touched. In Zotero, remove or turn off the OpenAI Compatible server in OpenReader’s settings. Every change and how to undo it by hand: <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/UNINSTALL.md">docs/UNINSTALL.md</a>.</p>
+
+  <nav class="pager" aria-label="Previous and next page">
+    <a class="prev" href="./"><span>Previous</span><strong>Overview</strong></a>
+    <a class="next" href="zotero.html"><span>Next</span><strong>Zotero and OpenReader</strong></a>
+  </nav>
+  </main>
+</div>
+
+<footer class="site-foot">
+  <div class="wrap site-foot__grid">
+    <div>
+      <p><strong>Built with Fish Audio.</strong> Drama 3 is © Fish Audio and used under the Fish Audio Community License (personal, non-commercial use).</p>
+      <p>Screenshots use demo data; the sample books in them come from Project Gutenberg.</p>
+    </div>
+    <ul>
+      <li><a href="install.html">Install</a></li>
+      <li><a href="zotero.html">Zotero setup</a></li>
+      <li><a href="studio.html">Audiobook Studio</a></li>
+      <li><a href="cli.html">Command line</a></li>
+      <li><a href="troubleshooting.html">Troubleshooting</a></li>
+      <li><a href="upgrading.html">Upgrading</a></li>
+      <li><a href="privacy.html">Privacy and how it works</a></li>
+      <li><a href="https://github.com/scott-yj-yang/lectern">Source on GitHub</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>
