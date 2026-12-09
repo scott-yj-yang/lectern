@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The "Audiobook Studio" window: sidebar (Home, then the library); Home, or a book's
-/// Chapters | Tune | Render. It opens on Home.
+/// Chapters | Read | Tune | Render. It opens on Home.
 public struct StudioWindow: View {
     @Environment(AppState.self) private var state
     private let opensOnHome: Bool
@@ -38,7 +38,7 @@ public struct StudioWindow: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    .help("Chapters ⌘1 · Tune ⌘2 · Render ⌘3 · Home ⇧⌘H")
+                    .help("Chapters ⌘1 · Read ⌘2 · Tune ⌘3 · Render ⌘4 · Home ⇧⌘H")
                 }
             }
             ToolbarItemGroup(placement: .primaryAction) {
@@ -102,6 +102,7 @@ public struct StudioWindow: View {
         } else if let book = state.selectedBook {
             switch state.tab {
             case .chapters: ChaptersView(book: book)
+            case .read: ReaderView(book: book)
             case .tune: TuneView(book: book)
             case .render: RenderView(book: book)
             }
@@ -172,6 +173,12 @@ public struct StudioWindow: View {
     StudioWindow(opensOnHome: false)
         .environment(PreviewData.appState(tab: .tune))
         .frame(width: 1240, height: 720)
+}
+
+#Preview("Studio · Read") {
+    StudioWindow(opensOnHome: false)
+        .environment(PreviewData.appState(tab: .read))
+        .frame(width: 1240, height: 740)
 }
 
 #Preview("Studio · Chapters") {

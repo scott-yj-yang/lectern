@@ -1,0 +1,310 @@
+import SwiftUI
+import WebKit
+
+/// The Read page's Original view: the EPUB's own page (its styles and images) with the same sync
+/// on the paragraphs Lectern read. The page's JavaScript is off; our script (its own content
+/// world) wraps sentences, highlights the one being read, follows the voice and reports clicks.
+/// Pages and resources come only from the service, through `BookPageScheme`.
+struct ReaderOriginalView: View {
+    @Environment(AppState.self) private var state
+    var book: Book
+    var section: BookSection
+    var document: ReaderDocument?
+    var look: ReaderLook
+
+    var body: some View {
+        let player = state.player
+        let text = document.map { TimedText(id: $0.id, segments: $0.segments, audio: $0.item) }
+        let playing = text.map { $0.isLoaded(in: player) && player.isPlaying } ?? false
+        TimelineView(.animation(minimumInterval: 1.0 / 10, paused: !playing)) { _ in
+            let cursor = text?.cursor(in: player)
+            BookPageView(
+                bookID: book.id, sectionID: section.id, sync: ReaderPageSync(document: document),
+                highlight: ReaderPageHighlight(cursor: cursor, document: document), following: state.readerFollow.isFollowing,
+                css: ReaderPageStyle.css(theme: look.theme), zoom: look.size / ReaderTextSize.standard,
+                background: NSColor(look.background),
+                startParagraph: ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id),
+                                                                  sectionID: section.id),
+                fetch: state.bookPageFetcher(), onEvent: handle)
+        }
+    }
+
+    private func handle(_ event: BookPageView.Event) {
+        switch event {
+        case .play(let pid, let sentence):
+            guard let document, let i = document.index(ofParagraph: pid),
+                  let start = document.startTime(segment: i, target: sentence.map { .sentence($0) }) else { return }
+            Task { await state.playReader(document, at: start) }
+        case .scrolled:
+            state.readerFollow.userScrolled()
+        case .top(let pid):
+            state.rememberReaderParagraph(pid, bookID: book.id)
+        case .failed(let message):
+            state.alert = message
+        }
+    }
+}
+
+extension AppState {
+    /// Fetches a page or EPUB resource for the Original view: from the service, or the demo's pages.
+    /// A page gets a `<base>` at its place in the EPUB (Content-Location), so its own CSS,
+    /// images and fonts resolve to `/studio/books/{id}/epub/{path}`.
+    func bookPageFetcher() -> @Sendable (String) async throws -> (Data, String?) {
+        if isPreview {
+            return { path in
+                let parts = path.split(separator: "/")   // studio, books, {id}, pages, {sid}
+                guard parts.count == 5, parts[3] == "pages",
+                      let page = PreviewData.originalPage(bookID: String(parts[2]), sectionID: String(parts[4])) else {
+                    throw URLError(.fileDoesNotExist)
+                }
+                return (page, "text/html")
+            }
+        }
+        let client = self.client
+        return { path in
+            let resource = try await client.bookResource(path: path)
+            guard path.contains("/pages/"), let book = path.split(separator: "/").dropFirst(2).first else {
+                return (resource.data, resource.mimeType)
+            }
+            let page = BookPageScheme.localized(resource.data, serviceBase: client.baseURL)
+            return (BookPageScheme.based(page, location: resource.location, bookID: String(book)), resource.mimeType)
+        }
+    }
+}
+
+/// A `WKWebView` showing one book page.
+struct BookPageView: NSViewRepresentable {
+    enum Event {
+        case play(pid: String, sentence: Int?)
+        case scrolled
+        case top(pid: String)
+        case failed(String)
+    }
+
+    var bookID: String
+    var sectionID: String
+    var sync: ReaderPageSync
+    var highlight: ReaderPageHighlight?
+    var following: Bool
+    var css: String
+    var zoom: Double
+    var background: NSColor
+    var startParagraph: String?
+    var fetch: @Sendable (String) async throws -> (Data, String?)
+    var onEvent: (Event) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.setURLSchemeHandler(context.coordinator.scheme, forURLScheme: BookPageScheme.scheme)
+        let world = WKContentWorld.world(name: ReaderPageScript.worldName)
+        config.userContentController.addUserScript(WKUserScript(source: ReaderPageScript.source, injectionTime: .atDocumentEnd,
+                                                                forMainFrameOnly: true, in: world))
+        config.userContentController.add(context.coordinator, contentWorld: world, name: ReaderPageScript.handlerName)
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        web.allowsBackForwardNavigationGestures = false
+        web.allowsLinkPreview = false
+        web.underPageBackgroundColor = background
+        context.coordinator.web = web
+        context.coordinator.update(self)
+        return web
+    }
+
+    func updateNSView(_ web: WKWebView, context: Context) {
+        context.coordinator.update(self)
+    }
+
+    static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
+        web.stopLoading()
+        web.configuration.userContentController.removeAllScriptMessageHandlers()
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        var view: BookPageView
+        let scheme: BookSchemeHandler
+        weak var web: WKWebView?
+        private var page: URL?
+        private var ready = false
+        private var sent: (sync: ReaderPageSync?, highlight: ReaderPageHighlight?, following: Bool?, css: String?) = (nil, nil, nil, nil)
+        private let world = WKContentWorld.world(name: ReaderPageScript.worldName)
+
+        init(_ view: BookPageView) {
+            self.view = view
+            scheme = BookSchemeHandler(bookID: view.bookID, fetch: view.fetch)
+        }
+
+        func update(_ view: BookPageView) {
+            self.view = view
+            scheme.bookID = view.bookID
+            scheme.fetch = view.fetch
+            guard let web else { return }
+            if web.underPageBackgroundColor != view.background { web.underPageBackgroundColor = view.background }
+            let url = BookPageScheme.pageURL(bookID: view.bookID, sectionID: view.sectionID)
+            if url != page {
+                load(url, in: web)
+                return
+            }
+            guard ready else { return }
+            if abs(web.pageZoom - view.zoom) > 0.001 { web.pageZoom = view.zoom }
+            push()
+        }
+
+        private func load(_ url: URL, in web: WKWebView) {
+            page = url
+            ready = false
+            sent = (nil, nil, nil, nil)
+            Task {
+                // Nothing but the page's own scheme may load (images, fonts, stylesheets included).
+                guard let rules = await OfflineRules.shared.list() else {
+                    view.onEvent(.failed("The original page can't be shown: its offline rules didn't compile."))
+                    return
+                }
+                let controller = web.configuration.userContentController
+                controller.remove(rules)
+                controller.add(rules)
+                guard page == url else { return }
+                web.load(URLRequest(url: url))
+            }
+        }
+
+        /// Sends what changed to the page's script.
+        private func push() {
+            guard let web else { return }
+            var calls: [(String, [String: Any])] = []
+            if sent.css != view.css {
+                sent.css = view.css
+                calls.append(("lectern.setStyle(css)", ["css": view.css]))
+            }
+            if sent.sync != view.sync {
+                let first = sent.sync == nil
+                sent.sync = view.sync
+                calls.append(("lectern.setup(json)", ["json": view.sync.json]))
+                if first, view.highlight == nil, let start = view.startParagraph {
+                    calls.append(("lectern.scrollToParagraph(pid)", ["pid": start]))
+                }
+            }
+            if sent.highlight != view.highlight || sent.following != view.following {
+                let jump = sent.following == false && view.following   // "Back to playing"
+                sent.highlight = view.highlight
+                sent.following = view.following
+                let args: [String: Any] = ["pid": view.highlight?.pid ?? NSNull(), "s": view.highlight?.sentence.map { $0 as Any } ?? NSNull(),
+                                           "follow": view.following || jump]
+                calls.append(("lectern.highlight(pid, s, follow)", args))
+            }
+            for (body, args) in calls {
+                web.callAsyncJavaScript(body, arguments: args, in: nil, in: world) { _ in }
+            }
+        }
+
+        // MARK: Navigation: only the page we load, and jumps inside it.
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
+            preferences.allowsContentJavaScript = false
+            guard let url = action.request.url, let page, url.scheme == BookPageScheme.scheme else { return (.cancel, preferences) }
+            var bare = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            bare?.fragment = nil
+            if bare?.url == page && (action.navigationType == .other || url.fragment != nil) { return (.allow, preferences) }
+            return (.cancel, preferences)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            ready = true
+            if abs(webView.pageZoom - view.zoom) > 0.001 { webView.pageZoom = view.zoom }
+            push()
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            failed(error)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            failed(error)
+        }
+
+        private func failed(_ error: any Error) {
+            if (error as NSError).code == NSURLErrorCancelled { return }
+            view.onEvent(.failed("The original page couldn't be loaded (\(error.localizedDescription))."))
+        }
+
+        // MARK: Messages from the page's script
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+            switch type {
+            case "play":
+                guard let pid = body["pid"] as? String else { return }
+                view.onEvent(.play(pid: pid, sentence: (body["s"] as? NSNumber)?.intValue))
+            case "scrolled":
+                sent.following = false
+                view.onEvent(.scrolled)
+            case "top":
+                if let pid = body["pid"] as? String { view.onEvent(.top(pid: pid)) }
+            default:
+                break
+            }
+        }
+    }
+}
+
+/// Serves `lectern-book://` requests from the service: the book's pages and EPUB resources only
+/// (`BookPageScheme.apiPath`); everything else fails.
+@MainActor
+final class BookSchemeHandler: NSObject, WKURLSchemeHandler {
+    var bookID: String
+    var fetch: @Sendable (String) async throws -> (Data, String?)
+    private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    init(bookID: String, fetch: @escaping @Sendable (String) async throws -> (Data, String?)) {
+        self.bookID = bookID
+        self.fetch = fetch
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        let id = ObjectIdentifier(urlSchemeTask)
+        guard let url = urlSchemeTask.request.url, let path = BookPageScheme.apiPath(for: url, bookID: bookID) else {
+            urlSchemeTask.didFailWithError(URLError(.unsupportedURL))
+            return
+        }
+        let fetch = self.fetch
+        running[id] = Task { [weak self] in
+            let result: Result<(Data, String?), any Error>
+            do { result = .success(try await fetch(path)) } catch { result = .failure(error) }
+            guard let self, self.running.removeValue(forKey: id) != nil else { return }   // stopped meanwhile
+            switch result {
+            case .success(let (data, mime)):
+                let type = mime ?? BookPageScheme.mimeType(forPath: path)
+                urlSchemeTask.didReceive(URLResponse(url: url, mimeType: type, expectedContentLength: data.count,
+                                                     textEncodingName: BookPageScheme.isText(type) ? "utf-8" : nil))
+                urlSchemeTask.didReceive(data)
+                urlSchemeTask.didFinish()
+            case .failure(let error):
+                urlSchemeTask.didFailWithError(error)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
+        running.removeValue(forKey: ObjectIdentifier(urlSchemeTask))?.cancel()
+    }
+}
+
+/// The compiled "block everything but `lectern-book:`" content rules, shared by every page view.
+@MainActor
+final class OfflineRules {
+    static let shared = OfflineRules()
+    private var compiled: WKContentRuleList?
+
+    func list() async -> WKContentRuleList? {
+        if let compiled { return compiled }
+        let list = try? await WKContentRuleListStore.default().compileContentRuleList(
+            forIdentifier: "lectern-reader-offline", encodedContentRuleList: BookPageScheme.blockRules)
+        compiled = list
+        return list
+    }
+}

@@ -1,6 +1,7 @@
 import LecternKit
 import AppKit
 import SwiftUI
+import WebKit
 
 /// Development aid: `Lectern --snapshot DIR [--demo]` writes PNGs of the menu bar panel, the
 /// sidebar, the inspector and takes library, and the Studio screens (light and dark) by drawing
@@ -13,7 +14,46 @@ enum Snapshot {
         return URL(fileURLWithPath: args[i + 1], isDirectory: true)
     }
 
+    /// The snapshot run's Studio window: the same view as the app's "Audiobook Studio" window,
+    /// with its toolbar and title, in a window of our own (there is no menu bar item to open the
+    /// scene from).
+    private static var studioWindow: NSWindow?
+
+    static func openWindow(state: AppState) {
+        let controller = NSHostingController(rootView: StudioWindow().environment(state))
+        controller.sceneBridgingOptions = [.toolbars, .title]
+        controller.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 740),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.identifier = NSUserInterfaceItemIdentifier("studio-snapshot")
+        window.contentViewController = controller
+        window.toolbarStyle = .unified
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1240, height: 740))
+        window.center()
+        AppActivation.bringToFront()
+        window.makeKeyAndOrderFront(nil)
+        studioWindow = window
+    }
+
+    /// Menu bar items this process shows (a snapshot run must show none: it would look like a
+    /// second copy of the app). SwiftUI keeps a status window for a `MenuBarExtra` that isn't
+    /// inserted, off screen and 0 pt high; only one with a height is in the menu bar.
+    static func visibleStatusItems() -> [NSWindow] {
+        let windows = NSApp.windows.filter { String(describing: type(of: $0)).contains("StatusBar") }
+        for w in windows {
+            FileHandle.standardError.write(Data("snapshot: \(type(of: w)) visible=\(w.isVisible) frame=\(w.frame) onScreen=\(w.occlusionState.contains(.visible))\n".utf8))
+        }
+        return windows.filter { $0.frame.height > 0 || $0.occlusionState.contains(.visible) }
+    }
+
     static func run(state: AppState, to dir: URL) async {
+        guard visibleStatusItems().isEmpty else {
+            FileHandle.standardError.write(Data("snapshot: a menu bar item is showing; quitting\n".utf8))
+            NSApp.terminate(nil)
+            return
+        }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? await Task.sleep(for: .seconds(2.5))  // first status / books
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
@@ -44,12 +84,12 @@ enum Snapshot {
             }
             if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("studio") == true && $0.isVisible }) {
                 window.orderFrontRegardless()  // occluded windows don't redraw updates
-                func shot(_ name: String) async {
-                    try? await Task.sleep(for: .seconds(1.2))
+                func shot(_ name: String, wait: Double = 1.2) async {
+                    try? await Task.sleep(for: .seconds(wait))
                     let view = window.contentView?.superview ?? window.contentView
                     view?.layoutSubtreeIfNeeded()
                     view?.display()
-                    write(view, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
+                    await write(view, withWebViews: true, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
                 }
                 let demo = CommandLine.arguments.contains("--demo")
                 state.goHome()
@@ -84,6 +124,7 @@ enum Snapshot {
                 state.showsHome = false
                 state.tab = .chapters
                 await shot("studio-chapters")
+                await readShots(state: state, demo: demo, light: appearance == .aqua, shot: shot)
                 state.tab = .tune
                 await shot("studio-tune")
                 if demo, let take = state.selectedTake {
@@ -174,9 +215,61 @@ enum Snapshot {
         write(host, to: url)
     }
 
+    /// The Read page: Ch. 3 playing (word timings) as Text and as the EPUB's page; in the demo's
+    /// light run also Ch. 1 in sepia (timed by paragraph, being aligned) and Ch. 7 (not rendered).
+    private static func readShots(state: AppState, demo: Bool, light: Bool, shot: (String, Double) async -> Void) async {
+        let bookID = state.selectedBookID ?? PreviewData.bookID
+        state.tab = .read
+        await state.openReaderSection("s05", bookID: bookID)
+        if demo, let doc = state.readerDocument(bookID: bookID, sectionID: "s05"), doc.segments.count > 3,
+           doc.segments[3].words.count > 40 {
+            // Mid-paragraph in ¶ 3: the word under the faked time and its sentence are highlighted.
+            await state.playReader(doc, at: doc.segments[3].words[40].t0 + 0.05)
+        }
+        await shot("studio-read", 1.6)
+        state.changeReaderPlace(bookID: bookID) { $0.view = .original }
+        await shot("studio-read-original", 3.5)
+        state.changeReaderPlace(bookID: bookID) { $0.view = .text }
+        if demo, light {
+            state.changeReaderPlace(bookID: bookID) { $0.theme = .sepia; $0.textSize = 18 }
+            await state.openReaderSection("s03", bookID: bookID)
+            if let doc = state.readerDocument(bookID: bookID, sectionID: "s03"), doc.segments.count > 2 {
+                await state.playReader(doc, at: doc.segments[2].startS + 4)
+            }
+            await shot("studio-read-sepia", 1.6)
+            state.player.stop()
+            await state.openReaderSection("s09", bookID: bookID)
+            state.changeReaderPlace(bookID: bookID) { $0.theme = nil; $0.textSize = ReaderTextSize.standard }
+            await shot("studio-read-not-rendered", 1.6)
+            await state.openReaderSection("s05", bookID: bookID)
+        }
+        state.player.stop()
+    }
+
     private static func write(_ view: NSView?, to url: URL) {
         guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// Like `write`, with each web view's own snapshot drawn over its place (a web view draws in
+    /// another process, so `cacheDisplay` leaves it blank).
+    private static func write(_ view: NSView?, withWebViews: Bool, to url: URL) async {
+        guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        for web in webViews(in: view) where !web.isHiddenOrHasHiddenAncestor {
+            guard let image = try? await web.takeSnapshot(configuration: nil) else { continue }
+            var frame = web.convert(web.bounds, to: view)
+            if view.isFlipped { frame.origin.y = view.bounds.height - frame.maxY }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            image.draw(in: frame)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    private static func webViews(in view: NSView) -> [WKWebView] {
+        (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap(webViews(in:))
     }
 }

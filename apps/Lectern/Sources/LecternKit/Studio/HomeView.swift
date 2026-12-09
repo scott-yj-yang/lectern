@@ -96,8 +96,8 @@ private struct ServiceStrip: View {
                      "Zotero has priority · \(s.zotero.active ? "reading now" : zoteroIdle(s.zotero))",
                      help: "Book work pauses while you read in Zotero and resumes after a quiet minute")
                 if let job = state.currentJob, job.status.isActive {
-                    pill(dot: Tint.blue, icon: job.kind == .take ? "text.badge.plus" : "books.vertical",
-                         "\(job.kind == .take ? "Take" : "Render") \(Format.percent(job.progress))",
+                    pill(dot: Tint.blue, icon: job.kind == .take ? "text.badge.plus" : (job.kind == .align ? "text.word.spacing" : "books.vertical"),
+                         "\(job.kind.shortTitle) \(Format.percent(job.progress))",
                          help: job.current ?? job.displayTitle)
                 }
             } else {
@@ -492,11 +492,11 @@ private struct RunningJob: View {
 
     var body: some View {
         Button {
-            if let id = job.bookId { Task { await state.open(bookID: id, tab: job.kind == .take ? .tune : .render) } }
+            if let id = job.bookId { Task { await state.open(bookID: id, tab: job.kind == .take ? .tune : (job.kind == .align ? .read : .render)) } }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(job.kind == .take ? "Sample take" : job.displayTitle).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                    Text(job.kind == .take || job.kind == .align ? job.kind.title : job.displayTitle).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
                     Spacer()
                     Text(Format.percent(job.progress)).font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
                 }

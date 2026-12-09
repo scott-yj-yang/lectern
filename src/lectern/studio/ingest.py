@@ -144,7 +144,64 @@ def _blocks(body) -> list[tuple[str, object]]:
     return out
 
 
-def _nav_titles(z: zipfile.ZipFile, opf_dir: str, manifest: dict, spine_toc: str | None) -> dict[str, str]:
+def section_blocks(body) -> tuple[str, str, object | None, list[tuple[str, str, object]], int]:
+    """What ingest takes from one spine document's body, in document order: the label and title
+    (from the first heading before any paragraph), the heading element they came from (None if
+    none did), the paragraphs as (kind, text, element) and the words in tables. Shared by ingest
+    and the original pages (`pages.py`), so both always agree on what became a paragraph."""
+    label, title, title_el = "", "", None
+    blocks: list[tuple[str, str, object]] = []
+    table_words = 0
+    for tag, el in _blocks(body):
+        if tag == "table":
+            table_words += len(_norm(el.text_content()).split())
+            continue
+        if tag in HEADINGS:
+            if not blocks and not label and not title:
+                label, title = _heading_parts(el)
+                if label or title:
+                    title_el = el
+                continue
+            text = _text_of(el)
+            if text:
+                blocks.append(("subheading", text, el))
+            continue
+        text = _text_of(el)
+        if text:
+            blocks.append(("text", text, el))
+    return label, title, title_el, blocks, table_words
+
+
+def spine_body(z: zipfile.ZipFile, file: str):
+    """The <body> of a spine document as ingest parses it (lxml's HTML parser), or None."""
+    try:
+        doc = html.fromstring(z.read(file))
+    except (KeyError, etree.ParserError):
+        return None
+    return doc.find(".//body")
+
+
+def epub_package(z: zipfile.ZipFile) -> tuple[object, dict[str, dict], list[str]]:
+    """The package (OPF) document, the manifest (id -> path from the zip root, media type,
+    properties) and the spine (paths in reading order). Section sNN is spine item NN."""
+    try:
+        container = etree.fromstring(z.read("META-INF/container.xml"))
+        opf_path = container.find(".//c:rootfile", NS).get("full-path")
+        opf = etree.fromstring(z.read(opf_path))
+    except (KeyError, AttributeError, etree.XMLSyntaxError) as exc:
+        raise IngestError(f"Not a valid EPUB: missing or broken package file ({exc})") from exc
+    opf_dir = posixpath.dirname(opf_path)
+    manifest = {}
+    for item in opf.findall(".//opf:manifest/opf:item", NS):
+        href = unquote(item.get("href") or "")
+        manifest[item.get("id")] = {"path": posixpath.normpath(posixpath.join(opf_dir, href)),
+                                    "type": item.get("media-type"), "properties": item.get("properties")}
+    spine = [manifest[r.get("idref")]["path"] for r in opf.findall(".//opf:spine/opf:itemref", NS)
+             if r.get("idref") in manifest]
+    return opf, manifest, spine
+
+
+def _nav_titles(z: zipfile.ZipFile, manifest: dict, spine_toc: str | None) -> dict[str, str]:
     titles: dict[str, str] = {}
     nav = next((m for m in manifest.values() if "nav" in (m["properties"] or "").split()), None)
     if nav is not None:
@@ -176,22 +233,8 @@ def ingest_epub(path: Path) -> Book:
         raise IngestError(f"Not a valid EPUB (zip) file: {exc}") from exc
     with z:
         names = set(z.namelist())
-        try:
-            container = etree.fromstring(z.read("META-INF/container.xml"))
-            opf_path = container.find(".//c:rootfile", NS).get("full-path")
-            opf = etree.fromstring(z.read(opf_path))
-        except (KeyError, AttributeError, etree.XMLSyntaxError) as exc:
-            raise IngestError(f"Not a valid EPUB: missing or broken package file ({exc})") from exc
-        opf_dir = posixpath.dirname(opf_path)
-
-        manifest = {}
-        for item in opf.findall(".//opf:manifest/opf:item", NS):
-            href = unquote(item.get("href") or "")
-            manifest[item.get("id")] = {"path": posixpath.normpath(posixpath.join(opf_dir, href)),
-                                        "type": item.get("media-type"), "properties": item.get("properties")}
+        opf, manifest, spine = epub_package(z)
         spine_el = opf.find(".//opf:spine", NS)
-        spine = [manifest[r.get("idref")]["path"] for r in opf.findall(".//opf:spine/opf:itemref", NS)
-                 if r.get("idref") in manifest]
 
         if "META-INF/encryption.xml" in names:
             enc = etree.fromstring(z.read("META-INF/encryption.xml"))
@@ -212,34 +255,15 @@ def ingest_epub(path: Path) -> Book:
         if cover_item is not None and cover_item["path"] in names and (cover_item["type"] or "").startswith("image/"):
             cover, cover_mime = z.read(cover_item["path"]), cover_item["type"]
 
-        titles = _nav_titles(z, opf_dir, manifest, spine_el.get("toc") if spine_el is not None else None)
+        titles = _nav_titles(z, manifest, spine_el.get("toc") if spine_el is not None else None)
         raw_sections = []
         for index, file in enumerate(spine, 1):
-            try:
-                doc = html.fromstring(z.read(file))
-            except (KeyError, etree.ParserError):
-                continue
-            body = doc.find(".//body")
+            body = spine_body(z, file)
             if body is None:
                 continue
             sid = f"s{index:02d}"
-            label, title, paragraphs = "", "", []
-            table_words = 0
-            for tag, el in _blocks(body):
-                if tag == "table":
-                    table_words += len(_norm(el.text_content()).split())
-                    continue
-                if tag in HEADINGS:
-                    if not paragraphs and not label and not title:
-                        label, title = _heading_parts(el)
-                        continue
-                    text = _text_of(el)
-                    if text:
-                        paragraphs.append(Paragraph(f"{sid}.p{len(paragraphs) + 1:03d}", "subheading", text))
-                    continue
-                text = _text_of(el)
-                if text:
-                    paragraphs.append(Paragraph(f"{sid}.p{len(paragraphs) + 1:03d}", "text", text))
+            label, title, _title_el, blocks, table_words = section_blocks(body)
+            paragraphs = [Paragraph(f"{sid}.p{n:03d}", kind, text) for n, (kind, text, _el) in enumerate(blocks, 1)]
             text_words = sum(p.words for p in paragraphs if p.kind == "text")
             if text_words + table_words < 5 and not (label or title):
                 continue  # cover image wrappers and empty files

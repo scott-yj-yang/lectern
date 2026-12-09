@@ -92,6 +92,10 @@ public actor APIClient {
     }
 
     private func perform(_ request: URLRequest) async throws -> Data {
+        try await performWithResponse(request).0
+    }
+
+    private func performWithResponse(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let data: Data, response: HTTPURLResponse
         do {
             (data, response) = try await transport(request)
@@ -101,7 +105,7 @@ public actor APIClient {
             throw APIClientError.unreachable(error.localizedDescription)
         }
         switch response.statusCode {
-        case 200..<300: return data
+        case 200..<300: return (data, response)
         case 401, 403: throw APIClientError.unauthorized
         default: throw APIClientError.http(status: response.statusCode, message: Self.message(from: data, status: response.statusCode))
         }
@@ -199,6 +203,33 @@ public actor APIClient {
 
     public func coverData(bookID: String) async throws -> Data {
         try await perform(request("GET", "/studio/books/\(bookID)/cover", accept: "image/*"))
+    }
+
+    // MARK: Reader
+
+    /// A chapter as the Read page plays it: its newest rendered file and the timed segments, or
+    /// `rendered: false` when it has none.
+    public func reading(bookID: String, sectionID: String) async throws -> SectionReading {
+        try await get(SectionReading.self, "/studio/books/\(bookID)/sections/\(sectionID)/reading")
+    }
+
+    /// Queues (or returns the existing) batch job that times the words of a rendered chapter.
+    public func align(bookID: String, sectionID: String) async throws -> JobSummary {
+        try await send(JobSummary.self, "POST", "/studio/books/\(bookID)/sections/\(sectionID)/align", json: Empty())
+    }
+
+    /// A book page or one of its EPUB resources (`/studio/books/{id}/pages/{sid}`,
+    /// `/studio/books/{id}/epub/{path}`), for the Read page's Original view.
+    public func bookResource(path: String) async throws -> BookResource {
+        let (data, response) = try await performWithResponse(request("GET", path, accept: "*/*"))
+        let mime = response.value(forHTTPHeaderField: "Content-Type")?
+            .split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) }
+        var location = response.value(forHTTPHeaderField: "Content-Location")
+        if location == nil, let epubPath = response.value(forHTTPHeaderField: "X-Epub-Path"),
+           let book = path.split(separator: "/").dropFirst(2).first {
+            location = "/studio/books/\(book)/epub/\(epubPath)"
+        }
+        return BookResource(data: data, mimeType: mime, location: location)
     }
 
     // MARK: Takes
@@ -334,6 +365,21 @@ public actor APIClient {
         var req = request("GET", "/studio/events", accept: "text/event-stream", timeout: 45)
         req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         return req
+    }
+}
+
+/// A page or EPUB resource of a book. `location`: a page's own place in the EPUB as a service
+/// route (`Content-Location: /studio/books/{id}/epub/<percent-encoded path>`), which its
+/// relative URLs resolve against.
+public struct BookResource: Sendable, Equatable {
+    public var data: Data
+    public var mimeType: String?
+    public var location: String?
+
+    public init(data: Data, mimeType: String?, location: String? = nil) {
+        self.data = data
+        self.mimeType = mimeType
+        self.location = location
     }
 }
 

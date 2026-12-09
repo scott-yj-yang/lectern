@@ -7,11 +7,12 @@ import SwiftUI
 /// Launch arguments: `--login` (used by the launchd agent) starts menu-bar-only; any other launch,
 /// or opening the app again while it runs, shows the Studio window. Development: `--demo` shows
 /// built-in sample data (The Yosemite, 41% narrated) instead of talking to the service;
-/// `--snapshot DIR` writes PNGs of the panel and the Studio tabs, then quits.
+/// `--snapshot DIR` writes PNGs of the panel and the Studio tabs, then quits. A snapshot run adds
+/// no menu bar item (it opens its own Studio window), so it never shows a second icon.
 @main
 struct LecternApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var inserted = true
+    @State private var inserted = Snapshot.directory == nil
 
     var body: some Scene {
         MenuBarExtra(isInserted: $inserted) {
@@ -55,14 +56,6 @@ private struct LaunchActions: ViewModifier {
             done = true
             if LaunchIntent.opensStudioAtLaunch(arguments: CommandLine.arguments) {
                 StudioRequests.open(reason: "launch")
-            }
-            if let snapshot = Snapshot.directory {
-                Task {
-                    try? await Task.sleep(for: .seconds(3))  // let the first status and books arrive
-                    AppActivation.bringToFront()
-                    openWindow(id: "studio")
-                    await Snapshot.run(state: state, to: snapshot)
-                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: StudioRequests.openStudio)) { _ in
@@ -113,6 +106,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The bundle sets LSUIElement; `swift run` has no bundle, so do the same here.
         NSApp.setActivationPolicy(.accessory)
         state.start()
+        if let snapshot = Snapshot.directory {
+            // No menu bar item to open the Studio from: its own window, then the snapshots.
+            guard Snapshot.visibleStatusItems().isEmpty else { exit(1) }
+            Snapshot.openWindow(state: state)
+            Task {
+                try? await Task.sleep(for: .seconds(3))  // let the first status and books arrive
+                await Snapshot.run(state: state, to: snapshot)
+            }
+        }
         DistributedNotificationCenter.default().addObserver(forName: SecondLaunch.openStudioInRunningCopy, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { StudioRequests.open(reason: "second launch") }
         }

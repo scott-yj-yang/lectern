@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Go menu: Home (⇧⌘H), Rendering (⇧⌘R), Library (⇧⌘L) and the current book's tabs (⌘1–3;
+/// The Go menu: Home (⇧⌘H), Rendering (⇧⌘R), Library (⇧⌘L) and the current book's tabs (⌘1–4;
 /// from another page, the book you used last), so the Studio can be moved around by keyboard.
 public struct StudioCommands: Commands {
     var state: AppState

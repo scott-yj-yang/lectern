@@ -372,3 +372,106 @@ def test_chapters_rendered_before_checks_were_recorded_get_them_from_their_units
     meta_path.write_text(json.dumps(meta))
     s01 = {s["id"]: s for s in c.get(f"/studio/books/{book['id']}").json()["sections"]}["s01"]["rendered"]
     assert s01["failed_units"] == 1 and s01["issues"][0]["unit"] == "s01.p001#0" and s01["issues"][0]["wer"] == 0.4
+
+
+# ---- the reader: reading, chapter word timings, original pages ---------------------------------
+
+def test_reading_a_chapter(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    base = f"/studio/books/{book['id']}"
+    assert c.get(f"{base}/sections/s01/reading").json() == {"section_id": "s01", "rendered": False, "audio": None,
+                                                            "timing": "paragraphs", "aligning": False, "segments": []}
+    job = c.post(f"{base}/renders", json={"sections": ["s01"]}).json()
+    assert _wait_job(c, job["id"], timeout=60)["status"] == "done"
+    r = c.get(f"{base}/sections/s01/reading")
+    assert r.status_code == 200, r.text
+    reading = r.json()
+    assert set(reading) == {"section_id", "rendered", "audio", "timing", "aligning", "segments"}
+    assert reading["rendered"] is True and reading["timing"] == "paragraphs" and reading["aligning"] is False
+    audio = reading["audio"]
+    assert set(audio) == {"file", "url", "duration_s", "job_id"} and audio["job_id"] == job["id"]
+    assert audio["file"] == c.get(base).json()["sections"][0]["rendered"]["file"]
+    assert c.get(audio["url"]).status_code == 200
+    title, first = reading["segments"][:2]
+    assert (title["paragraph_id"], title["kind"], title["text"]) == ("s01.title", "heading", "Chapter 1. Snow.")
+    assert set(first) == {"paragraph_id", "kind", "start_s", "end_s", "text", "cues", "words", "sentences"}
+    assert first["paragraph_id"] == "s01.p001" and first["text"] == P1
+    assert set(first["sentences"][0]) == {"start", "end", "t0", "t1"}
+    assert reading["segments"][-1]["end_s"] == audio["duration_s"]
+    assert c.get(f"{base}/sections/s99/reading").status_code == 404
+    assert c.get("/studio/books/b_nope/sections/s01/reading").status_code == 404
+    units = tmp_path / "studio" / "jobs" / job["id"] / "units" / "s01"
+    next(units.glob("s01.p002*.flac")).unlink()
+    r = c.get(f"{base}/sections/s01/reading")
+    assert r.status_code == 409 and "render it again" in r.json()["error"]["message"]
+
+
+def test_aligning_a_rendered_chapter(api):
+    from .test_pipelines import FakeAligner
+
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    base = f"/studio/books/{book['id']}"
+    r = c.post(f"{base}/sections/s01/align")
+    assert r.status_code == 404 and "not been rendered" in r.json()["error"]["message"]
+    assert c.post(f"{base}/sections/s99/align").status_code == 404
+    job = c.post(f"{base}/renders", json={"sections": ["s01"]}).json()
+    assert _wait_job(c, job["id"], timeout=60)["status"] == "done"
+    r = c.post(f"{base}/sections/s01/align")                         # the api fixture has no aligner
+    assert r.status_code == 409 and "turned off" in r.json()["error"]["message"]
+    c.app.state.studio.aligner = FakeAligner()
+    r = c.post(f"{base}/sections/s01/align")
+    assert r.status_code == 200, r.text
+    align = r.json()
+    assert align["kind"] == "align" and align["book_id"] == book["id"]
+    assert _wait_job(c, align["id"])["status"] == "done"
+    reading = c.get(f"{base}/sections/s01/reading").json()
+    assert reading["timing"] == "words" and reading["aligning"] is False
+    seg = reading["segments"][1]
+    assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == seg["text"].split()
+    assert align["id"] in [j["id"] for j in c.get("/studio/jobs").json()["jobs"]]
+    assert align["id"] not in [j["id"] for j in c.get("/studio/queue").json()["jobs"]]
+
+
+def test_original_pages_and_their_resources(api):
+    from lxml import html
+
+    from .test_pages import rich_epub
+
+    c, tmp_path = api
+    r = c.post("/studio/books", json={"path": str(rich_epub(tmp_path))})
+    assert r.status_code == 200, r.text
+    book = r.json()
+    base = f"/studio/books/{book['id']}"
+    r = c.get(f"{base}/pages/s01")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert r.headers["x-epub-path"] == "OEBPS/text/ch1.xhtml"
+    assert r.headers["content-location"] == f"{base}/epub/OEBPS/text/ch1.xhtml"
+    doc = html.fromstring(r.content)
+    pids = [el.get("data-pid") for el in doc.iter() if isinstance(el.tag, str) and el.get("data-pid")]
+    paragraphs = c.get(f"{base}/sections/s01").json()["paragraphs"]
+    assert pids == ["s01.title"] + [p["id"] for p in paragraphs]
+    assert doc.findall(".//script") == [] and "onclick" not in r.text
+    assert c.get(f"{base}/pages/s99").status_code == 404
+    css = c.get(f"{base}/epub/OEBPS/css/style.css")
+    assert css.status_code == 200 and css.headers["content-type"].startswith("text/css")
+    assert css.content == b"p { text-indent: 1em; }"
+    img = c.get(f"{base}/epub/OEBPS/images/pic.jpg")
+    assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg"
+    for bad in ("OEBPS/secret.txt", "META-INF/container.xml", "OEBPS/%2E%2E/META-INF/container.xml",
+                "%2E%2E/%2E%2E/etc/passwd"):
+        assert c.get(f"{base}/epub/{bad}").status_code == 404, bad
+
+
+def test_pdf_books_have_no_original_pages(api):
+    from .test_ingest_pdf import make_pdf
+
+    c, tmp_path = api
+    path = tmp_path / "book.pdf"
+    make_pdf(path)
+    book = c.post("/studio/books", json={"path": str(path)}).json()
+    sid = book["sections"][0]["id"]
+    r = c.get(f"/studio/books/{book['id']}/pages/{sid}")
+    assert r.status_code == 404 and "EPUB" in r.json()["error"]["message"]
+    assert c.get(f"/studio/books/{book['id']}/epub/anything.css").status_code == 404

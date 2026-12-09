@@ -27,7 +27,10 @@ from .llm import LLMError
 
 log = logging.getLogger("lectern.studio.jobs")
 
-KIND_PRIORITY = {"take": 0, "render": 1, "calibrate": 2}
+# Takes, then a chapter's word timings for the reader (a render waits for them at a unit boundary,
+# as for a take), then renders and calibration (the render queue).
+KIND_PRIORITY = {"take": 0, "align": 0.5, "render": 1, "calibrate": 2}
+RESUMABLE_KINDS = ("render", "align")  # queued again by themselves after a restart
 QUEUE_KINDS = ("render", "calibrate")   # the render queue; takes always go first and are not queued
 PHASE_WEIGHT = {"extract": 0.01, "enrich": 0.15, "narrate": 0.80, "package": 0.04}
 TERMINAL = ("done", "failed", "cancelled")
@@ -77,7 +80,7 @@ class JobRecord:
     stats: dict = field(default_factory=dict)
 
     @property
-    def priority(self) -> int:
+    def priority(self) -> float:
         return KIND_PRIORITY.get(self.kind, 9)
 
     @property
@@ -187,7 +190,7 @@ class JobManager:
                 continue
             job = JobRecord.from_state(state)
             if job.status in ("running", "waiting"):
-                if job.kind == "render":
+                if job.kind in RESUMABLE_KINDS:
                     job.status, job.pause_reason = "queued", None
                     job.events.append({"at": time.time(), "text": "Resumed after a restart"})
                 else:
@@ -391,15 +394,18 @@ class JobManager:
         elif reason == "user":
             job.status, job.pause_reason = "paused", "user"
             self._event(job, "Paused")
-        elif reason == "take":
+        elif reason == "take":   # a shorter job goes first (pause_reason stays "take" for the app)
             job.status, job.pause_reason = "paused", "take"
-            self._event(job, "Paused while a sample is made in Tune")
+            with self._cv:
+                first = self._pick()
+            self._event(job, "Paused while a chapter is timed for the reader" if first is not None and first.kind == "align"
+                        else "Paused while a sample is made in Tune")
         elif reason == "held":
             job.status, job.pause_reason = "queued", "held"
             self._event(job, "Queue paused")
         else:  # service stopping: leave it resumable
-            job.status = "queued" if job.kind == "render" else "paused"
-            job.pause_reason = None if job.kind == "render" else "user"
+            job.status = "queued" if job.kind in RESUMABLE_KINDS else "paused"
+            job.pause_reason = None if job.kind in RESUMABLE_KINDS else "user"
 
     def _holdoff(self, job: JobRecord, needs: str) -> float:
         studio = getattr(self.settings, "studio", {}) or {}

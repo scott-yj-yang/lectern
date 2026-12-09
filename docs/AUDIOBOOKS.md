@@ -90,6 +90,31 @@ four uninterrupted renders); enrichment counts 60 words a second plus a minute t
 Times assume Zotero doesn't interrupt; reading a paper pushes everything back by as long as you
 read (plus the 60 s hold-off).
 
+## Reading along: the Read page
+
+**Read** (Chapters · Read · Tune · Render) shows the book like a reader app: the contents on the
+left (a waveform marks chapters that are rendered; others say *Rendering*, *Queued*…), the chapter
+in a calm serif column, text size (A A), and light, sepia or dark. Two views, switched in the
+toolbar:
+
+* **Text** — the words Lectern extracted, which are exactly the words the narrator reads.
+* **Original** — the EPUB's own pages, with their styles and images, shown offline (page scripts
+  off; only the book's own files load). PDF books have Text only.
+
+In a rendered chapter, click a sentence (a ▶ shows beside the one under the pointer) to play the
+chapter's `.m4a` from there. The sentence being read is highlighted — and the word, once the
+chapter is timed — and the page follows the voice; scroll away and it stops following until you
+click **Back to playing**. At the end of a chapter it goes on to the next rendered one. It
+remembers, per book, the chapter and paragraph you were at, the view, the look and the text size.
+
+**Timing a chapter.** Renders don't time words by default (`studio.align_renders = false`), so the
+first time you open a rendered chapter the Read page asks the service to time it: an *align* job
+runs the forced aligner over that chapter's stored paragraph audio (nothing is re-narrated), on the
+batch lane — Zotero still goes first. It goes before renders, so a running render pauses at its
+next paragraph while it runs (*Paused while a chapter is timed for the reader*). Until a chapter is
+timed, a click plays from the start of its paragraph. Chapters not rendered are readable, with
+nothing to play.
+
 ## The Library
 
 **Library** (sidebar, ⇧⌘L) is one table of every book: status (*Not started*, *Tuning*, *In
@@ -102,7 +127,9 @@ every included chapter — and its style: its starred take or a custom one); *Op
 finished audiobooks in `~/Audiobooks` are kept). The same menu is on Home's cards and the sidebar.
 
 Output: `~/Audiobooks/<Author> – <Title>/` with one `.m4a` per chapter and a single `.m4b` with
-chapter markers and the cover (opens in Apple Books; *Export → Open in Books*).
+chapter markers and the cover (opens in Apple Books; *Export → Open in Books*). The `.m4b` is
+rebuilt after every chapter, so a long book can be listened to while it renders; until every
+chapter is in, its comment tag says *Rendering: N of M chapters*.
 
 ## Zotero always goes first
 

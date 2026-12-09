@@ -7,13 +7,15 @@ import asyncio
 import json
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .ingest import IngestError
-from .pipelines import StudioServices
+from .pages import epub_resource, section_page
+from .pipelines import NotRendered, StudioServices
 
 VERSION = "0.2.0"
 SETTINGS_KEYS = ("batch_holdoff_s", "enrich_holdoff_s", "output_dir", "asr_check", "llm_model", "default_voice")
@@ -348,6 +350,73 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         if rendered is None:
             raise api_error(404, "This chapter has not been rendered yet.")
         return FileResponse(rendered["file"], media_type="audio/mp4")
+
+    # ---- the reader ---------------------------------------------------------------------
+
+    def get_section(book_id: str, section_id: str):
+        b = get_book(book_id)
+        try:
+            return b, b.section(section_id)
+        except KeyError:
+            raise api_error(404, f"No section '{section_id}'.", param="section_id")
+
+    @router.get("/books/{book_id}/sections/{section_id}/reading")
+    async def reading(book_id: str, section_id: str):
+        """The chapter's text timed on its newest rendered file (rendered: false when there is none)."""
+        get_section(book_id, section_id)
+        try:
+            return await asyncio.to_thread(services.reading, book_id, section_id)
+        except KeyError:
+            raise api_error(404, f"No section '{section_id}'.", param="section_id")
+        except ValueError as exc:
+            raise api_error(409, str(exc))
+
+    @router.post("/books/{book_id}/sections/{section_id}/align")
+    async def align_chapter(book_id: str, section_id: str):
+        """Queue word timings for a rendered chapter, or return the align job already doing it."""
+        get_section(book_id, section_id)
+        try:
+            job = await asyncio.to_thread(services.align_chapter, book_id, section_id)
+        except KeyError:
+            raise api_error(404, f"No section '{section_id}'.", param="section_id")
+        except NotRendered as exc:
+            raise api_error(404, str(exc))
+        except ValueError as exc:
+            raise api_error(409, str(exc))
+        return job.to_summary()
+
+    def epub_source(book_id: str):
+        b = get_book(book_id)
+        path = store.book_dir(book_id) / "source.epub"
+        if b.source != "epub" or not path.exists():
+            raise api_error(404, "Original pages exist for EPUB books only.")
+        return b, path
+
+    @router.get("/books/{book_id}/pages/{section_id}")
+    async def original_page(book_id: str, section_id: str):
+        """The section's own XHTML page as HTML: data-pid on what was read, no scripts. Its resource
+        URLs are relative to the spine document, whose path in the EPUB is in X-Epub-Path
+        (percent-encoded) and Content-Location (the matching /epub/ URL)."""
+        b, source = epub_source(book_id)
+        try:
+            section = b.section(section_id)
+            text, spine_path = await asyncio.to_thread(section_page, source, section)
+        except (KeyError, IngestError):
+            raise api_error(404, f"No page for section '{section_id}' in this EPUB.", param="section_id")
+        quoted = quote(spine_path, safe="/")
+        return Response(text, media_type="text/html; charset=utf-8",
+                        headers={"X-Epub-Path": quoted, "Content-Location": f"/studio/books/{book_id}/epub/{quoted}",
+                                 "Cache-Control": "no-cache"})
+
+    @router.get("/books/{book_id}/epub/{path:path}")
+    async def epub_file(book_id: str, path: str):
+        """A file the EPUB's manifest lists (CSS, images, fonts), by its path from the EPUB's root."""
+        _b, source = epub_source(book_id)
+        try:
+            data, mime = await asyncio.to_thread(epub_resource, source, path)
+        except (KeyError, IngestError):
+            raise api_error(404, "Not a file of this book's EPUB.", param="path")
+        return Response(data, media_type=mime, headers={"Cache-Control": "max-age=3600"})
 
     # ---- the render queue ---------------------------------------------------------------
 

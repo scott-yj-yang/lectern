@@ -44,6 +44,8 @@ STUDIO_DEFAULTS: dict[str, Any] = {
     "asr_revision": "624c19c9af5603fa73b83bce14d4aeea96156d18",
     "sentence_pause_s": 0.6,        # silence between sentences where Drama 3's ~300-byte chunks join
     "align_words": True,            # word timings for takes (the app highlights the spoken word)
+    "align_renders": False,         # renders time words as they go (reader sync); off until bench/align_cost.py
+                                    # shows it adds <= 5 % to render time; the reader aligns chapters on demand
     "aligner_repo": "mlx-community/Qwen3-ForcedAligner-0.6B-8bit",
     "aligner_revision": "0e1a68e91d815300c7c9754b2a7639378b23db15",
 }

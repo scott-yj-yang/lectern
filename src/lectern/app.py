@@ -461,7 +461,7 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict):
     from .studio.checks import Checker
     from .studio.jobs import JobManager
     from .studio.llm import LMStudio
-    from .studio.pipelines import CalibratePipeline, RenderPipeline, StudioServices, TakePipeline
+    from .studio.pipelines import AlignPipeline, CalibratePipeline, RenderPipeline, StudioServices, TakePipeline
     from .studio.store import Store
 
     store = Store(expand_path(settings.studio["data_dir"]))
@@ -478,6 +478,6 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict):
                               palette_path=overrides.get("palette_path", PROJECT_ROOT / "config" / "cues.toml"))
     services.manager = JobManager(store, runtime, settings, llm,
                                   {"take": TakePipeline(services), "render": RenderPipeline(services),
-                                   "calibrate": CalibratePipeline(services)},
+                                   "calibrate": CalibratePipeline(services), "align": AlignPipeline(services)},
                                   keep_awake=overrides.get("keep_awake", True))
     return services

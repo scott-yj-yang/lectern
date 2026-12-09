@@ -21,6 +21,9 @@ public final class AudioPlayer {
         didSet { if isPlaying { player.rate = rate } }
     }
 
+    /// Called when an item plays to its end (the Read page goes on to the next chapter).
+    @ObservationIgnored public var onFinish: (@MainActor (Item) -> Void)?
+
     @ObservationIgnored private let player = AVPlayer()
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
@@ -65,6 +68,18 @@ public final class AudioPlayer {
             let x = Double(i)
             return Float(0.35 + 0.45 * abs(sin(x * 0.37) * cos(x * 0.11)) + 0.15 * abs(sin(x * 1.7)))
         }
+    }
+
+    /// Previews and snapshots: pretend a chapter (or any item) is loaded at `time`.
+    public func showPreview(item: Item, title: String, duration: Double, at time: Double, playing: Bool) {
+        player.replaceCurrentItem(with: nil)
+        isPreview = true
+        self.item = item
+        self.title = title
+        self.duration = duration
+        currentTime = time
+        isPlaying = playing
+        waveform = []
     }
 
     public func load(file: URL, item: Item, title: String, startAt: Double = 0, autoplay: Bool = true,
@@ -148,6 +163,7 @@ public final class AudioPlayer {
     private func didEnd() {
         isPlaying = false
         currentTime = duration
+        if let item { onFinish?(item) }
     }
 }
 
