@@ -13,7 +13,7 @@ public struct SettingsView: View {
     @State private var connectionError: String?
     /// Whether a remote key is saved: read when the view appears or the connection changes, not on every redraw.
     @State private var hasSavedKey = false
-    /// Where the connection setting is kept (previews get a throwaway suite, never this Mac's settings).
+    /// Where the connection setting is kept (previews get a suite in the temp folder, never this Mac's settings).
     private let defaults: UserDefaults
     @State private var scanning = false
 
@@ -24,7 +24,9 @@ public struct SettingsView: View {
     public init(draft: StudioPrefs?, hasSavedKey: Bool = false) {
         _draft = State(initialValue: SettingsDraft(prefs: draft, generation: 0))
         _hasSavedKey = State(initialValue: hasSavedKey)
-        defaults = UserDefaults(suiteName: "lectern-preview-\(UUID().uuidString)") ?? .standard
+        // A suite named by a path keeps its plist there, in the temp folder, never in ~/Library/Preferences.
+        let path = FileManager.default.temporaryDirectory.appending(path: "lectern-preview-defaults").path
+        defaults = UserDefaults(suiteName: path) ?? .standard
     }
 
     public var body: some View {

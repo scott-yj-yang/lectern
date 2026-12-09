@@ -31,13 +31,14 @@ import Testing
     }
 
     @Test func settingsRoundTripAndFallBackToThisMac() {
-        let d = testDefaults()
-        var s = ConnectionSettings.load(d)
-        #expect(s.mode == .thisMac && s.baseURL.absoluteString == "http://127.0.0.1:8000")
-        s.mode = .anotherMac; s.remoteAddress = URL(string: "https://studio.example.ts.net"); s.save(d)
-        #expect(ConnectionSettings.load(d) == s && ConnectionSettings.load(d).baseURL == s.remoteAddress)
-        d.removeObject(forKey: ConnectionSettings.remoteAddressKey)
-        #expect(ConnectionSettings.load(d).mode == .thisMac)
+        withTestDefaults { d in
+            var s = ConnectionSettings.load(d)
+            #expect(s.mode == .thisMac && s.baseURL.absoluteString == "http://127.0.0.1:8000")
+            s.mode = .anotherMac; s.remoteAddress = URL(string: "https://studio.example.ts.net"); s.save(d)
+            #expect(ConnectionSettings.load(d) == s && ConnectionSettings.load(d).baseURL == s.remoteAddress)
+            d.removeObject(forKey: ConnectionSettings.remoteAddressKey)
+            #expect(ConnectionSettings.load(d).mode == .thisMac)
+        }
     }
 
     @Test(arguments: [("mac-studio.tail1234.ts.net", "https://mac-studio.tail1234.ts.net"),
@@ -49,15 +50,17 @@ import Testing
     }
 
     @Test func aMacWithoutALocalServiceOpensConnectionAtFirstLaunch() {
-        let d = testDefaults()
-        #expect(ConnectionSettings.needsSetup(d, localTokenExists: false))
-        #expect(!ConnectionSettings.needsSetup(d, localTokenExists: true))
-        ConnectionSettings.load(d).save(d)
-        #expect(!ConnectionSettings.needsSetup(d, localTokenExists: false))
+        withTestDefaults { d in
+            #expect(ConnectionSettings.needsSetup(d, localTokenExists: false))
+            #expect(!ConnectionSettings.needsSetup(d, localTokenExists: true))
+            ConnectionSettings.load(d).save(d)
+            #expect(!ConnectionSettings.needsSetup(d, localTokenExists: false))
+        }
     }
 
     @Test func theFormSaysWhatIsMissing() {
-        var form = ConnectionForm(settings: ConnectionSettings.load(testDefaults()), hasSavedKey: false)
+        let settings = withTestDefaults { ConnectionSettings.load($0) }
+        var form = ConnectionForm(settings: settings, hasSavedKey: false)
         #expect(form.problem == nil)
         form.mode = .anotherMac
         #expect(form.problem == "Enter the Studio's address, e.g. https://mac-studio.tailnet.ts.net.")

@@ -11,8 +11,14 @@ func tempDir() -> URL {
     return url
 }
 
-/// A fresh, empty UserDefaults suite.
-func testDefaults() -> UserDefaults { UserDefaults(suiteName: "lectern-test-\(UUID().uuidString)")! }
+/// Runs `body` with a fresh, empty UserDefaults suite, then deletes it. The only place a test makes a suite:
+/// `HermeticDefaultsTests` fails otherwise. The suite name is an absolute path inside a temp folder, so the plist
+/// is written there and never under ~/Library/Preferences (cfprefsd writes a named suite late, after any cleanup,
+/// and `removePersistentDomain` queues one more write, so a named suite always left a file behind).
+func withTestDefaults<R>(folder: URL = tempDir(), _ body: (UserDefaults) throws -> R) rethrows -> R {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    return try body(UserDefaults(suiteName: folder.appending(path: "defaults").path)!)
+}
 
 /// A key store under `tempDir()`, holding `key` when it is non-nil.
 func remoteKeyStore(_ key: String? = "k-123") -> RemoteKeyStore {

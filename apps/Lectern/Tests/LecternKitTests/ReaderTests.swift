@@ -123,21 +123,20 @@ struct ReaderTests {
         #expect(memory.place(bookID: "a").sectionID == nil)
     }
 
-    @Test func placeSurvivesInUserDefaults() throws {
-        let suite = "local.lectern.tests.reader"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        ReaderMemory(defaults: defaults).save(ReaderPlace(sectionID: "s07", theme: .dark, textSize: 24), bookID: "a")
-        ReaderMemory(defaults: defaults).saveParagraph("s07.p002", bookID: "a")
-        let again = ReaderMemory(defaults: defaults)
-        #expect(again.place(bookID: "a").sectionID == "s07")
-        #expect(again.place(bookID: "a").theme == .dark)
-        #expect(again.paragraph(bookID: "a") == "s07.p002")
-        // An older or odd value: defaults, a size kept in range.
-        defaults.set(Data(#"{"sectionID": "s02", "textSize": 400, "view": "pages"}"#.utf8), forKey: ReaderMemory.placePrefix + "c")
-        let odd = again.place(bookID: "c")
-        #expect(odd.view == .text)
-        #expect(odd.textSize == 30)
+    @Test func placeSurvivesInUserDefaults() {
+        withTestDefaults { defaults in
+            ReaderMemory(defaults: defaults).save(ReaderPlace(sectionID: "s07", theme: .dark, textSize: 24), bookID: "a")
+            ReaderMemory(defaults: defaults).saveParagraph("s07.p002", bookID: "a")
+            let again = ReaderMemory(defaults: defaults)
+            #expect(again.place(bookID: "a").sectionID == "s07")
+            #expect(again.place(bookID: "a").theme == .dark)
+            #expect(again.paragraph(bookID: "a") == "s07.p002")
+            // An older or odd value: defaults, a size kept in range.
+            defaults.set(Data(#"{"sectionID": "s02", "textSize": 400, "view": "pages"}"#.utf8), forKey: ReaderMemory.placePrefix + "c")
+            let odd = again.place(bookID: "c")
+            #expect(odd.view == .text)
+            #expect(odd.textSize == 30)
+        }
     }
 
     @Test func textSizeStepsAndLimits() {
@@ -243,16 +242,17 @@ struct ReaderTests {
         #expect(ReaderAdvance.decide(continues: true, next: nil, pageShowsEnded: true) == .stop)
     }
 
-    @Test func goingOnToTheNextChapterIsAPreferenceOnByDefault() throws {
-        let defaults = try #require(UserDefaults(suiteName: "reader-tests-\(UUID().uuidString)"))
-        let memory = ReaderMemory(defaults: defaults)
-        #expect(memory.continuesToNextChapter)
-        memory.continuesToNextChapter = false
-        #expect(!ReaderMemory(defaults: defaults).continuesToNextChapter)
-        let state = AppState(preview: true, readerMemory: ReaderMemory(defaults: defaults))
-        #expect(!state.readerContinues)
-        state.setReaderContinues(true)
-        #expect(ReaderMemory(defaults: defaults).continuesToNextChapter)
+    @Test func goingOnToTheNextChapterIsAPreferenceOnByDefault() {
+        withTestDefaults { defaults in
+            let memory = ReaderMemory(defaults: defaults)
+            #expect(memory.continuesToNextChapter)
+            memory.continuesToNextChapter = false
+            #expect(!ReaderMemory(defaults: defaults).continuesToNextChapter)
+            let state = AppState(preview: true, readerMemory: ReaderMemory(defaults: defaults))
+            #expect(!state.readerContinues)
+            state.setReaderContinues(true)
+            #expect(ReaderMemory(defaults: defaults).continuesToNextChapter)
+        }
     }
 
     /// Ch. 2 is rendered too in the demo book, but the demo has no text for it: give it a reading.
