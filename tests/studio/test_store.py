@@ -115,3 +115,20 @@ def test_a_folder_still_in_icloud_says_so(tmp_path):
     (folder / "OEBPS" / "ch1.xhtml").rename(folder / "OEBPS" / ".ch1.xhtml.icloud")
     with pytest.raises(IngestError, match="iCloud"):
         store.import_book(folder)
+
+
+def test_reingest_repairs_the_text_and_keeps_your_choices(tmp_path):
+    store = Store(tmp_path / "studio")
+    good = "She wasn\u2019t sure."
+    book = store.import_book(make_epub(tmp_path, [("Chapter 1<br/>Snow", [good]), ("Chapter 2<br/>Rain", [LOREM])]))
+    data = store.read_json(f"books/{book.id}/book.json")           # as an import before the fix stored it
+    data["sections"][0]["paragraphs"][0]["text"] = good.encode().decode("latin-1")
+    data["sections"][1]["include"], data["sections"][1]["reason"] = False, "excluded by you"
+    data["meta"]["status"] = "tuning"
+    store.write_json(f"books/{book.id}/book.json", data)
+    fixed = store.reingest_book(book.id)
+    assert fixed.id == book.id and fixed.sections[0].paragraphs[0].text == good
+    again = store.book(book.id)
+    assert again.sections[0].paragraphs[0].text == good
+    assert (again.sections[1].include, again.sections[1].reason) == (False, "excluded by you")
+    assert store.book_meta(book.id)["status"] == "tuning"

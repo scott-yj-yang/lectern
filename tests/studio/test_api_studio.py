@@ -549,3 +549,37 @@ def test_pdf_books_have_no_original_pages(api):
     r = c.get(f"/studio/books/{book['id']}/pages/{sid}")
     assert r.status_code == 404 and "EPUB" in r.json()["error"]["message"]
     assert c.get(f"/studio/books/{book['id']}/epub/anything.css").status_code == 404
+
+
+def test_reingest_a_book(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/reingest")
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == book["id"] and r.json()["sections"] == book["sections"]
+    assert c.post("/studio/books/b_nope/reingest").status_code == 404
+
+
+def test_reingest_refuses_a_book_with_rendered_chapters(api):
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/renders", json={
+        "settings": {"voice": "drama3-narrator", "expressiveness": 35, "direction": ""}, "sections": ["s01"], "from_take": None})
+    assert _wait_job(c, r.json()["id"], timeout=60)["status"] == "done"
+    r = c.post(f"/studio/books/{book['id']}/reingest")
+    assert r.status_code == 409 and "rendered" in r.json()["error"]["message"]
+
+
+def test_reingest_waits_for_the_books_jobs(api):
+    from lectern.studio.jobs import JobRecord
+    c, tmp_path = api
+    book = _import(c, tmp_path)
+    services = c.app.state.studio
+    paused = JobRecord(id="j_test", kind="take", book_id=book["id"], payload={}, status="paused")
+    real = services.manager.jobs
+    services.manager.jobs = lambda: [*real(), paused]
+    try:
+        r = c.post(f"/studio/books/{book['id']}/reingest")
+    finally:
+        services.manager.jobs = real
+    assert r.status_code == 409 and "job" in r.json()["error"]["message"]

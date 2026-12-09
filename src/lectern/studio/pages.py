@@ -24,7 +24,7 @@ from pathlib import Path
 
 from lxml import html
 
-from .ingest import epub_package, section_blocks, spine_body
+from .ingest import epub_package, parse_xhtml, section_blocks, spine_body
 from .textmodel import Paragraph, Section
 
 log = logging.getLogger("lectern.studio.pages")
@@ -110,7 +110,7 @@ def epub_resource(epub_path: Path, path: str) -> tuple[bytes, str]:
         data = z.read(item["path"])           # KeyError if listed but not in the zip
     mime = item["type"] or mimetypes.guess_type(wanted)[0] or "application/octet-stream"
     if mime in HTML_TYPES:
-        root = html.fromstring(data).getroottree().getroot()
+        root = parse_xhtml(data).getroottree().getroot()
         _sanitize(root)
         return _serialize(root).encode(), "text/html; charset=utf-8"
     return data, mime

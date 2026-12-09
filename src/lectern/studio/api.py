@@ -241,6 +241,18 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         await asyncio.to_thread(services.delete_book, book_id)
         return {"deleted": book_id}
 
+    @router.post("/books/{book_id}/reingest")
+    async def reingest_book(book_id: str):
+        """Read the book again from its stored copy (after a fix to how books are read)."""
+        get_book(book_id)
+        try:
+            book = await asyncio.to_thread(services.reingest_book, book_id)
+        except IngestError as exc:
+            raise api_error(422, str(exc), param="book_id")
+        except ValueError as exc:
+            raise api_error(409, str(exc))
+        return book_json(book)
+
     @router.patch("/books/{book_id}/sections")
     async def set_sections(book_id: str, body: SectionsBody):
         b = get_book(book_id)

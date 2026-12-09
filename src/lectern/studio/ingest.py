@@ -7,6 +7,7 @@ switched off by default. Images, captions, page numbers and footnote marks are s
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import posixpath
 import re
@@ -47,6 +48,42 @@ def _sha256(path: Path) -> str:
 
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("­", "").replace("​", "")).strip()
+
+
+_XML_ENCODING = re.compile(rb"""^<\?xml[^>]*?\bencoding\s*=\s*["']([A-Za-z0-9._:-]+)["']""")
+_HTML_PARSERS: dict[str, html.HTMLParser] = {}
+
+
+def xhtml_encoding(data: bytes) -> str | None:
+    """The encoding of an EPUB content document by the XML rules: a byte-order mark, else the XML
+    declaration's encoding, else UTF-8 (what EPUB requires). None when the bytes aren't UTF-8 and nothing is
+    declared (a book made against the rules): then lxml looks for a `<meta charset>` itself.
+    lxml's HTML parser, left to itself, reads an undeclared file as Latin-1, turning every ’ into â€™."""
+    if data.startswith(codecs.BOM_UTF8):
+        return "utf-8"
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    if m := _XML_ENCODING.match(data.lstrip()):
+        try:
+            return codecs.lookup(m.group(1).decode("ascii")).name
+        except LookupError:
+            pass
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return "utf-8"
+
+
+def parse_xhtml(data: bytes):
+    """An EPUB content document (XHTML) parsed leniently as HTML, decoded as `xhtml_encoding` says."""
+    encoding = xhtml_encoding(data)
+    if encoding is None:
+        return html.fromstring(data)
+    parser = _HTML_PARSERS.get(encoding)
+    if parser is None:
+        parser = _HTML_PARSERS[encoding] = html.HTMLParser(encoding=encoding)
+    return html.fromstring(data, parser=parser)
 
 
 def pack_epub_folder(folder: Path, out: Path) -> Path:
@@ -206,7 +243,7 @@ def section_blocks(body) -> tuple[str, str, object | None, list[tuple[str, str, 
 def spine_body(z: zipfile.ZipFile, file: str):
     """The <body> of a spine document as ingest parses it (lxml's HTML parser), or None."""
     try:
-        doc = html.fromstring(z.read(file))
+        doc = parse_xhtml(z.read(file))
     except (KeyError, etree.ParserError):
         return None
     return doc.find(".//body")
@@ -236,7 +273,7 @@ def _nav_titles(z: zipfile.ZipFile, manifest: dict, spine_toc: str | None) -> di
     titles: dict[str, str] = {}
     nav = next((m for m in manifest.values() if "nav" in (m["properties"] or "").split()), None)
     if nav is not None:
-        doc = html.fromstring(z.read(nav["path"]))
+        doc = parse_xhtml(z.read(nav["path"]))
         for a in doc.iter("a"):
             href = a.get("href") or ""
             file = posixpath.normpath(posixpath.join(posixpath.dirname(nav["path"]), unquote(href.split("#")[0])))

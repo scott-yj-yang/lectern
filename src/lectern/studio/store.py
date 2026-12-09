@@ -103,6 +103,26 @@ class Store:
                                    "takes": 0, "source_name": source_name})
         return book
 
+    def reingest_book(self, book_id: str) -> Book:
+        """Read a book again from its stored source, after a fix to how books are read (e.g. text decoded
+        with the wrong encoding). Keeps the id, the metadata, the title and author (the stored copy has lost
+        the file name a book without them was named by) and which sections are on or off."""
+        old = self.book(book_id)
+        d = self.book_dir(book_id)
+        source = next((p for p in (d / "source.epub", d / "source.pdf") if p.exists()), None)
+        if source is None:
+            raise IngestError("This book's stored copy is missing: import the file again.")
+        fresh = ingest(source)
+        if fresh.id != book_id:
+            raise IngestError("This book's stored copy has changed since it was imported.")
+        fresh.title, fresh.author = old.title, old.author
+        prior = {s.id: s for s in old.sections}
+        for s in fresh.sections:
+            if s.id in prior:
+                s.include, s.reason = prior[s.id].include, prior[s.id].reason
+        self.save_book(fresh)
+        return fresh
+
     def save_book(self, book: Book, meta: dict | None = None) -> None:
         current = self.read_json(f"books/{book.id}/book.json", default={}) or {}
         data = book.to_json()

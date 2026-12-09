@@ -612,6 +612,18 @@ class StudioServices:
         times += [j.finished_at for j in self.manager.jobs() if j.book_id == book_id and j.finished_at]
         return max(times)
 
+    def reingest_book(self, book_id: str):
+        """`Store.reingest_book`, refused (ValueError) while a job of the book is unfinished or once a chapter
+        is rendered: rendered audio and its timing follow the text as it was. Takes keep their own copy."""
+        busy = [j for j in self.manager.jobs() if j.book_id == book_id and j.status not in TERMINAL]
+        if busy:
+            raise ValueError(f"This book has an unfinished {busy[0].kind} job: let it finish or cancel it first.")
+        rendered, _states = self.section_states(book_id)
+        if rendered:
+            raise ValueError(f"{len(rendered)} chapter(s) of this book are rendered, and their audio follows the "
+                             "current text, so it is kept. Import the book again as a new copy instead.")
+        return self.store.reingest_book(book_id)
+
     def delete_book(self, book_id: str, wait_s: float = 30.0) -> None:
         """Cancel the book's jobs and remove the book with its takes, jobs and narrated units
         (finished audiobooks in the output folder are left alone)."""

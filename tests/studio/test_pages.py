@@ -153,3 +153,10 @@ def test_resources_come_from_the_manifest_only(tmp_path):
     # a spine document fetched as a resource has no scripts either
     data, mime = epub_resource(path, "OEBPS/text/ch1.xhtml")
     assert mime.startswith("text/html") and b"<script" not in data and b"onclick" not in data
+
+
+def test_original_pages_keep_curly_quotes_without_a_declared_encoding(tmp_path):
+    text = "She wasn\u2019t sure \u2014 \u201cquite\u201d so."
+    path = make_epub(tmp_path, [("Chapter 1<br/>Snow", [text])], xml_decl="", name="nodecl.epub")
+    page, _ = section_page(path, ingest(path).sections[0])
+    assert text in page and "\u00e2\u0080" not in page

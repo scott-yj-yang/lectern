@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from lectern.studio.ingest import IngestError, ingest
+from lectern.studio.ingest import IngestError, ingest, parse_xhtml, xhtml_encoding
 from lectern.studio.textmodel import Book
 
 from .conftest import YOSEMITE
@@ -61,3 +61,24 @@ def test_book_json_roundtrip(epub_factory):
     assert back.to_json() == book.to_json()
     p = back.sections[0].paragraphs[1]
     assert p.id == "s01.p002" and p.sentences == ["Second paragraph.", "It has two sentences."]
+
+
+CURLY = "She wasn\u2019t sure \u2014 \u201cquite\u201d so, caf\u00e9 and all."
+
+
+@pytest.mark.parametrize("xml_decl", ["", '<?xml version="1.0"?>', "<?xml version='1.0' encoding='utf-8'?>"])
+def test_chapters_are_utf8_unless_they_say_otherwise(epub_factory, xml_decl):
+    """XML without a declared encoding is UTF-8; lxml's HTML parser assumed Latin-1 and made ’ into â€™."""
+    book = ingest(epub_factory([("Chapter 1<br/>Snow", [CURLY])], xml_decl=xml_decl))
+    assert book.sections[0].paragraphs[0].text == CURLY
+
+
+def test_xhtml_encoding_follows_the_xml_rules():
+    body = "<html><body><p>caf\u00e9 wasn\u2019t</p></body></html>"
+    assert xhtml_encoding(body.encode()) == "utf-8"
+    assert xhtml_encoding(b"\xef\xbb\xbf" + body.encode()) == "utf-8"
+    assert xhtml_encoding(body.encode("utf-16")) == "utf-16"
+    latin = "<?xml version='1.0' encoding='ISO-8859-1'?><html><body><p>caf\u00e9</p></body></html>"
+    assert parse_xhtml(latin.encode("latin-1")).text_content() == "caf\u00e9"
+    assert parse_xhtml(body.encode("utf-16")).text_content() == "caf\u00e9 wasn\u2019t"
+    assert xhtml_encoding("<html><body>caf\u00e9</body></html>".encode("cp1252")) is None   # not UTF-8: let lxml look for a meta charset

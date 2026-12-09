@@ -69,7 +69,7 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/passages,
 books/{id}/cover, books/{id}/takes, takes/{id}, takes/{id}/audio, books/{id}/chapters/{sid}/audio,
 queue, jobs, jobs/{id}, palette, settings` ·
-`POST books, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/renders, queue/order, queue/hold,
+`POST books, books/{id}/reingest, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/renders, queue/order, queue/hold,
 queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy` ·
 `PATCH books/{id}/sections, takes/{id}, settings` · `DELETE books/{id}, takes/{id}`
 

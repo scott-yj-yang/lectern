@@ -205,6 +205,7 @@ palette in `config/cues.toml`; the report is in `results/cues/`. Cue syntax and 
 ```
 lectern studio import PATH                       # EPUB or PDF
 lectern studio books
+lectern studio reingest BOOK                    # read a book again from its stored copy (after a fix)
 lectern studio sample BOOK --section s05 --paras 0:1 --expr 0,35,60,85 [--direction TEXT] [--voice V]
                                               # one take per value + results/audiobook-samples/<run>/index.html
 lectern studio render BOOK [--from-take T | --expr N --direction TEXT] [--sections s07,s08] [--wait]
@@ -231,6 +232,10 @@ lectern studio align-takes [--book BOOK]         # word timings for takes made b
   models; the Studio needs ≈ 32 GB free for the LLM.
 * **"This PDF has no text layer"** — scanned PDFs are not supported (no OCR).
 * **"This EPUB is DRM-protected"** — only DRM-free books can be read.
+* **Punctuation shows as "â€™" or "wasnât"** — a book imported before Lectern read undeclared chapter
+  files as UTF-8 (some publishers' EPUBs name no encoding). Run `lectern studio reingest BOOK`: it reads
+  the book again from its stored copy and keeps your chapter choices. A book with rendered chapters is
+  left as it is (its audio follows the old text); import it again as a new copy instead.
 * **"Some of this book's files are still in iCloud"** — the Apple Books copy isn't fully on this Mac;
   open the book in Books once so it downloads, then import it again.
 * **A paragraph sounds wrong** — chapters with paragraphs that failed the Whisper check twice show
