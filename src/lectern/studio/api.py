@@ -1,5 +1,8 @@
 """/studio/* — the HTTP API of the Audiobook Studio (contract: docs/superpowers/plans/
-2026-12-03-audiobook-studio.md, "API contract"). Same Bearer token as OpenReader."""
+2026-12-03-audiobook-studio.md, "API contract"). Callers on this Mac use OpenReader's Bearer token; other Macs
+come through Tailscale Serve from an allowed login with the remote key (`authorize_studio` in app.py).
+Endpoints that take or change Studio paths stay local-only (403 `local_only` for remote callers): importing a
+book by its path (`POST /studio/books`), and changing `output_dir` or `apple_books_dir` in `PATCH /studio/settings`."""
 
 from __future__ import annotations
 
@@ -13,6 +16,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..remote import is_remote, log_refusal
 from .ingest import IngestError
 from .library_api import build_library_router
 from .pages import epub_resource, section_page
@@ -23,6 +27,7 @@ VERSION = "0.2.0"
 SETTINGS_KEYS = ("batch_holdoff_s", "enrich_holdoff_s", "output_dir", "asr_check", "llm_model", "default_voice",
                  "discover_apple_books", "apple_books_dir", "discover_interval_s")
 DISCOVERY_KEYS = ("discover_apple_books", "apple_books_dir", "discover_interval_s")
+LOCAL_ONLY_SETTINGS = ("output_dir", "apple_books_dir")   # the Studio's folders: changed only on the Studio
 
 
 class ImportBody(BaseModel):
@@ -108,13 +113,7 @@ class SettingsBody(BaseModel):
 
 
 def build_router(services: StudioServices, authorize, api_error, started: float) -> APIRouter:
-    async def this_mac_only(request: Request) -> None:
-        # The Studio reads local files and writes audiobooks; v1 is for this Mac only. Requests
-        # through Tailscale Serve carry an identity header (Serve strips forged ones).
-        if "tailscale-user-login" in request.headers:
-            raise api_error(403, "The Audiobook Studio is available on this Mac only.", type_="permission_error")
-
-    router = APIRouter(prefix="/studio", dependencies=[Depends(authorize), Depends(this_mac_only)])
+    router = APIRouter(prefix="/studio", dependencies=[Depends(authorize)])
     store, runtime, settings, llm = services.store, services.runtime, services.settings, services.llm
     llm_cache: dict = {"at": 0.0, "value": {"loaded": False, "reachable": False, "gb": 0.0}}
 
@@ -122,6 +121,13 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         return services.manager
 
     # ---- helpers -----------------------------------------------------------------------
+
+    def local_only(request: Request) -> None:
+        """Refuse a remote caller. Called first, before anything that looks at the Studio's disk, so a refusal says
+        nothing about which paths exist."""
+        if is_remote(request.headers):
+            log_refusal(True, 403, "local_only")
+            raise api_error(403, "Only the Studio itself can do this.", type_="permission_error", code="local_only")
 
     def llm_state() -> dict:
         if time.monotonic() - llm_cache["at"] > 4:
@@ -230,7 +236,8 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         return {"books": [book_json(b) for b in await asyncio.to_thread(store.books)]}
 
     @router.post("/books")
-    async def import_book(body: ImportBody):
+    async def import_book(body: ImportBody, request: Request):
+        local_only(request)
         path = Path(body.path).expanduser()
         if not path.is_absolute():
             raise api_error(400, "Give the absolute path of an EPUB or PDF file.", param="path")
@@ -549,8 +556,13 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         return studio_settings()
 
     @router.patch("/settings")
-    async def patch_settings(body: SettingsBody):
+    async def patch_settings(body: SettingsBody, request: Request):
         changes = {k: v for k, v in body.model_dump().items() if v is not None}
+        for key in LOCAL_ONLY_SETTINGS:   # the app sends its whole form back: an unchanged folder is no change
+            if key in changes and changes[key] == settings.studio.get(key):
+                del changes[key]
+        if any(key in changes for key in LOCAL_ONLY_SETTINGS):
+            local_only(request)
         if "output_dir" in changes:
             target = Path(changes["output_dir"]).expanduser().resolve()
             if not target.is_relative_to(Path.home().resolve()):

@@ -29,10 +29,13 @@ from . import legacy
 from .cache import AudioCache, cache_key
 from .config import Settings, VoiceSpec, expand_path, load_settings
 from .normalize import NORMALIZER_VERSION, normalize
+from .remote import KeyFile, is_remote, log_refusal
 from .runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, QueueFull, Runtime
 
 log = logging.getLogger("lectern.app")
 CACHE_SCHEMA = 1
+NOT_ALLOWED = "This tailnet identity is not allowed to use this server."
+BAD_KEY = "Missing or invalid API key. Put the server's token in OpenReader's API key field."
 
 
 class APIError(Exception):
@@ -110,6 +113,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
         return path.read_text().strip()
 
     token = load_token()
+    remote_key = KeyFile(settings.remote_token_file)
 
     async def idle_loop():
         while True:
@@ -175,19 +179,63 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
 
     # ---- auth ------------------------------------------------------------------
 
+    # Local callers use the API token. Remote callers (remote.is_remote) may use the API token or the remote key on
+    # /v1 and /admin; on /studio only the remote key, from an allowed Tailscale login through Serve. Every refusal is
+    # logged as remote=<bool>, status and code: never the login or the key.
+
+    def refuse(status: int, message: str, *, remote: bool, code: str | None = None) -> APIError:
+        log_refusal(remote, status, code)
+        if status == 401:
+            return APIError(401, message, type_="authentication_error", code=code,
+                            headers={"WWW-Authenticate": "Bearer"})
+        return APIError(status, message, type_="permission_error", code=code)
+
+    def allowed_logins() -> list[str]:
+        return [s.lower() for s in settings.auth.get("allowed_tailscale_logins", [])]
+
+    def bearer(request: Request) -> str:
+        header = request.headers.get("authorization", "")
+        return header[7:].strip() if header.lower().startswith("bearer ") else ""
+
+    def is_api_token(supplied: str) -> bool:
+        return bool(supplied) and token is not None and hmac.compare_digest(supplied.encode(), token.encode())
+
     async def authorize(request: Request) -> None:
-        allowed = [s.lower() for s in settings.auth.get("allowed_tailscale_logins", [])]
-        login = request.headers.get("tailscale-user-login")
+        """/v1/* and /admin/*."""
+        remote = is_remote(request.headers)
+        allowed, login = allowed_logins(), request.headers.get("tailscale-user-login")
         if allowed and login is not None and login.lower() not in allowed:
-            log.warning("refused tailnet user %s", login)
-            raise APIError(403, "This tailnet identity is not allowed to use this server.", type_="permission_error")
+            raise refuse(403, NOT_ALLOWED, remote=remote)
         if token is None:
             return
-        header = request.headers.get("authorization", "")
-        supplied = header[7:].strip() if header.lower().startswith("bearer ") else ""
-        if not supplied or not hmac.compare_digest(supplied.encode(), token.encode()):
-            raise APIError(401, "Missing or invalid API key. Put the server's token in OpenReader's API key field.",
-                           type_="authentication_error", headers={"WWW-Authenticate": "Bearer"})
+        supplied = bearer(request)
+        if not (is_api_token(supplied) or (remote and remote_key.matches(supplied))):
+            raise refuse(401, BAD_KEY, remote=remote)
+
+    async def authorize_studio(request: Request) -> None:
+        """/studio/*: a local caller as `authorize`; a remote one passes every check below, in this order
+        (spec docs/superpowers/specs/2026-12-09-remote-client-design.md, section 1)."""
+        if not is_remote(request.headers):
+            return await authorize(request)
+        allowed, login = allowed_logins(), request.headers.get("tailscale-user-login")
+        if not allowed:
+            raise refuse(403, "Remote access to the Studio is off: add your Tailscale login to [auth] "
+                              "allowed_tailscale_logins on the Studio.", remote=True, code="remote_not_configured")
+        if login is None:
+            raise refuse(403, "Remote access to the Studio works only through Tailscale Serve from your own "
+                              "(untagged) device.", remote=True, code="remote_not_configured")
+        if login.lower() not in allowed:
+            raise refuse(403, NOT_ALLOWED, remote=True)
+        if remote_key.value() is None:
+            raise refuse(403, "The Studio has no remote key yet: run `lectern remote-key` on the Studio.",
+                         remote=True, code="remote_not_configured")
+        supplied = bearer(request)
+        if remote_key.matches(supplied):
+            return
+        if is_api_token(supplied):
+            raise refuse(403, "This is the Zotero key; the Studio needs the remote key from `lectern remote-key`.",
+                         remote=True, code="remote_key_required")
+        raise refuse(401, BAD_KEY, remote=True)
 
     # ---- public ----------------------------------------------------------------
 
@@ -452,7 +500,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
 
     from .studio.api import build_router
 
-    app.include_router(build_router(studio, authorize, APIError, started))
+    app.include_router(build_router(studio, authorize_studio, APIError, started))
     return app
 
 

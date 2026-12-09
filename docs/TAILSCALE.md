@@ -42,10 +42,13 @@ needs a second key, the **remote key**, which is not the Zotero API token.
   `lectern remote-key --rotate` replaces it, and the old key stops working at its next request.
   The key lives in `~/Library/Application Support/lectern/remote.token` (0600). On the other Mac,
   paste the address and the key into Lectern › Settings › Connection › Another Mac.
-* While a remote key exists the service binds only to loopback (127.0.0.1), even with
-  `LECTERN_ALLOW_NONLOCAL=1`: other Macs reach it only through Tailscale Serve.
+* While a remote key exists the service refuses to start with a non-loopback `[server] host`, even
+  with `LECTERN_ALLOW_NONLOCAL=1`: keep it on 127.0.0.1, so other Macs reach it only through
+  Tailscale Serve.
 * `allowed_tailscale_logins` must be non-empty: an empty list means remote Studio access is off.
-  Only a request from a listed login with the remote key reaches `/studio/*`.
+  Only a request through Serve from a listed login with the remote key reaches `/studio/*`; the API
+  token (the Zotero key) is refused there (403 `remote_key_required`). Importing by path and changing
+  the Studio's folders work only on this Mac. Error codes: [AUDIOBOOKS.md](AUDIOBOOKS.md#remote-access-and-error-codes).
 * Tagged devices (no user login) are refused.
 
 ## Removing the route

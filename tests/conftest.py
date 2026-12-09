@@ -17,6 +17,29 @@ from lectern.engines import Engine
 
 TOKEN = "test-token-123"
 REMOTE_KEY = "remote-key-456"
+TS_HOST = "studio.example.ts.net"
+LOCAL_URL = "http://127.0.0.1:8000"
+
+
+def remote_headers(key: str | None = REMOTE_KEY, *, via: str = "serve",
+                   login: str = "owner@example.com") -> dict[str, str]:
+    """A request from another Mac. via="serve": as Tailscale Serve sends it (the login, X-Forwarded-For and the
+    ts.net Host); "forwarded": only X-Forwarded-For; "host": only the ts.net Host. key=None: an empty Authorization."""
+    if via not in ("serve", "forwarded", "host"):
+        raise ValueError(f"unknown via {via!r}")
+    headers = {"Authorization": f"Bearer {key}" if key is not None else ""}
+    if via == "serve":
+        headers["Tailscale-User-Login"] = login
+    if via in ("serve", "forwarded"):
+        headers["X-Forwarded-For"] = "100.64.0.7"
+    if via in ("serve", "host"):
+        headers["Host"] = TS_HOST
+    return headers
+
+
+def lectern_logs(caplog) -> str:
+    """The messages our own loggers wrote (httpx logs request URLs at INFO; those are not ours)."""
+    return "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("lectern"))
 
 
 class FakeEngine(Engine):
@@ -177,6 +200,6 @@ def client(settings):
 
     from lectern.app import create_app
 
-    with TestClient(create_app(settings)) as c:
+    with TestClient(create_app(settings), base_url=LOCAL_URL) as c:   # a loopback Host: TestClient's own is remote
         c.headers.update({"Authorization": f"Bearer {TOKEN}"})
         yield c

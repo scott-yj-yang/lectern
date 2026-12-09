@@ -8,28 +8,42 @@ only the other Macs hold; the Zotero `api.token` never opens the Studio to them.
 from __future__ import annotations
 
 import hmac
+import logging
 import os
+import re
 import secrets
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
+log = logging.getLogger("lectern.remote")
+
 LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "[::1]"})
+_PORT = re.compile(r"(?::[0-9]+)?")
 
 
 def host_name(host: str) -> str:
-    """The Host header without its port, lowercased; a bracketed IPv6 address keeps its brackets."""
+    """The Host header without its port, lowercased; a bracketed IPv6 address keeps its brackets. Only nothing or
+    `:<digits>` may follow the name: with anything else the whole header comes back, so it never looks like loopback."""
     host = host.strip().lower()
     if host.startswith("["):
         end = host.find("]")
-        return host[: end + 1] if end != -1 else host
-    return host.split(":", 1)[0]
+        name, rest = (host[: end + 1], host[end + 1 :]) if end != -1 else (host, "")
+    else:
+        name, colon, port = host.partition(":")
+        rest = colon + port
+    return name if _PORT.fullmatch(rest) else host
 
 
 def is_remote(headers: Mapping[str, str]) -> bool:
     if headers.get("tailscale-user-login") is not None or headers.get("x-forwarded-for") is not None:
         return True
     return host_name(headers.get("host", "")) not in LOOPBACK_HOSTS
+
+
+def log_refusal(remote: bool, status: int, code: str | None) -> None:
+    """One line per refused request: whether it was remote, the status and the error code; never the login or key."""
+    log.warning("auth refused: remote=%s status=%d code=%s", remote, status, code)
 
 
 class KeyFile:

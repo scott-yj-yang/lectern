@@ -13,6 +13,13 @@ from lectern.remote import KeyFile, is_remote, write_key
 def test_remote_detection(headers, remote):
     assert is_remote(Headers(headers=headers)) is remote
 
+@pytest.mark.parametrize("host", [
+    "[::1]junk", "[::1]:8000junk", "[::1]8000", "127.0.0.1:junk", "127.0.0.1:8000x", "127.0.0.1:", "localhost:80:80",
+    "localhost:¹²³", "localhost@evil.example", "127.0.0.1 8000", "[::1",
+])
+def test_only_a_numeric_port_may_follow_a_loopback_host(host):
+    assert is_remote(Headers(headers={"host": host})) is True
+
 def test_key_file_follows_a_rotation_within_the_same_second(tmp_path):
     path = tmp_path / "keys" / "remote.token"
     keys = KeyFile(path)

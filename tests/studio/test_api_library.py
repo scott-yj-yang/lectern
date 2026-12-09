@@ -156,7 +156,7 @@ def test_disabled_discovery_lists_only_books(lib_api):
     assert c.post("/studio/discovery/scan").json() == {"enabled": False}
 
 
-def test_library_routes_are_local_only_and_need_the_token(lib_api):
+def test_library_routes_need_the_token_and_an_allowed_login(lib_api):
     c, tmp_path, ab = lib_api
     assert c.get("/studio/library", headers={"Authorization": ""}).status_code == 401
     assert c.get("/studio/library", headers={"tailscale-user-login": "a@b"}).status_code == 403

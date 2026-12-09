@@ -41,8 +41,9 @@ lectern migrate --dry-run   # a Mac still on the old names: what the migration w
    resident together; the Studio only ever loads/unloads the LM Studio instance `atts-enricher`.
 3. **The book's words never change.** Cues are offsets over unchanged text (`studio/cues.py`); the
    LLM returns edits that are applied and verified deterministically. Takes report `fidelity_ok`.
-4. **Privacy.** Logs never contain text (hashes only). `/studio/*` is local-only (requests carrying
-   a Tailscale identity are refused) and writes only under `$HOME`. Private files are 0600, dirs 0700.
+4. **Privacy.** Logs never contain text (hashes only). `/studio/*` is local, or remote through
+   Tailscale Serve from an allowed login with the remote key; endpoints that take or change Studio
+   paths stay local-only. The Studio writes only under `$HOME`. Private files are 0600, dirs 0700.
    Never commit `config/local.toml`, tokens, personal voice recordings, books or audio outputs.
 5. **Pinned and offline.** Model weights are pinned by revision (`config/models.toml`, `[studio]`
    `*_revision`) and loaded with `HF_HUB_OFFLINE=1`. New downloads need the owner's OK.

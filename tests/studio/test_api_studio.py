@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 
 import pytest
-from conftest import TOKEN
+from conftest import LOCAL_URL, TOKEN
 
 from .conftest import make_epub, make_epub_folder
 from .test_pipelines import FakeChecker, FakeLLM
@@ -29,7 +29,7 @@ def api(settings, tmp_path):
                                                  "keep_awake": False,
                                                  "results_dir": tmp_path / "results",
                                                  "palette_path": Path(__file__).parent / "fixtures" / "cues.toml"})
-    with TestClient(app) as c:
+    with TestClient(app, base_url=LOCAL_URL) as c:
         c.headers.update({"Authorization": f"Bearer {TOKEN}"})
         yield c, tmp_path
 
@@ -227,10 +227,10 @@ def test_settings_roundtrip(api):
 
 
 def test_studio_refuses_tailnet_requests(api):
-    """I5: the Studio reads local files; it is for this Mac only, not for OpenReader's tailnet token."""
+    """I5: OpenReader's tailnet token never opens the Studio to another Mac; that takes the remote key."""
     c, _ = api
     r = c.get("/studio/status", headers={"Tailscale-User-Login": "owner@example.com"})
-    assert r.status_code == 403
+    assert (r.status_code, r.json()["error"]["code"]) == (403, "remote_key_required")
 
 
 def test_output_dir_must_be_in_home(api):

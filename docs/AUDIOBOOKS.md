@@ -233,9 +233,33 @@ chapter markers and the cover (opens in Apple Books; *Export → Open in Books*)
 rebuilt after every chapter, so a long book can be listened to while it renders; until every
 chapter is in, its comment tag says *Rendering: N of M chapters*.
 
+### Remote access and error codes
+
+The Studio's API (`/studio`) answers this Mac with the API token, and another Mac only through
+Tailscale Serve, from a login in `[auth] allowed_tailscale_logins`, with the **remote key**
+(`lectern remote-key`; see [TAILSCALE.md](TAILSCALE.md)). The API token is the Zotero key: it never
+opens `/studio` from another Mac (there, `/v1` and `/admin` take either key). Importing a book by its
+path (`POST /books` with `{path}`) and changing `output_dir` or `apple_books_dir` (`PATCH /settings`)
+work only on the Studio itself; a settings form that sends the folders back unchanged is fine.
+
+A request is remote when it carries `Tailscale-User-Login` or `X-Forwarded-For`, or a `Host` other
+than `127.0.0.1`, `localhost` or `[::1]` (any port). Refusals are `{"error": {message, type, param,
+code}}`; the app maps `code` to its message:
+
+| Status and code | Means |
+|---|---|
+| 403 `remote_not_configured` | remote access is off: the allowed-logins list is empty, the request did not come through Serve from your own (untagged) device, or the Studio has no remote key yet |
+| 403 `remote_key_required` | the request carried the API token (the Zotero key); the Studio needs the remote key |
+| 403 `local_only` | only the Studio itself can do this (import by path, change its folders) |
+| 403 `browse_off` | Browse on Studio is switched off on the Studio (`remote_browse`, changeable only there); not sent yet: Browse on Studio comes in a later update |
+| 403, no code | this Tailscale login is not in the allowed list |
+| 401, no code | a missing or wrong key (`WWW-Authenticate: Bearer`) |
+
+The log records each refusal as `remote=True|False`, the status and the code; never the login or a key.
+
 ### The library API
 
-All under `/studio` (this Mac only, with the API token, like the rest of the Studio):
+All under `/studio`, with the API token on this Mac or the remote key from another Mac (see above):
 
 | Method and path | Does |
 |---|---|
