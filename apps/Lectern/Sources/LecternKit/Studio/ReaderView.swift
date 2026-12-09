@@ -8,7 +8,6 @@ struct ReaderView: View {
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var appScheme
     var book: Book
-    @State private var showsContents = true
 
     var body: some View {
         let place = state.readerPlace(bookID: book.id)
@@ -16,7 +15,7 @@ struct ReaderView: View {
         let section = state.readerSection(of: book)
         let document = section.flatMap { state.readerDocument(bookID: book.id, sectionID: $0.id) }
         HStack(spacing: 0) {
-            if showsContents {
+            if state.readerShowsContents {
                 ReaderContents(book: book, current: section?.id, look: look) { id in
                     Task { await state.openReaderSection(id, bookID: book.id) }
                 }
@@ -25,13 +24,15 @@ struct ReaderView: View {
             }
             VStack(spacing: 0) {
                 ReaderToolbar(book: book, section: section, document: document, place: place, look: look,
-                              showsContents: $showsContents)
+                              showsContents: Binding(get: { state.readerShowsContents }, set: { state.readerShowsContents = $0 }))
                 ZStack(alignment: .bottom) {
                     if let section {
-                        content(section: section, document: document, view: place.view, look: look)
+                        content(section: section, document: document, place: place, look: look)
                     }
-                    backToPlaying(look: look)
-                    if let section { chapterEnded(section: section, look: look) }
+                    // Over Pages, above the page numbers.
+                    let inset: CGFloat = showsPages(place) ? PageGeometry.bottom : 16
+                    backToPlaying(look: look, inset: inset)
+                    if let section { chapterEnded(section: section, look: look, inset: inset) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 ReaderPlayerBar(book: book, document: document, look: look)
@@ -45,11 +46,18 @@ struct ReaderView: View {
         }
     }
 
+    private func showsPages(_ place: ReaderPlace) -> Bool {
+        place.showsPages(hasOriginalPages: ReaderLook.hasOriginalPages(book))
+    }
+
     @ViewBuilder
-    private func content(section: BookSection, document: ReaderDocument?, view: ReaderViewMode, look: ReaderLook) -> some View {
-        if view == .original && ReaderLook.hasOriginalPages(book) {
+    private func content(section: BookSection, document: ReaderDocument?, place: ReaderPlace, look: ReaderLook) -> some View {
+        if place.view == .original && ReaderLook.hasOriginalPages(book) {
             ReaderOriginalView(book: book, section: section, document: document, look: look)
                 .id("\(book.id)/\(section.id)")
+        } else if let document, showsPages(place) {
+            ReaderPagesView(book: book, section: section, document: document, look: look)
+                .id(document.id)
         } else if let document {
             ReaderTextView(book: book, section: section, document: document, look: look)
                 .id(document.id)
@@ -59,7 +67,7 @@ struct ReaderView: View {
     }
 
     /// Playback stopped at this chapter's end (going on is off): the next chapter, one click away.
-    @ViewBuilder private func chapterEnded(section: BookSection, look: ReaderLook) -> some View {
+    @ViewBuilder private func chapterEnded(section: BookSection, look: ReaderLook, inset: CGFloat) -> some View {
         if state.readerEnded == AppState.readingKey(book.id, section.id), state.readerPlayingItem()?.chapter?.sectionID == section.id,
            !state.player.isPlaying,
            let next = ReaderNavigation.nextToContinue(after: section.id, in: book) ?? ReaderNavigation.neighbor(of: section.id, in: book, offset: 1) {
@@ -79,14 +87,14 @@ struct ReaderView: View {
                     .foregroundStyle(look.ink)
             }
             .buttonStyle(.plain)
-            .padding(.bottom, 16)
+            .padding(.bottom, inset)
             .help("Play the next chapter (⌘] opens it)")
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }
 
     /// Shown while the voice reads somewhere you scrolled away from.
-    @ViewBuilder private func backToPlaying(look: ReaderLook) -> some View {
+    @ViewBuilder private func backToPlaying(look: ReaderLook, inset: CGFloat) -> some View {
         let playing = state.readerPlayingItem()
         if state.readerFollow.showsBackToPlaying(playing: playing != nil && state.player.isPlaying) {
             Button {
@@ -104,8 +112,8 @@ struct ReaderView: View {
                     .foregroundStyle(look.ink)
             }
             .buttonStyle(.plain)
-            .padding(.bottom, 16)
-            .help("Scroll back to the sentence being read and follow the voice again")
+            .padding(.bottom, inset)
+            .help("Go back to the sentence being read and follow the voice again")
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }
@@ -263,7 +271,7 @@ struct ReaderContentsRow: View {
 }
 
 /// Contents toggle and chapter arrows · Tune This Passage (while sentences are selected) ·
-/// Text | Original · A− A+ · Light, Sepia, Dark.
+/// Text | Original · Scroll | Pages · A− A+ · Light, Sepia, Dark · ⋯.
 private struct ReaderToolbar: View {
     @Environment(AppState.self) private var state
     var book: Book
@@ -298,6 +306,7 @@ private struct ReaderToolbar: View {
             .help(ReaderLook.hasOriginalPages(book)
                   ? "Text: the words the narrator reads · Original: the EPUB's own pages"
                   : "Original pages are only kept for EPUB books; this book is a PDF, so it shows Lectern's text")
+            layoutSwitch
             HStack(spacing: 10) {
                 HStack(spacing: 2) {
                     iconButton("textformat.size.smaller", help: "Smaller text", disabled: !ReaderTextSize.canShrink(place.textSize)) {
@@ -334,6 +343,36 @@ private struct ReaderToolbar: View {
                 .help("Make the selected sentences the passage on Tune, to try takes of them")
                 .fixedSize()
         }
+    }
+
+    /// Scroll | Pages for the Text view (two buttons: window snapshots can't draw a segmented
+    /// control's selection). The Original view only scrolls.
+    private var layoutSwitch: some View {
+        let original = place.view == .original && ReaderLook.hasOriginalPages(book)
+        return HStack(spacing: 1) {
+            ForEach(ReaderLayout.allCases) { layout in
+                let selected = place.layout == layout && !original || original && layout == .scroll
+                Button {
+                    state.changeReaderPlace(bookID: book.id) { $0.layout = layout }
+                } label: {
+                    Image(systemName: layout == .scroll ? "scroll" : "book.pages")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(look.ink.opacity(original ? 0.3 : (selected ? 0.9 : 0.6)))
+                        .frame(width: 28, height: 22)
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(look.ink.opacity(selected && !original ? 0.1 : 0)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(original)
+                .help(original ? "The Original view scrolls; Pages are for the Text view"
+                      : layout == .scroll ? "Scroll: the chapter in one column" : "Pages: turn pages like a book (← →, swipe, or click a margin)")
+                .accessibilityLabel(layout.rawValue)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(1.5)
+        .background(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(look.hairline))
     }
 
     /// ⋯: going on into the next chapter at a chapter's end.

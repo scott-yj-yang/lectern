@@ -44,14 +44,17 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
     /// The voice chapters that aren't rendered are read live with (nil: the book's own, which the
     /// service picks: its last render or take, else the Studio default).
     public var liveVoice: String?
+    /// Scroll or Pages (the Text view; the Original view scrolls).
+    public var layout: ReaderLayout
 
     public init(sectionID: String? = nil, view: ReaderViewMode = .text, theme: ReaderTheme? = nil,
-                textSize: Double = ReaderTextSize.standard, liveVoice: String? = nil) {
+                textSize: Double = ReaderTextSize.standard, liveVoice: String? = nil, layout: ReaderLayout = .scroll) {
         self.sectionID = sectionID
         self.view = view
         self.theme = theme
         self.textSize = textSize
         self.liveVoice = liveVoice
+        self.layout = layout
     }
 
     public init(from decoder: any Decoder) throws {
@@ -61,6 +64,7 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
         theme = (try? c.decodeIfPresent(ReaderTheme.self, forKey: .theme)) ?? nil
         textSize = ReaderTextSize.clamped(((try? c.decodeIfPresent(Double.self, forKey: .textSize)) ?? nil) ?? ReaderTextSize.standard)
         liveVoice = (try? c.decodeIfPresent(String.self, forKey: .liveVoice)) ?? nil
+        layout = ((try? c.decodeIfPresent(ReaderLayout.self, forKey: .layout)) ?? nil) ?? .scroll
     }
 }
 
@@ -97,13 +101,13 @@ public final class ReaderMemory {
         }
         guard let data = value(Self.lookKey) as? Data,
               let look = try? JSONDecoder().decode(ReaderPlace.self, from: data) else { return ReaderPlace() }
-        return ReaderPlace(view: look.view, theme: look.theme, textSize: look.textSize)
+        return ReaderPlace(view: look.view, theme: look.theme, textSize: look.textSize, layout: look.layout)
     }
 
     public func save(_ place: ReaderPlace, bookID: String) {
         guard let data = try? JSONEncoder().encode(place) else { return }
         set(data, Self.placePrefix + bookID)
-        let look = ReaderPlace(view: place.view, theme: place.theme, textSize: place.textSize)
+        let look = ReaderPlace(view: place.view, theme: place.theme, textSize: place.textSize, layout: place.layout)
         if let lookData = try? JSONEncoder().encode(look) { set(lookData, Self.lookKey) }
     }
 

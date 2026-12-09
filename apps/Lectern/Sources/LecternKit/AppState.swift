@@ -167,6 +167,10 @@ public final class AppState {
     public internal(set) var readerContinues = true
     /// The chapter ("book/section") whose playback ended without going on: "Next: …" shows over it.
     public internal(set) var readerEnded: String?
+    /// The Read page shows the book's contents beside the text (its toolbar's first button).
+    public var readerShowsContents = true
+    /// Pages: the chapter ("book/section") to open at its last page (you turned back into it).
+    @ObservationIgnored var readerOpensAtEnd: String?
     /// Chapters already asked to be aligned this session (asked once).
     @ObservationIgnored var alignAsked: Set<String> = []
     /// Align jobs we started, to the reading they time.

@@ -251,7 +251,7 @@ extension AppState {
     /// Goes on into the next chapter with text: its rendered file, else read live. The page goes
     /// with it when it showed the chapter that ended (and follows the voice again); with going on
     /// turned off (or nothing next) playback stops and the page offers the next chapter.
-    func continueReading(after item: AudioPlayer.Item) async {
+    public func continueReading(after item: AudioPlayer.Item) async {
         guard item == readerItem, let (bookID, sectionID) = item.chapter, let book = book(id: bookID) else { return }
         let pageShowsEnded = readerSection(of: book)?.id == sectionID
         let next = ReaderNavigation.nextToContinue(after: sectionID, in: book)

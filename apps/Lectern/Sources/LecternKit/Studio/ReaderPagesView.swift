@@ -1,0 +1,541 @@
+import AppKit
+import SwiftUI
+
+/// The Read page's Text view in Pages (live-reading round): the chapter laid out in pages the size
+/// of the window, like Apple Books, two side by side when it is wide enough. ← / →, Page Up / Down
+/// and Space, a sideways swipe, or a click in a margin turn pages; past the last page comes the next
+/// chapter, before the first the previous one's end. A click on a sentence plays from it. While the
+/// voice reads, the sentence is highlighted and the page turns when it moves off the spread, unless
+/// you turned pages yourself (*Back to Playing* then brings you back).
+///
+/// TextKit lays the pages out (one layout manager, one text container per page), so a page breaks
+/// between lines; the look is the Scroll view's. The math is in `ReaderPaging.swift`.
+struct ReaderPagesView: View {
+    @Environment(AppState.self) private var state
+    var book: Book
+    var section: BookSection
+    var document: ReaderDocument
+    var look: ReaderLook
+    @State private var info = PagesInfo()
+
+    var body: some View {
+        let player = state.player
+        let text = TimedText(id: document.id, segments: document.segments, audio: document.item)
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !(text.isLoaded(in: player) && player.isPlaying))) { _ in
+            PagedTextRepresentable(
+                content: PagedContent(documentID: document.id, segments: document.segments, titleIndex: document.titleIndex,
+                                      label: section.label, title: section.title, look: look, playable: document.isPlayable),
+                cursor: state.readerCursor(for: document),
+                following: state.readerFollow.isFollowing,
+                startParagraph: ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id),
+                                                                  sectionID: section.id),
+                startAtEnd: state.readerOpensAtEnd == AppState.readingKey(book.id, section.id),
+                events: PagedEvents(
+                    tap: { i, target in click(segment: i, target: target) },
+                    turned: { state.readerFollow.userScrolled() },
+                    edge: { step in edge(step) },
+                    top: { pid in state.rememberReaderParagraph(pid, bookID: book.id) },
+                    pages: { info = $0; if state.readerOpensAtEnd != nil { state.readerOpensAtEnd = nil } }))
+        }
+        .overlay(alignment: .bottom) { chrome }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(section.shortTitle), pages")
+    }
+
+    /// Under the pages: their numbers; on the last spread, the next chapter.
+    private var chrome: some View {
+        HStack(spacing: 12) {
+            note
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(info.label)
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(look.secondaryInk)
+                .fixedSize()
+            Group {
+                if info.isLast, let next = ReaderNavigation.neighbor(of: section.id, in: book, offset: 1) {
+                    Button {
+                        Task { await state.openReaderSection(next.id, bookID: book.id) }
+                    } label: {
+                        Label("Next: \(next.shortTitle)", systemImage: "arrow.right")
+                            .labelStyle(.titleAndIcon)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(look.accent)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .help(ReaderNextChapter.detail(next, continues: state.readerContinues))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, PageGeometry.outerMargin)
+        .frame(height: PageGeometry.bottom - 10)
+    }
+
+    @ViewBuilder private var note: some View {
+        if document.isLive, state.readerPlayingItem() != document.item {
+            Label("Not rendered: click a sentence to hear it read live", systemImage: "waveform.badge.mic")
+                .font(.system(size: 11))
+                .foregroundStyle(look.secondaryInk)
+                .lineLimit(1)
+        }
+    }
+
+    private func click(segment: Int, target: TextTarget?) {
+        guard document.isPlayable else { return }
+        state.clearReaderSelection()
+        Task { await state.playReader(document, segment: segment, target: target) }
+    }
+
+    /// Turning past the last page opens the next chapter; before the first, the previous one's end.
+    private func edge(_ step: Int) {
+        guard let next = ReaderNavigation.neighbor(of: section.id, in: book, offset: step) else { return }
+        if step < 0 { state.readerOpensAtEnd = AppState.readingKey(book.id, next.id) }
+        Task { await state.openReaderSection(next.id, bookID: book.id) }
+    }
+}
+
+/// What the pages show now (for the numbers under them).
+struct PagesInfo: Equatable {
+    var pages: Range<Int> = 0..<0
+    var count = 0
+    var isLast = false
+
+    var label: String {
+        guard count > 0, !pages.isEmpty else { return "" }
+        let shown = pages.count > 1 ? "\(pages.lowerBound + 1)–\(pages.upperBound)" : "\(pages.lowerBound + 1)"
+        return "\(shown) of \(count)"
+    }
+}
+
+/// The text and look the pages are made of (a change lays them out again).
+struct PagedContent: Equatable {
+    var documentID: String
+    var segments: [TakeSegment]
+    var titleIndex: Int?
+    var label: String
+    var title: String
+    var look: ReaderLook
+    var playable: Bool
+}
+
+struct PagedEvents {
+    var tap: (Int, TextTarget?) -> Void
+    /// You turned a page (the page stops following the voice).
+    var turned: () -> Void
+    /// Past the last page (+1) or before the first (-1).
+    var edge: (Int) -> Void
+    /// The paragraph at the top of the first page shown.
+    var top: (String) -> Void
+    var pages: (PagesInfo) -> Void
+}
+
+struct PagedTextRepresentable: NSViewRepresentable {
+    var content: PagedContent
+    var cursor: PlaybackCursor?
+    var following: Bool
+    var startParagraph: String?
+    var startAtEnd: Bool
+    var events: PagedEvents
+
+    func makeNSView(context: Context) -> PagedTextCanvas {
+        let view = PagedTextCanvas()
+        view.update(self)
+        return view
+    }
+
+    func updateNSView(_ view: PagedTextCanvas, context: Context) {
+        view.update(self)
+    }
+}
+
+/// Draws the pages of a spread and handles clicks, keys and swipes.
+final class PagedTextCanvas: NSView {
+    private let storage = NSTextStorage()
+    private let layoutManager = NSLayoutManager()
+    private var containers: [NSTextContainer] = []
+    private var map: PagedTextMap?
+    private var content: PagedContent?
+    private var geometry = PageGeometry(viewport: .zero, textSize: ReaderTextSize.standard)
+    private var turner = PageTurner(pageCount: 0, columns: 1)
+    private var events: PagedEvents?
+    private var cursor: PlaybackCursor?
+    private var following = true
+    private var hover: NSRange?
+    private var opened = false
+    private var pendingStart: (paragraph: String?, atEnd: Bool) = (nil, false)
+    private var swipe = CGPoint.zero
+    private var swipeTurned = false
+    private var lastWheelTurn = Date.distantPast
+    private var tracking: NSTrackingArea?
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        storage.addLayoutManager(layoutManager)
+        layoutManager.allowsNonContiguousLayout = false
+        layoutManager.usesFontLeading = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // MARK: Updates from SwiftUI
+
+    func update(_ view: PagedTextRepresentable) {
+        events = view.events
+        let wasFollowing = following
+        following = view.following
+        if content != view.content {
+            let keep = content?.documentID == view.content.documentID ? firstShownCharacter() : nil
+            content = view.content
+            if keep == nil {
+                opened = false
+                pendingStart = (view.startParagraph, view.startAtEnd)
+            }
+            rebuild()
+            relayout(keeping: keep)
+        }
+        if cursor != view.cursor || following != wasFollowing {
+            cursor = view.cursor
+            if following { followCursor() }
+            needsDisplay = true
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let old = frame.size
+        super.setFrameSize(newSize)
+        guard newSize != old, content != nil else { return }
+        let next = PageGeometry(viewport: newSize, textSize: content?.look.size ?? ReaderTextSize.standard)
+        if next.pageSize != geometry.pageSize || next.columns != geometry.columns || next.pageRects != geometry.pageRects {
+            relayout(keeping: opened ? firstShownCharacter() : nil)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(self) } }
+    }
+
+    // MARK: Text and layout
+
+    private func rebuild() {
+        guard let content else { return }
+        let map = PagedTextMap(segments: content.segments, titleIndex: content.titleIndex, label: content.label, title: content.title)
+        self.map = map
+        let look = content.look
+        let attributed = NSMutableAttributedString(string: map.text)
+        let body = Self.serif(CGFloat(look.size), bold: false)
+        let ink = Self.color(look.colors.ink), secondary = Self.color(look.colors.secondary)
+        for (part, range) in map.parts {
+            let style = NSMutableParagraphStyle()
+            var font = body
+            var color = ink
+            var kern: CGFloat = 0
+            switch part {
+            case .label:
+                font = NSFont.systemFont(ofSize: max(10, CGFloat(look.size) * 0.66), weight: .semibold)
+                color = secondary
+                kern = 2
+                style.alignment = .center
+                style.paragraphSpacingBefore = 12
+                style.paragraphSpacing = 10
+            case .title:
+                font = Self.serif(CGFloat(look.size) * 1.75, bold: false)
+                style.alignment = .center
+                style.paragraphSpacingBefore = map.parts.first?.part == .title ? 12 : 0
+                style.paragraphSpacing = 34
+            case .paragraph(let i):
+                let kind = content.segments[i].kind ?? .text
+                style.lineSpacing = look.lineSpacing
+                style.paragraphSpacing = look.paragraphSpacing
+                style.hyphenationFactor = 0.2
+                if kind != .text {
+                    font = Self.serif(CGFloat(look.size) * 1.08, bold: true)
+                    style.paragraphSpacingBefore = look.paragraphSpacing * 0.8
+                }
+            }
+            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: style]
+            if kern > 0 { attributes[.kern] = kern }
+            // The paragraph's line break takes its style too.
+            let styled = NSRange(location: range.location, length: min(range.length + 1, (map.text as NSString).length - range.location))
+            attributed.setAttributes(attributes, range: styled)
+            if part == .label { attributed.replaceCharacters(in: range, with: (map.text as NSString).substring(with: range).uppercased()) }
+        }
+        storage.setAttributedString(attributed)
+    }
+
+    /// Lays the text out in pages for the current size; keeps `keeping` (a character) in view.
+    private func relayout(keeping: Int?) {
+        guard let content else { return }
+        geometry = PageGeometry(viewport: bounds.size, textSize: content.look.size)
+        while !layoutManager.textContainers.isEmpty { layoutManager.removeTextContainer(at: layoutManager.textContainers.count - 1) }
+        containers = []
+        if bounds.width > 40, bounds.height > 40, storage.length > 0 {
+            let size = geometry.pageSize
+            while containers.count < 4000 {
+                let container = NSTextContainer(size: size)
+                container.lineFragmentPadding = 0
+                layoutManager.addTextContainer(container)
+                containers.append(container)
+                let range = layoutManager.glyphRange(for: container)
+                if NSMaxRange(range) >= layoutManager.numberOfGlyphs || range.length == 0 && containers.count > 1 { break }
+            }
+        }
+        turner.relayout(pageCount: containers.count, columns: geometry.columns, keeping: keeping.flatMap(page(ofCharacter:)) ?? turner.first)
+        if !opened, !containers.isEmpty {
+            opened = true
+            openAtStart()
+        }
+        needsDisplay = true
+        report()
+    }
+
+    /// Where a chapter opens: at the voice while it is followed, else the paragraph you were at
+    /// (or the previous chapter's last page, when you turned back into it).
+    private func openAtStart() {
+        if pendingStart.atEnd {
+            turner.show(lastSpread: true)
+        } else if following, let page = cursorPage() {
+            turner.show(page: page)
+        } else if let pid = pendingStart.paragraph, let map, let i = content?.segments.firstIndex(where: { $0.paragraphId == pid }),
+                  let range = map.paragraphRange(segment: i), let page = page(ofCharacter: range.location) {
+            turner.show(page: page)
+        } else {
+            turner.show(page: 0)
+        }
+    }
+
+    private func page(ofCharacter location: Int) -> Int? {
+        guard !containers.isEmpty, storage.length > 0 else { return nil }
+        let glyph = layoutManager.glyphIndexForCharacter(at: min(location, storage.length - 1))
+        return containers.firstIndex { NSLocationInRange(glyph, layoutManager.glyphRange(for: $0)) }
+    }
+
+    private func firstShownCharacter() -> Int? {
+        guard containers.indices.contains(turner.first) else { return nil }
+        let glyphs = layoutManager.glyphRange(for: containers[turner.first])
+        return glyphs.length > 0 ? layoutManager.characterIndexForGlyph(at: glyphs.location) : nil
+    }
+
+    // MARK: The voice
+
+    private func sentenceRange(_ cursor: PlaybackCursor?) -> NSRange? {
+        guard let cursor, let map else { return nil }
+        if let s = cursor.highlight.sentence { return map.sentenceRange(segment: cursor.segment, sentence: s) }
+        return map.paragraphRange(segment: cursor.segment)
+    }
+
+    private func cursorPage() -> Int? {
+        sentenceRange(cursor).flatMap { page(ofCharacter: $0.location) }
+    }
+
+    private func followCursor() {
+        guard let page = PageFollow.page(toShow: cursorPage(), turner: turner, following: following) else { return }
+        turner.show(page: page)
+        report()
+    }
+
+    // MARK: Turning
+
+    private func turn(_ step: Int) {
+        switch turner.turn(step) {
+        case .turned:
+            events?.turned()
+            needsDisplay = true
+            report()
+        case .pastEnd:
+            events?.edge(1)
+        case .beforeStart:
+            events?.edge(-1)
+        }
+    }
+
+    private func report() {
+        let info = PagesInfo(pages: turner.pages, count: turner.pageCount, isLast: turner.isLastSpread)
+        let top = firstShownCharacter().flatMap { map?.segment(at: $0) }.flatMap { i in content?.segments.indices.contains(i) == true ? content?.segments[i].paragraphId : nil }
+        DispatchQueue.main.async { [weak self] in
+            guard let events = self?.events else { return }
+            events.pages(info)
+            if let top { events.top(top) }
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 123, 126, 116: turn(-1)                              // ←, ↑, Page Up
+        case 124, 125, 121: turn(1)                               // →, ↓, Page Down
+        case 49: turn(event.modifierFlags.contains(.shift) ? -1 : 1)   // Space, ⇧Space
+        default: super.keyDown(with: event)
+        }
+    }
+
+    /// A trackpad swipe (sideways, or up and down) turns one page per gesture, the way the content
+    /// would move (left or up: the next page); a mouse wheel turns a page per notch.
+    override func scrollWheel(with event: NSEvent) {
+        guard event.momentumPhase.isEmpty else { return }          // one turn per swipe: ignore the glide
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        if event.phase.contains(.began) {
+            swipe = .zero
+            swipeTurned = false
+        }
+        if !event.phase.isEmpty {
+            swipe.x += dx
+            swipe.y += dy
+            if !swipeTurned, max(abs(swipe.x), abs(swipe.y)) > 36 {
+                swipeTurned = true
+                turn((abs(swipe.x) >= abs(swipe.y) ? swipe.x : swipe.y) < 0 ? 1 : -1)
+            }
+        } else if abs(dy) > 0.5 || abs(dx) > 0.5, Date().timeIntervalSince(lastWheelTurn) > 0.35 {
+            lastWheelTurn = Date()                                 // a mouse wheel: a page per notch
+            turn((abs(dx) > abs(dy) ? dx : dy) < 0 ? 1 : -1)
+        }
+    }
+
+    override func swipe(with event: NSEvent) {
+        if event.deltaX != 0 { turn(event.deltaX > 0 ? -1 : 1) }
+    }
+
+    // MARK: Accessibility
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityRoleDescription() -> String? { "pages" }
+
+    /// The text of the pages shown.
+    override func accessibilityValue() -> Any? {
+        let shown = turner.pages.compactMap { containers.indices.contains($0) ? layoutManager.glyphRange(for: containers[$0]) : nil }
+        guard let first = shown.first, let last = shown.last else { return "" }
+        let glyphs = NSRange(location: first.location, length: NSMaxRange(last) - first.location)
+        return (storage.string as NSString).substring(with: layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil))
+    }
+
+    // MARK: Clicks and hover
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        switch PageMargins.zone(x: point.x, width: bounds.width, pages: geometry.pageRects) {
+        case .previous: turn(-1)
+        case .next: turn(1)
+        case .text:
+            guard content?.playable == true, let ref = sentence(at: point) else { return }
+            events?.tap(ref.segment, .sentence(ref.sentence))
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let ref = content?.playable == true ? sentence(at: point) : nil
+        let range = ref.flatMap { map?.sentenceRange(segment: $0.segment, sentence: $0.sentence) }
+        if range != hover {
+            hover = range
+            needsDisplay = true
+        }
+        if ref != nil { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hover != nil {
+            hover = nil
+            needsDisplay = true
+        }
+        NSCursor.arrow.set()
+    }
+
+    /// The sentence under a point of a page shown.
+    private func sentence(at point: CGPoint) -> SentenceRef? {
+        for (slot, page) in turner.pages.enumerated() where geometry.pageRects.indices.contains(slot) {
+            let rect = geometry.pageRects[slot]
+            guard rect.insetBy(dx: -6, dy: -6).contains(point) else { continue }
+            let container = containers[page]
+            let local = CGPoint(x: point.x - rect.minX, y: point.y - rect.minY)
+            var fraction: CGFloat = 0
+            let glyph = layoutManager.glyphIndex(for: local, in: container, fractionOfDistanceThroughGlyph: &fraction)
+            let line = layoutManager.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+            guard line.insetBy(dx: -4, dy: -3).contains(local) else { return nil }
+            return map?.target(at: layoutManager.characterIndexForGlyph(at: glyph))
+        }
+        return nil
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let content else { return }
+        Self.color(content.look.colors.page).setFill()
+        bounds.fill()
+        let look = content.look
+        let sentence = sentenceRange(cursor)
+        let word = cursor.flatMap { c in c.highlight.word.flatMap { map?.wordRange(segment: c.segment, word: $0) } }
+        for (slot, page) in turner.pages.enumerated() where geometry.pageRects.indices.contains(slot) && containers.indices.contains(page) {
+            let rect = geometry.pageRects[slot]
+            let container = containers[page]
+            let glyphs = layoutManager.glyphRange(for: container)
+            if let hover, hover != sentence { fill(hover, color: NSColor(look.palette.hover), in: container, at: rect.origin, glyphs: glyphs) }
+            if let sentence {
+                let tint = cursor?.highlight.sentence == nil ? look.palette.paragraph : look.palette.sentence
+                fill(sentence, color: NSColor(tint), in: container, at: rect.origin, glyphs: glyphs)
+            }
+            if let word { fill(word, color: NSColor(look.palette.word), in: container, at: rect.origin, glyphs: glyphs) }
+            layoutManager.drawGlyphs(forGlyphRange: glyphs, at: rect.origin)
+        }
+    }
+
+    /// Rounded tints behind a character range, line by line, on one page: as tall as the type (not
+    /// the line's spacing) and as wide as the words on the line, like the Scroll view's.
+    private func fill(_ range: NSRange, color: NSColor, in container: NSTextContainer, at origin: CGPoint, glyphs pageGlyphs: NSRange) {
+        let glyphs = NSIntersectionRange(layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), pageGlyphs)
+        guard glyphs.length > 0 else { return }
+        color.setFill()
+        layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { [self] fragment, _, _, lineGlyphs, _ in
+            var line = NSIntersectionRange(lineGlyphs, glyphs)
+            // Not the space or line break a line ends with.
+            while line.length > 1, let c = character(atGlyph: NSMaxRange(line) - 1), c.isWhitespace { line.length -= 1 }
+            guard line.length > 0 else { return }
+            let box = layoutManager.boundingRect(forGlyphRange: line, in: container)
+            let index = layoutManager.characterIndexForGlyph(at: line.location)
+            let font = storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont ?? NSFont.systemFont(ofSize: 17)
+            let baseline = fragment.minY + layoutManager.location(forGlyphAt: line.location).y
+            let rect = CGRect(x: box.minX, y: baseline - font.ascender, width: box.width, height: font.ascender - font.descender)
+            NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -3, dy: -2.5), xRadius: 4, yRadius: 4).fill()
+        }
+    }
+
+    private func character(atGlyph glyph: Int) -> Character? {
+        let index = layoutManager.characterIndexForGlyph(at: glyph)
+        guard index < storage.length else { return nil }
+        return (storage.string as NSString).substring(with: NSRange(location: index, length: 1)).first
+    }
+
+    // MARK: Look
+
+    static func serif(_ size: CGFloat, bold: Bool) -> NSFont {
+        if let family = ReaderLook.serifFamily,
+           let font = NSFontManager.shared.font(withFamily: family, traits: bold ? .boldFontMask : [], weight: bold ? 9 : 5, size: size) {
+            return font
+        }
+        let base = NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+        return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base
+    }
+
+    static func color(_ hex: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
+}

@@ -165,11 +165,12 @@ struct ReaderPlayerBar: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .help(text)
+                .layoutPriority(1)
             Spacer(minLength: 8)
             if loaded, let session {
                 ReaderScrubber(fraction: session.fraction, look: look) { _ in }
                     .disabled(true)
-                    .frame(maxWidth: 160)
+                    .frame(minWidth: 48, maxWidth: 160)
                     .help("How far into the chapter the voice is. Click a sentence to read from there.")
             }
         }
