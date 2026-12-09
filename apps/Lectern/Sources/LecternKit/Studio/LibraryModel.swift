@@ -1,6 +1,7 @@
 import Foundation
 
-// The Library page (render queue round): each book's status, search, filter and sort, and what
+// The Library page (render queue round; Apple Books discovery): each item's render and reading status, search,
+// filters (reading status, tags, source, render status), sort and groups, what the sidebar lists, and what
 // "Add to Render Queue" sends. Pure, so it can be tested; `LibraryView` shows it.
 
 /// Where a book is, as the Library's status chip says it.
@@ -97,57 +98,242 @@ public enum LibraryFilter: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum LibrarySort: String, CaseIterable, Identifiable, Sendable {
-    case recent = "Recent", title = "Title", status = "Status"
+    case recent = "Recently Added", opened = "Recently Opened", title = "Title", author = "Author", status = "Render Status"
     public var id: String { rawValue }
 }
 
-/// One row of the Library table.
-public struct LibraryRow: Identifiable, Sendable, Equatable {
-    public var book: Book
-    public var status: LibraryStatus
-    public var lastActivity: Double
-    public var id: String { book.id }
+/// The Library's reading-status filter.
+public enum ReadingFilter: String, CaseIterable, Identifiable, Sendable {
+    case all = "All", toRead = "To read", reading = "Reading", finished = "Finished", abandoned = "Abandoned"
+    case noStatus = "No status"
+    public var id: String { rawValue }
+    public var title: String { rawValue }
 
-    public var includedCount: Int { book.includedSections.count }
-    public var renderedCount: Int { book.renderedCount }
+    public func includes(_ status: ReadingStatus?) -> Bool {
+        switch self {
+        case .all: return true
+        case .toRead: return status == .toRead
+        case .reading: return status == .reading
+        case .finished: return status == .finished
+        case .abandoned: return status == .abandoned
+        case .noStatus: return status == nil || status == .unknown
+        }
+    }
+}
+
+/// Where a library item came from: imported by hand, or found in Apple Books (auto-discovered).
+public enum SourceFilter: String, CaseIterable, Identifiable, Sendable {
+    case all = "All", imported = "Imported", appleBooks = "Apple Books"
+    public var id: String { rawValue }
+    public var title: String { rawValue }
+
+    public func includes(_ item: LibraryItem) -> Bool {
+        switch self {
+        case .all: return true
+        case .imported: return !item.autoDiscovered
+        case .appleBooks: return item.autoDiscovered
+        }
+    }
+}
+
+/// What the Library shows: search, the three filters, sort and grouping.
+public struct LibraryQuery: Equatable, Sendable {
+    public var search: String
+    public var reading: ReadingFilter
+    /// Tags an item must all carry (case-insensitive); `LibraryModel.autoDiscoveredTag` matches auto-discovered items.
+    public var tags: Set<String>
+    public var source: SourceFilter
+    /// The render-status filter ("Show"); anything but All leaves listed (unopened) items out.
+    public var render: LibraryFilter
+    public var sort: LibrarySort
+    public var grouped: Bool
+
+    public init(search: String = "", reading: ReadingFilter = .all, tags: Set<String> = [], source: SourceFilter = .all,
+                render: LibraryFilter = .all, sort: LibrarySort = .recent, grouped: Bool = false) {
+        self.search = search
+        self.reading = reading
+        self.tags = tags
+        self.source = source
+        self.render = render
+        self.sort = sort
+        self.grouped = grouped
+    }
+
+    /// True when a filter (not the sort or grouping) hides something.
+    public var isFiltered: Bool {
+        !search.trimmingCharacters(in: .whitespaces).isEmpty || reading != .all || !tags.isEmpty || source != .all
+            || render != .all
+    }
+}
+
+/// One row of the Library table: a library item, with its book and render status when it is in the Studio.
+public struct LibraryRow: Identifiable, Sendable, Equatable {
+    public var item: LibraryItem
+    public var book: Book?
+    /// The render status (books only).
+    public var status: LibraryStatus?
+    public var lastActivity: Double
+    public var id: String { item.key }
+
+    public var title: String { book?.title ?? item.title }
+    public var author: String { item.author ?? book?.author ?? "" }
+    public var includedCount: Int { book?.includedSections.count ?? 0 }
+    public var renderedCount: Int { book?.renderedCount ?? 0 }
     /// Length of the chapter files there are.
-    public var renderedAudioS: Double { book.sections.compactMap { $0.rendered?.durationS }.reduce(0, +) }
+    public var renderedAudioS: Double { book?.sections.compactMap { $0.rendered?.durationS }.reduce(0, +) ?? 0 }
     /// Estimated length of the included chapters.
     public var estimatedAudioS: Double {
+        guard let book else { return 0 }
         let sum = book.includedSections.reduce(0) { $0 + $1.estimatedAudioS }
         return sum > 0 ? sum : book.estAudioS
     }
 }
 
+extension LibraryItem {
+    /// A book as a library item, for a book the library list doesn't carry yet (just imported, or an older service).
+    public init(book: Book) {
+        self.init(key: book.id, kind: "book", bookId: book.id, title: book.title, author: book.author,
+                  hasCover: book.hasCover, coverUrl: book.hasCover ? "/studio/books/\(book.id)/cover" : nil,
+                  addedAt: book.addedAt, renderStatus: book.status)
+    }
+}
+
 public enum LibraryModel {
-    public static func rows(books: [Book], jobs: [JobSummary], queue: RenderQueue?, takes: [String: [Take]],
-                            search: String, filter: LibraryFilter, sort: LibrarySort) -> [LibraryRow] {
-        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rows = books.compactMap { book -> LibraryRow? in
-            if !q.isEmpty, book.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil,
-               book.author.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil { return nil }
-            let status = LibraryStatus.of(book, jobs: jobs, queue: queue, hasTakes: !(takes[book.id] ?? []).isEmpty)
-            guard filter.includes(status) else { return nil }
-            let last = book.updatedAt ?? HomeModel.lastActivity(of: book, takes: takes, jobs: jobs)
-            return LibraryRow(book: book, status: status, lastActivity: last)
+    /// The pseudo-tag for books found in Apple Books: shown and filterable, never stored or removable.
+    public static let autoDiscoveredTag = "Auto-discovered"
+
+    public static func rows(items: [LibraryItem], books: [Book], jobs: [JobSummary], queue: RenderQueue?,
+                            takes: [String: [Take]], query: LibraryQuery) -> [LibraryRow] {
+        let booksByID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let known = Set(items.compactMap { $0.isListed ? nil : ($0.bookId ?? $0.key) })
+        let all = items + books.filter { !known.contains($0.id) }.map(LibraryItem.init(book:))
+        let q = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wanted = query.tags.map { $0.lowercased() }
+        let rows = all.compactMap { item -> LibraryRow? in
+            let book = item.isListed ? nil : booksByID[item.bookId ?? item.key]
+            let author = item.author ?? book?.author ?? ""
+            if !q.isEmpty, item.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil,
+               author.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil { return nil }
+            guard query.reading.includes(item.status), query.source.includes(item) else { return nil }
+            let tags = Set(item.tags.map { $0.lowercased() })
+            for tag in wanted {
+                if tag == autoDiscoveredTag.lowercased() ? !item.autoDiscovered : !tags.contains(tag) { return nil }
+            }
+            var status: LibraryStatus?
+            var last = item.firstSeen ?? item.addedAt ?? 0
+            if let book {
+                let s = LibraryStatus.of(book, jobs: jobs, queue: queue, hasTakes: !(takes[book.id] ?? []).isEmpty)
+                status = s
+                last = book.updatedAt ?? HomeModel.lastActivity(of: book, takes: takes, jobs: jobs)
+            }
+            if query.render != .all {
+                guard let status, query.render.includes(status) else { return nil }
+            }
+            return LibraryRow(item: item, book: book, status: status, lastActivity: last)
         }
+        return sorted(rows, by: query.sort)
+    }
+
+    static func sorted(_ rows: [LibraryRow], by sort: LibrarySort) -> [LibraryRow] {
         func byTitle(_ a: LibraryRow, _ b: LibraryRow) -> Bool {
-            a.book.title.localizedStandardCompare(b.book.title) == .orderedAscending
+            a.title.localizedStandardCompare(b.title) == .orderedAscending
         }
         switch sort {
         case .recent:
             return rows.sorted { $0.lastActivity != $1.lastActivity ? $0.lastActivity > $1.lastActivity : byTitle($0, $1) }
         case .title:
             return rows.sorted(by: byTitle)
+        case .author:
+            return rows.sorted { a, b in
+                switch (a.author.isEmpty, b.author.isEmpty) {
+                case (false, true): return true
+                case (true, false): return false
+                default:
+                    let order = a.author.localizedStandardCompare(b.author)
+                    return order != .orderedSame ? order == .orderedAscending : byTitle(a, b)
+                }
+            }
+        case .opened:
+            return rows.sorted { a, b in
+                switch (a.item.lastOpenedAt, b.item.lastOpenedAt) {
+                case let (x?, y?) where x != y: return x > y
+                case (.some, nil): return true
+                case (nil, .some): return false
+                default: return byTitle(a, b)
+                }
+            }
         case .status:
             return rows.sorted { a, b in
-                if a.status.rank != b.status.rank { return a.status.rank < b.status.rank }
-                if case .inQueue(let pa) = a.status, case .inQueue(let pb) = b.status, pa != pb {
+                let ra = a.status?.rank ?? 7, rb = b.status?.rank ?? 7   // listed items after every book
+                if ra != rb { return ra < rb }
+                if case .inQueue(let pa)? = a.status, case .inQueue(let pb)? = b.status, pa != pb {
                     return (pa ?? Int.max) < (pb ?? Int.max)
                 }
+                if a.status == nil { return byTitle(a, b) }
                 return a.lastActivity > b.lastActivity
             }
         }
+    }
+
+    /// The reading-status groups, in reading order (Reading, To read, No status, Finished, Abandoned), each in the
+    /// rows' order. Empty groups are left out.
+    public static func groups(_ rows: [LibraryRow]) -> [(status: ReadingStatus?, rows: [LibraryRow])] {
+        let order: [ReadingStatus?] = [.reading, .toRead, nil, .finished, .abandoned]
+        return order.compactMap { status in
+            let members = rows.filter { ($0.item.status == .unknown ? nil : $0.item.status) == status }
+            return members.isEmpty ? nil : (status: status, rows: members)
+        }
+    }
+
+    public static func groupTitle(_ status: ReadingStatus?) -> String {
+        status.map(\.title) ?? ReadingFilter.noStatus.title
+    }
+
+    /// The sidebar's books: every book in the Studio except Finished and Abandoned ones, unless a render of it
+    /// is running or queued. Listed (unopened) Apple Books books never fill the sidebar.
+    public static func sidebarBooks(books: [Book], items: [LibraryItem], busyBookIDs: Set<String>) -> [Book] {
+        var status: [String: ReadingStatus] = [:]
+        for item in items where !item.isListed {
+            if let s = item.status { status[item.bookId ?? item.key] = s }
+        }
+        return books.filter { book in
+            busyBookIDs.contains(book.id) || !(status[book.id] == .finished || status[book.id] == .abandoned)
+        }
+    }
+
+    /// How many of some items carry a tag (for a menu's checkmark).
+    public enum TagState: Equatable, Sendable { case everyItem, someItems, noItem }
+
+    public static func tagState(_ tag: String, in items: [LibraryItem]) -> TagState {
+        let n = items.filter { $0.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame } }.count
+        return n == 0 ? .noItem : (n == items.count ? .everyItem : .someItems)
+    }
+
+    /// The status every one of `items` has (`.some(nil)`: all "No status"); `.none` when they differ.
+    public static func commonStatus(_ items: [LibraryItem]) -> ReadingStatus?? {
+        guard let first = items.first else { return .none }
+        let status = first.status == .unknown ? nil : first.status
+        return items.allSatisfy { ($0.status == .unknown ? nil : $0.status) == status } ? .some(status) : .none
+    }
+
+    /// Items per tag, case-insensitively; a tag is named by the first spelling met.
+    public static func tagCounts(_ items: [LibraryItem]) -> [String: Int] {
+        var names: [String: String] = [:]
+        var counts: [String: Int] = [:]
+        for item in items {
+            for tag in item.tags {
+                let name = names[tag.lowercased()] ?? tag
+                names[tag.lowercased()] = name
+                counts[name, default: 0] += 1
+            }
+        }
+        return counts
+    }
+
+    /// The only automatic status change: playback starting in the Read tab moves an item with no status, or
+    /// To read, to Reading. nil: leave it.
+    public static func statusOnPlay(_ current: ReadingStatus?) -> ReadingStatus? {
+        current == nil || current == .toRead ? .reading : nil
     }
 }
 

@@ -1,15 +1,21 @@
 import AppKit
 import SwiftUI
 
-/// Studio settings (the panel's ⚙ and ⌘,): Zotero hold-offs, output folder, ASR check, LLM model,
+/// Studio settings (the panel's ⚙ and ⌘,): Zotero hold-offs, output folder, ASR check, Apple Books, LLM model,
 /// default voice; plus the service address this app talks to.
 public struct SettingsView: View {
     @Environment(AppState.self) private var state
     @State private var draft: StudioPrefs?
     @AppStorage("serviceURL") private var serviceURL = APIClient.defaultBaseURL.absoluteString
     @State private var urlDraft = ""
+    @State private var scanning = false
 
     public init() {}
+
+    /// Opens with these settings already in the form (snapshots, which can't wait for `onAppear`).
+    public init(draft: StudioPrefs?) {
+        _draft = State(initialValue: draft)
+    }
 
     public var body: some View {
         Form {
@@ -30,6 +36,7 @@ public struct SettingsView: View {
                         Text("Redoes a paragraph once if words are missing or wrong.")
                     }
                 }
+                appleBooks(binding)
                 Section("Voices and LLM") {
                     Picker("Default voice", selection: binding.defaultVoice) {
                         ForEach(voiceChoices(binding.wrappedValue.defaultVoice)) { Text($0.name).tag($0.id) }
@@ -79,7 +86,60 @@ public struct SettingsView: View {
             }
         }
         .onChange(of: state.prefs) { _, new in if draft == nil || draft == state.prefs { draft = new } }
+        .task { await state.refreshLibrary() }
         .navigationTitle("Audiobook Studio Settings")
+    }
+
+    /// Apple Books: whether Lectern lists the books there, where the folder is, the last scan, its error, and
+    /// the books removed from the Library.
+    private func appleBooks(_ prefs: Binding<StudioPrefs>) -> some View {
+        let info = state.libraryInfo
+        return Section {
+            Toggle(isOn: prefs.discoverAppleBooks) {
+                Text("Find books in Apple Books")
+                Text("Lists the books in your Apple Books library (synced through iCloud) without copying them; a book is imported when you open it.")
+            }
+            HStack {
+                TextField("Apple Books folder", text: prefs.appleBooksDir)
+                Button("Choose…") { chooseFolder(prefs.appleBooksDir) }
+            }
+            .disabled(!prefs.wrappedValue.discoverAppleBooks)
+            HStack {
+                Text(scanLine(info)).foregroundStyle(.secondary).monospacedDigit()
+                Spacer()
+                Button(scanning ? "Scanning…" : "Scan Now") {
+                    scanning = true
+                    Task {
+                        await state.scanAppleBooks()
+                        scanning = false
+                    }
+                }
+                .disabled(scanning || info?.discoverEnabled != true)
+            }
+            if let error = info?.scanError {
+                Text(error.message).foregroundStyle(.red).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Text("Removed books: \(info?.removed ?? 0)")
+                Spacer()
+                Button("Show Again") { Task { await state.showRemovedListed() } }
+                    .disabled((info?.removed ?? 0) == 0)
+                    .help("Books you removed from the Library come back; Apple Books always kept them.")
+            }
+        } header: {
+            Text("Apple Books")
+        } footer: {
+            Text("Lectern only reads this folder; it never changes your Apple Books library.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+    }
+
+    private func scanLine(_ info: LibraryInfo?) -> String {
+        guard let info, let at = info.scannedAt else {
+            return info?.discoverEnabled == false ? "Off" : "Not scanned yet"
+        }
+        let time = Date(timeIntervalSince1970: at).formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+        return "Last scan \(time) · \(info.entries) book\(info.entries == 1 ? "" : "s")"
     }
 
     private func holdOff(_ title: String, value: Binding<Double>, help: String) -> some View {

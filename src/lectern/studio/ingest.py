@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import os
 import posixpath
 import re
 import zipfile
@@ -22,6 +23,22 @@ from .textmodel import Book, Paragraph, Section
 
 class IngestError(Exception):
     pass
+
+
+class InICloudError(IngestError):
+    """Some of a book's files are still in iCloud (placeholders, or evicted "dataless" files), not on this Mac."""
+
+
+SF_DATALESS = 0x40000000   # <sys/stat.h>: the file's contents are in iCloud; reading it makes macOS download it
+
+
+def is_dataless(path) -> bool:
+    """True for a file or folder iCloud has evicted ("Optimize Mac Storage" on current macOS keeps the name and
+    flags it dataless instead of leaving a `.X.icloud` placeholder). lstat only: asking doesn't download it."""
+    try:
+        return bool(os.lstat(path).st_flags & SF_DATALESS)
+    except (OSError, AttributeError):
+        return False
 
 
 NS = {"opf": "http://www.idpf.org/2007/opf", "dc": "http://purl.org/dc/elements/1.1/",
@@ -97,8 +114,8 @@ def pack_epub_folder(folder: Path, out: Path) -> Path:
     files: list[tuple[str, Path]] = []
     for p in folder.rglob("*"):
         rel = p.relative_to(folder)
-        if p.name.startswith(".") and p.name.endswith(".icloud"):
-            raise IngestError("Some of this book's files are still in iCloud, not on this Mac. Open the book in "
+        if (p.name.startswith(".") and p.name.endswith(".icloud")) or is_dataless(p):
+            raise InICloudError("Some of this book's files are still in iCloud, not on this Mac. Open the book in "
                               "Books once so it downloads, then import it again.")
         if any(part.startswith(".") for part in rel.parts) or p.is_symlink() or not p.is_file():
             continue
@@ -249,9 +266,68 @@ def spine_body(z: zipfile.ZipFile, file: str):
     return doc.find(".//body")
 
 
-def epub_package(z: zipfile.ZipFile) -> tuple[object, dict[str, dict], list[str]]:
+class FolderPackage:
+    """An unpacked EPUB (a folder named `*.epub`, as Apple Books keeps its library) read like the zip it stands
+    for: `read(member)` returns a member's bytes, so `epub_package(FolderPackage(folder))` works without packing
+    the book. It only reads. A member that is missing, not a file, outside the folder or reached through a
+    symlink raises KeyError, as a zip does for a name it lacks. `read` is the function that reads a file's bytes
+    (the scanner passes its own, to count reads)."""
+
+    def __init__(self, root: Path, read=None):
+        self.root = Path(root)
+        self._base = self.root.resolve()
+        self._read = read or (lambda p: p.read_bytes())
+
+    def read(self, name: str) -> bytes:
+        rel = posixpath.normpath(name)
+        if rel in (".", "..") or rel.startswith(("/", "../")):
+            raise KeyError(name)
+        path = self._base
+        for part in rel.split("/"):
+            path = path / part
+            if path.is_symlink():
+                raise KeyError(name)
+        if not path.resolve().is_relative_to(self._base) or not path.is_file():
+            raise KeyError(name)
+        return self._read(path)
+
+
+def opf_metadata(opf) -> dict:
+    """Title, first creator and language from a package document, each whitespace-normalized; None when absent
+    or blank."""
+    def meta(tag: str) -> str | None:
+        el = opf.find(f".//dc:{tag}", NS)
+        return (_norm(el.text) or None) if el is not None and el.text else None
+    return {"title": meta("title"), "author": meta("creator"), "language": meta("language")}
+
+
+def cover_member(opf, manifest: dict) -> str | None:
+    """The member path of the cover image: the manifest item with `cover-image` in its properties, else the item
+    `<meta name="cover">` names. None when there is none or it isn't an image."""
+    item = next((m for m in manifest.values() if "cover-image" in (m["properties"] or "").split()), None)
+    if item is None:
+        cmeta = opf.find(".//opf:meta[@name='cover']", NS)
+        if cmeta is not None and cmeta.get("content") in manifest:
+            item = manifest[cmeta.get("content")]
+    if item is None or not (item["type"] or "").startswith("image/"):
+        return None
+    return item["path"]
+
+
+def encrypted_spine(encryption_xml: bytes | None, spine_paths: list[str]) -> bool:
+    """True when META-INF/encryption.xml encrypts a spine (content) document: DRM. Font obfuscation (Adobe's or
+    the IDPF's) names only font files, so a book with obfuscated fonts stays readable."""
+    if not encryption_xml:
+        return False
+    enc = etree.fromstring(encryption_xml)
+    encrypted = {unquote(r.get("URI") or "") for r in enc.iter("{%s}CipherReference" % NS["enc"])}
+    return bool(encrypted & set(spine_paths))
+
+
+def epub_package(z) -> tuple[object, dict[str, dict], list[str]]:
     """The package (OPF) document, the manifest (id -> path from the zip root, media type,
-    properties) and the spine (paths in reading order). Section sNN is spine item NN."""
+    properties) and the spine (paths in reading order). Section sNN is spine item NN.
+    `z` is a ZipFile or anything with the same `read(member)` (a FolderPackage)."""
     try:
         container = etree.fromstring(z.read("META-INF/container.xml"))
         opf_path = container.find(".//c:rootfile", NS).get("full-path")
@@ -304,24 +380,16 @@ def ingest_epub(path: Path) -> Book:
         opf, manifest, spine = epub_package(z)
         spine_el = opf.find(".//opf:spine", NS)
 
-        if "META-INF/encryption.xml" in names:
-            enc = etree.fromstring(z.read("META-INF/encryption.xml"))
-            encrypted = {unquote(r.get("URI") or "") for r in enc.iter("{%s}CipherReference" % NS["enc"])}
-            if encrypted & set(spine):
-                raise IngestError("This EPUB is DRM-protected; only DRM-free books can be read.")
-
-        def meta(tag: str, default: str = "") -> str:
-            el = opf.find(f".//dc:{tag}", NS)
-            return _norm(el.text) if el is not None and el.text else default
+        enc = z.read("META-INF/encryption.xml") if "META-INF/encryption.xml" in names else None
+        if encrypted_spine(enc, spine):
+            raise IngestError("This EPUB is DRM-protected; only DRM-free books can be read.")
+        meta = opf_metadata(opf)
 
         cover, cover_mime = None, None
-        cover_item = next((m for m in manifest.values() if "cover-image" in (m["properties"] or "").split()), None)
-        if cover_item is None:
-            cmeta = opf.find(".//opf:meta[@name='cover']", NS)
-            if cmeta is not None and cmeta.get("content") in manifest:
-                cover_item = manifest[cmeta.get("content")]
-        if cover_item is not None and cover_item["path"] in names and (cover_item["type"] or "").startswith("image/"):
-            cover, cover_mime = z.read(cover_item["path"]), cover_item["type"]
+        member = cover_member(opf, manifest)
+        if member is not None and member in names:
+            cover = z.read(member)
+            cover_mime = next(m["type"] for m in manifest.values() if m["path"] == member)
 
         titles = _nav_titles(z, manifest, spine_el.get("toc") if spine_el is not None else None)
         raw_sections = []
@@ -365,8 +433,8 @@ def ingest_epub(path: Path) -> Book:
     if not sections:
         raise IngestError("No readable text found in this EPUB.")
     digest = _sha256(path)
-    return Book(id="b_" + digest[:8], title=meta("title", path.stem), author=meta("creator", "Unknown author"),
-                language=meta("language", "en"), source="epub", source_sha256=digest, sections=sections,
+    return Book(id="b_" + digest[:8], title=meta["title"] or path.stem, author=meta["author"] or "Unknown author",
+                language=meta["language"] or "en", source="epub", source_sha256=digest, sections=sections,
                 cover=cover, cover_mime=cover_mime)
 
 

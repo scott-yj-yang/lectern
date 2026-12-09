@@ -176,16 +176,84 @@ not a render and adds nothing to the audiobook.
 **Library** (sidebar, ⇧⌘L) is one table of every book: status (*Not started*, *Tuning*, *In
 queue #n*, *Rendering n %*, *Needs attention (n chapters)*, *Partly rendered*, *Done*), chapters
 rendered of those included, audio length (≈ estimated until rendered) and last activity. Search
-by title or author, filter by status, sort by recent, title or status. Select several books to
+by title or author and filter by render status (*Show*). Select several books to
 **Add to Render Queue** in one sheet (each with what to render — its not-yet-rendered chapters or
 every included chapter — and its style: its starred take or a custom one); *Open*,
 *Show in Finder*, *Open in Books* and *Delete…* (which also cancels the book's queued render;
 finished audiobooks in `~/Audiobooks` are kept). The same menu is on Home's cards and the sidebar.
 
+Each row also carries your **reading status** (*To read*, *Reading*, *Finished*, *Abandoned*, or
+*No status*) and your **tags**. Filter by reading status, by tags (a book must carry every tag you
+tick) and by source (*All*, *Imported*, *Apple Books*); sort by *Recently Added*, *Recently Opened*,
+*Title*, *Author* or *Render Status*; tick *Group by Status* to see Reading, To read, No status,
+Finished and Abandoned as sections. *Set Status* and *Tags* (checkmarks, *New Tag…*, *Manage
+Tags…*) work on one book or every selected one; they are in the action bar, the context menu, the
+sidebar's and Home's menus, and in the toolbar of a book's page. Tags are trimmed, at most 40
+characters, at most 20 per book, and the same tag in another case is the same tag; renaming a tag
+into one that exists merges them. The sidebar's Books section leaves out Finished and Abandoned
+books (unless one is rendering or queued).
+
+### Books from Apple Books
+
+Lectern lists every book in your Apple Books library — the folder iCloud syncs,
+`~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents` — without importing it. A scan reads
+each book's small metadata files (its package file and, when there is one, Apple Books'
+`iTunesMetadata.plist`, whose title and author win); it never copies, packs or changes anything
+there. It runs in the service's own thread right after start, every 5 minutes, when you change the
+setting, and on *Scan Now*; an unchanged book is not read again. The Library page picks up what a scan
+found within a minute.
+
+- **Opening a listed book imports it**: *Open*, a double-click, *Read*, *Tune* or *Render* show
+  *Preparing…* for a second or two, then the book's page. Opening it again gives the same book.
+- **In iCloud**: a book "Optimize Mac Storage" moved to iCloud (macOS keeps its name and marks it
+  evicted, or on older systems leaves a `.icloud` placeholder) is listed without being read, so a scan
+  never downloads anything. Opening it asks macOS to download it (*Downloading from iCloud…*), waits
+  for a scan to see it, then imports it.
+- **Protected** (DRM) books are listed but can't be opened. A book whose files can't be read says so.
+- **No longer in Apple Books**: a book gone from the folder stays listed only if it has a status or
+  tags, or was opened; else it drops out.
+- **Remove** hides a listed book from the Library (Apple Books keeps it, and scans don't bring it
+  back); *Settings › Apple Books › Show Again* brings every removed book back.
+- **Auto-discovered** is a fixed chip, not a tag: listed books and the books Lectern imported from
+  Apple Books carry it, and the Tags filter can pick it. A book you imported by hand stays
+  *Imported* even when the same book is in Apple Books; its page says *Also in Apple Books*.
+- **Reading on playback**: starting playback on the Read page moves a book with no status, or To
+  read, to Reading. It is the only status Lectern sets by itself.
+- **Settings › Apple Books**: *Find books in Apple Books* (on by default), the folder (*Choose…*),
+  *Scan Now* with the last scan's time and count, the last scan's error (for example when iCloud
+  Drive is off or macOS doesn't allow the folder) and *Removed books: N — Show Again*.
+
+Logs of all this carry counts and ids only, never titles, authors or file names.
+
 Output: `~/Audiobooks/<Author> – <Title>/` with one `.m4a` per chapter and a single `.m4b` with
 chapter markers and the cover (opens in Apple Books; *Export → Open in Books*). The `.m4b` is
 rebuilt after every chapter, so a long book can be listened to while it renders; until every
 chapter is in, its comment tag says *Rendering: N of M chapters*.
+
+### The library API
+
+All under `/studio` (this Mac only, with the API token, like the rest of the Studio):
+
+| Method and path | Does |
+|---|---|
+| `GET /library` | `{scanned_at, scan_error: {code, message} \| null, discover_enabled, entries, removed, tags, items}` |
+| `PATCH /library/{key}` | `{status?: "to_read"\|"reading"\|"finished"\|"abandoned"\|null, tags?: [str], opened?: bool}` → the item (`status` left out keeps it; `null` clears it) |
+| `POST /library/batch` | `{keys (1–1000), status?, add_tags?, remove_tags?}` → `{items}` |
+| `POST /library/tags/rename` | `{from, to}` → `{changed}` (merges into `to` where it exists) |
+| `DELETE /library/tags/{name}` | → `{changed}` |
+| `POST /discovery/scan` | scans now → `{scanned_at, entries, available, in_icloud, protected, unreadable, missing, removed, error}` (`{enabled: false}` when off) |
+| `GET /discovered/{id}/cover` | the cover image, read from Apple Books (404 when none) |
+| `POST /discovered/{id}/import` | imports the listed book → the book (as `POST /books`); 409 `in_icloud`, 422 `protected` / `unreadable` / `missing` |
+| `DELETE /discovered/{id}` | Remove: hidden from the library → `{removed}` |
+| `POST /discovered/unhide` | shows every removed entry again → `{shown}` |
+
+An item is `{key, kind: "book"|"discovered", book_id, name, title, author, has_cover, cover_url,
+status, tags, auto_discovered, link: "opened"|"matched"|null, availability:
+"available"|"in_icloud"|"protected"|"unreadable"|"missing"|null, added_at, first_seen, last_opened_at,
+render_status}`. `key` is the book id (`b_…`), or the entry id (`d_…`) of a listed book not opened yet;
+a listed book linked to a book appears once, as the book. `GET/PATCH /settings` also carry
+`discover_apple_books` (bool), `apple_books_dir` (inside your home folder) and `discover_interval_s`
+(60–86400).
 
 ## Zotero always goes first
 
@@ -287,6 +355,8 @@ contain the book's text, so they go only to the file you name, readable by you a
 | Cue palette / calibration report | `config/cues.toml` / `results/cues/<run>/` |
 | Sample comparisons | `results/audiobook-samples/<run>/index.html` (older runs in `_archive/`) |
 | Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/lectern.toml`) |
+| Apple Books listing | `studio/discovery.json` (0600; `[studio]` `discover_apple_books`, `apple_books_dir`, `discover_interval_s`) |
+| Reading status and tags | `studio/library.json` (0600) |
 | Word-timing model | `~/.cache/huggingface/hub/models--mlx-community--Qwen3-ForcedAligner-0.6B-8bit` (`studio.aligner_*`) |
 
 ## Troubleshooting

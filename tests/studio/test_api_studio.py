@@ -672,3 +672,27 @@ def test_transcripts_of_the_rendered_chapters(api):
     next((tmp_path / "studio" / "jobs" / job["id"] / "units" / "s01").glob("s01.p002*.json")).unlink()
     body = c.get(f"{base}/transcripts").json()
     assert body["missing"] == 1 and len(body["units"]) == 2
+
+
+def test_discovery_settings_round_trip_and_stay_under_home(api):
+    c, tmp_path = api
+    r = c.patch("/studio/settings", json={"discover_apple_books": False, "discover_interval_s": 600})
+    assert r.status_code == 200 and r.json()["discover_apple_books"] is False and r.json()["discover_interval_s"] == 600
+    assert c.patch("/studio/settings", json={"apple_books_dir": "/etc"}).status_code == 400
+    assert c.patch("/studio/settings", json={"discover_interval_s": 5}).status_code == 400
+
+
+def test_tests_never_scan_the_real_apple_books_folder(api):
+    c, tmp_path = api
+    assert "Mobile Documents" not in c.get("/studio/settings").json()["apple_books_dir"]
+
+
+def test_only_a_changed_discovery_setting_wakes_the_scanner(api, monkeypatch):
+    c, tmp_path = api
+    woken = []
+    monkeypatch.setattr(c.app.state.studio.discovery, "wake", lambda: woken.append(1))
+    same = c.get("/studio/settings").json()
+    assert c.patch("/studio/settings", json={k: same[k] for k in ("discover_apple_books", "discover_interval_s")}).status_code == 200
+    assert woken == []                       # the app sends every setting back on each change
+    c.patch("/studio/settings", json={"discover_interval_s": 900})
+    assert woken == [1]

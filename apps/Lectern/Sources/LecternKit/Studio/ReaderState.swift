@@ -194,6 +194,7 @@ extension AppState {
         readerEnded = nil
         if follow { readerFollow.follow() }
         readerItem = item
+        Task { await markPlaybackStarted(bookID: document.bookID) }   // no status / To read -> Reading
         if player.item == item {
             player.seek(to: seconds)
             player.play()

@@ -48,6 +48,9 @@ STUDIO_DEFAULTS: dict[str, Any] = {
                                     # shows it adds <= 5 % to render time; the reader aligns chapters on demand
     "aligner_repo": "mlx-community/Qwen3-ForcedAligner-0.6B-8bit",
     "aligner_revision": "0e1a68e91d815300c7c9754b2a7639378b23db15",
+    "discover_apple_books": True,   # list the books in Apple Books' iCloud folder (read only; imported on open)
+    "apple_books_dir": "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents",
+    "discover_interval_s": 300,     # how often discovery looks at that folder again
 }
 
 

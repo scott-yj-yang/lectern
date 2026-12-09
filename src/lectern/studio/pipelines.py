@@ -176,6 +176,8 @@ class StudioServices:
     manager: object = None
     aligner: object = None
     live: object = None            # live.LiveReader: the Read page's live pieces (set by the app)
+    library: object = None         # library.Library: reading status and tags (set by the app)
+    discovery: object = None       # discover.Discovery: the Apple Books listing (set by the app)
     palette_path: Path = PROJECT_ROOT / "config" / "cues.toml"
     results_dir: Path = PROJECT_ROOT / "results"
     _palette: Palette | None = None
@@ -692,6 +694,10 @@ class StudioServices:
             if take.get("book_id") == book_id:
                 shutil.rmtree(d, ignore_errors=True)
         self.store.delete_book(book_id)
+        if self.library:
+            self.library.drop(book_id)
+        if self.discovery:
+            self.discovery.unlink_book(book_id)
 
     def start_calibration(self) -> JobRecord:
         return self.manager.submit("calibrate", None, {"settings": {"voice": self.studio.get("default_voice")}})

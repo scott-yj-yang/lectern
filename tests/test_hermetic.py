@@ -34,3 +34,15 @@ def test_the_cli_never_reaches_the_live_service():
     assert cli._base() == "http://127.0.0.1:9"
     code, body = cli.api("GET", "/studio/jobs", timeout=2)
     assert code == 0 and "error" in body
+
+
+def test_listing_an_apple_books_folder_is_refused(tmp_path):
+    """Discovery lists Apple Books' iCloud folder; tests must use their own temporary folders, never the real
+    library (the tripwire matches the folder's name, so this checks it on a stand-in under tmp_path)."""
+    import os
+    stand_in = tmp_path / "Mobile Documents" / "iCloud~com~apple~iBooks" / "Documents"
+    stand_in.mkdir(parents=True)
+    with pytest.raises(PermissionError, match="Apple Books"):
+        os.scandir(stand_in)
+    with pytest.raises(PermissionError, match="Apple Books"):
+        os.listdir(stand_in)

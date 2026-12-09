@@ -136,6 +136,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
     async def lifespan(app: FastAPI):
         runtime.start()
         studio.manager.start()
+        studio.discovery.start()   # its own thread: the first scan never holds up the start
         for key, spec in settings.models.items():
             if spec.preload and model_installed(key):
                 runtime.load(key)
@@ -148,6 +149,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
         finally:
             task.cancel()
             dog.cancel()
+            await asyncio.to_thread(studio.discovery.stop, 5)
             await asyncio.to_thread(studio.manager.stop, 10)
             await asyncio.to_thread(runtime.stop, 30)
             log.info("Lectern stopped")
@@ -460,7 +462,9 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict, cache: 
     from .config import PROJECT_ROOT
     from .studio.align import Aligner
     from .studio.checks import Checker
+    from .studio.discover import Discovery
     from .studio.jobs import JobManager
+    from .studio.library import Library
     from .studio.live import LiveReader
     from .studio.llm import LMStudio
     from .studio.pipelines import AlignPipeline, CalibratePipeline, RenderPipeline, StudioServices, TakePipeline
@@ -483,4 +487,6 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict, cache: 
                                    "calibrate": CalibratePipeline(services), "align": AlignPipeline(services)},
                                   keep_awake=overrides.get("keep_awake", True))
     services.live = LiveReader(services, cache)
+    services.library = Library(store)
+    services.discovery = Discovery(store, settings, services.library)
     return services

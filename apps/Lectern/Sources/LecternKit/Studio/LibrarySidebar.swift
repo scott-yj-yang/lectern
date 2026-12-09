@@ -28,11 +28,13 @@ public struct LibrarySidebar: View {
                 .tag(SidebarItem.rendering)
                 .accessibilityHint("What is rendering, the queue, GPU and history")
             Label("Library", systemImage: "books.vertical")
-                .badge(state.books.isEmpty ? nil : Text("\(state.books.count)"))
+                .badge(libraryCount == 0 ? nil : Text("\(libraryCount)"))
                 .tag(SidebarItem.library)
                 .accessibilityHint("Every book in a table: status, chapters, queue and delete")
             Section("Books") {
-                ForEach(state.books) { book in
+                // Not Finished or Abandoned ones (unless rendering or queued); books listed from Apple Books and
+                // never opened are on the Library page only.
+                ForEach(LibraryModel.sidebarBooks(books: state.books, items: state.libraryInfo?.items ?? [], busyBookIDs: busyBookIDs)) { book in
                     BookRow(book: book, cover: state.covers[book.id], status: state.libraryStatus(of: book))
                         .tag(SidebarItem.book(book.id))
                         .contextMenu { BookActionsMenu(bookIDs: [book.id]) }
@@ -54,6 +56,16 @@ public struct LibrarySidebar: View {
             Task { for url in books { await state.importBook(at: url) } }
             return true
         } isTargeted: { dropTargeted = $0 }
+    }
+
+    /// Every library item: the Studio's books and those listed from Apple Books.
+    private var libraryCount: Int {
+        state.books.count + (state.libraryInfo?.items.filter(\.isListed).count ?? 0)
+    }
+
+    /// Books with a render running or queued: they stay in the sidebar whatever their reading status.
+    private var busyBookIDs: Set<String> {
+        Set(state.jobs.values.filter { $0.kind == .render && $0.status.isActive }.compactMap(\.bookId))
     }
 
     /// The page showing, or the selected book (which keeps the tab you were on).

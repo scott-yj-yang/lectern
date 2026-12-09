@@ -2,18 +2,28 @@ import AppKit
 import SwiftUI
 
 /// What you can do with books, the same everywhere: the Library's context menu, Home's cards and
-/// the sidebar's rows. The sheet and the delete confirmation are shown by the Studio window.
+/// the sidebar's rows. `bookIDs` are library keys: book ids, or `d_…` for books listed from Apple Books
+/// (Open/Read/Tune/Render import those first). The sheets and the delete confirmation are shown by the
+/// Studio window.
 struct BookActionsMenu: View {
     @Environment(AppState.self) private var state
     var bookIDs: [String]
 
     var body: some View {
         let books = bookIDs.compactMap { state.book(id: $0) }
+        let listed = state.libraryItems(keys: bookIDs).filter(\.isListed)
+        if books.isEmpty, listed.count == 1, let item = listed.first {
+            ForEach(StudioTab.allCases) { tab in
+                Button("Open on \(tab.rawValue)") { Task { await state.openItem(item, tab: tab) } }
+                    .disabled(item.availability.map { $0 != .available && $0 != .inIcloud } ?? false)
+            }
+            Divider()
+        }
         Button(books.count > 1 ? "Add \(books.count) Books to Render Queue…" : "Add to Render Queue…") {
             state.requestQueue(bookIDs: books.map(\.id))
         }
         .disabled(books.isEmpty)
-        if books.count == 1, let book = books.first {
+        if books.count == 1, listed.isEmpty, let book = books.first {
             Divider()
             ForEach(StudioTab.allCases) { tab in
                 Button("Open on \(tab.rawValue)") { Task { await state.open(bookID: book.id, tab: tab) } }
@@ -24,11 +34,24 @@ struct BookActionsMenu: View {
             Button("Open in Books") { BookFiles.openInBooks(book) }
                 .disabled(BookFiles.m4b(book) == nil)
         }
-        Divider()
-        Button(books.count == 1 ? "Delete “\(books[0].title)”…" : "Delete \(books.count) Books…", role: .destructive) {
-            state.requestDelete(bookIDs: books.map(\.id))
+        if state.libraryInfo != nil {
+            Divider()
+            ReadingStatusMenu(keys: bookIDs)
+            TagsMenu(keys: bookIDs)
         }
-        .disabled(books.isEmpty)
+        Divider()
+        if !listed.isEmpty {
+            Button(listed.count == 1 ? "Remove “\(listed[0].title)” from the Library" : "Remove \(listed.count) Apple Books Books from the Library") {
+                Task { await state.removeListed(keys: listed.map(\.key)) }
+            }
+            .help("Apple Books keeps the book; Settings › Apple Books › Show Again brings it back")
+        }
+        if !books.isEmpty || listed.isEmpty {
+            Button(books.count == 1 ? "Delete “\(books[0].title)”…" : "Delete \(books.count) Books…", role: .destructive) {
+                state.requestDelete(bookIDs: books.map(\.id))
+            }
+            .disabled(books.isEmpty)
+        }
     }
 }
 

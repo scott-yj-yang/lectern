@@ -67,6 +67,8 @@ enum Snapshot {
             state.goHome()
             host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 720),
                  to: dir.appendingPathComponent("sidebar-\(suffix).png"))
+            // Settings, with the Apple Books group.
+            host(SettingsView(draft: state.prefs).environment(state), to: dir.appendingPathComponent("settings-\(suffix).png"))
             state.showsHome = showedHome
             if let book = state.selectedBook {
                 state.inspectorTab = .style
@@ -105,6 +107,18 @@ enum Snapshot {
                 state.librarySelection = [PreviewData.bookID, PreviewData.secondBook.id]
                 await shot("studio-library")
                 state.librarySelection = []
+                // Grouped by reading status, a listed book being opened.
+                state.libraryQuery.grouped = true
+                state.importSteps[PreviewData.originKey] = .preparing
+                await shot("studio-library-grouped")
+                state.libraryQuery.grouped = false
+                state.importSteps = [:]
+                // Only Apple Books books tagged "Travel".
+                if demo, appearance == .aqua {
+                    state.libraryQuery = LibraryQuery(tags: ["Travel"], source: .appleBooks)
+                    await shot("studio-library-filtered")
+                    state.libraryQuery = LibraryQuery()
+                }
                 // Add to Render Queue for three books: one with a starred take, two without (custom).
                 let picks = ["The Yosemite", "A Thousand-Mile Walk to the Gulf", "Steep Trails"]
                 let ids = picks.compactMap { title in state.books.first { $0.title == title }?.id }
