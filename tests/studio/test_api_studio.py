@@ -275,6 +275,40 @@ def test_deleting_a_book_right_after_its_job_finishes_leaves_nothing(api, monkey
     assert all(j["book_id"] != book["id"] for j in c.get("/studio/jobs").json()["jobs"])
 
 
+def test_a_take_keeps_its_record_when_its_job_starts_first(api, monkeypatch):
+    """A take's job can start before the request has written the take's record. The worker's first update
+    then started from an empty record and, landing last, dropped the take's id and book: the take answered
+    without an id and outlived its book (CI flakes in test_take_roundtrip, test_takes_can_be_named_and_unnamed
+    and test_delete_book_removes_its_takes_and_jobs)."""
+    c, tmp_path = api
+    store = c.app.state.studio.store
+    read, write = store.read_json, store.write_json
+
+    def slow_new_record(rel, obj):        # the request is slow to write the new take's record...
+        if str(rel).endswith("take.json") and obj.get("status") == "queued":
+            time.sleep(0.3)
+        write(rel, obj)
+
+    def slow_missing_read(rel, *a, **kw):  # ...and a worker that found no record is slow to write its update
+        out = read(rel, *a, **kw)
+        if str(rel).endswith("take.json") and out is None:
+            time.sleep(0.6)
+        return out
+
+    monkeypatch.setattr(store, "write_json", slow_new_record)
+    monkeypatch.setattr(store, "read_json", slow_missing_read)
+    book = _import(c, tmp_path)
+    r = c.post(f"/studio/books/{book['id']}/takes", json={
+        "passage": {"section_id": "s01", "start": 0, "end": 1}, "settings": {"expressiveness": 0}})
+    assert r.status_code == 200, r.text
+    job = _wait_job(c, r.json()["id"])
+    take = c.get(f"/studio/takes/{job['take_id']}").json()
+    assert take["id"] == job["take_id"] and take["book_id"] == book["id"] and take["job_id"] == job["id"]
+    assert take["status"] == "done" and take["segments"]
+    assert c.delete(f"/studio/books/{book['id']}").status_code == 200
+    assert not (tmp_path / "studio" / "takes" / job["take_id"]).exists()
+
+
 # ---- takes library, rendered chapters, word timings backfill ---------------------------------
 
 def _make_take(c, tmp_path, settings=None):

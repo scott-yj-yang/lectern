@@ -272,11 +272,27 @@ class StudioServices:
         take = {"id": take_id, "book_id": book_id, "number": number, "name": None, "created_at": time.time(),
                 "status": "queued", "favorite": False, "settings": settings, "passage": passage, "duration_s": 0.0,
                 "audio_url": f"/studio/takes/{take_id}/audio", "segments": [], "checks": {}, "job_id": None}
-        job = self.manager.submit("take", book_id, {"passage": passage, "settings": settings}, take_id=take_id,
-                                  book_title=book.title, author=book.author)
-        take["job_id"] = job.id
-        self.store.write_json(f"takes/{take_id}/take.json", take)
-        return take, job
+        # The record exists before its job does: the worker updates it from its first step.
+        with self._take_lock:
+            self.store.write_json(f"takes/{take_id}/take.json", take)
+        try:
+            job = self.manager.submit("take", book_id, {"passage": passage, "settings": settings}, take_id=take_id,
+                                      book_title=book.title, author=book.author)
+        except Exception:
+            shutil.rmtree(self.store.path(f"takes/{take_id}"), ignore_errors=True)
+            raise
+        return self.patch_take(take_id, job_id=job.id) or take, job
+
+    def patch_take(self, take_id: str, **fields) -> dict | None:
+        """Set fields of a take's record, under the lock every writer of it holds. A record that is gone
+        (the take or its book was deleted) stays gone: returns None."""
+        with self._take_lock:
+            take = self.store.read_json(f"takes/{take_id}/take.json")
+            if take is None:
+                return None
+            take.update(fields)
+            self.store.write_json(f"takes/{take_id}/take.json", take)
+            return take
 
     def with_pauses(self, settings: dict | None) -> dict:
         """Settings with the voice and the sentence pause made explicit (a take or render records
@@ -966,10 +982,7 @@ class TakePipeline:
         yield Step("package", "package", package, "none")
 
     def _set_take(self, take_id: str, **fields) -> None:
-        store = self.s.store
-        take = store.read_json(f"takes/{take_id}/take.json") or {}
-        take.update(fields)
-        store.write_json(f"takes/{take_id}/take.json", take)
+        self.s.patch_take(take_id, **fields)
 
 
 # ---- render --------------------------------------------------------------------------
