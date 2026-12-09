@@ -185,41 +185,98 @@ extension AppState {
         return readerItem
     }
 
-    /// Plays a chapter from a time (loading its file first when another item is loaded). The
-    /// page follows the voice again unless `follow` is false (going on to the next chapter while
-    /// you read elsewhere).
-    public func playReader(_ document: ReaderDocument, at seconds: Double, follow: Bool = true) async {
+    /// Plays a chapter from a time (loading its file first when another item, or another render of
+    /// it, is loaded). The page follows the voice again unless `follow` is false (going on to the
+    /// next chapter while you read elsewhere). `autoplay` false: loaded at that time, paused.
+    public func playReader(_ document: ReaderDocument, at seconds: Double, follow: Bool = true, autoplay: Bool = true) async {
         guard let item = document.item, let audio = document.audio else { return }
         stopLive()
         readerEnded = nil
         if follow { readerFollow.follow() }
         readerItem = item
         Task { await markPlaybackStarted(bookID: document.bookID) }   // no status / To read -> Reading
-        if player.item == item {
+        // The render loaded: a seek. Another render's times would land elsewhere in this one's audio.
+        if player.item == item, let loaded = readerRender, loaded.item == item, loaded.audio.isSameRender(as: audio) {
             player.seek(to: seconds)
-            player.play()
+            if autoplay { player.play() }
             return
         }
         let title = book(id: document.bookID)?.sections.first { $0.id == document.sectionID }?.shortTitle ?? document.sectionID
         if isPreview {
-            player.showPreview(item: item, title: title, duration: audio.durationS, at: seconds, playing: true)
+            player.showPreview(item: item, title: title, duration: audio.durationS, at: seconds, playing: autoplay)
+            readerRender = (item, audio)
             return
         }
-        do {
-            let local = URL(fileURLWithPath: audio.file)
-            let file: URL
-            if FileManager.default.isReadableFile(atPath: local.path) {
-                file = local
-            } else if let url = audio.url {
-                file = try await fromService { try await $0.downloadAudio(path: url) }
-            } else {
-                alert = "The chapter's audio file is missing (\(local.lastPathComponent))."
-                return
+        guard let source = AudioSourcing.chapter(localFile: audio.file, route: audio.url, remote: isRemote) else {
+            alert = "The chapter's audio file is missing (\(URL(fileURLWithPath: audio.file).lastPathComponent))."
+            return
+        }
+        var onChanged: (@MainActor @Sendable () -> Void)?
+        var confirm: (@MainActor @Sendable () async -> Bool)?
+        if case .stream = source {
+            let (bookID, sectionID) = (document.bookID, document.sectionID)
+            // The Studio replaced the file mid-stream (a re-render): the new one, from the same sentence. The times are
+            // this document's (the reading may already be the new render's: a render's end refreshes it).
+            onChanged = { [weak self] in
+                guard let self, self.readerPlayingItem() == item else { return }
+                let (at, playing) = (self.player.currentTime, self.player.isPlaying)   // paused stays paused
+                Task {
+                    await self.reloadChangedChapter(bookID: bookID, sectionID: sectionID, at: at, from: document,
+                                                    autoplay: playing)
+                }
             }
-            player.load(file: file, item: item, title: title, startAt: seconds)
+            confirm = streamConfirmation(for: document, item: item, source: source)
+        }
+        do {
+            try await play(source, item: item, title: title, startAt: seconds, autoplay: autoplay, onChanged: onChanged,
+                           confirm: confirm)
+            readerRender = (item, audio)
         } catch {
             report(error)
         }
+    }
+
+    /// A reader stream's `confirm` (`StreamingAudio.asset`): replaced before the stream's first request, the file can't
+    /// tell the stream, the reading can. It asks only while the player still holds that stream on the service it
+    /// started on (made now: this connection); otherwise it would ask another service, or about another chapter.
+    func streamConfirmation(for document: ReaderDocument, item: AudioPlayer.Item,
+                            source: AudioSource) -> @MainActor @Sendable () async -> Bool {
+        let generation = connectionGeneration
+        return { [weak self] in
+            guard let self, self.connectionGeneration == generation, self.player.item == item,
+                  self.player.source == source else { return true }
+            return await self.isStillTheRender(of: document)
+        }
+    }
+
+    /// The Studio's chapter is still the render `document` is timed on (same job and length), read again once its
+    /// stream knows the file's length: whatever the stream plays is then that render. No answer says nothing changed.
+    func isStillTheRender(of document: ReaderDocument) async -> Bool {
+        guard let audio = document.audio,
+              let fresh = try? await fromService({ try await $0.reading(bookID: document.bookID, sectionID: document.sectionID) })
+        else { return true }
+        return fresh.isPlayable && fresh.audio.map { $0.isSameRender(as: audio) } == true
+    }
+
+    /// A chapter re-rendered (or repackaged) while it streamed: its new reading, and the new file from the sentence that
+    /// was playing at `seconds` in the old one (`from`: the document that played; default the chapter's reading now),
+    /// playing or paused as `autoplay` says. Returns where it goes on from; nil when the chapter no longer plays, or you
+    /// played something else meanwhile.
+    @discardableResult
+    public func reloadChangedChapter(bookID: String, sectionID: String, at seconds: Double,
+                                     from played: ReaderDocument? = nil, autoplay: Bool = true) async -> Double? {
+        let key = Self.readingKey(bookID, sectionID)
+        guard let old = played ?? readings[key].map({ ReaderDocument(bookID: bookID, reading: $0) }) else { return nil }
+        let playing = player.item
+        readings[key] = nil
+        await loadReading(bookID: bookID, sectionID: sectionID)
+        guard player.item == playing else { return nil }
+        player.stop()   // so `playReader` loads the new file rather than seeking in the one that failed
+        guard let reading = readings[key], reading.isPlayable else { return nil }
+        let new = ReaderDocument(bookID: bookID, reading: reading)
+        let time = new.resumeTime(after: old, at: seconds)
+        await playReader(new, at: time, follow: false, autoplay: autoplay)   // following the voice or not, as you were
+        return player.item == new.item ? time : nil
     }
 
     /// The player bar's play button: pauses or resumes the chapter playing (a live piece that

@@ -191,6 +191,9 @@ public final class AppState {
     @ObservationIgnored public let readerMemory: ReaderMemory
     /// The chapter the Read page played last: at its end playback goes on to the next one.
     var readerItem: AudioPlayer.Item?
+    /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
+    /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking.
+    @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio)?
     /// At a chapter's end, go on into the next one (the reader's ⋯ menu; saved in `readerMemory`).
     public internal(set) var readerContinues = true
     /// The chapter ("book/section") whose playback ended without going on: "Next: …" shows over it.
@@ -251,6 +254,7 @@ public final class AppState {
         readerContinues = self.readerMemory.continuesToNextChapter
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }
         player.onPieceEnded = { [weak self] item, piece in self?.livePieceEnded(item, piece: piece) }
+        player.onFailed = { [weak self] item, error in self?.playbackFailed(item, error: error) }
     }
 
     // MARK: - Live updates
@@ -330,6 +334,7 @@ public final class AppState {
         readings = [:]
         readingProblems = [:]
         readerItem = nil
+        readerRender = nil
         readerEnded = nil
         readerSelection = nil
         readerOpensAtEnd = nil
@@ -1091,9 +1096,9 @@ public final class AppState {
         await switchAB(to: playing?.other ?? .a)
     }
 
-    /// Downloads both compared takes so switching is instant.
+    /// Downloads both compared takes so switching is instant (on this Mac: another Mac streams them).
     private func prefetchComparison() {
-        guard !isPreview else { return }
+        guard !isPreview, !isRemote else { return }
         for id in [comparison.a, comparison.b].compactMap({ $0 }) where audioFiles[id] == nil {
             guard let take = takes(for: selectedBookID).first(where: { $0.id == id }), let path = take.audioUrl else { continue }
             Task {
@@ -1126,12 +1131,16 @@ public final class AppState {
             return
         }
         do {
-            let file: URL
-            if let cached = audioFiles[take.id] { file = cached } else {
-                file = try await fromService { try await $0.downloadAudio(path: path) }
-                audioFiles[take.id] = file
+            var source = AudioSourcing.take(route: path, remote: isRemote)
+            if case .download = source {   // kept in `audioFiles` (the A/B prefetch fills it too): downloaded once
+                if let cached = audioFiles[take.id] { source = .file(cached) } else {
+                    let file = try await fromService { try await $0.downloadAudio(path: path) }
+                    audioFiles[take.id] = file
+                    source = .file(file)
+                }
             }
-            player.load(file: file, item: .take(take.id), title: take.displayName, startAt: seconds, autoplay: autoplay, waveform: true)
+            try await play(source, item: .take(take.id), title: take.displayName, startAt: seconds, autoplay: autoplay,
+                           waveform: true)
         } catch {
             report(error)
         }
@@ -1141,10 +1150,12 @@ public final class AppState {
         await playChapter(bookID: bookID, sectionID: chapter.sectionId, title: chapter.title)
     }
 
+    /// Plays a rendered chapter without its text (the chapter lists): streamed from another Mac, downloaded on this one.
     public func playChapter(bookID: String, sectionID: String, title: String) async {
+        let route = "/studio/books/\(bookID)/chapters/\(sectionID)/audio"
+        guard let source = AudioSourcing.chapter(localFile: nil, route: route, remote: isRemote) else { return }
         do {
-            let file = try await fromService { try await $0.downloadAudio(path: "/studio/books/\(bookID)/chapters/\(sectionID)/audio") }
-            player.load(file: file, item: .chapter(bookID: bookID, sectionID: sectionID), title: title)
+            try await play(source, item: .chapter(bookID: bookID, sectionID: sectionID), title: title)
         } catch {
             report(error)
         }

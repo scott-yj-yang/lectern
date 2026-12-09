@@ -142,11 +142,11 @@ public actor APIClient {
         return req
     }
 
-    private func perform(_ request: URLRequest) async throws -> Data {
+    func perform(_ request: URLRequest) async throws -> Data {
         try await performWithResponse(request).0
     }
 
-    private func performWithResponse(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    func performWithResponse(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let data: Data, response: HTTPURLResponse
         do {
             (data, response) = try await transport(request)

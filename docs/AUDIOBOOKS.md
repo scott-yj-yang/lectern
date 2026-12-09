@@ -257,6 +257,14 @@ gone, because the files are on the Studio.
   downloads it (the app asks the Studio, not this Mac's Apple Books folder), and the app waits for the next scans.
 - **GPU graph.** The graph in the Rendering page comes from the Studio (its status carries `gpu_percent`); this Mac's
   GPU isn't measured.
+- **Listening.** Chapters and takes stream from the Studio (Range requests with the remote key in the header, never in
+  a URL), so playback starts without downloading the whole file and you can seek anywhere; the aim is to start within
+  about 2 s, not yet measured over Tailscale. Read-along and live reading work as on the Studio. On the **Read** page,
+  a chapter re-rendered or repackaged while you listen is loaded again and goes on at the same sentence, playing or
+  paused as it was (also when the render finished just before you pressed play: the app checks the chapter's reading
+  once the stream has started). A chapter played from a chapter list has no text to place you by: it stops, and a
+  message says it changed on the Studio. A stream the Studio refuses says why (a remote key rotated on the Studio gets
+  "paste it again" copy), and a lost connection says the Studio isn't answering.
 - **When the Studio doesn't answer** the app says so by name and offers **Retry**.
 
 ### Remote access and error codes
@@ -278,6 +286,8 @@ Two imports work from another Mac:
 - `POST /studio/discovered/{id}/download`: asks the Studio's iCloud (`brctl download`) to fetch a listed
   book that is in iCloud. `{"requested": true}`, or `{"requested": false}` when the book is already on
   the Studio, 404 for an unknown entry, 409 `download_refused` when macOS didn't start it.
+- `GET /studio/books/{id}/chapters/{section_id}/audio` and `GET /studio/takes/{id}/audio` answer `Range`
+  requests (206 with `Content-Range`, `Accept-Ranges: bytes`; 416 past the end), locally and from a remote Mac.
 
 A request is remote when it carries `Tailscale-User-Login` or `X-Forwarded-For`, or a `Host` other
 than `127.0.0.1`, `localhost` or `[::1]` (any port). Refusals are `{"error": {message, type, param,
@@ -293,7 +303,7 @@ code}}`; the app maps `code` to its message:
 | 401, no code | a missing or wrong key (`WWW-Authenticate: Bearer`) |
 
 `GET /status` and the SSE `status` events also say who is calling and how busy the GPU is: `caller`
-(`"local"` or `"remote"`) and `gpu_percent` (0 to 100, from `ioreg`, read at most every 2 s and only
+(`"local"` or `"remote"`) and `gpu_percent` (0 to 100, from `ioreg`, read at most every 5 s and only
 when a remote caller asks; always `null` for a local caller, whose app reads IOKit itself, and `null`
 when `ioreg` gives no value). The cost of sampling is unmeasured; a hypothesis to test with
 `bench/priority_test.py` with and without a remote app connected.
