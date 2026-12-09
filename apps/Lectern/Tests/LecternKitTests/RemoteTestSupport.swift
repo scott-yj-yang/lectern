@@ -49,3 +49,33 @@ final class Locked<Value>: @unchecked Sendable {
         return try body(&stored)
     }
 }
+
+/// Polls `condition` every 10 ms until it holds or `seconds` pass; whether it held (no fixed sleeps in tests).
+func eventually(within seconds: Double = 5, isolation: isolated (any Actor)? = #isolation,
+                _ condition: () async -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now + .seconds(seconds)
+    while ContinuousClock.now < deadline {
+        if await condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return await condition()
+}
+
+/// Holds requests until `open()`: an answer already on its way back while the test changes something.
+actor RequestGate {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// How many requests are being held now.
+    var held: Int { waiting.count }
+
+    func hold() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        for w in waiting { w.resume() }
+        waiting = []
+    }
+}

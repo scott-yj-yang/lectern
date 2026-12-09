@@ -68,6 +68,9 @@ public enum TakesFilter: String, CaseIterable, Identifiable, Sendable {
 @MainActor @Observable
 public final class AppState {
     public private(set) var client: APIClient
+    /// Bumped every time the app switches to another service (`adopt`): a Settings draft read from the old one can't
+    /// be saved to the new one.
+    public private(set) var connectionGeneration = 0
 
     // Service
     public var status: StudioStatus?
@@ -136,6 +139,8 @@ public final class AppState {
     public var queue: RenderQueue?
     /// False when the service answers 404 to `/studio/queue` (older than the render queue).
     public internal(set) var queueSupported = true
+    /// The Studio's GPU utilization from its status (the GPU graph's source when the app is remote).
+    let statusGPU = StatusGPUSource()
     /// GPU utilization now and over the last 10 minutes.
     public let gpu: GPUMonitor
 
@@ -206,8 +211,9 @@ public final class AppState {
 
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var loadedStudioData = false
-    @ObservationIgnored private var studioDataTask: Task<Void, Never>?
-    @ObservationIgnored private var audioFiles: [String: URL] = [:]
+    @ObservationIgnored var studioDataTask: Task<Void, Never>?
+    /// Takes' audio downloaded to temp files, by take id.
+    @ObservationIgnored var audioFiles: [String: URL] = [:]
     @ObservationIgnored let isPreview: Bool
     /// The window just opened on Home: switch to Rendering if the jobs that arrive show a render.
     @ObservationIgnored private var awaitingLanding = false
@@ -215,7 +221,8 @@ public final class AppState {
     @ObservationIgnored private var pendingBookReloads: Set<String> = []
     @ObservationIgnored private var bookReloadTask: Task<Void, Never>?
 
-    /// `gpuSource`: where GPU utilization is read (IOKit unless given; nothing in previews);
+    /// `gpuSource`: where GPU utilization is read (unless given: IOKit, or the Studio's status for a remote client;
+    /// nothing in previews);
     /// `gpuHistory`: samples to start with (demo).
     /// `readerMemory`: where the Read page keeps your place (UserDefaults unless given; memory
     /// only in previews).
@@ -223,7 +230,8 @@ public final class AppState {
                 gpuHistory: [Double] = [], readerMemory: ReaderMemory? = nil) {
         self.client = client
         self.isPreview = preview
-        self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : IOKitGPUSource()), history: gpuHistory)
+        self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : Self.gpuSource(for: client, statusGPU: statusGPU)),
+                              history: gpuHistory)
         self.readerMemory = readerMemory ?? ReaderMemory(defaults: preview ? nil : .standard)
         readerContinues = self.readerMemory.continuesToNextChapter
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }
@@ -249,14 +257,75 @@ public final class AppState {
         streamTask = nil
     }
 
-    /// Points the app at another service URL (Settings) and reconnects.
+    /// Points the app at another service URL on this Mac (Settings) and reconnects.
     public func reconnect(baseURL: URL) {
-        stop()
-        client = APIClient(baseURL: baseURL)
+        connect(client: APIClient(baseURL: baseURL))
+    }
+
+    /// Takes another service's client and forgets everything read from the old one (books, jobs, settings, readings,
+    /// live reading, temp audio), cancelling its loads, so nothing from one Studio shows up in (or is saved to) the
+    /// other. `connect(client:)` stops and restarts the stream around this.
+    func adopt(_ client: APIClient) {
+        stopLive()
+        player.stop()
+        for task in [studioDataTask, queueRefreshTask, bookReloadTask] { task?.cancel() }
+        studioDataTask = nil
+        queueRefreshTask = nil
+        bookReloadTask = nil
+        pendingBookReloads = []
+        self.client = client
+
         status = nil
+        prefs = nil
+        voices = []
+        palette = nil
+        alert = nil
+
+        books = []
+        covers = [:]
+        sectionTexts = [:]
+        selectedBookID = nil
+        selectedSectionID = nil
+        libraryLoaded = false
+        if page == .book { page = .home }
+
+        takes = [:]
+        selectedTakeID = nil
+        passages = [:]
+        comparison = TakeComparison()
+        renderFromTake = nil
+        renderSelections = [:]
+        renderPages = [:]
+        renderChoosing = []
+
+        jobs = [:]
+        queue = nil
+        queueSupported = true
+        libraryInfo = nil
+        libraryFetchedAt = nil
+        librarySelection = []
+        importSteps = [:]
+        tagSheet = nil
+        queueSheetBookIDs = nil
+        deletingBookIDs = nil
+
+        readings = [:]
+        readingProblems = [:]
+        readerItem = nil
+        readerEnded = nil
+        readerSelection = nil
+        readerOpensAtEnd = nil
+        alignAsked = []
+        alignJobs = [:]
+        liveAhead = [:]
+        for file in audioFiles.values { try? FileManager.default.removeItem(at: file) }
+        audioFiles = [:]
+
+        connectionGeneration += 1
         connection = .connecting
         loadedStudioData = false
-        start()
+        statusGPU.update(nil)
+        if !isPreview { gpu.setSource(Self.gpuSource(for: client, statusGPU: statusGPU)) }
     }
 
     func handle(_ update: StreamUpdate) {
@@ -265,6 +334,7 @@ public final class AppState {
             connection = state
             if case .unreachable = state {
                 status = nil
+                statusGPU.update(nil)
                 loadedStudioData = false  // reload books and jobs once it is back
             }
         case .problem(let message):
@@ -273,11 +343,14 @@ public final class AppState {
         case .event(.status(let s)):
             if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { loadedStudioData = false }  // restarted
             status = s
+            statusGPU.update(s.gpuPercent)
             if let job = s.job { merge(job) }
             if !s.isLegacy && !loadedStudioData && studioDataTask == nil {
                 // Retried on every status until it succeeds (the service may still be starting).
                 studioDataTask = Task {
-                    loadedStudioData = await loadStudioData()
+                    let loaded = await loadStudioData()
+                    guard !Task.isCancelled else { return }   // `adopt` moved on to another service
+                    loadedStudioData = loaded
                     studioDataTask = nil
                 }
             }
@@ -341,9 +414,12 @@ public final class AppState {
         async let prefsTask = try? client.prefs()
         async let jobsTask = try? client.jobs()
         let loaded = await booksTask
-        if let p = await paletteTask { palette = p }
-        if let v = await voicesTask { voices = v }
-        if let p = await prefsTask {
+        let (paletteRead, voicesRead, prefsRead, jobsRead) = await (paletteTask, voicesTask, prefsTask, jobsTask)
+        // Cancelled by a switch to another service (`adopt`): answers already on their way back are dropped.
+        guard !Task.isCancelled else { return false }
+        if let p = paletteRead { palette = p }
+        if let v = voicesRead { voices = v }
+        if let p = prefsRead {
             prefs = p
             if draft.voice != p.defaultVoice && draft == .defaults() {
                 draft.voice = p.defaultVoice
@@ -352,7 +428,7 @@ public final class AppState {
         }
         // The list wins over what was kept from before a reconnect (jobs may have finished, been
         // cancelled or re-saved while the app wasn't listening).
-        for job in await jobsTask ?? [] { jobs[job.id] = job }
+        for job in jobsRead ?? [] { jobs[job.id] = job }
         await refreshQueue()
         settleLanding()
         if loaded { awaitingLanding = false }
@@ -447,9 +523,12 @@ public final class AppState {
     @discardableResult
     public func refreshBooks() async -> Bool {
         do {
-            books = try await client.books()
+            let fresh = try await client.books()
+            try Task.checkCancellation()   // a cancelled load (another service now) writes nothing
+            books = fresh
             libraryLoaded = true
             await refreshLibrary()
+            try Task.checkCancellation()
             if selectedBookID == nil || book(id: selectedBookID) == nil { selectedBookID = books.first?.id }
             for b in books where b.hasCover && covers[b.id] == nil { Task { await loadCover(bookID: b.id) } }
             if let id = selectedBookID { await selectBook(id) }
@@ -497,7 +576,7 @@ public final class AppState {
     /// `/studio/library`: then `libraryInfo` stays nil and the Library shows the books alone.
     public func refreshLibrary() async {
         guard !isPreview else { return }
-        if let info = try? await client.library() {
+        if let info = try? await client.library(), !Task.isCancelled {
             libraryInfo = info
             libraryFetchedAt = Date().timeIntervalSince1970
         }
@@ -663,14 +742,27 @@ public final class AppState {
         if let step = importSteps[item.key], step == .preparing || step == .downloading { return nil }  // already opening
         let client = self.client
         let folder = prefs?.appleBooksDir ?? StudioPrefs.defaultAppleBooksDir
+        let remote = isRemote
+        let generation = connectionGeneration
         let importer = DiscoveredImporter(
             importEntry: { key in try await client.importDiscovered(key) },
-            requestDownload: { item in try ICloudDownload.request(folder: folder, name: item.name ?? item.title) },
+            requestDownload: { item in
+                // Remotely the book is in the Studio's iCloud: the Studio asks for it (this Mac's folder isn't it).
+                if remote { _ = try await client.requestDiscoveredDownload(item.key) }
+                else { try ICloudDownload.request(folder: folder, name: item.name ?? item.title) }
+            },
             refresh: { try await client.scanAppleBooks(); return try await client.library().items },
-            sleep: { seconds in try await Task.sleep(for: .seconds(seconds)) })
+            sleep: { [weak self] seconds in
+                try await Task.sleep(for: .seconds(seconds))
+                // Another service now: stop waiting on the old one's scans.
+                if await self?.connectionGeneration != generation { throw CancellationError() }
+            })
         let key = item.key
         importSteps[key] = item.availability == .inIcloud ? .downloading : .preparing
-        let result = await importer.run(item) { step in await MainActor.run { self.importSteps[key] = step } }
+        let result = await importer.run(item) { step in
+            await MainActor.run { if generation == self.connectionGeneration { self.importSteps[key] = step } }
+        }
+        guard generation == connectionGeneration else { return nil }   // another service now: its library is another
         switch result {
         case .success(let book):
             importSteps[key] = nil
@@ -706,10 +798,10 @@ public final class AppState {
         async let detail: Void = reloadBook(id: id)
         async let takesLoad: Void = loadTakes(bookID: id)
         _ = await (detail, takesLoad)
-        if passages[id] == nil {
+        if passages[id] == nil, !Task.isCancelled {
             if let take = selectedTake ?? takes(for: id).first {
                 passages[id] = take.passage
-            } else if let suggestion = try? await client.passages(bookID: id, mode: .suggest).first {
+            } else if let suggestion = try? await client.passages(bookID: id, mode: .suggest).first, !Task.isCancelled {
                 passages[id] = suggestion
             }
         }
@@ -718,6 +810,7 @@ public final class AppState {
     public func reloadBook(id: String) async {
         do {
             let fresh = try await client.book(id: id)
+            try Task.checkCancellation()
             replace(fresh)
         } catch {
             report(error)
@@ -741,8 +834,11 @@ public final class AppState {
         }
         importing = true
         defer { importing = false }
+        let generation = connectionGeneration
         do {
-            let book = try await client.importBook(path: url.path)
+            // From another Mac the Studio can't read this Mac's files: the book is sent instead.
+            let book = isRemote ? try await uploadBook(at: url) : try await client.importBook(path: url.path)
+            guard generation == connectionGeneration else { return }   // another service now
             replace(book)
             if book.hasCover { await loadCover(bookID: book.id) }
             await open(bookID: book.id, tab: .chapters)
@@ -833,6 +929,7 @@ public final class AppState {
     public func loadTakes(bookID: String) async {
         do {
             let list = try await client.takes(bookID: bookID).sorted { $0.number > $1.number }
+            try Task.checkCancellation()
             takes[bookID] = list
             if bookID == selectedBookID {
                 if selectedTakeID == nil { selectedTakeID = list.first { $0.isPlayable }?.id }
@@ -1133,6 +1230,7 @@ public final class AppState {
         guard !isPreview else { return }
         do {
             let fresh = try await client.queue()
+            try Task.checkCancellation()
             queue = fresh
             queueSupported = true
             // Jobs the stream hasn't told us about yet (the stream stays the newer source for the rest).
@@ -1150,6 +1248,7 @@ public final class AppState {
         guard !isPreview, queueRefreshTask == nil else { return }
         queueRefreshTask = Task {
             try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }   // `adopt` moved on to another service
             queueRefreshTask = nil
             await refreshQueue()
         }
@@ -1161,6 +1260,7 @@ public final class AppState {
         guard bookReloadTask == nil else { return }
         bookReloadTask = Task {
             try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
             let ids = pendingBookReloads
             pendingBookReloads = []
             bookReloadTask = nil
@@ -1269,10 +1369,17 @@ public final class AppState {
         await withNote("Saving idle setting…") { try await $0.setIdlePolicy(seconds: seconds) }
     }
 
-    public func updatePrefs(_ new: StudioPrefs) async {
+    /// Saves the Studio settings. `generation`: the connection the edited copy was read from; a copy from another
+    /// connection is not sent (a switch raced the Save). Remotely the Studio's folders are left out: they are changed
+    /// only on the Studio, and a stale value would be refused.
+    public func updatePrefs(_ new: StudioPrefs, generation: Int? = nil) async {
+        if let generation, generation != connectionGeneration { return }
+        let sentTo = connectionGeneration
         do {
             let before = prefs
-            prefs = try await client.updatePrefs(new)
+            let saved = try await client.updatePrefs(new, omitting: isRemote ? StudioPrefs.localOnlyKeys : [])
+            guard sentTo == connectionGeneration else { return }
+            prefs = saved
             if before?.discoverAppleBooks != new.discoverAppleBooks || before?.appleBooksDir != new.appleBooksDir {
                 await refreshLibrary()   // on or off at once; the books found by the scan it started a moment later
                 Task {
@@ -1321,7 +1428,9 @@ public final class AppState {
     }
 
     func message(_ error: any Error) -> String {
-        (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        if case APIClientError.unreachable? = error as? APIClientError { return ConnectionCopy.unreachable(remote: isRemote) }
+        if let failure = error as? ImportFailure { return failure.message }
+        return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
 }
 

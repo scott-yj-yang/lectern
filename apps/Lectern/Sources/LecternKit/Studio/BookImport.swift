@@ -42,6 +42,16 @@ enum BookUpload {
         }
     }
 
+    /// Removes the temp folder `file(for:)` zipped `original` into; a file that was sent as it is stays. Only a
+    /// `lectern-upload-*` folder in the temporary directory is ever removed.
+    static func discard(_ file: URL, madeFor original: URL) {
+        let dir = file.deletingLastPathComponent()
+        guard file.standardizedFileURL != original.standardizedFileURL, dir.lastPathComponent.hasPrefix("lectern-upload-"),
+              dir.deletingLastPathComponent().standardizedFileURL == FileManager.default.temporaryDirectory.standardizedFileURL
+        else { return }
+        try? FileManager.default.removeItem(at: dir)
+    }
+
     private static func checked(_ url: URL) throws -> URL {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         if size > maxBytes { throw ImportFailure(message: tooLarge) }

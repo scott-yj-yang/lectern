@@ -1590,6 +1590,9 @@ extension String {
 
 public struct StudioPrefs: Codable, Sendable, Equatable {
     public static let defaultAppleBooksDir = "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"
+    /// Settings only the Studio itself changes (the service refuses them from another Mac with `local_only`): the app
+    /// leaves them out of a remote Save.
+    public static let localOnlyKeys = ["output_dir", "apple_books_dir"]
 
     public var batchHoldoffS: Double
     public var enrichHoldoffS: Double

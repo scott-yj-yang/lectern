@@ -5,7 +5,7 @@ import SwiftUI
 /// default voice; plus the service address this app talks to.
 public struct SettingsView: View {
     @Environment(AppState.self) private var state
-    @State private var draft: StudioPrefs?
+    @State private var draft = SettingsDraft(prefs: nil, generation: 0)
     @AppStorage("serviceURL") private var serviceURL = APIClient.defaultBaseURL.absoluteString
     @State private var urlDraft = ""
     @State private var scanning = false
@@ -14,12 +14,12 @@ public struct SettingsView: View {
 
     /// Opens with these settings already in the form (snapshots, which can't wait for `onAppear`).
     public init(draft: StudioPrefs?) {
-        _draft = State(initialValue: draft)
+        _draft = State(initialValue: SettingsDraft(prefs: draft, generation: 0))
     }
 
     public var body: some View {
         Form {
-            if let binding = Binding($draft) {
+            if let binding = Binding($draft.prefs) {
                 Section("Zotero goes first") {
                     holdOff("Wait after Zotero before narrating", value: binding.batchHoldoffS,
                             help: "Seconds without a Zotero request before a take or render uses the GPU again.")
@@ -62,13 +62,18 @@ public struct SettingsView: View {
                     Text(abbreviateHome(state.client.tokenURL.path)).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
-            if draft != nil {
+            if draft.prefs != nil {
                 HStack {
                     Spacer()
-                    Button("Revert") { draft = state.prefs }.disabled(draft == state.prefs)
-                    Button("Save") { if let draft { Task { await state.updatePrefs(draft) } } }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(draft == state.prefs)
+                    Button("Revert") { draft.prefs = state.prefs }.disabled(draft.prefs == state.prefs)
+                    Button("Save") {
+                        if let prefs = draft.prefs {
+                            let generation = draft.generation
+                            Task { await state.updatePrefs(prefs, generation: generation) }
+                        }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!draft.canSave(current: state.prefs, generation: state.connectionGeneration))
                 }
             }
         }
@@ -76,7 +81,7 @@ public struct SettingsView: View {
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
         .onAppear {
-            draft = state.prefs
+            draft = SettingsDraft(prefs: state.prefs, generation: state.connectionGeneration)
             urlDraft = state.client.baseURL.absoluteString
         }
         .onDisappear {
@@ -85,7 +90,8 @@ public struct SettingsView: View {
                 AppActivation.returnToMenuBarIfNoWindows()
             }
         }
-        .onChange(of: state.prefs) { _, new in if draft == nil || draft == state.prefs { draft = new } }
+        .onChange(of: state.prefs) { draft.sync(prefs: state.prefs, generation: state.connectionGeneration) }
+        .onChange(of: state.connectionGeneration) { draft.sync(prefs: state.prefs, generation: state.connectionGeneration) }
         .task { await state.refreshLibrary() }
         .navigationTitle("Audiobook Studio Settings")
     }
