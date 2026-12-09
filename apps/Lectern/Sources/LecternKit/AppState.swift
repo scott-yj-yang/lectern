@@ -665,7 +665,7 @@ public final class AppState {
         let folder = prefs?.appleBooksDir ?? StudioPrefs.defaultAppleBooksDir
         let importer = DiscoveredImporter(
             importEntry: { key in try await client.importDiscovered(key) },
-            requestDownload: { name in try ICloudDownload.request(folder: folder, name: name) },
+            requestDownload: { item in try ICloudDownload.request(folder: folder, name: item.name ?? item.title) },
             refresh: { try await client.scanAppleBooks(); return try await client.library().items },
             sleep: { seconds in try await Task.sleep(for: .seconds(seconds)) })
         let key = item.key

@@ -12,3 +12,39 @@ enum BookImport {
         urls.filter { ["epub", "pdf"].contains($0.pathExtension.lowercased()) }
     }
 }
+
+/// Gets a book file ready to send to the Studio (`APIClient.uploadBook`).
+enum BookUpload {
+    static let maxBytes = 300 * 1024 * 1024
+    static let tooLarge = "This file is larger than 300 MB, the most the Studio accepts."
+
+    /// The file to send: a file of up to `maxBytes` as it is; a larger one is refused; an Apple Books `*.epub` folder
+    /// is zipped (contents at the root) into a fresh temp directory, which the caller removes after the upload.
+    static func file(for url: URL) throws -> URL {
+        let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        if !isFolder { return try checked(url) }
+        let dir = FileManager.default.temporaryDirectory.appending(path: "lectern-upload-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let zip = dir.appending(path: url.lastPathComponent)
+        do {
+            let ditto = Process()
+            ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            ditto.arguments = ["-c", "-k", "--norsrc", "--noextattr", url.path, zip.path]
+            try ditto.run()
+            ditto.waitUntilExit()
+            guard ditto.terminationStatus == 0 else {
+                throw ImportFailure(message: "Couldn't prepare this book for upload.")
+            }
+            return try checked(zip)
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw error
+        }
+    }
+
+    private static func checked(_ url: URL) throws -> URL {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if size > maxBytes { throw ImportFailure(message: tooLarge) }
+        return url
+    }
+}

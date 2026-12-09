@@ -220,6 +220,7 @@ extension AppState {
     /// What the player says when a piece couldn't be read.
     static func liveProblem(_ error: any Error) -> String {
         switch error as? APIClientError {
+        case .refused(let refusal)?: return refusal.message
         case .http(404, _)?: return "This service can't read live yet: restart it after updating Lectern."
         case .http(_, let message)?: return message
         case .unreachable?: return "The Lectern service is not running."

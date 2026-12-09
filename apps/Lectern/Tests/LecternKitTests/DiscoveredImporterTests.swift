@@ -17,7 +17,7 @@ private actor Log {
     func refreshCalled() -> Int { refreshes += 1; return refreshes }
 }
 
-/// requestDownload is synchronous: what it was asked for, behind a lock.
+/// What requestDownload was asked for, behind a lock.
 private final class Downloads: @unchecked Sendable {
     private let lock = NSLock()
     private var list: [String] = []
@@ -35,7 +35,7 @@ private func importer(_ log: Log, importEntry: @escaping @Sendable (String) asyn
                       refresh: @escaping @Sendable () async throws -> [LibraryItem] = { [] },
                       interval: Double = 2, timeout: Double = 300) -> DiscoveredImporter {
     DiscoveredImporter(importEntry: importEntry,
-                       requestDownload: { name in log.downloadBox.add(name) },
+                       requestDownload: { item in log.downloadBox.add(item.name ?? item.title) },
                        refresh: refresh, sleep: { _ in }, interval: interval, timeout: timeout)
 }
 

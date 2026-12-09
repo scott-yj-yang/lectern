@@ -33,8 +33,8 @@ public struct DiscoveredImporter: Sendable {
 
     /// The service's import of an entry (`POST /studio/discovered/{key}/import`).
     public var importEntry: @Sendable (String) async throws -> Book
-    /// Asks macOS to download the entry (its name in the Apple Books folder).
-    public var requestDownload: @Sendable (String) throws -> Void
+    /// Asks for the entry to be downloaded from iCloud: macOS on this Mac, or the Studio's iCloud for a remote client.
+    public var requestDownload: @Sendable (LibraryItem) async throws -> Void
     /// Scans again and returns the library's items.
     public var refresh: @Sendable () async throws -> [LibraryItem]
     public var sleep: @Sendable (Double) async throws -> Void
@@ -42,7 +42,7 @@ public struct DiscoveredImporter: Sendable {
     public var timeout: Double
 
     public init(importEntry: @escaping @Sendable (String) async throws -> Book,
-                requestDownload: @escaping @Sendable (String) throws -> Void,
+                requestDownload: @escaping @Sendable (LibraryItem) async throws -> Void,
                 refresh: @escaping @Sendable () async throws -> [LibraryItem],
                 sleep: @escaping @Sendable (Double) async throws -> Void,
                 interval: Double = 2.0, timeout: Double = 300.0) {
@@ -65,7 +65,7 @@ public struct DiscoveredImporter: Sendable {
             } catch APIClientError.http(status: 409, _) {
                 if !asked {
                     await progress(.downloading)
-                    do { try requestDownload(item.name ?? item.title) } catch { return .failure(ImportFailure(message: Self.downloadRefused)) }
+                    do { try await requestDownload(item) } catch { return .failure(ImportFailure(message: Self.downloadRefused)) }
                     asked = true
                 }
                 // Wait for a scan to see the book on this Mac.
