@@ -243,12 +243,19 @@ public final class AppState {
     @ObservationIgnored var storedDownloadBadges: [String: DownloadBadge] = [:]
     /// The store's library is what shows (`enterOffline`), until the Studio answers again (`leftOffline`).
     @ObservationIgnored var offlineShown = false
+    /// Managers let go by a switch whose cancelled job may still be ending (`installOffline`); each leaves once idle.
+    @ObservationIgnored var retiringDownloads: [DownloadManager] = []
+    /// Going offline moved the selection off a book that isn't stored (`book`) onto `shown`: `book` is selected again
+    /// once the Studio lists it, unless you chose another meanwhile.
+    @ObservationIgnored var selectionBeforeOffline: (book: String, shown: String?)?
 
     /// Demo and snapshots: the time relative dates are shown against ("Today 9:37 PM").
     public var fixedNow: Date?
     public var now: Date { fixedNow ?? Date() }
 
     @ObservationIgnored private var streamTask: Task<Void, Never>?
+    /// The live updates `start()` listens to: the service's events (tests give a stream that touches no network).
+    @ObservationIgnored var liveUpdates: (APIClient) -> AsyncStream<StreamUpdate> = { EventStream(client: $0).updates() }
     @ObservationIgnored var loadedStudioData = false
     @ObservationIgnored var studioDataTask: Task<Void, Never>?
     /// Takes' audio downloaded to temp files, by take id.
@@ -290,7 +297,7 @@ public final class AppState {
         guard !isPreview, streamTask == nil else { return }
         gpu.start()
         downloads?.resume()   // the first read of the offline store
-        let stream = EventStream(client: client).updates()
+        let stream = liveUpdates(client)
         streamTask = Task { [weak self] in
             for await update in stream {
                 // Cancelled by `stop()`: an update already handed over belongs to the service left behind.
@@ -379,16 +386,24 @@ public final class AppState {
         if !isPreview { gpu.setSource(Self.gpuSource(for: client, statusGPU: statusGPU)) }
         workOffline = false
         offlineShown = false
+        selectionBeforeOffline = nil
         installOffline(for: client)
     }
 
     /// Puts in place the offline store and download manager of `client` (`offlineParts(for:)`; `init` and `adopt`). The
-    /// old manager stops: its running job is cancelled and its queue stays saved for when that Studio is back. The same
-    /// Studio again shares its store, so the new manager comes once the old one has let go of its files (one manager per
-    /// store), and resumes then if the app has started.
+    /// old manager stops: its running job is cancelled and its queue stays saved for when that Studio is back. A store
+    /// that a stopped manager may still be writing (the same Studio again, right away or after another) gets its new
+    /// manager once every such one has let go of its files (one manager per store): held then if Work Offline is on,
+    /// else resumed if the app has started.
     func installOffline(for client: APIClient) {
-        let previous = downloads
-        previous?.stop()
+        if let previous = downloads {
+            previous.stop()
+            retiringDownloads.append(previous)
+            Task {
+                await previous.idle()
+                retiringDownloads.removeAll { $0 === previous }
+            }
+        }
         let parts = offlineParts(for: client)
         offline = parts?.store
         downloads = nil
@@ -398,13 +413,14 @@ public final class AppState {
         downloadBadges = [:]
         downloadsTotalBytes = 0
         guard let parts else { return }
-        guard let previous, previous.store.root == parts.store.root else { return use(parts.downloads) }
+        let writing = retiringDownloads.filter { $0.store.root == parts.store.root }
+        guard !writing.isEmpty else { return use(parts.downloads) }
         let generation = connectionGeneration
         Task {
-            await previous.idle()
+            for manager in writing { await manager.idle() }
             guard generation == connectionGeneration else { return }   // switched again meanwhile
             use(parts.downloads)
-            if streamTask != nil { parts.downloads.resume() }
+            if workOffline { parts.downloads.pause() } else if streamTask != nil { parts.downloads.resume() }
         }
     }
 
@@ -439,7 +455,7 @@ public final class AppState {
                 leftOffline()
             }
         case .problem(let message):
-            if !connection.isReachable { connection = .polling }  // it answered
+            if !connection.isReachable { handle(.connection(.polling)) }  // it answered
             if alert != message { alert = message }
         case .event(.status(let s)):
             if case .unreachable = connection { handle(.connection(.polling)) }   // it answered
@@ -640,6 +656,10 @@ public final class AppState {
             libraryLoaded = true
             await refreshLibrary()
             guard generation == connectionGeneration else { return false }
+            if let before = selectionBeforeOffline {   // the book you had before going offline, if you kept the one shown
+                selectionBeforeOffline = nil
+                if selectedBookID == before.shown, book(id: before.book) != nil { selectedBookID = before.book }
+            }
             if selectedBookID == nil || book(id: selectedBookID) == nil { selectedBookID = books.first?.id }
             for b in books where b.hasCover && covers[b.id] == nil { Task { await loadCover(bookID: b.id) } }
             refreshDownloadState()   // stale chapters are known now
@@ -694,7 +714,11 @@ public final class AppState {
             return
         }
         if let info = try? await fromService({ try await $0.library() }) {
-            if let offline, !offline.bookIDs().isEmpty { try? offline.saveLibrary(info) }
+            if let offline, !offline.bookIDs().isEmpty {
+                do { try offline.saveLibrary(info) } catch {
+                    Self.offlineLog.error("the library wasn't saved for offline: \(String(describing: type(of: error)), privacy: .public)")
+                }
+            }
             guard !isOffline else { return }       // gone offline meanwhile: the stored library stays
             libraryInfo = info
             libraryFetchedAt = Date().timeIntervalSince1970
@@ -719,12 +743,17 @@ public final class AppState {
         for item in changed {
             if let i = info.items.firstIndex(where: { $0.key == item.key }) { info.items[i] = item } else { info.items.append(item) }
         }
+        info.tags = Self.tags(of: info.items)
+        libraryInfo = info
+    }
+
+    /// The tags these items carry, each once (case aside), sorted.
+    static func tags(of items: [LibraryItem]) -> [String] {
         var tags: [String] = []
-        for tag in info.items.flatMap(\.tags) where !tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+        for tag in items.flatMap(\.tags) where !tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
             tags.append(tag)
         }
-        info.tags = tags.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        libraryInfo = info
+        return tags.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     /// Stamps "last opened" (Library › Recently Opened); quietly, as it is only bookkeeping.

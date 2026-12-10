@@ -241,6 +241,183 @@ import Testing
     }
 }
 
+// MARK: - Fix round 1
+
+extension OfflineModeTests {
+    /// A remote client to https://studio.example.ts.net whose requests fail as unreachable while `down` holds.
+    private func flakyClient(_ server: StubServer, down: Locked<Bool>) -> APIClient {
+        APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
+                  transport: { request in
+                      if down.value { throw URLError(.notConnectedToInternet) }
+                      return try await server.handle(request)
+                  })
+    }
+
+    /// I1: a poll the Studio answers with an error (a rotated key, a 502 while it restarts) means it is back: offline ends
+    /// as on any answer, and the next drop shows the store again.
+    @Test func anAnswerWithAProblemEndsOfflineAndTheNextDropShowsTheStoreAgain() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let down = Locked(true)
+        let (s, store) = try offlineAppState(server, client: flakyClient(server, down: down))
+        s.downloads?.downloadChapters(["s02"], bookID: "b_off1")
+        await s.downloads?.idle()                                            // stopped: no Studio
+        s.handle(.connection(.unreachable("no route")))
+        down.withLock { $0 = false }
+        s.handle(.problem("Missing or invalid API key"))
+        #expect(!s.isOffline)
+        #expect(await eventually { store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil })   // downloads went on
+        s.books = [offlineBook(rendered: ["s01": "j_1"]), offlineBook(id: "b_2", rendered: [:])]      // the Studio's list
+        s.handle(.connection(.unreachable("again")))
+        #expect(s.books.map(\.id) == ["b_off1"])
+    }
+
+    /// I2: a drop may be brief (one request that timed out says "unreachable"). The book you had selected comes back with
+    /// the Studio, a stream plays on (one that really lost the Studio fails by itself), and an open chapter that isn't
+    /// downloaded shows its stored text.
+    @Test func aBriefDropKeepsYourPlace() async throws {
+        let route = "/studio/books/b_off1/chapters/s02/audio"
+        let server = StubServer()
+        await server.on("GET \(route)", ranged: try m4a(seconds: 2, amplitude: 0), contentType: "audio/mp4")
+        await server.on("GET /studio/books/b_off1/sections/s02/reading", json: try readingJSON("s02", "j_1"))
+        await server.on("GET /studio/books/b_off1/sections/s03/reading", json: try readingJSON("s03", "j_1"))
+        let listing = [offlineBook(rendered: ["s01": "j_1", "s02": "j_1", "s03": "j_1"]), offlineBook(id: "b_2", rendered: [:])]
+        await server.on("GET /studio/books", json: #"{"books": \#(try jsonText(listing))}"#)
+        let (s, store) = try offlineAppState(server)
+        try store.write(Data(#"{"id":"s03","title":"s03","paragraphs":[{"id":"s03.p001","kind":"text","text":"Three."}]}"#.utf8),
+                        "sections/s03.json", bookID: "b_off1")
+        s.books = listing; s.selectedBookID = "b_2"; s.connection = .live
+        s.readings["b_off1/s03"] = offlineReading("s03", jobID: "j_1")         // open on the Read page, not downloaded
+        s.readings["b_off1/s02"] = offlineReading("s02", jobID: "j_1")         // playing, streamed (not downloaded)
+        await s.playReader(ReaderDocument(bookID: "b_off1", reading: offlineReading("s02", jobID: "j_1")), at: 0, autoplay: false)
+        #expect(s.player.source == .stream(path: route))
+
+        for _ in 0..<2 {                                                       // gone, back, gone again
+            s.handle(.connection(.unreachable("blip")))
+            #expect(s.player.source == .stream(path: route) && s.readings["b_off1/s02"]?.audio?.jobId == "j_1")
+            #expect(s.readerDocument(bookID: "b_off1", sectionID: "s03")?.isLive == true)   // its stored text
+            #expect(s.selectedBookID == "b_off1")
+            s.handle(.connection(.polling))
+        }
+        await s.refreshBooks()
+        #expect(s.selectedBookID == "b_2")
+    }
+
+    /// I2: a stream that did lose the Studio fails; offline its chapter then plays the stored copy.
+    @Test func aStreamThatLostTheStudioGivesWayToTheStoredCopy() async throws {
+        let route = "/studio/books/b_off1/chapters/s01/audio"
+        let server = StubServer()
+        await server.on("GET \(route)", ranged: try m4a(seconds: 2, amplitude: 0), contentType: "audio/mp4")
+        let (s, store) = try offlineAppState(server)
+        s.connection = .live
+        s.readings["b_off1/s01"] = offlineReading("s01", jobID: "j_2")         // the Studio's newer render, streamed
+        try await s.play(.stream(path: route), item: .chapter(bookID: "b_off1", sectionID: "s01"), title: "s01", autoplay: false)
+        s.handle(.connection(.unreachable("x")))
+        s.playbackFailed(.chapter(bookID: "b_off1", sectionID: "s01"), error: APIClientError.unreachable("lost"))
+        let doc = try #require(s.readerDocument(bookID: "b_off1", sectionID: "s01"))
+        #expect(doc.audio?.jobId == "j_1")
+        await s.playReader(doc, at: 0, autoplay: false)
+        #expect(s.player.source == .file(store.chapterAudio(bookID: "b_off1", sectionID: "s01")!))
+    }
+
+    /// I3: A → B → A while A's download unwinds: the new manager on A waits for the stopped one, though B came between.
+    @Test func backToTheFirstStudioWaitsForItsStoppedDownload() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let gate = RequestGate()
+        let (s, store) = try offlineAppState(server, client: gatedClient(server, holding: "/studio/books/b_off1/chapters/s02/audio", gate: gate))
+        let first = try #require(s.downloads)
+        first.downloadChapters(["s02"], bookID: "b_off1")
+        #expect(await eventually { await gate.held == 1 })
+        s.adopt(remoteClient(StubServer(), base: "https://other.example.ts.net"))
+        #expect(s.downloads != nil)                                            // another store: at once
+        s.adopt(remoteClient(server))
+        #expect(s.offline?.root == store.root && s.downloads == nil)
+        await gate.open()
+        await first.idle()
+        #expect(await eventually { s.downloads != nil })
+    }
+
+    /// I3: connecting to the same Studio twice in a row: the second waits for the first stopped manager too.
+    @Test func twoQuickConnectsToTheSameStudioBothWait() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let gate = RequestGate()
+        let (s, _) = try offlineAppState(server, client: gatedClient(server, holding: "/studio/books/b_off1/chapters/s02/audio", gate: gate))
+        let first = try #require(s.downloads)
+        first.downloadChapters(["s02"], bookID: "b_off1")
+        #expect(await eventually { await gate.held == 1 })
+        s.adopt(remoteClient(server))
+        s.adopt(remoteClient(server))
+        #expect(s.downloads == nil)
+        await gate.open()
+        #expect(await eventually { s.downloads != nil })
+        #expect(s.downloads !== first)
+    }
+
+    /// Ruling 4 with I3: a manager that comes in while Work Offline is on (it waited for a stopped one) is held too.
+    @Test func aManagerThatComesInWhileWorkingOfflineWaits() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let gate = RequestGate()
+        let (s, store) = try offlineAppState(server, client: gatedClient(server, holding: "/studio/books/b_off1/chapters/s02/audio", gate: gate))
+        s.downloads?.downloadChapters(["s02"], bookID: "b_off1")
+        #expect(await eventually { await gate.held == 1 })
+        s.adopt(remoteClient(server))                                        // waits for the stopped manager
+        s.setWorkOffline(true)
+        await gate.open()
+        #expect(await eventually { s.downloads != nil })
+        s.downloads?.downloadChapters(["s02"], bookID: "b_off1")
+        await s.downloads?.idle()
+        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s02") == nil && s.downloads?.current == nil)
+    }
+
+    /// Ruling 4: Work Offline stops the downloads (the running one stays queued); turning it off resumes them.
+    @Test func workOfflineStopsDownloadsAndTurningItOffResumesThem() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let gate = RequestGate()
+        let (s, store) = try offlineAppState(server, client: gatedClient(server, holding: "/studio/books/b_off1/chapters/s02/audio", gate: gate))
+        s.liveUpdates = { _ in AsyncStream { $0.finish() } }                    // no event stream in tests
+        s.downloads?.downloadChapters(["s02"], bookID: "b_off1")
+        #expect(await eventually { await gate.held == 1 })
+        s.setWorkOffline(true)
+        await gate.open()
+        await s.downloads?.idle()
+        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s02") == nil)
+        #expect(s.downloads?.queue == [.chapter(bookID: "b_off1", sectionID: "s02")])
+        s.downloads?.downloadChapters(["s01"], bookID: "b_off1")             // asked for while offline: waits
+        #expect(s.downloads?.current == nil)
+        s.setWorkOffline(false)
+        await s.downloads?.idle()
+        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil)
+        s.stop(); s.gpu.stop()
+    }
+
+    /// M1: the Original view's fetcher reads the store or the Studio as the connection is when the page asks.
+    @Test func thePageFetcherFollowsTheConnectionPerRequest() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_off1/pages/s01", bytes: Data(#"<p data-pid="p1">Studio.</p>"#.utf8),
+                        contentType: "text/html",
+                        headers: ["Content-Location": "/studio/books/b_off1/epub/OEBPS/ch1.xhtml"])
+        let (s, _) = try offlineAppState(server)
+        s.connection = .live
+        let builtOnline = s.bookPageFetcher()
+        s.handle(.connection(.unreachable("x")))
+        let (stored, _) = try await builtOnline("/studio/books/b_off1/pages/s01")
+        #expect(String(decoding: stored, as: UTF8.self).contains("One."))
+        #expect(await server.calls("GET /studio/books/b_off1/pages/s01") == 0)
+        let builtOffline = s.bookPageFetcher()
+        s.handle(.connection(.polling))
+        let (served, _) = try await builtOffline("/studio/books/b_off1/pages/s01")
+        #expect(String(decoding: served, as: UTF8.self).contains("Studio."))
+    }
+
+    /// M2: offline the library's tags are those of the stored books.
+    @Test func offlineTheLibrarysTagsAreTheStoredBooksOnes() async throws {
+        let (s, store) = try offlineAppState()
+        try store.saveLibrary(LibraryInfo(tags: ["Later", "sierra"], items: [
+            LibraryItem(key: "b_off1", title: "Offline", tags: ["sierra"]), LibraryItem(key: "b_2", title: "Other", tags: ["Later"])]))
+        s.handle(.connection(.unreachable("x")))
+        #expect(s.libraryInfo?.tags == ["sierra"])
+    }
+}
+
 /// A 1×1 PNG (a cover's bytes; NSImage reads it).
 private func coverPNG() throws -> Data {
     try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))

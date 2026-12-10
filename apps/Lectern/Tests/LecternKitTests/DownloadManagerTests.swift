@@ -240,6 +240,42 @@ import Testing
         #expect(readings == 2 && audioCalls == 4)                                         // one worker: r1, r2; info + 3 chunks
     }
 
+    /// Work Offline: the running download stops before it stores anything and stays queued, downloads asked for meanwhile
+    /// wait, and `resume()` picks them all up.
+    @Test func pauseKeepsTheQueueAndResumeGoesOn() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let gate = RequestGate()
+        let held = gatedClient(server, holding: "/studio/books/b_off1/chapters/s01/audio", gate: gate)
+        let (downloads, store) = offlineDownloads(server, client: held)
+        downloads.downloadChapters(["s01"], bookID: "b_off1")
+        #expect(await eventually { await gate.held == 1 })
+        downloads.pause()
+        await gate.open(); await downloads.idle()
+        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s01") == nil && downloads.lastError == nil)
+        downloads.downloadChapters(["s02"], bookID: "b_off1")
+        #expect(downloads.current == nil)                                                  // waits for resume()
+        #expect(downloads.queue == [.chapter(bookID: "b_off1", sectionID: "s01"), .chapter(bookID: "b_off1", sectionID: "s02")])
+        #expect(try savedQueue(store).jobs == downloads.queue)
+        downloads.resume(); await downloads.idle()
+        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s01") != nil && store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil)
+        #expect(downloads.queue.isEmpty && leftovers(store).isEmpty)
+    }
+
+    /// Work Offline off again at once: a resume that comes while the paused job is still stopping starts again after it.
+    @Test func aResumeBeforeThePausedJobHasStoppedStillGoesOn() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let gate = RequestGate()
+        let held = gatedClient(server, holding: "/studio/books/b_off1/chapters/s01/audio", gate: gate)
+        let (downloads, store) = offlineDownloads(server, client: held)
+        downloads.downloadChapters(["s01"], bookID: "b_off1")
+        #expect(await eventually { await gate.held == 1 })
+        downloads.pause()
+        downloads.resume()
+        await gate.open(); await downloads.idle()
+        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s01") != nil && downloads.queue.isEmpty)
+        #expect(await server.calls(audioKey) > 4)                                          // stopped, then fetched again
+    }
+
     @Test func losingTheStudioKeepsTheQueue() async throws {
         let server = StubServer(); await server.failAll(URLError(.cannotConnectToHost))
         let (downloads, store) = offlineDownloads(server)

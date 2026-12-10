@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Observation
+import os
 
 /// One chapter's download, as the Chapters tab shows it (`AppState.chapterDownloads`, key "book/section").
 public enum ChapterDownload: Equatable, Sendable {
@@ -19,6 +20,7 @@ extension AppState {
     public static let needsStudio = "Needs the Studio"
     /// Offline, a chapter whose audio and timings aren't stored.
     public static let notDownloaded = "This chapter isn't downloaded."
+    static let offlineLog = Logger(subsystem: "local.lectern.app", category: "offline")
 
     /// The Library and the Read page work from the store: a remote app with a store (or the demo, which sets this state
     /// itself) whose Studio can't be reached, or that works offline.
@@ -29,11 +31,13 @@ extension AppState {
         return false
     }
 
-    /// "Work Offline": on, the live updates stop and the stored books are shown; off, they start again (the Studio's
-    /// library comes back with its first status).
+    /// "Work Offline": on, nothing talks to the Studio: the live updates and the downloads stop (the running one stays
+    /// queued) and the stored books are shown; off, both start again (the Studio's library comes back with its first
+    /// status).
     public func setWorkOffline(_ on: Bool) {
         workOffline = on
         if on {
+            downloads?.pause()
             stop()
             enterOffline()
         } else {
@@ -43,8 +47,9 @@ extension AppState {
     }
 
     /// The stored books become the library (only those, with their covers), the chapters the Read page has read are read
-    /// again from the store (a stale copy plays its own render), a stream stops (nothing streams offline), and the
-    /// Studio's library, jobs and settings are read again once it answers.
+    /// again from the store (a stale copy plays its own render), and the Studio's library, jobs and settings are read
+    /// again once it answers. A drop may be brief (one request that timed out says so): a stream plays on with its own
+    /// reading, and fails by itself if the Studio is really gone (`playbackFailed`). Work Offline stops it.
     func enterOffline() {
         guard let offline else { return }            // the demo sets its offline state itself
         offlineShown = true
@@ -52,11 +57,15 @@ extension AppState {
         studioDataTask = nil
         loadedStudioData = false
         showStoredLibrary(offline)
-        for key in readings.keys {
+        if workOffline, case .stream? = player.source { player.stop() }
+        let streamed: String? = {
+            guard case .stream? = player.source, let (bookID, sectionID) = player.item?.chapter else { return nil }
+            return Self.readingKey(bookID, sectionID)
+        }()
+        for key in readings.keys where key != streamed {
             guard let (bookID, sectionID) = Self.readingParts(key) else { continue }
             showStoredReading(bookID: bookID, sectionID: sectionID)
         }
-        if case .stream? = player.source { player.stop() }
         refreshDownloadState()
     }
 
@@ -73,7 +82,8 @@ extension AppState {
 
     // MARK: The store's library
 
-    /// `books`, `libraryInfo` and the covers from the store.
+    /// `books`, `libraryInfo` and the covers from the store. A selected book that isn't stored gives way to the first
+    /// stored one, and is selected again once the Studio lists it (`selectionBeforeOffline`).
     func showStoredLibrary(_ store: OfflineStore) {
         let ids = store.bookIDs()
         books = ids.compactMap { store.book(id: $0) }
@@ -82,14 +92,20 @@ extension AppState {
         for book in books where book.hasCover && covers[book.id] == nil {
             if let image = store.cover(bookID: book.id).flatMap(NSImage.init(data:)) { covers[book.id] = image }
         }
-        if selectedBookID == nil || book(id: selectedBookID) == nil { selectedBookID = books.first?.id }
+        if selectedBookID == nil || book(id: selectedBookID) == nil {
+            if let selected = selectedBookID, selectionBeforeOffline == nil {
+                selectionBeforeOffline = (selected, books.first?.id)
+            }
+            selectedBookID = books.first?.id
+        }
     }
 
-    /// The library saved while online, with only the stored books in it (nil when none was saved).
+    /// The library saved while online, with only the stored books (and their tags) in it; nil when none was saved.
     func storedLibraryInfo(_ store: OfflineStore, ids: [String]? = nil) -> LibraryInfo? {
         guard var info = store.library() else { return nil }
         let stored = Set(ids ?? store.bookIDs())
         info.items = info.items.filter { !$0.isListed && stored.contains($0.bookId ?? $0.key) }
+        info.tags = Self.tags(of: info.items)
         return info
     }
 
@@ -106,6 +122,10 @@ extension AppState {
         } else {
             readings[key] = SectionReading(sectionId: sectionID, rendered: false, audio: nil, timing: .paragraphs, segments: [])
             readingProblems[key] = Self.notDownloaded
+            // Its text instead (every section's is stored with the book): the page shows it at once.
+            if sectionTexts[key] == nil, let text = offline?.sectionText(bookID: bookID, sectionID: sectionID) {
+                sectionTexts[key] = text
+            }
         }
     }
 

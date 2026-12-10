@@ -137,6 +137,12 @@ public final class DownloadManager {
     @ObservationIgnored private var alignCancelled = false
     /// `stop()` was called: nothing more runs.
     @ObservationIgnored private var stopped = false
+    /// `pause()` was called, and `resume()` not since: nothing runs, and downloads asked for wait in the queue.
+    @ObservationIgnored private var paused = false
+    /// The worker was told to stop (`pause()`, `stop()`) and hasn't yet: whatever its job throws, the job stays queued.
+    @ObservationIgnored private var interrupted = false
+    /// `resume()` came while an interrupted worker was still stopping: processing starts again once it has.
+    @ObservationIgnored private var resumeWhenStopped = false
 
     static let queueFileName = "queue.json"
     static let log = Logger(subsystem: "local.lectern.app", category: "downloads")
@@ -204,11 +210,17 @@ public final class DownloadManager {
         try store.remove(bookID: bookID)
     }
 
-    /// Picks the queue up from `queue.json` (at start and on every reconnect). While a job runs this does nothing: there
-    /// is only ever one worker, and the files the running job writes are not touched. Otherwise what interrupted
-    /// downloads left half written is deleted first.
+    /// Picks the queue up from `queue.json` (at start, on every reconnect, and after `pause()`). While a job runs this does
+    /// nothing: there is only ever one worker, and the files the running job writes are not touched (a job that `pause()`
+    /// is stopping is picked up again once it has). Otherwise what interrupted downloads left half written is deleted
+    /// first.
     public func resume() {
-        guard !stopped, worker == nil else { return }
+        guard !stopped else { return }
+        paused = false
+        guard worker == nil else {
+            if interrupted { resumeWhenStopped = true }
+            return
+        }
         loadQueueFile()
         var seen: Set<String> = []
         for job in queue where seen.insert(job.bookID).inserted { store.discardPartials(bookID: job.bookID) }
@@ -220,6 +232,19 @@ public final class DownloadManager {
     /// store picks it up when that Studio is connected again (`idle()` returns once this one has let go of its files).
     public func stop() {
         stopped = true
+        interrupt()
+    }
+
+    /// Work Offline: the running job or align is cancelled before it stores anything more and stays queued, and nothing
+    /// runs (downloads asked for meanwhile wait) until `resume()`.
+    public func pause() {
+        paused = true
+        interrupt()
+    }
+
+    private func interrupt() {
+        guard worker != nil else { return }
+        interrupted = true
         running?.cancel()
         aligningTask?.cancel()
     }
@@ -273,21 +298,26 @@ public final class DownloadManager {
     }
 
     private func startWorker() {
-        guard !stopped, worker == nil, !queue.isEmpty || !aligns.isEmpty else { return }
+        guard !stopped, !paused, worker == nil, !queue.isEmpty || !aligns.isEmpty else { return }
         lastError = nil
         worker = Task { await self.drain() }
     }
 
     /// Runs the queue's first job until the queue is empty, then the aligns one at a time (a download asked for meanwhile
-    /// goes first), or until a job stops on a lost connection or a refused key, or the manager is stopped (that job
-    /// and the rest stay queued). Each job runs in its own task, so cancelling one book leaves the others running.
+    /// goes first), or until a job stops on a lost connection or a refused key, or the manager is paused or stopped
+    /// (that job and the rest stay queued). Each job runs in its own task, so cancelling one book leaves the others running.
     private func drain() async {
         defer {
             worker = nil
             current = nil
             restartFraction()
+            interrupted = false
+            if resumeWhenStopped {
+                resumeWhenStopped = false
+                resume()
+            }
         }
-        while !stopped, !queue.isEmpty || !aligns.isEmpty {
+        while !stopped, !paused, !queue.isEmpty || !aligns.isEmpty {
             guard let job = queue.first else {
                 guard await alignFirst() else { return }
                 continue
@@ -311,7 +341,7 @@ public final class DownloadManager {
                 if queue.first == job { setQueue(Array(queue.dropFirst())) }
                 onChange?(job.bookID)
             case .failure(let error):
-                if stopped { return }                        // whatever it threw: the job stays queued
+                if interrupted { return }                    // whatever it threw: the job stays queued
                 switch error {
                 case APIClientError.unreachable, is CancellationError:
                     Self.log.info("downloads stopped: the Studio can't be reached")
@@ -558,7 +588,7 @@ public final class DownloadManager {
             dropAlign(chapter)
             if wrote { onChange?(chapter.bookID) }
         case .failure(let error):
-            if stopped { return false }                     // the chapter stays queued
+            if interrupted { return false }                 // the chapter stays queued
             switch error {
             case APIClientError.unreachable, is CancellationError:
                 Self.log.info("word timings stopped: the Studio can't be reached")
