@@ -213,3 +213,86 @@ This is a sketch, not a plan.
   - Test PDFs are generated in the tests with PyMuPDF: two columns, a figure with text inside it, a caption,
     citations and line numbers.
   - The tests use a fake LLM and stay hermetic.
+
+## Library: a cover grid like the Books app
+
+*Requested on 2026-12-09.* The Studio's Library is a list, which makes it hard to find a book. Redo it to look and
+work more like the Books app on macOS.
+
+### Today
+
+- **The Library page** (`apps/Lectern/Sources/LecternKit/Studio/LibraryView.swift`) is a table. Each row shows:
+  - a 24-pt cover, then the title and author;
+  - reading status, tags and render status;
+  - chapters, audio length and last activity.
+- **Above the table** are a search field (title or author) and four filter menus: Reading, Tags, Source and Show.
+  Next to them are Sort (Recently Added, Recently Opened, Title, Author, Render Status), Group by Status, and an
+  action bar for the selected books. The filters and sort live in `LibraryModel`.
+- **Apple Books entries** that haven't been imported yet are mixed into the same list.
+- **The sidebar** (`LibrarySidebar.swift`) lists Home, Rendering and Library, then the books with their covers.
+- A screenshot of the current Library is `results/app/studio-library-light.png`.
+
+**Why it's hard to find a book.** This is a guess from the screenshot, not the owner's words:
+- the covers are too small to recognize a book by;
+- most of each row goes to status columns;
+- two rows of controls sit above the list;
+- the Apple Books entries add rows.
+
+Confirm with the owner which of these is the real problem.
+
+### What to mirror from Books
+
+This is from memory of the Books app; check it against the current macOS before designing.
+- **A grid of large covers,** with the title and author under each one, and progress marked on the cover.
+- **Collections in the sidebar,** such as All, Want to Read, Finished, Books, Audiobooks and PDFs, plus the user's
+  own collections.
+- **View as Grid or as List,** with Sort by Recent, Title, Author or Manually.
+- **Search in the toolbar,** and a menu on each cover when you right-click it.
+
+### Sketch
+
+- **The grid is the default view,** and today's table stays as the List view, for bulk work on status, tags and the
+  render queue.
+- **Each cover** is big enough to recognize, with the title and author under it.
+  - Small badges on the cover show the render state: rendering %, queue position, needs attention, done.
+  - The reading status shows too.
+  - A book with no cover keeps today's generated `BookCover`.
+- **Sidebar collections replace most filter menus.** They map onto what already exists:
+  - reading status: To read, Reading, Finished;
+  - render state: Rendering or Queued, Needs Attention, Done (the books with audio);
+  - source: Imported, Apple Books;
+  - tags as the user's collections.
+- **Search** moves to the toolbar, and typing a title's first letters selects that book in the grid.
+- **A menu on each cover** has today's actions: Add to Render Queue, Set Status, Tags, Open, Show in Finder, Open in
+  Books, Remove or Delete. Selecting several books works in the grid too (⌘-click and ⇧-click).
+- **The app remembers** the view, the sort and the cover size between launches.
+
+### Settle these before building
+
+1. **What makes finding a book hard today,** in the owner's words: recognizing covers, too many Apple Books entries,
+   search, or the filters?
+2. **Grid only, or Grid and List.** The proposal is both: the table is still useful for bulk actions and render
+   details.
+3. **What goes in the sidebar and what stays a filter.**
+   - Whether tags become collections.
+   - How Apple Books entries that aren't imported yet appear: their own collection, or dimmed in All.
+   - Whether the sidebar's list of books stays.
+4. **What a cover shows:** which badges, and how many before it looks busy.
+5. **Large libraries.** Covers come from the book's own image (`APIClient.coverData`, `AppState.loadCover`) and
+   load as rows appear. Hypothesis: a grid of hundreds of Apple Books entries needs lazy loading and smaller cached
+   images. Measure with a demo library of about 500 books.
+
+### Rules and conflicts
+
+- **Logic in `LecternKit`.** Collections, sort and selection logic go in testable types (extend `LibraryModel`),
+  with Swift Testing tests. The views stay thin.
+- **The service shouldn't need to change;** the app already has the data. If it does change, the contract changes on
+  both sides.
+- **Screenshots.**
+  - Regenerate with `--demo --snapshot`, move the old `studio-library-*` images to `results/app/_archive/`, then run
+    `scripts/readme-images.sh`.
+  - Window snapshots can't draw the sidebar, so the sidebar collections need another way to check them.
+- **Accessibility.** Covers get VoiceOver labels, the grid works from the keyboard, and it's checked in light and
+  dark mode.
+- **Order of work.** Do this after the remote client is merged. Its unmerged parts change `LibraryView.swift` (about
+  70 lines), `LibraryModel.swift`, `LibrarySidebar.swift` and `HomeView.swift`.
