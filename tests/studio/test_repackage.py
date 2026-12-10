@@ -360,3 +360,57 @@ def test_repackaging_goes_after_renders_and_waits_paused_after_a_restart(studio)
     again = JobManager(services.store, services.runtime, services.settings, services.llm, manager.pipelines,
                        keep_awake=False)
     assert (again.job("j_rp2").status, again.job("j_rp2").pause_reason) == ("paused", "user")
+
+
+def test_a_repackage_waits_for_the_chapters_a_paused_render_still_packages(studio, monkeypatch):
+    """A new render of the book is paused while its chapter 1 is still packaged in the background. A repackage of
+    the book hands nothing out until that is done: two packagings of one chapter file at once would leave the last
+    rename's, maybe the old narration under the new render's record."""
+    from lectern.studio import pipelines
+
+    from .test_pipelines import _hold_packaging
+
+    services, manager, _ = studio
+    book, _first = _rendered_book(studio)           # packaged the old way: a repackage has work on every chapter
+    started, gate, _ = _hold_packaging(monkeypatch, "01")
+    held, lock, running, seen = pipelines.package_chapter_file, threading.Lock(), [], []
+
+    def tracked(paths, gaps, out, **kw):            # a pool thread: note what ran at once, never raise
+        if not Path(out).name.startswith("01"):
+            return held(paths, gaps, out, **kw)
+        with lock:
+            seen.append(f"start with {len(running)} running")
+            running.append(out)
+            if len(running) > 1:
+                gate.set()                          # a second writer: let both go (the test fails below)
+        try:
+            return held(paths, gaps, out, **kw)
+        finally:
+            with lock:
+                running.remove(out)
+                seen.append("end")
+
+    monkeypatch.setattr(pipelines, "package_chapter_file", tracked)
+    render, real_raise = manager.pipelines["render"], manager.pipelines["render"]._raise_failures
+
+    def raise_failures(job_id):                     # the render's job thread, at the start of every step
+        real_raise(job_id)
+        if "package:s01" in manager.job(job_id).done:
+            manager.pause(job_id)                   # chapter 1 handed out: the render pauses after this step
+
+    monkeypatch.setattr(render, "_raise_failures", raise_failures)
+    again = services.start_render(book.id, STYLE, None, None)
+    assert started.wait(20)
+    assert wait_done(manager, again.id, 60).status == "paused"
+    opener = threading.Timer(1.5, gate.set)         # late enough that a repackage that doesn't wait starts first
+    opener.start()
+    try:
+        job = wait_done(manager, services.start_repackage(book.id).id, 60)
+    finally:
+        opener.cancel()
+        gate.set()
+    assert job.status == "done", job.message
+    assert seen[:2] == ["start with 0 running", "end"] and "start with 1 running" not in seen, seen
+    newest = services.section_states(book.id)[0]["s01"]
+    assert newest["job_id"] == again.id
+    assert services.package_record(again.id, "s01")["encoding"] == audio_encoding()

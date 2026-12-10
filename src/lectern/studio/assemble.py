@@ -14,6 +14,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +35,8 @@ AAC_BITRATE = "128k"
 # Every ffmpeg that chapter packaging and the .m4b start runs at nice 10: free on an idle Mac, and
 # narration, OpenReader and the app go first when they want the cores.
 LOW_PRIORITY: tuple[str, ...] = ("nice", "-n", "10")
+# A chapter's temporary files older than this are left over from a service stopped while packaging it.
+STALE_PARTIAL_S = 3600
 
 
 def _low(cmd: list[str]) -> list[str]:
@@ -41,7 +44,18 @@ def _low(cmd: list[str]) -> list[str]:
 
 
 def _partial(out: Path) -> Path:
-    """A unique temporary name beside `out`: two packagings of one chapter may run at once."""
+    """A unique temporary name beside `out`: two packagings of one chapter may run at once. First removes the
+    ones of `out` untouched for `STALE_PARTIAL_S` (a running packaging writes to its own all along), and only
+    those: a stopped service leaves its temporary file behind, under a name no later run reuses."""
+    own = re.compile(re.escape(f".{out.stem}.") + "[0-9a-f]{8}" + re.escape(f".tmp{out.suffix}"))
+    try:
+        siblings = [p for p in out.parent.iterdir() if own.fullmatch(p.name)]
+    except OSError:
+        siblings = []
+    for p in siblings:
+        with contextlib.suppress(OSError):
+            if time.time() - p.stat().st_mtime > STALE_PARTIAL_S:
+                p.unlink()
     return out.with_name(f".{out.stem}.{secrets.token_hex(4)}.tmp{out.suffix}")
 
 
@@ -296,9 +310,11 @@ def chapter_chunks(paths: list[Path], layout: ChapterLayout, *, max_chunk: int =
     """The whole chapter as int16 chunks of at most `max_chunk` samples: unit 1, its pause, unit 2, …
     One ffmpeg decodes every unit (concat demuxer, 16-bit PCM: the units' own samples); the stream is
     cut back into units by `layout.counts`, and each pause is inserted as zeros."""
+    if max_chunk < 1:
+        raise ValueError(f"max_chunk must be at least 1, not {max_chunk}")
     with tempfile.TemporaryDirectory() as tmpdir, tempfile.TemporaryFile() as err:
         listing = Path(tmpdir) / "units.txt"
-        listing.write_text(_concat_listing(paths))
+        listing.write_text(_concat_listing(paths), encoding="utf-8")
         proc = subprocess.Popen(_low([ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe",
                                       "0", "-i", str(listing), "-f", "s16le", "-ac", "1", "pipe:1"]),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
@@ -447,7 +463,7 @@ def build_m4b(chapters: list[tuple[Path, str]], out: Path, *, title: str, author
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
         listing = tmp / "list.txt"
-        listing.write_text(_concat_listing([p for p, _ in chapters]))
+        listing.write_text(_concat_listing([p for p, _ in chapters]), encoding="utf-8")
         lines = [";FFMETADATA1", f"title={_ffmeta_escape(title)}", f"artist={_ffmeta_escape(author)}",
                  f"album={_ffmeta_escape(title)}", "genre=Audiobook"]
         if comment:
@@ -458,7 +474,7 @@ def build_m4b(chapters: list[tuple[Path, str]], out: Path, *, title: str, author
             lines += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={start}", f"END={end}", f"title={_ffmeta_escape(name)}"]
             start = end
         meta = tmp / "meta.txt"
-        meta.write_text("\n".join(lines) + "\n")
+        meta.write_text("\n".join(lines) + "\n", encoding="utf-8")
         cmd = [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
                "-i", str(listing), "-i", str(meta)]
         maps = ["-map", "0:a", "-map_metadata", "1", "-map_chapters", "1"]

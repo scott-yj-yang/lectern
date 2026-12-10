@@ -644,6 +644,14 @@ def _hold_packaging(monkeypatch, name_prefix, *, fail_once=None):
     return started, gate, calls
 
 
+def _waited(event: threading.Event, what: str, missed: list[str]) -> None:
+    """A test hook's bounded wait. It runs on the job's or a pool thread, where a raise may be swallowed, so a
+    timeout is also noted in `missed` (the test asserts it empty): the test never goes on in a simpler order."""
+    if not event.wait(20):
+        missed.append(what)
+        raise AssertionError(f"timed out waiting until {what}")
+
+
 def test_narration_goes_on_while_a_chapter_is_packaged(studio, monkeypatch):
     services, manager, tmp_path = studio
     started, gate, _ = _hold_packaging(monkeypatch, "01")
@@ -750,14 +758,25 @@ def test_resume_packages_a_narrated_chapter_that_was_never_packaged(studio):
 
 
 def test_deleting_a_book_waits_for_its_background_packaging(studio, monkeypatch):
+    """The chapter held in the background writes its record before the job is forgotten (a delete that did not
+    wait would forget it first, and the late record would bring the job's folder back)."""
     services, manager, tmp_path = studio
     started, gate, _ = _hold_packaging(monkeypatch, "01")
+    order, real_record, real_forget = [], services.write_package_record, manager.forget
+    monkeypatch.setattr(services, "write_package_record",
+                        lambda jid, sid, *a, **kw: (order.append(f"record {sid}"), real_record(jid, sid, *a, **kw))[1])
+    monkeypatch.setattr(manager, "forget", lambda jid: (order.append("forget"), real_forget(jid))[1])
     book = book_with(tmp_path, services.store)
     job = services.start_render(book.id, PLAIN, None, None)
     assert started.wait(20)
-    threading.Timer(0.5, gate.set).start()
-    services.delete_book(book.id)
-    time.sleep(0.5)
+    opener = threading.Timer(1.0, gate.set)     # late enough that a delete that doesn't wait forgets first
+    opener.start()
+    try:
+        services.delete_book(book.id)
+    finally:
+        opener.cancel()
+        gate.set()
+    assert order[:2] == ["record s01", "forget"], order
     assert not (services.store.root / "jobs" / job.id).exists()
 
 
@@ -768,19 +787,20 @@ def test_a_chapter_failing_after_the_last_check_fails_the_render_and_resume_fini
     services, manager, tmp_path = studio
     _started, gate, _ = _hold_packaging(monkeypatch, "02", fail_once="ffmpeg failed: boom")
     render, pool = manager.pipelines["render"], services.package_pool()
-    stored, handed = threading.Event(), threading.Event()
+    stored, handed, missed = threading.Event(), threading.Event(), []
     real_raise, real_event, real_wait = render._raise_failures, manager._event, pool.wait
 
     def raise_failures(job_id):                     # the job thread, at the start of every step
         real_raise(job_id)
         if "package:s02" in manager.job(job_id).done and not gate.is_set():    # package:m4b's first check
             gate.set()                  # chapter 2's packaging fails now ...
-            stored.wait(20)             # ... and its failure is kept before the step hands chapter 2 out
+            _waited(stored, "chapter 2's failure is kept", missed)     # ... before the step hands chapter 2 out
 
     def event(job, text):
         if text.startswith("Packaging chapter 2") and not handed.is_set():
             stored.set()
-            handed.wait(20)             # its task is still running while package:m4b hands chapter 2 out
+            # its task is still running while package:m4b hands chapter 2 out
+            _waited(handed, "package:m4b hands chapter 2 out", missed)
         return real_event(job, text)
 
     def wait(job_id, timeout=None):
@@ -793,6 +813,7 @@ def test_a_chapter_failing_after_the_last_check_fails_the_render_and_resume_fini
     book = book_with(tmp_path, services.store)
     before = len(FakeEngine.unit_calls)
     job = wait_done(manager, services.start_render(book.id, PLAIN, None, None).id, 60)
+    assert not missed, missed
     assert job.status == "failed" and "Packaging chapter 2 (s02) failed" in job.message, (job.status, job.message)
     manager.resume(job.id)
     job = wait_done(manager, job.id, 60)
@@ -808,7 +829,7 @@ def test_a_chapter_left_unpackaged_fails_the_render_and_resume_finishes_it(studi
     services, manager, tmp_path = studio
     _started, gate, _ = _hold_packaging(monkeypatch, "01", fail_once="ffmpeg failed: boom")
     render, pool = manager.pipelines["render"], services.package_pool()
-    pausing, stored, released = [], threading.Event(), threading.Event()
+    pausing, stored, released, missed = [], threading.Event(), threading.Event(), []
     real_raise, real_event, real_wait = render._raise_failures, manager._event, pool.wait
 
     def raise_failures(job_id):                     # the job thread, at the start of every step
@@ -820,7 +841,8 @@ def test_a_chapter_left_unpackaged_fails_the_render_and_resume_finishes_it(studi
     def event(job, text):
         if text.startswith("Packaging chapter 1") and not released.is_set():
             stored.set()
-            released.wait(20)           # still being reported when Resume hands chapter 1 out again
+            # still being reported when Resume hands chapter 1 out again
+            _waited(released, "Resume hands chapter 1 out again", missed)
         return real_event(job, text)
 
     def wait(job_id, timeout=None):
@@ -838,6 +860,7 @@ def test_a_chapter_left_unpackaged_fails_the_render_and_resume_finishes_it(studi
     assert stored.wait(20)
     manager.resume(job.id)
     job = wait_done(manager, job.id, 60)
+    assert not missed, missed
     assert job.status == "failed" and "Chapter 1 (s01) was not packaged" in job.message, (job.status, job.message)
     manager.resume(job.id)
     job = wait_done(manager, job.id, 60)

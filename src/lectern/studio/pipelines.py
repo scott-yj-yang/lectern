@@ -823,9 +823,10 @@ class StudioServices:
         return self.store.reingest_book(book_id)
 
     def delete_book(self, book_id: str, wait_s: float = 30.0) -> None:
-        """Cancel the book's jobs, wait (up to `wait_s`) until they and their background packaging have let go,
-        and remove the book with its takes, jobs and narrated units (finished audiobooks in the output folder
-        are left alone)."""
+        """Cancel the book's jobs, wait until they and their background packaging have let go, and remove the
+        book with its takes, jobs and narrated units (finished audiobooks in the output folder are left alone).
+        `wait_s` bounds the wait for the job thread and for the jobs' chapters in the packaging pool together;
+        a background rebuild of the book's .m4b (queued or running) is always waited for, however long it takes."""
         jobs = [j for j in self.manager.jobs() if j.book_id == book_id]
         for j in jobs:
             self.manager.cancel(j.id)
@@ -1447,7 +1448,8 @@ class RepackagePipeline:
     """A rendered book's chapter files and .m4b rebuilt from its stored narrated units with the current
     pauses (`chapter_gaps`, layout `PAUSE_LAYOUT`): one step per chapter (`repackage:{sid}`), then the
     .m4b (`repackage:m4b`). The first chapter step of a run hands every chapter not done yet to the
-    packaging pool (`[studio] package_workers` at once); each step then waits for its own chapter. Each
+    packaging pool (`[studio] package_workers` at once), once the book's other jobs (a paused render) have no
+    chapter left in the pool; each step then waits for its own chapter. Each
     chapter's newest rendered file is replaced in place (same path and tags, written to a temporary file
     first), then its package record says how it is laid out (and the gain it was measured at, reused next
     time), so the reader times it right. A chapter already laid out this way is left alone, so a resumed or
@@ -1477,6 +1479,11 @@ class RepackagePipeline:
         for i, sid in enumerate(sids):
             def chapter(c: JobContext, sid=sid, i=i):
                 if not handed:
+                    # Another job of the book (a paused render) may still package one of its chapters in the
+                    # background: two writers on one file, and the last rename wins. Wait for them first.
+                    for other in self.s.manager.jobs():
+                        if other.book_id == c.job.book_id and other.id != c.job.id:
+                            self.s.package_pool().wait(other.id)
                     for x in sids:
                         if f"repackage:{x}" not in c.job.done:
                             hand_out(c, x)

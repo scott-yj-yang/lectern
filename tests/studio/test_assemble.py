@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import subprocess
+import sys
+import time
 
 import numpy as np
 import pytest
@@ -252,6 +255,44 @@ def test_a_decode_failure_while_encoding_leaves_no_partial_file(tmp_path):
         package_chapter_file(paths, [0.1] * 3, out, title="t", album="a", artist="b",
                              previous={"loudness": first.loudness})
     assert out.read_bytes() == old and sorted(p.name for p in out.parent.iterdir()) == ["01.m4a"]
+
+def test_temporary_files_a_stopped_packaging_left_are_removed_after_an_hour(tmp_path):
+    """A service stopped mid-packaging leaves the chapter's unique temporary file behind: the next packaging of
+    that chapter removes its own ones over an hour old, and nothing else."""
+    paths, out = _units(tmp_path / "u"), tmp_path / "out" / "01 – One.m4a"
+    out.parent.mkdir()
+    old, fresh = out.parent / ".01 – One.0badf00d.tmp.m4a", out.parent / ".01 – One.5ca1ab1e.tmp.m4a"
+    others = [out.parent / name for name in (".02 – Two.0badf00d.tmp.m4a", "01 – One.0badf00d.tmp.m4a",
+                                             ".01 – One.tmp.m4a", ".01 – One.0badf00d.tmp.m4b", "notes.txt")]
+    for f in (old, fresh, *others):
+        f.write_bytes(b"partial")
+        if f is not fresh:
+            os.utime(f, (time.time() - 7200, time.time() - 7200))
+    package_chapter_file(paths, [0.1] * 3, out, title="t", album="a", artist="b")
+    assert sorted(p.name for p in out.parent.iterdir()) == sorted([out.name, fresh.name, *(o.name for o in others)])
+
+def test_a_chunk_size_below_one_is_refused(tmp_path):
+    paths = _units(tmp_path / "u", (0.3,))
+    with pytest.raises(ValueError):
+        next(chapter_chunks(paths, chapter_layout(paths, [0.1]), max_chunk=0))
+
+def test_the_listings_ffmpeg_reads_are_utf8_whatever_the_locale(tmp_path):
+    """The concat listing and the .m4b's metadata name the book's files and titles (en dash, accents); ffmpeg reads
+    them as UTF-8, also when the service runs under a locale that is not."""
+    folder = tmp_path / "Auteur – Été"
+    _units(folder)
+    script = ("import sys; from pathlib import Path\n"
+              "from lectern.studio.assemble import build_m4b, package_chapter_file\n"
+              "folder = Path(sys.argv[1]); ch = folder / '01 – Été.m4a'\n"
+              "package_chapter_file(sorted(folder.glob('*.flac')), [0.1] * 3, ch, title='t', album='a', artist='b')\n"
+              "build_m4b([(ch, 'Été – un')], folder / 'Auteur – Été.m4b', title='Été', author='Auteur')\n")
+    env = {**os.environ, "PYTHONUTF8": "0", "LC_ALL": "en_US.ISO8859-1"}
+    r = subprocess.run([sys.executable, "-c", script, str(folder)], env=env, capture_output=True, timeout=120)
+    assert r.returncode == 0, r.stderr.decode(errors="replace")[-600:]
+    info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-show_format", "-of", "json",
+                                      str(folder / "Auteur – Été.m4b")], capture_output=True, text=True).stdout)
+    assert [c["tags"]["title"] for c in info["chapters"]] == ["Été – un"]
+    assert info["format"]["tags"]["title"] == "Été"
 
 def test_packaging_runs_ffmpeg_at_low_priority(tmp_path, monkeypatch):
     from lectern.studio import assemble
