@@ -73,11 +73,73 @@ extension AppState {
     /// downloaded are read from the Studio again.
     func leftOffline() {
         offlineShown = false
+        Task { await flushPending() }   // what was changed offline goes first
         downloads?.resume()
         for (key, reading) in readings where !reading.isPlayable && readingProblems[key] == Self.notDownloaded {
             guard let (bookID, sectionID) = Self.readingParts(key) else { continue }
             Task { await loadReading(bookID: bookID, sectionID: sectionID) }
         }
+    }
+
+    // MARK: Changes made offline
+
+    /// An offline change of the items with these keys: `change` edits each (as the list shows it) and answers the
+    /// `PendingChange` to send later (its time is set here). Each is queued, then shown and saved with the store's library;
+    /// one that can't be queued is reported and left as it was. Items the library doesn't hold are skipped.
+    func recordOffline(_ keys: [String], _ change: (inout LibraryItem) -> PendingChange) {
+        guard let offline, let info = libraryInfo else { return }
+        let queue = PendingChanges(store: offline)
+        let now = Date().timeIntervalSince1970
+        var changed: [LibraryItem] = []
+        for key in keys {
+            guard var item = info.items.first(where: { $0.key == key && !$0.isListed }) else { continue }
+            var pending = change(&item)
+            pending.changedAt = now
+            do { try queue.append(pending) } catch {
+                Self.offlineLog.error("an offline change wasn't queued: \(String(describing: type(of: error)), privacy: .public)")
+                report(error)
+                continue
+            }
+            changed.append(item)
+        }
+        applyLibraryItems(changed)
+        saveLibraryItems(changed, to: offline)
+    }
+
+    /// Puts `items` (the Studio's records, or changes made offline) into the store's saved library, never as `stale`.
+    private func saveLibraryItems(_ items: [LibraryItem], to store: OfflineStore) {
+        guard !items.isEmpty, var saved = store.library() else { return }
+        for var item in items {
+            item.stale = false
+            if let i = saved.items.firstIndex(where: { $0.key == item.key }) { saved.items[i] = item }
+        }
+        saved.tags = Self.tags(of: saved.items)
+        do { try store.saveLibrary(saved) } catch {
+            Self.offlineLog.error("the library wasn't saved for offline: \(String(describing: type(of: error)), privacy: .public)")
+        }
+    }
+
+    /// Sends what was changed offline, in order, one PATCH each with the time it was made (`PendingChanges.flush`). The
+    /// Studio's answers go into the list and the store's library: where its record was changed later (`stale`) that
+    /// record wins, shown as it is. One flush at a time; an unreachable Studio keeps the rest queued.
+    public func flushPending() async {
+        guard let offline, !isPreview, !flushingPending else { return }
+        let queue = PendingChanges(store: offline)
+        guard !queue.load().isEmpty else { return }
+        flushingPending = true
+        defer { flushingPending = false }
+        let client = self.client
+        let generation = connectionGeneration
+        let answers = Answers()
+        _ = await queue.flush { change in
+            let item = try await client.patchLibrary(change.key, status: change.setsStatus ? .some(change.status) : nil,
+                                                     tags: change.tags, changedAt: change.changedAt)
+            answers.add(item)
+            return item
+        }
+        let items = answers.items.map { item -> LibraryItem in var i = item; i.stale = false; return i }
+        saveLibraryItems(items, to: offline)
+        if generation == connectionGeneration { applyLibraryItems(items) }   // another Studio since: not its list
     }
 
     // MARK: The store's library
@@ -225,4 +287,12 @@ extension AppState {
             }
         }
     }
+}
+
+/// The Studio's answers to a flush, collected by its `@Sendable` send closure.
+private final class Answers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [LibraryItem] = []
+    func add(_ item: LibraryItem) { lock.lock(); stored.append(item); lock.unlock() }
+    var items: [LibraryItem] { lock.lock(); defer { lock.unlock() }; return stored }
 }

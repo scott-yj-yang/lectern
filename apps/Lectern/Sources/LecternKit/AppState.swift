@@ -243,6 +243,8 @@ public final class AppState {
     @ObservationIgnored var storedDownloadBadges: [String: DownloadBadge] = [:]
     /// The store's library is what shows (`enterOffline`), until the Studio answers again (`leftOffline`).
     @ObservationIgnored var offlineShown = false
+    /// A flush of the changes made offline is under way (`flushPending`).
+    @ObservationIgnored var flushingPending = false
     /// Managers let go by a switch whose cancelled job may still be ending (`installOffline`); each leaves once idle.
     @ObservationIgnored var retiringDownloads: [DownloadManager] = []
     /// Going offline moved the selection off a book that isn't stored (`book`) onto `shown`: `book` is selected again
@@ -769,12 +771,7 @@ public final class AppState {
     public func markPlaybackStarted(bookID: String) async {
         guard libraryInfo != nil else { return }
         guard let next = LibraryModel.statusOnPlay(libraryItem(bookID: bookID)?.status) else { return }
-        if isPreview { return previewChange([bookID]) { $0.status = next } }
-        do {
-            applyLibraryItems([try await fromService { try await $0.setStatus(bookID, next) }])
-        } catch {
-            report(error)
-        }
+        await setReadingStatus(next, keys: [bookID])   // offline it is queued like any other change
     }
 
     /// The library items with these keys (books and listed books).
@@ -787,6 +784,10 @@ public final class AppState {
     public func setReadingStatus(_ status: ReadingStatus?, keys: [String]) async {
         guard !keys.isEmpty else { return }
         if isPreview { return previewChange(keys) { $0.status = status } }
+        if isOffline { return recordOffline(keys) { item in
+            item.status = status
+            return PendingChange(key: item.key, setsStatus: true, status: status, tags: nil, changedAt: 0)
+        } }
         do {
             if keys.count == 1 {
                 applyLibraryItems([try await fromService { try await $0.setStatus(keys[0], status) }])
@@ -812,6 +813,11 @@ public final class AppState {
                 for tag in add where !item.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { item.tags.append(tag) }
             }
         }
+        if isOffline { return recordOffline(keys) { item in
+            item.tags.removeAll { t in remove.contains { $0.caseInsensitiveCompare(t) == .orderedSame } }
+            for tag in add where !item.tags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) { item.tags.append(tag) }
+            return PendingChange(key: item.key, setsStatus: false, status: nil, tags: item.tags, changedAt: 0)
+        } }
         do {
             applyLibraryItems(try await fromService { try await $0.batchLibrary(keys: keys, status: .none, addTags: add, removeTags: remove) })
         } catch {
