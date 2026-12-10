@@ -455,6 +455,8 @@ public final class AppState {
                 enterOffline()            // a remote app without its Studio: the stored books
             } else if offlineShown, !isOffline, state.isReachable {
                 leftOffline()
+            } else if state.isReachable, !isOffline, isRemote {
+                Task { await flushPending() }   // changes an earlier run left queued (nothing to do when none)
             }
         case .problem(let message):
             if !connection.isReachable { handle(.connection(.polling)) }  // it answered

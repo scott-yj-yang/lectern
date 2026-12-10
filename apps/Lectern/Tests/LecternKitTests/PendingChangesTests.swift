@@ -68,6 +68,44 @@ import Testing
         #expect(await server.requests.count == 1)
     }
 
+    @Test func aQueueLeftByAnEarlierRunIsSentOnceTheStudioAnswers() async throws {
+        let server = StubServer(); try await server.on("PATCH /studio/library/b_off1", fixture: "library_item_stale")
+        let (s, store) = try offlineAppState(server)
+        try PendingChanges(store: store).append(change(100))
+        s.handle(.connection(.live))                     // reachable, never went offline
+        #expect(await eventually { PendingChanges(store: store).load().isEmpty })
+    }
+
+    @Test func anUnreadableQueueIsKeptAsideNotOverwritten() async throws {
+        let dir = tempDir(); let file = dir.appending(path: "pending.json")
+        try Data("{not json".utf8).write(to: file)
+        let pending = PendingChanges(url: file)
+        #expect(pending.load().isEmpty)
+        try pending.append(change(100))
+        let aside = dir.appending(path: "pending.json.corrupt")
+        #expect(try String(contentsOf: aside, encoding: .utf8) == "{not json")
+        #expect(try perms(aside) == 0o600)
+        #expect(pending.load().map(\.changedAt) == [100])
+    }
+
+    @Test func aRefusedChangeIsDroppedButAuthAndServerErrorsKeepTheQueue() async throws {
+        let pending = PendingChanges(url: tempDir().appending(path: "pending.json"))
+        try pending.append(change(100)); try pending.append(change(200))
+        let tries = Locked<[Double]>([])
+        let sent = await pending.flush { c in
+            tries.withLock { $0.append(c.changedAt) }
+            if c.changedAt == 100 { throw APIClientError.http(status: 400, message: "bad") }
+            return nil
+        }
+        #expect(sent == 2 && pending.load().isEmpty && tries.value == [100, 200])
+        for status in [401, 403, 500, 503] {
+            let q = PendingChanges(url: tempDir().appending(path: "pending.json"))
+            try q.append(change(1)); try q.append(change(2))
+            let n = await q.flush { _ in throw APIClientError.http(status: status, message: "no") }
+            #expect(n == 0 && q.load().map(\.changedAt) == [1, 2])
+        }
+    }
+
     @Test func aDeletedItemDropsItsChangeAndALostConnectionKeepsTheRest() async throws {
         let pending = PendingChanges(url: tempDir().appending(path: "pending.json"))
         for t in [100.0, 200, 300] { try pending.append(change(t)) }

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// One change made to a library item while the Studio was out of reach, kept until it can be sent.
 public struct PendingChange: Codable, Equatable, Sendable {
@@ -24,6 +25,7 @@ public struct PendingChange: Codable, Equatable, Sendable {
 /// writing it is serialized process-wide, so a change made while a flush is under way is kept.
 public struct PendingChanges: Sendable {
     private static let lock = NSLock()
+    private static let log = Logger(subsystem: "local.lectern.app", category: "offline")
 
     public let url: URL
 
@@ -39,7 +41,7 @@ public struct PendingChanges: Sendable {
 
     public func append(_ change: PendingChange) throws {
         Self.lock.lock(); defer { Self.lock.unlock() }
-        try write(read() + [change])
+        try write(readSettingAsideIfUnreadable() + [change])
     }
 
     /// Sends the queue as it is now, oldest first, with `send`. A change leaves the queue once the service answered it:
@@ -53,6 +55,8 @@ public struct PendingChanges: Sendable {
                 _ = try await send(change)
             } catch APIClientError.http(status: 404, _) {
                 // gone on the Studio: the change has nowhere to go
+            } catch APIClientError.http(status: let status, _) where Self.isPermanentRefusal(status) {
+                Self.log.error("a queued change was refused and dropped: status \(status, privacy: .public)")
             } catch {
                 return sent
             }
@@ -62,9 +66,15 @@ public struct PendingChanges: Sendable {
         return sent
     }
 
+    /// A 4xx that resending can't fix. Sign-in problems (401, 403) and timeouts or rate limits (408, 429) are not: those
+    /// keep the change.
+    private static func isPermanentRefusal(_ status: Int) -> Bool {
+        (400..<500).contains(status) && ![401, 403, 408, 429].contains(status)
+    }
+
     private func remove(_ change: PendingChange) {
         Self.lock.lock(); defer { Self.lock.unlock() }
-        var queue = read()
+        var queue = readSettingAsideIfUnreadable()
         guard let i = queue.firstIndex(of: change) else { return }
         queue.remove(at: i)
         try? write(queue)
@@ -72,6 +82,19 @@ public struct PendingChanges: Sendable {
 
     private func read() -> [PendingChange] {
         (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([PendingChange].self, from: $0) } ?? []
+    }
+
+    /// The queue; a file that is there but can't be decoded is first moved to `<name>.corrupt` (0600), not overwritten.
+    private func readSettingAsideIfUnreadable() -> [PendingChange] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        if let queue = try? JSONDecoder().decode([PendingChange].self, from: data) { return queue }
+        let aside = URL(fileURLWithPath: url.path + ".corrupt")
+        try? FileManager.default.removeItem(at: aside)
+        if rename(url.path, aside.path) == 0 {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: aside.path)
+            Self.log.error("the queue of offline changes was unreadable and was set aside")
+        }
+        return []
     }
 
     private func write(_ queue: [PendingChange]) throws {
