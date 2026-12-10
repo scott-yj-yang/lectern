@@ -76,6 +76,15 @@ class PackagingFailed(RuntimeError):
     step, so the job fails as before and Resume packages the chapter again."""
 
 
+def _failure(exc: BaseException) -> str:
+    """How a background packaging failure reads on the job and in the log: an OSError by its type, errno and
+    reason, without its file names (the book's folder and files carry its author and titles: invariant 4);
+    any other as `Type: message` (ffmpeg's messages hide the files, `assemble._hide`)."""
+    if isinstance(exc, OSError):
+        return f"{type(exc).__name__}: [Errno {exc.errno}] {exc.strerror}" if exc.errno else type(exc).__name__
+    return f"{type(exc).__name__}: {exc}"
+
+
 def _known(manager, job_id: str) -> bool:
     """Whether the manager still knows the job (False once its book was deleted: writing anything of it
     then would bring its removed folder back)."""
@@ -1181,9 +1190,10 @@ class RenderPipeline:
         self._failures_lock = threading.Lock()
 
     def _report(self, c: JobContext, key: str, message: str) -> None:
-        """A background failure (called while handling it): logged with ids only, kept for the job's next step
-        and shown on the job at once; only logged for a job the manager no longer knows (book deleted)."""
-        log.exception("job %s: background packaging (%s) failed", c.job.id, key)
+        """A background failure (`message` names its exception with `_failure`): logged with ids and that text
+        only (no traceback: its last line would name the file), kept for the job's next step and shown on the
+        job at once; only logged for a job the manager no longer knows (book deleted)."""
+        log.error("job %s: background packaging (%s) failed: %s", c.job.id, key, message)
         if not _known(self.s.manager, c.job.id):
             return
         with self._failures_lock:
@@ -1331,7 +1341,7 @@ class RenderPipeline:
             try:
                 rebuild_m4b(c, final=False)
             except Exception as exc:  # noqa: BLE001 - reported on the job, raised by its next step
-                self._report(c, "m4b", f"Updating the audiobook (.m4b) failed: {type(exc).__name__}: {exc}")
+                self._report(c, "m4b", f"Updating the audiobook (.m4b) failed: {_failure(exc)}")
 
         def package_task(c: JobContext, section: Section) -> None:
             # A pool thread, while the job thread narrates: never change the record's dicts in place (the job
@@ -1364,7 +1374,7 @@ class RenderPipeline:
                 save(c)
                 pool.rebuild(str(m4b), lambda: background_rebuild(c))
             except Exception as exc:  # noqa: BLE001 - reported on the job, raised by its next step
-                self._report(c, sid, f"Packaging chapter {n + 1} ({sid}) failed: {type(exc).__name__}: {exc}")
+                self._report(c, sid, f"Packaging chapter {n + 1} ({sid}) failed: {_failure(exc)}")
 
         def hand_out(c: JobContext, section: Section) -> None:
             # A failure kept for the chapter stays: this may return its still-running task, not a new one.

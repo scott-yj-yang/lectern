@@ -45,10 +45,26 @@ def _partial(out: Path) -> Path:
     return out.with_name(f".{out.stem}.{secrets.token_hex(4)}.tmp{out.suffix}")
 
 
-def _run(cmd: list[str], data: bytes | None = None) -> subprocess.CompletedProcess:
+def _hide(text: str, paths) -> str:
+    """ffmpeg's words without the files it was given: their folders and names carry the book's author and
+    title and the chapter's title, and the message reaches the job and the log (invariant 4). Each path, its
+    absolute form, its folder, its name and its folder's name (longer than 3 characters) read <file>,
+    longest first."""
+    names: set[str] = set()
+    for p in paths:
+        p = Path(p)
+        names |= {str(p), str(p.absolute()), str(p.parent), p.name, p.parent.name}
+    for name in sorted((n for n in names if len(n) > 3), key=len, reverse=True):
+        text = text.replace(name, "<file>")
+    return text
+
+
+def _run(cmd: list[str], data: bytes | None = None, hide=()) -> subprocess.CompletedProcess:
+    """`hide`: more files ffmpeg may name (besides every argument with a "/" in it but the program)."""
     r = subprocess.run(cmd, input=data, capture_output=True)
     if r.returncode != 0:
-        raise RuntimeError(f"ffmpeg failed: {r.stderr.decode(errors='replace')[-400:]}")
+        files = [*(a for a in cmd if "/" in a and a != ffmpeg_path()), *hide]
+        raise RuntimeError(f"ffmpeg failed: {_hide(r.stderr.decode(errors='replace'), files).strip()[-400:]}")
     return r
 
 
@@ -211,7 +227,8 @@ def encode_m4a(audio: np.ndarray, sr: int, out: Path, *, title: str, album: str,
     `gain_db` is given, apply one linear gain, then a peak limiter at -1.5 dBFS (loudnorm's dynamic
     mode drifted 1.2 dB on wide-range input). AAC 128 kb/s mono (`aac_encoder`)."""
     raw = np.ascontiguousarray(audio, dtype="<f4").tobytes()
-    head = [ffmpeg_path(), "-hide_banner", "-nostats", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0"]
+    head = [ffmpeg_path(), "-hide_banner", "-nostats", "-loglevel", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1",
+            "-i", "pipe:0"]
     if gain_db is None:
         gain_db = gain_for(integrated_loudness(audio, sr))
     out = Path(out)
@@ -269,9 +286,10 @@ def _concat_listing(paths: list[Path]) -> str:
                    for p in paths)
 
 
-def _stderr_tail(err) -> str:
+def _stderr_tail(err, paths) -> str:
+    """The end of ffmpeg's message, `paths` hidden (`_hide`) before it is cut: a cut can start inside a path."""
     err.seek(0)
-    return err.read().decode(errors="replace").strip()[-400:]
+    return _hide(err.read().decode(errors="replace"), paths).strip()[-400:]
 
 
 def chapter_chunks(paths: list[Path], layout: ChapterLayout, *, max_chunk: int = 1 << 20) -> Iterator[np.ndarray]:
@@ -292,7 +310,7 @@ def chapter_chunks(paths: list[Path], layout: ChapterLayout, *, max_chunk: int =
             if proc.poll() is None:
                 proc.kill()
             proc.wait()
-            return RuntimeError(f"ffmpeg failed: {_stderr_tail(err) or why}")
+            return RuntimeError(f"ffmpeg failed: {_stderr_tail(err, [*paths, listing]) or why}")
 
         try:
             for count, gap in zip(layout.counts, layout.gap_samples):
@@ -378,7 +396,7 @@ def _encode_stream(chunks: Iterator[np.ndarray], sr: int, out: Path, *, gain_db:
             except BrokenPipeError:
                 broken = True
             if proc.wait() != 0 or broken:
-                raise RuntimeError(f"ffmpeg failed: {_stderr_tail(err) or 'the encoder stopped reading'}")
+                raise RuntimeError(f"ffmpeg failed: {_stderr_tail(err, [out, tmp]) or 'the encoder stopped reading'}")
             tmp.replace(out)
         finally:
             chunks.close()
@@ -450,6 +468,7 @@ def build_m4b(chapters: list[tuple[Path, str]], out: Path, *, title: str, author
             cmd += ["-i", str(cover_path)]
             maps += ["-map", "2:v", "-c:v", "copy", "-disposition:v:0", "attached_pic"]
         partial = out.with_name(out.stem + ".tmp.m4b")
-        _run(_low(cmd + maps + ["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4", str(partial)]))
+        _run(_low(cmd + maps + ["-c:a", "copy", "-movflags", "+faststart", "-f", "mp4", str(partial)]),
+             hide=[p for p, _ in chapters])
         partial.replace(out)
     return out

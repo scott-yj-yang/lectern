@@ -4,6 +4,7 @@ through the real runtime's batch lane and the job manager."""
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 import subprocess
 import threading
@@ -699,6 +700,29 @@ def test_a_background_packaging_failure_fails_the_render_and_resume_finishes_it(
     assert [c["status"] for c in job.chapters] == ["done", "done"]
     assert len(FakeEngine.unit_calls) - before == 6             # every unit narrated once
     assert services.package_record(job.id, "s01")["loudness"]["method"] == "bs1770"
+
+
+@pytest.mark.parametrize("locked", ["output folder", "book folder"])
+def test_a_background_packaging_failure_names_no_title_or_path(studio, caplog, locked):
+    """Invariant 4. The output folder can't be written: the OSError names the book's folder (author – title). The
+    book's folder can't: ffmpeg names the chapter's file. Neither reaches the job's message, its events or the log."""
+    services, manager, tmp_path = studio
+    caplog.set_level(logging.DEBUG)
+    epub = make_epub(tmp_path, [("Chapter 1<br/>Secret Snow", [P1]), ("Chapter 2<br/>Secret Rain", [P2])],
+                     title="Secret Title", author="Secret Author", name="secret.epub")
+    book = services.store.import_book(epub)
+    output = tmp_path / "Audiobooks"
+    lock = output if locked == "output folder" else output / "Secret Author – Secret Title"
+    lock.mkdir(parents=True)
+    lock.chmod(0o500)
+    try:
+        job = wait_done(manager, services.start_render(book.id, PLAIN, None, None).id, 60)
+    finally:
+        lock.chmod(0o700)
+    assert job.status == "failed" and job.message.startswith("PackagingFailed: Packaging chapter"), job.message
+    assert "Permission denied" in job.message
+    for text in [job.message, *(e["text"] for e in job.events), caplog.text]:
+        assert "Secret" not in text and str(tmp_path) not in text, text
 
 
 def test_resume_packages_a_narrated_chapter_that_was_never_packaged(studio):

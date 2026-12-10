@@ -275,6 +275,50 @@ def test_counting_a_unit_without_a_length_also_runs_at_low_priority(tmp_path, mo
     assert unit_info(path) == (int(SR * 0.5), SR)
     assert seen and all(tuple(c[:3]) == LOW_PRIORITY for c in seen)
 
+def test_an_ffmpeg_failure_names_no_book_folder_or_chapter_file(tmp_path):
+    """Invariant 4: ffmpeg's message reaches the job and the log, and the book's folder and files are named after
+    its author, title and chapter titles: they read <file>."""
+    paths = _units(tmp_path / "u")
+    folder = tmp_path / "Audiobooks" / "Secret Author – Secret Title"
+    first = folder / "01 – Secret Opening.m4a"
+    package_chapter_file(paths, [0.1] * 3, first, title="Secret Opening", album="Secret Title", artist="Secret Author")
+    folder.chmod(0o500)
+    try:
+        tries = [lambda: package_chapter_file(paths, [0.1] * 3, folder / "03 – Secret Chapter.m4a",
+                                              title="Secret Chapter", album="Secret Title", artist="Secret Author",
+                                              track=3),
+                 lambda: build_m4b([(first, "Secret Opening")], folder / "Secret Author – Secret Title.m4b",
+                                   title="Secret Title", author="Secret Author"),
+                 lambda: encode_m4a(tone(1.0), SR, folder / "take.m4a", title="Secret Chapter", album="Secret Title",
+                                    artist="Secret Author")]
+        for attempt in tries:
+            with pytest.raises(RuntimeError) as failed:
+                attempt()
+            said = str(failed.value)
+            assert said.startswith("ffmpeg failed") and "Permission denied" in said, said
+            assert "Secret" not in said and str(tmp_path) not in said, said
+    finally:
+        folder.chmod(0o700)
+
+
+def test_every_ffmpeg_of_packaging_and_takes_reports_errors_only(tmp_path, monkeypatch):
+    """At ffmpeg's default level its message lists the input and output tags (album = the book's title, artist =
+    its author) before the error."""
+    from lectern.studio import assemble
+    paths = _units(tmp_path / "u")
+    assemble.aac_encoder()
+    seen, popen, run = [], subprocess.Popen, subprocess.run
+    monkeypatch.setattr(assemble.subprocess, "Popen", lambda cmd, *a, **k: (seen.append(list(cmd)), popen(cmd, *a, **k))[1])
+    monkeypatch.setattr(assemble.subprocess, "run", lambda cmd, *a, **k: (seen.append(list(cmd)), run(cmd, *a, **k))[1])
+    package_chapter_file(paths, [0.1] * 3, tmp_path / "1.m4a", title="t", album="a", artist="b")
+    encode_m4a(tone(1.0), SR, tmp_path / "take.m4a", title="t", album="a", artist="b")
+    build_m4b([(tmp_path / "1.m4a", "One")], tmp_path / "b.m4b", title="B", author="A")
+    ffmpegs = [c for c in seen if ffmpeg_path() in c]
+    assert len(ffmpegs) >= 4
+    for cmd in ffmpegs:
+        assert "-loglevel" in cmd and cmd[cmd.index("-loglevel") + 1] == "error", cmd
+
+
 def test_extra_samples_fail_and_a_consumer_that_stops_early_leaves_no_decoder(tmp_path, monkeypatch):
     from dataclasses import replace
     from lectern.studio import assemble
