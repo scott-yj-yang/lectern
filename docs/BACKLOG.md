@@ -80,10 +80,13 @@ These come from reading the code. None has been tested on a Chinese book.
 
 This is a sketch, not a plan.
 
-- **A `language` field on the book.**
-  - Python side, with a pytest API test.
-  - Swift model with lenient decoding (older books don't have the field), with a decoding test.
-  - A line in `docs/AUDIOBOOKS.md`.
+- **Use the book's `language` field.**
+  - Book records already have one: EPUB import reads it from `dc:language` (`ingest.py:437`), and PDF import always
+    sets `"en"` (`ingest.py:591`). Nothing uses it yet for counting or splitting.
+  - Fill it in properly for PDFs.
+  - Let the Studio override it. If that changes the `/studio` contract, change both sides: the Python side with a
+    pytest test, and the Swift model with lenient decoding and a decoding test.
+  - Add a line to `docs/AUDIOBOOKS.md`.
 - **One counting helper,** for example `count_units(text, language)`, that returns words or CJK characters.
   Everything that now counts words with `.split()` calls it instead.
 - **CJK sentence splitting.**
@@ -95,3 +98,118 @@ This is a sketch, not a plan.
   - Whisper is told the book's language;
   - Chinese is scored by character error rate.
 - **A short Chinese test book** that runs through ingest, then the render plan, then estimates, then sentence spans.
+
+## Paper reading: narrate the main text of an academic paper
+
+*Requested on 2026-12-09.* The idea:
+1. Upload a paper's PDF.
+2. Let the local LLM pick out the main text.
+3. Narrate it with Drama 3.
+
+The narration should follow the paper's own words closely and skip the figures. Today, the paper's formatting and its
+figures make the reading much worse.
+
+### Why it's hard today
+
+Papers already import as PDF books (`ingest_pdf`, `src/lectern/studio/ingest.py:470`), but that importer was built for
+books.
+
+**Reading order.** It takes text blocks in the order PyMuPDF returns them, with no handling of columns. A
+two-column page may come out interleaved. Hypothesis: this depends on how each PDF was made; it hasn't been measured.
+
+**What it keeps.** It drops image blocks but keeps every text block, so it also reads:
+- text drawn inside figures: axis labels, panel letters, legends;
+- figure and table captions, and table cells;
+- footnotes, author affiliations and email addresses;
+- line numbers in preprints;
+- journal, DOI and preprint-server lines that its header and footer rule misses. That rule only removes lines in the
+  top or bottom 8% of the page that repeat on at least half the pages.
+
+**Headings.** They are found by font size, but papers often set section headings at body size, in bold or small caps.
+
+**Clutter inside real sentences:**
+- citations such as `[12]` or `(Smith et al., 2020)`;
+- figure references such as `(Fig. 2B)`;
+- equations, and superscript footnote marks.
+
+### Rules it must keep
+
+- **The paper's words never change (invariant 3).**
+  - The LLM labels the extracted text; it never writes text. Labels include: main text, heading, caption, text
+    inside a figure, table, footnote, references, front matter.
+  - The text that's read is copied from the PDF by code, and every span kept is checked to be verbatim in the PDF
+    text, as takes check `fidelity_ok`.
+  - Inline clutter is skipped by marking spans to skip over unchanged text, the way cues are offsets
+    (`studio/cues.py`), not by rewriting sentences.
+- **One big model at a time (invariant 2).** Extraction loads the LLM and unloads it before Drama 3 narrates, as
+  enrichment does now.
+- **Zotero first (invariant 1).** This is Studio batch work, on the batch lane.
+- **Resumable (invariant 6).** Extraction is a job step with a stable key; a failure can be resumed, never terminal.
+- **Privacy and offline (invariants 4 and 5).** Logs never contain the paper's text. Downloading a new model needs
+  the owner's OK.
+
+### Settle these before building
+
+1. **What gets read, by default and as options.**
+   - Title, abstract, section headings and the main sections are read.
+   - Text inside figures is skipped.
+   - Captions: skip them; read them where they sit; or read each one after the paragraph that first cites its
+     figure? The owner said to skip "some of the figure", so which parts are kept is their call.
+   - Tables are skipped. Maybe their captions are read.
+   - Inline citations and figure references: skipped by default?
+   - Equations: skip them, or read simple inline math?
+   - Footnotes: skip them, or read each at the end of its paragraph?
+   - References, acknowledgements, author contributions, funding, competing interests and data availability are left
+     out by default; the chapter picker can bring them back. Methods and supplementary material are the owner's
+     choice.
+2. **What the LLM sees.**
+   - Either text with layout features (page, position, font size, bold), or page images given to a vision model.
+   - Which local model, whether it fits in memory and time, and whether it needs a download.
+3. **What the LLM labels.** PyMuPDF blocks are cheap, but one block can mix a caption with body text. Labelling
+   lines or sentences is the alternative.
+4. **Who orders columns.**
+   - Either code fixes the reading order and the LLM only labels, or the LLM orders blocks too.
+   - If the LLM orders them, check that every kept block appears exactly once.
+5. **A review step before rendering.**
+   - The reader would show the extracted text with skipped parts visible, and a block could be switched in or out.
+   - The Studio already has a reader and a chapter picker to build on.
+6. **Where papers come from.** A file upload in the Studio, `lectern studio import`, or (later) straight from a
+   Zotero item.
+7. **How to measure "follows the main text closely".**
+   - Build a small set of papers with the main text marked by hand. Use open-access papers for anything that's
+     committed.
+   - Score how much of the main text is kept and how much of what's kept is main text, and count the words read
+     from figures and captions.
+   - Compare against today's `ingest_pdf`. Claim nothing better without these numbers.
+
+### Baselines to compare against
+
+The chosen direction is the local LLM. These are for measuring it against, not instead of it unless the numbers say so:
+- Better layout rules with no LLM: column detection, captions found by "Figure N", and stripping line numbers. This
+  is cheaper and deterministic; the LLM may only be needed for what the rules miss.
+- A dedicated parser for scientific PDFs, such as GROBID, which separates the body, figures and references. Installing
+  it is a new download and needs the owner's OK.
+
+### The work, roughly
+
+This is a sketch, not a plan.
+
+- **A paper importer,** either `ingest_paper` or a paper option on `ingest_pdf`.
+  - It extracts blocks with their page, position and font features.
+  - Then cleanup by code: headers and footers, line numbers, hyphenation, column order.
+- **An extraction step in the pipeline.**
+  - The LLM labels blocks in page-sized windows, returning JSON that matches a schema (through `studio/llm.py`).
+  - The labels are applied by code and checked.
+- **Skip spans for inline clutter.** Regular expressions catch citations and figure references first; the LLM labels
+  what's left. The spans are stored as offsets.
+- **Sections.**
+  - Paper sections are built from the labelled headings and become the "chapters".
+  - Each kind of section is included or left out by default.
+- **Review in the app.**
+  - Skipped text is shown dimmed and can be switched per block.
+  - API changes are made on both sides: Python, Swift with lenient decoding, and docs.
+- **A benchmark,** `bench/paper_extract.py`, with results in `results/`.
+- **Tests.**
+  - Test PDFs are generated in the tests with PyMuPDF: two columns, a figure with text inside it, a caption,
+    citations and line numbers.
+  - The tests use a fake LLM and stay hermetic.
