@@ -121,6 +121,10 @@ struct ServiceMenu<Label: View>: View {
                 Button("Open Log") { ServiceControl.openLog() }
                 Divider()
             }
+            if state.isRemote {
+                Toggle("Work Offline", isOn: Binding(get: { state.workOffline }, set: { state.setWorkOffline($0) }))
+                Divider()
+            }
             Button("Quit Lectern") { NSApp.terminate(nil) }
                 .help("The service keeps running. Open “Lectern” again from Spotlight or ~/Applications.")
         } label: {

@@ -81,6 +81,30 @@ extension AppState {
         }
     }
 
+    // MARK: Download actions (the book menu, Settings)
+
+    /// Deletes a book's stored copy (and cancels its downloads); offline, it leaves the Library with it.
+    public func removeDownload(bookID: String) {
+        guard let downloads else { return }
+        do { try downloads.remove(bookID: bookID) } catch { report(error) }
+        afterRemoving()
+    }
+
+    /// "Remove All Downloads…": every stored book, and what is queued.
+    public func removeAllDownloads() {
+        guard let downloads, let offline else { return }
+        for id in offline.bookIDs() {
+            do { try downloads.remove(bookID: id) } catch { report(error) }
+        }
+        afterRemoving()
+    }
+
+    private func afterRemoving() {
+        guard let offline else { return }
+        if isOffline { showStoredLibrary(offline) }   // the removed books leave the offline Library
+        refreshDownloadState()
+    }
+
     // MARK: Changes made offline
 
     /// An offline change of the items with these keys: `change` edits each (as the list shows it) and answers the

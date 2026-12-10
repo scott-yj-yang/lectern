@@ -36,6 +36,10 @@ struct BookActionsMenu: View {
                     .disabled(BookFiles.m4b(book) == nil)
             }
         }
+        if state.isRemote, books.count == 1, listed.isEmpty, let book = books.first {
+            Divider()
+            downloadItems(for: book)
+        }
         if state.libraryInfo != nil {
             Divider()
             ReadingStatusMenu(keys: bookIDs)
@@ -53,6 +57,23 @@ struct BookActionsMenu: View {
                 state.requestDelete(bookIDs: books.map(\.id))
             }
             .disabled(books.isEmpty)
+        }
+    }
+}
+
+extension BookActionsMenu {
+    /// Another Mac: keep the book for offline reading, update it when the Studio re-rendered chapters, or remove it.
+    @ViewBuilder fileprivate func downloadItems(for book: Book) -> some View {
+        let badge = state.downloadBadges[book.id]
+        if badge == nil {
+            Button("Download for Offline") { state.downloads?.downloadBook(book.id) }
+                .disabled(state.isOffline)
+        } else {
+            if case .updateAvailable? = badge {
+                Button("Update Download") { state.downloads?.update(book) }
+                    .disabled(state.isOffline)
+            }
+            Button("Remove Download") { state.removeDownload(bookID: book.id) }
         }
     }
 }

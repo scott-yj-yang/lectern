@@ -267,6 +267,37 @@ gone, because the files are on the Studio.
   "paste it again" copy), and a lost connection says the Studio isn't answering.
 - **When the Studio doesn't answer** the app says so by name and offers **Retry**.
 
+### Offline library
+
+From another Mac the app can keep books for offline use, so the Read page, the Library and the audio work with no
+connection to the Studio.
+
+- **What is stored, and where.** A downloaded book keeps its stored copy (chapters and metadata), the original pages
+  with their styles and images, every section's cleaned-up text and its cover; each downloaded chapter adds its
+  audio file and the reading that times it. Everything is in
+  `~/Library/Application Support/Lectern/Offline/<server-key>/<book_id>/` (folders 0700, files 0600), one folder per
+  Studio address, so another Studio never mixes in. Settings › **Downloads** shows the total.
+- **Download for Offline.** The book menu (Library rows, Home, the sidebar) has **Download for Offline** for a book
+  that is not stored, **Update Download** when chapters changed on the Studio, and **Remove Download**. It downloads
+  the book itself; chapters are separate.
+- **Per chapter.** The Chapters tab has an *Offline* column: a download button on each rendered chapter, a progress
+  ring while it comes, its size once stored. **Download All Rendered** in the footer fetches every rendered chapter
+  not stored yet. Downloads run one at a time, queue across launches, and go on when the Studio answers again.
+- **Update available.** A book or chapter shows **Update available** when the Studio re-rendered a stored chapter
+  (another render) or repackaged it (same render, another length). The old copy keeps playing until the new one
+  replaces it. Offline nothing shows as stale: the Studio's renders are not known.
+- **Work Offline** (Settings › Downloads, and the panel's ••• menu): the app stops talking to the Studio, pauses
+  downloads and shows only the downloaded books (the Library's **Downloaded** filter does the same while online).
+  The app also goes offline by itself when the Studio does not answer. Tune, Render and Rendering say **Needs the
+  Studio**; Read, the original pages and the stored chapters' audio work.
+- **Changes sync on reconnect.** A reading status or tag changed offline is queued and sent when the Studio answers,
+  in order, with the time it was made. Last write wins: if the Studio's record was changed later, its record is
+  kept and the app shows it.
+- **The listening position stays per Mac.** Where you stopped is kept on this Mac only; it is not sent to the Studio
+  or to your other Macs.
+- **Remove All Downloads…** (Settings › Downloads) deletes everything stored for this Studio, after asking. The
+  Studio keeps its books.
+
 ### Remote access and error codes
 
 The Studio's API (`/studio`) answers this Mac with the API token, and another Mac only through

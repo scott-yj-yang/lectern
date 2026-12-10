@@ -16,6 +16,7 @@ public struct SettingsView: View {
     /// Where the connection setting is kept (previews get a suite in the temp folder, never this Mac's settings).
     private let defaults: UserDefaults
     @State private var scanning = false
+    @State private var confirmingRemoveAll = false
 
     public init() { defaults = .standard }
 
@@ -66,6 +67,7 @@ public struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if state.isRemote { downloadsSection }
             connectionSection
             if draft.prefs != nil {
                 HStack {
@@ -180,6 +182,32 @@ public struct SettingsView: View {
         panel.canCreateDirectories = true
         panel.directoryURL = URL(fileURLWithPath: (path.wrappedValue as NSString).expandingTildeInPath)
         if panel.runModal() == .OK, let url = panel.url { path.wrappedValue = abbreviateHome(url.path) }
+    }
+
+    // MARK: - Downloads
+
+    /// Another Mac: what is stored for offline reading, Work Offline, and removing it all.
+    private var downloadsSection: some View {
+        Section("Downloads") {
+            LabeledContent("Stored on this Mac") {
+                Text(Format.bytes(state.downloadsTotalBytes)).monospacedDigit()
+            }
+            Toggle(isOn: Binding(get: { state.workOffline }, set: { state.setWorkOffline($0) })) {
+                Text("Work Offline")
+                Text("Stops talking to the Studio and pauses downloads; the books you downloaded still read and play.")
+            }
+            HStack {
+                Spacer()
+                Button("Remove All Downloads…", role: .destructive) { confirmingRemoveAll = true }
+                    .disabled(state.downloadsTotalBytes == 0 && state.downloadBadges.isEmpty)
+            }
+        }
+        .confirmationDialog("Remove all downloads?", isPresented: $confirmingRemoveAll) {
+            Button("Remove All Downloads", role: .destructive) { state.removeAllDownloads() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The books and chapter audio stored on this Mac are deleted. The Studio keeps everything; you can download again.")
+        }
     }
 
     // MARK: - Connection
