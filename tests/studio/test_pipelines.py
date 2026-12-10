@@ -4,14 +4,17 @@ through the real runtime's batch lane and the job manager."""
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 import subprocess
+import threading
 import time
 
 import pytest
 from conftest import FakeEngine
 
 from lectern.runtime import Runtime
+from lectern.studio.assemble import audio_encoding
 from lectern.studio.cues import Cue
 from lectern.studio.jobs import JobManager
 from lectern.studio.pipelines import (AlignPipeline, CalibratePipeline, RenderPipeline, RepackagePipeline,
@@ -462,12 +465,19 @@ def test_the_m4b_grows_after_every_chapter(studio, monkeypatch):
     is rebuilt as soon as each chapter is packaged, and says it is incomplete until it isn't."""
     from lectern.studio import pipelines
 
-    calls = []
+    calls, lock, running, peak = [], threading.Lock(), [0], [0]
     real = pipelines.build_m4b
 
     def spy(chapters, out, **kw):
-        calls.append((len(chapters), kw.get("comment")))
-        return real(chapters, out, **kw)
+        with lock:
+            calls.append((len(chapters), kw.get("comment")))
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        try:
+            return real(chapters, out, **kw)
+        finally:
+            with lock:
+                running[0] -= 1
 
     monkeypatch.setattr(pipelines, "build_m4b", spy)
     services, manager, tmp_path = studio
@@ -476,8 +486,12 @@ def test_the_m4b_grows_after_every_chapter(studio, monkeypatch):
                                 ["s01", "s02"], None)
     job = wait_done(manager, job.id, timeout=60)
     assert job.status == "done", job.message
-    assert [n for n, _ in calls] == [1, 2, 2]               # after chapter 1, after chapter 2, final
-    assert calls[0][1] == "Rendering: 1 of 2 chapters" and calls[-1][1] is None
+    # Rebuilt in the background after each chapter (coalesced: requests during a rebuild make one more),
+    # then once more, synchronously, at the end. A background rebuild that runs once chapter 2 is in place
+    # sees the book complete, so it has no comment.
+    assert calls[-1] == (2, None) and len(calls) >= 2, calls
+    assert all(c in ((1, "Rendering: 1 of 2 chapters"), (2, None)) for c in calls[:-1]), calls
+    assert peak[0] == 1                                     # never two builds of the .m4b at once
     m4b = Path(job.output["m4b"])
     tags = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_format", "-of", "json", str(m4b)],
                                      capture_output=True, text=True).stdout)["format"]["tags"]
@@ -604,3 +618,252 @@ def test_word_timings_backfill_a_take_of_sentences(studio):
     seg = services.align_take(data["id"])["segments"][0]
     assert seg["text"] == " ".join(P3_SENTENCES[2:])
     assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == seg["text"].split()
+
+
+# ---- renders package in the background (2026-12-09-fast-packaging-design.md) --------------------
+
+def _hold_packaging(monkeypatch, name_prefix, *, fail_once=None):
+    """Holds the packaging of chapter files whose name starts with `name_prefix` until `gate` is set
+    (then, with `fail_once`, the first such call fails); the others are packaged as usual."""
+    from lectern.studio import pipelines
+
+    started, gate, calls, real = threading.Event(), threading.Event(), [], pipelines.package_chapter_file
+
+    def spy(paths, gaps, out, **kw):
+        name = Path(out).name
+        calls.append(name)
+        if name.startswith(name_prefix):
+            started.set()
+            if not gate.wait(20):
+                raise RuntimeError("the gate was never opened")
+            if fail_once is not None and sum(1 for c in calls if c.startswith(name_prefix)) == 1:
+                raise RuntimeError(fail_once)
+        return real(paths, gaps, out, **kw)
+
+    monkeypatch.setattr(pipelines, "package_chapter_file", spy)
+    return started, gate, calls
+
+
+def _waited(event: threading.Event, what: str, missed: list[str]) -> None:
+    """A test hook's bounded wait. It runs on the job's or a pool thread, where a raise may be swallowed, so a
+    timeout is also noted in `missed` (the test asserts it empty): the test never goes on in a simpler order."""
+    if not event.wait(20):
+        missed.append(what)
+        raise AssertionError(f"timed out waiting until {what}")
+
+
+def test_narration_goes_on_while_a_chapter_is_packaged(studio, monkeypatch):
+    services, manager, tmp_path = studio
+    started, gate, _ = _hold_packaging(monkeypatch, "01")
+    book = book_with(tmp_path, services.store)
+    before = len(FakeEngine.unit_calls)
+    job = services.start_render(book.id, PLAIN, None, None)
+    assert started.wait(20)
+    deadline = time.monotonic() + 20       # chapter 2 is narrated while chapter 1 is held
+    while not any(c["text"].startswith("Chapter 2") for c in FakeEngine.unit_calls[before:]):
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    ch = manager.job(job.id).chapters[0]
+    assert (ch["status"], ch["progress"]) == ("running", 1.0)
+    assert services.package_record(job.id, "s01") is None
+    gate.set()
+    job = wait_done(manager, job.id, 60)
+    assert job.status == "done", job.message
+    assert [c["status"] for c in job.chapters] == ["done", "done"]
+    assert all(Path(c["file"]).exists() and services.package_record(job.id, c["section_id"]) for c in job.chapters)
+
+
+def test_a_chapter_is_marked_done_only_after_its_file_and_record(studio, monkeypatch):
+    services, manager, tmp_path = studio
+    folder = tmp_path / "Audiobooks" / "A. Writer – Test Book"
+    names = {"s01": "01 – Snow.m4a", "s02": "02 – Rain.m4a"}
+    seen, problems, real = [], [], services.write_package_record
+
+    def spy(job_id, section_id, *a, **kw):          # a pool thread: note problems, never raise
+        seen.append(section_id)
+        ch = next(c for c in manager.job(job_id).chapters if c["section_id"] == section_id)
+        if not (folder / names[section_id]).exists() or ch["status"] == "done":
+            problems.append((section_id, ch["status"]))
+        return real(job_id, section_id, *a, **kw)
+
+    monkeypatch.setattr(services, "write_package_record", spy)
+    book = book_with(tmp_path, services.store)
+    job = wait_done(manager, services.start_render(book.id, PLAIN, None, None).id, 60)
+    assert problems == []
+    assert sorted(seen) == ["s01", "s02"] and job.status == "done", job.message
+
+
+def test_a_background_packaging_failure_fails_the_render_and_resume_finishes_it(studio, monkeypatch):
+    services, manager, tmp_path = studio
+    started, gate, _ = _hold_packaging(monkeypatch, "01", fail_once="ffmpeg failed: boom")
+    gate.set()
+    book = book_with(tmp_path, services.store)
+    before = len(FakeEngine.unit_calls)
+    job = wait_done(manager, services.start_render(book.id, PLAIN, None, None).id, 60)
+    assert job.status == "failed" and job.message.startswith("PackagingFailed") and "boom" in job.message
+    assert any("Packaging chapter 1 (s01) failed" in e["text"] for e in job.events)
+    manager.resume(job.id)
+    job = wait_done(manager, job.id, 60)
+    assert job.status == "done", job.message
+    assert [c["status"] for c in job.chapters] == ["done", "done"]
+    assert len(FakeEngine.unit_calls) - before == 6             # every unit narrated once
+    assert services.package_record(job.id, "s01")["loudness"]["method"] == "bs1770"
+
+
+@pytest.mark.parametrize("locked", ["output folder", "book folder"])
+def test_a_background_packaging_failure_names_no_title_or_path(studio, caplog, locked):
+    """Invariant 4. The output folder can't be written: the OSError names the book's folder (author – title). The
+    book's folder can't: ffmpeg names the chapter's file. Neither reaches the job's message, its events or the log."""
+    services, manager, tmp_path = studio
+    caplog.set_level(logging.DEBUG)
+    epub = make_epub(tmp_path, [("Chapter 1<br/>Secret Snow", [P1]), ("Chapter 2<br/>Secret Rain", [P2])],
+                     title="Secret Title", author="Secret Author", name="secret.epub")
+    book = services.store.import_book(epub)
+    output = tmp_path / "Audiobooks"
+    lock = output if locked == "output folder" else output / "Secret Author – Secret Title"
+    lock.mkdir(parents=True)
+    lock.chmod(0o500)
+    try:
+        job = wait_done(manager, services.start_render(book.id, PLAIN, None, None).id, 60)
+    finally:
+        lock.chmod(0o700)
+    assert job.status == "failed" and job.message.startswith("PackagingFailed: Packaging chapter"), job.message
+    assert "Permission denied" in job.message
+    for text in [job.message, *(e["text"] for e in job.events), caplog.text]:
+        assert "Secret" not in text and str(tmp_path) not in text, text
+
+
+def test_resume_packages_a_narrated_chapter_that_was_never_packaged(studio):
+    services, manager, tmp_path = studio
+    book = book_with(tmp_path, services.store)
+    job = wait_done(manager, services.start_render(book.id, PLAIN, None, None).id, 60)
+    assert job.status == "done", job.message
+    path = Path(job.chapters[0]["file"])
+    # the state a crash leaves: hand-off recorded, no file, no record, chapter running, book not finished
+    path.unlink()
+    (services.store.root / "jobs" / job.id / "package" / "s01.json").unlink()
+    job.chapters[0] = {k: v for k, v in job.chapters[0].items() if k not in ("file", "finished_at")} | {"status": "running"}
+    job.done.remove("package:m4b")
+    job.status, job.pause_reason = "paused", "user"
+    calls = len(FakeEngine.unit_calls)
+    manager.resume(job.id)
+    job = wait_done(manager, job.id, 60)
+    assert job.status == "done", job.message
+    assert job.chapters[0]["status"] == "done" and path.exists()
+    assert services.package_record(job.id, "s01")["encoding"] == audio_encoding()
+    assert len(FakeEngine.unit_calls) == calls
+    marks = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "json", job.output["m4b"]],
+                                      capture_output=True, text=True).stdout)["chapters"]
+    assert len(marks) == 2
+
+
+def test_deleting_a_book_waits_for_its_background_packaging(studio, monkeypatch):
+    """The chapter held in the background writes its record before the job is forgotten (a delete that did not
+    wait would forget it first, and the late record would bring the job's folder back)."""
+    services, manager, tmp_path = studio
+    started, gate, _ = _hold_packaging(monkeypatch, "01")
+    order, real_record, real_forget = [], services.write_package_record, manager.forget
+    monkeypatch.setattr(services, "write_package_record",
+                        lambda jid, sid, *a, **kw: (order.append(f"record {sid}"), real_record(jid, sid, *a, **kw))[1])
+    monkeypatch.setattr(manager, "forget", lambda jid: (order.append("forget"), real_forget(jid))[1])
+    book = book_with(tmp_path, services.store)
+    job = services.start_render(book.id, PLAIN, None, None)
+    assert started.wait(20)
+    opener = threading.Timer(1.0, gate.set)     # late enough that a delete that doesn't wait forgets first
+    opener.start()
+    try:
+        services.delete_book(book.id)
+    finally:
+        opener.cancel()
+        gate.set()
+    assert order[:2] == ["record s01", "forget"], order
+    assert not (services.store.root / "jobs" / job.id).exists()
+
+
+def test_a_chapter_failing_after_the_last_check_fails_the_render_and_resume_finishes_it(studio, monkeypatch):
+    """Chapter 2's packaging fails just after package:m4b checked for failures, and is still being reported
+    while that step hands chapter 2 out again (and gets its task back): the job fails, never finishes with
+    chapter 2 unpackaged; Resume packages it."""
+    services, manager, tmp_path = studio
+    _started, gate, _ = _hold_packaging(monkeypatch, "02", fail_once="ffmpeg failed: boom")
+    render, pool = manager.pipelines["render"], services.package_pool()
+    stored, handed, missed = threading.Event(), threading.Event(), []
+    real_raise, real_event, real_wait = render._raise_failures, manager._event, pool.wait
+
+    def raise_failures(job_id):                     # the job thread, at the start of every step
+        real_raise(job_id)
+        if "package:s02" in manager.job(job_id).done and not gate.is_set():    # package:m4b's first check
+            gate.set()                  # chapter 2's packaging fails now ...
+            _waited(stored, "chapter 2's failure is kept", missed)     # ... before the step hands chapter 2 out
+
+    def event(job, text):
+        if text.startswith("Packaging chapter 2") and not handed.is_set():
+            stored.set()
+            # its task is still running while package:m4b hands chapter 2 out
+            _waited(handed, "package:m4b hands chapter 2 out", missed)
+        return real_event(job, text)
+
+    def wait(job_id, timeout=None):
+        handed.set()
+        return real_wait(job_id, timeout)
+
+    monkeypatch.setattr(render, "_raise_failures", raise_failures)
+    monkeypatch.setattr(manager, "_event", event)
+    monkeypatch.setattr(pool, "wait", wait)
+    book = book_with(tmp_path, services.store)
+    before = len(FakeEngine.unit_calls)
+    job = wait_done(manager, services.start_render(book.id, PLAIN, None, None).id, 60)
+    assert not missed, missed
+    assert job.status == "failed" and "Packaging chapter 2 (s02) failed" in job.message, (job.status, job.message)
+    manager.resume(job.id)
+    job = wait_done(manager, job.id, 60)
+    assert job.status == "done", job.message
+    assert [c["status"] for c in job.chapters] == ["done", "done"]
+    assert len(FakeEngine.unit_calls) - before == 6             # every unit narrated once
+
+
+def test_a_chapter_left_unpackaged_fails_the_render_and_resume_finishes_it(studio, monkeypatch):
+    """Paused while chapter 1 is packaged; its packaging fails while the job is paused and is still being
+    reported when Resume hands chapter 1 out again (the same task comes back, its failure already cleared by
+    the new run): package:m4b finds chapter 1 not packaged and fails the job; Resume then packages it."""
+    services, manager, tmp_path = studio
+    _started, gate, _ = _hold_packaging(monkeypatch, "01", fail_once="ffmpeg failed: boom")
+    render, pool = manager.pipelines["render"], services.package_pool()
+    pausing, stored, released, missed = [], threading.Event(), threading.Event(), []
+    real_raise, real_event, real_wait = render._raise_failures, manager._event, pool.wait
+
+    def raise_failures(job_id):                     # the job thread, at the start of every step
+        real_raise(job_id)
+        if "package:s01" in manager.job(job_id).done and not pausing:          # chapter 2's first step
+            pausing.append(job_id)
+            manager.pause(job_id)                   # the job pauses after this step
+
+    def event(job, text):
+        if text.startswith("Packaging chapter 1") and not released.is_set():
+            stored.set()
+            # still being reported when Resume hands chapter 1 out again
+            _waited(released, "Resume hands chapter 1 out again", missed)
+        return real_event(job, text)
+
+    def wait(job_id, timeout=None):
+        released.set()
+        return real_wait(job_id, timeout)
+
+    monkeypatch.setattr(render, "_raise_failures", raise_failures)
+    monkeypatch.setattr(manager, "_event", event)
+    monkeypatch.setattr(pool, "wait", wait)
+    book = book_with(tmp_path, services.store)
+    before = len(FakeEngine.unit_calls)
+    job = wait_done(manager, services.start_render(book.id, PLAIN, None, None).id, 60)
+    assert job.status == "paused", (job.status, job.message)
+    gate.set()                                      # chapter 1's packaging fails while the job is paused
+    assert stored.wait(20)
+    manager.resume(job.id)
+    job = wait_done(manager, job.id, 60)
+    assert not missed, missed
+    assert job.status == "failed" and "Chapter 1 (s01) was not packaged" in job.message, (job.status, job.message)
+    manager.resume(job.id)
+    job = wait_done(manager, job.id, 60)
+    assert job.status == "done", job.message
+    assert [c["status"] for c in job.chapters] == ["done", "done"]
+    assert len(FakeEngine.unit_calls) - before == 6             # every unit narrated once
