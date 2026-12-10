@@ -11,7 +11,7 @@ import json
 import logging
 import shutil
 import time
-from pathlib import Path
+from pathlib import Path, PurePath
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Request
@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..remote import is_remote, log_refusal
 from . import uploads
-from .browse import BrowseError, list_folder, resolve_in
+from .browse import BrowseError, list_folder, locate_file
 from .ingest import IngestError
 from .library_api import build_library_router
 from .pages import epub_resource, section_page
@@ -612,31 +612,35 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
 
     # ---- Browse on Studio (read only, confined to the audiobooks folder) ---------------
 
-    def browse_root(request: Request) -> Path:
-        if is_remote(request.headers) and not settings.studio.get("remote_browse", False):
+    def browse_root(request: Request) -> tuple[Path, tuple[Path, ...]]:
+        if is_remote(request.headers) and settings.studio.get("remote_browse") is not True:
             log_refusal(True, 403, "browse_off")
             raise api_error(403, "Browse on Studio is off; turn it on in Settings on the Studio.",
                             type_="permission_error", code="browse_off")
-        return Path(settings.studio["output_dir"]).expanduser()
+        root = Path(settings.studio["output_dir"]).expanduser()
+        # the Studio's own secrets are never browsable, even when the folder is pointed above them
+        private = [settings.token_file, settings.remote_token_file, Path(settings.studio["data_dir"]).expanduser()]
+        for folder in (settings.token_file.parent, settings.remote_token_file.parent):
+            if not root.resolve().is_relative_to(folder.resolve()):   # a root inside the key folder is the owner's own choice
+                private.append(folder)
+        return root, tuple(p.resolve() for p in private)
 
     @router.get("/files")
     async def browse_files(request: Request, path: str = ""):
-        root = browse_root(request)
+        root, deny = browse_root(request)
         try:
-            return list_folder(root, path)
+            return await asyncio.to_thread(list_folder, root, path, deny)
         except BrowseError as e:
             raise api_error(e.status, e.message, param="path")
 
     @router.get("/files/content")
     async def browse_content(request: Request, path: str = ""):
-        root = browse_root(request)
+        root, deny = browse_root(request)
         try:
-            target = resolve_in(root, path)
+            target, st = await asyncio.to_thread(locate_file, root, path, deny)
         except BrowseError as e:
             raise api_error(e.status, e.message, param="path")
-        if target.is_dir():
-            raise api_error(400, "That's a folder.", param="path")
-        return FileResponse(target, filename=target.name)
+        return FileResponse(target, filename=PurePath(path).name, stat_result=st)
 
     @router.get("/settings")
     async def get_settings():

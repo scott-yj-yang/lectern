@@ -69,3 +69,116 @@ def test_browse_content_serves_ranges_and_logs_no_path(shelf, caplog):
     assert c.get("/studio/files/content", params={"path": name}).status_code == 400
     ours = lectern_logs(caplog)
     assert "Yosemite" not in ours and "Snow" not in ours
+
+
+# ---- fix round 1 ---------------------------------------------------------------------------
+
+def _root(c):
+    return c.get("/studio/settings").json()["output_dir"]
+
+
+def test_hidden_names_are_not_reachable_by_path_or_by_symlink(shelf):
+    from pathlib import Path
+    c, name = shelf
+    root = Path(_root(c))
+    book = root / name
+    (root / ".hidden").mkdir()
+    (root / ".hidden" / "x.txt").write_text("h")
+    os.symlink(book / ".DS_Store", book / "viaLink.txt")
+    os.symlink(root / ".hidden", book / "viaDir")
+    assert c.get("/studio/files/content", params={"path": f"{name}/.DS_Store"}).status_code == 404
+    assert c.get("/studio/files", params={"path": ".hidden"}).status_code == 404
+    names = [e["name"] for e in c.get("/studio/files", params={"path": name}).json()["entries"]]
+    assert "viaLink.txt" not in names and "viaDir" not in names
+    assert c.get("/studio/files/content", params={"path": f"{name}/viaLink.txt"}).status_code == 404
+    assert c.get("/studio/files/content", params={"path": f"{name}/viaDir/x.txt"}).status_code == 404
+
+
+def test_unreadable_folders_and_odd_files_give_fixed_answers_and_log_nothing(shelf, caplog):
+    from pathlib import Path
+    c, name = shelf
+    root = Path(_root(c))
+    locked = root / "Locked Title"
+    locked.mkdir()
+    os.mkfifo(root / name / "pipe")
+    caplog.set_level(logging.DEBUG)
+    locked.chmod(0)
+    try:
+        r = c.get("/studio/files", params={"path": "Locked Title"})
+        assert 400 <= r.status_code < 500 and "Locked" not in r.text
+        r = c.get("/studio/files/content", params={"path": "Locked Title/a.m4a"})
+        assert 400 <= r.status_code < 500
+    finally:
+        locked.chmod(0o755)
+    names = [e["name"] for e in c.get("/studio/files", params={"path": name}).json()["entries"]]
+    assert "pipe" not in names
+    assert 400 <= c.get("/studio/files/content", params={"path": f"{name}/pipe"}).status_code < 500
+    ours = lectern_logs(caplog)
+    assert "Locked" not in ours and "Yosemite" not in ours
+
+
+def test_the_studios_own_folders_are_not_browsable_even_under_the_root(shelf, settings, tmp_path):
+    from pathlib import Path
+    c, name = shelf
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    settings.auth["token_file"] = str(keys / "api.token")
+    (keys / "api.token").write_text("secret")
+    (keys / "remote.token").write_text("secret")
+    data = Path(settings.studio["data_dir"]).expanduser()
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "d.txt").write_text("secret")
+    settings.studio["output_dir"] = str(tmp_path)      # the owner pointed the folder above everything
+    names = [e["name"] for e in c.get("/studio/files").json()["entries"]]
+    assert "Audiobooks" in names and "keys" not in names and "studio" not in names
+    for rel in ("keys/api.token", "keys/remote.token", "studio/d.txt", "keys", "studio"):
+        for route in ("/studio/files/content", "/studio/files"):
+            assert c.get(route, params={"path": rel}).status_code in (400, 404), (route, rel)
+    assert c.get("/studio/files/content", params={"path": "keys/api.token"}).status_code == 404
+    assert c.get("/studio/files", params={"path": "keys"}).status_code == 404
+
+
+def test_a_remote_browse_that_is_not_true_is_off(shelf, settings):
+    c, _ = shelf
+    settings.studio["remote_browse"] = "false"
+    r = c.get("/studio/files", headers=remote_headers())
+    assert (r.status_code, r.json()["error"]["code"]) == (403, "browse_off")
+
+
+def test_the_download_name_is_the_requested_one(shelf):
+    c, name = shelf
+    r = c.get("/studio/files/content", params={"path": f"{name}/inside.m4a"})
+    assert r.status_code == 200 and 'filename="inside.m4a"' in r.headers["content-disposition"]
+
+
+def test_browse_error_codes(shelf):
+    from pathlib import Path
+    c, name = shelf
+    root = Path(_root(c))
+    outside = root.parent / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("no")
+    os.symlink(outside, root / name / "linkdir")
+    for bad in ("..", "/etc/hosts", "a\x00b"):
+        assert c.get("/studio/files", params={"path": bad}).status_code == 400
+    assert c.get("/studio/files/content", params={"path": f"{name}/escape"}).status_code == 404
+    assert c.get("/studio/files/content", params={"path": f"{name}/linkdir/secret.txt"}).status_code == 404
+    names = [e["name"] for e in c.get("/studio/files", params={"path": name}).json()["entries"]]
+    assert "linkdir" not in names and "escape" not in names
+    r = c.get("/studio/files", params={"path": f"{name}/01 – Snow.m4a"})
+    assert r.status_code == 400 and r.json()["error"]["message"] == "That's a file."
+    r = c.get("/studio/files/content", params={"path": name})
+    assert r.status_code == 400 and r.json()["error"]["message"] == "That's a folder."
+
+
+def test_browse_disk_work_runs_off_the_event_loop(shelf, monkeypatch):
+    import threading
+    c, name = shelf
+    seen = []
+    from lectern.studio import api as api_mod
+    real_list, real_loc = api_mod.list_folder, api_mod.locate_file
+    monkeypatch.setattr(api_mod, "list_folder", lambda *a: (seen.append(threading.current_thread()), real_list(*a))[1])
+    monkeypatch.setattr(api_mod, "locate_file", lambda *a: (seen.append(threading.current_thread()), real_loc(*a))[1])
+    c.get("/studio/files")
+    c.get("/studio/files/content", params={"path": f"{name}/01 – Snow.m4a"})
+    assert len(seen) == 2 and all(t is not threading.main_thread() for t in seen)
