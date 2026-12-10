@@ -275,6 +275,33 @@ concurrency (sequential is fine), how the app detects "unreachable" (existing co
 - Offline, nothing shows "Update available" (staleness is checked only against the Studio's listing).
 - Pending changes are sent in order, one per change; they are also sent whenever the Studio becomes reachable (for
   example after a relaunch); an unreadable `pending.json` is set aside as `pending.json.corrupt`; a change refused with
-  a permanent 4xx is dropped (408 and 429 are kept).
+  a permanent 4xx is dropped (401, 403, 408 and 429 keep it).
 - "Update Download" is the manual update.
 - Offline, the Library's Studio-only actions (Add to Render Queue, Import, Delete) are disabled.
+
+## Decisions made in the build (Part 4)
+
+- A malformed path (absolute, `~`, `..` or NUL) is 400; anything not inside the audiobooks folder is 404, like a
+  missing one.
+- Hidden names are neither listed nor served, also when reached through a symlink; symlinks pointing outside the folder
+  are not listed.
+- The Studio's own key files and data folder are never browsable, even with the audiobooks folder set to `~`. They are
+  compared by file identity (device and inode), so letter case can't get round it. A key folder that contains the
+  audiobooks folder isn't refused as a folder, but its key files are.
+- Unreadable files and folders (the top included) answer 404; an audiobooks folder whose path can't be resolved (a
+  symlink loop) 500. All with fixed messages, and nothing logged.
+- `remote_browse` must be exactly `true`.
+- The download is named as requested (the last part of the path asked for, also for a symlink).
+- Folder reads, and resolving the folder, run off the event loop.
+- "Download All" means the files of the folder shown (not its subfolders).
+- The sheet opens at the book's folder name, or at the top when the book has none or it is gone.
+- `+` in a query value is sent as `%2B` (the service reads the query as a form, where `+` is a space).
+- Each download claims its name first (`O_EXCL`), so it never replaces a file; a name whose `.part` exists counts as
+  taken.
+- A file that changes mid-download is fetched once more, then given up with a message (nothing kept).
+- In a downloaded file's name `/`, `:` and leading dots become `-`; an empty name is "Untitled".
+- Remote Settings saves never send `remote_browse`.
+- The app and the Studio use the same `browse_off` sentence.
+- Closing the sheet ("Stop and Close") stops a download in progress; the files already saved stay.
+- Another Mac sees the switch change at its next settings read (when it connects, reconnects or sees the service
+  restart); a switch turned off shows as `browse_off` in the sheet.

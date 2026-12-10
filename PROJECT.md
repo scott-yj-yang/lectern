@@ -71,6 +71,7 @@ api.py ─ /studio/* routes (local, or remote with the remote key; the endpoints
 | `library.py` | reading status and tags per library key (`b_…` book, `d_…` listed entry) in `library.json`; tag rules, rename/merge, batch |
 | `uploads.py` | `books/upload`: a book sent by a remote client (≤ 300 MiB, `.epub`/`.pdf`), staged in `<data>/uploads/` (0700/0600), imported, removed |
 | `library_api.py` | `/studio/library`, `/studio/discovery/scan`, `/studio/discovered/*`: one list of books and listed entries, import on open; included by `api.py`'s router |
+| `browse.py` | Browse on Studio (`files`, `files/content`): the audiobooks folder listed and served read-only, paths confined to it; hidden names and the Studio's key files and data folder refused (compared by file identity); run off the event loop; another Mac only when `remote_browse` is `true` (checked in `api.py`) |
 | `api.py` | the router; thin — logic belongs in `StudioServices` |
 | `cues.py` | cue grammar, palette (`config/cues.toml`), rendering cues into TTS text, escaping book brackets |
 | `enrich.py` / `llm.py` | windows of paragraphs → LLM edits → applied cues; cache per window |
@@ -85,7 +86,8 @@ api.py ─ /studio/* routes (local, or remote with the remote key; the endpoints
 `GET status, events (SSE), books, books/{id}, books/{id}/sections/{sid}, books/{id}/sections/{sid}/reading,
 books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/source (the book's source file, for offline), books/{id}/passages, books/{id}/transcripts,
 books/{id}/cover, books/{id}/takes, takes/{id}, takes/{id}/audio, books/{id}/chapters/{sid}/audio,
-queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover, discovered/{id}/download` ·
+queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover, discovered/{id}/download,
+files (Browse on Studio: a folder of the audiobooks folder), files/content (one of its files)` ·
 `POST books (`{path}`: local only), books/upload, books/{id}/reingest, books/{id}/repackage, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/sections/{sid}/live, books/{id}/renders, queue/order, queue/hold,
 queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy, library/batch, library/tags/rename, discovery/scan,
 discovered/{id}/import, discovered/unhide` ·
@@ -102,6 +104,7 @@ discovered/{id}/import, discovered/unhide` ·
 | `…/APIClient.swift`, `EventStream.swift` | HTTP client (token from `~/Library/Application Support/lectern/api.token`, or the remote key when connected to another Mac), SSE |
 | `…/Remote/` | the connection to another Mac: `RemoteKey` (`remote.key`, 0600), `Connection` (This Mac / Another Mac), `ConnectionApply` (Connect), `AppState+Remote`, `RemoteUI` (what is hidden when remote) |
 | `…/Remote/RangeStreaming.swift`, `StreamingAudio.swift`, `AudioSource.swift` | streaming over the connection: Range GETs in 512 KiB chunks (`fetchRange`, `RangeStreamer`, `RangePlan`; a changed file is detected by the `Content-Range` total), an `AVAssetResourceLoader` delegate that plays them, and `AudioSource` / `AudioSourcing` / `AppState.play` choosing a local file or a stream |
+| `…/Remote/BrowseModel.swift`, `BrowseStudioSheet.swift` | Browse on Studio from another Mac: `BrowseModel` (the book's folder, crumbs, what Download / Download All take), `DownloadsFolder` (`~/Downloads/Lectern`, 0700; each file claims a free name first, never replacing one), `AppState.listStudioFolder` / `downloadFromStudio`; the sheet opened from a book's menu (folder table, crumbs, progress, Stop and Close) |
 | `…/Offline/` | the offline library of a Studio: `OfflineStore` (per-Studio folder, manifest, private atomic writes, stale chapters), `DownloadManager` (one download at a time from `queue.json`; a chapter's audio is staged as `<sid>.next.m4a` and taken only when its reading names the same render before and after), `PendingChanges` (reading status, tags and place changed offline, kept in `pending.json` and sent in order when the Studio is reachable), `OfflineViews` (download buttons, badges, the Downloads and offline states), `AppState+Offline` (Work Offline, downloads, the offline fallbacks of the Library and Read page) |
 | `…/AppState.swift` | the observable app state: status, books, jobs, takes, selection, player |
 | `…/AudioPlayer.swift` | playback (word highlighting polls it at ~30 Hz while playing); an `AVQueuePlayer`, so live pieces queue back to back |
