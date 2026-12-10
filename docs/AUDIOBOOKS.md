@@ -304,8 +304,8 @@ The Studio's API (`/studio`) answers this Mac with the API token, and another Ma
 Tailscale Serve, from a login in `[auth] allowed_tailscale_logins`, with the **remote key**
 (`lectern remote-key`; see [TAILSCALE.md](TAILSCALE.md)). The API token is the Zotero key: it never
 opens `/studio` from another Mac (there, `/v1` and `/admin` take either key). Importing a book by its
-path (`POST /books` with `{path}`) and changing `output_dir` or `apple_books_dir` (`PATCH /settings`)
-work only on the Studio itself; a settings form that sends the folders back unchanged is fine.
+path (`POST /books` with `{path}`) and changing `output_dir` or `apple_books_dir`
+and turning `remote_browse` on or off (`PATCH /settings`) work only on the Studio itself; a settings form that sends the folders back unchanged is fine.
 
 Two imports work from another Mac:
 
@@ -319,6 +319,13 @@ Two imports work from another Mac:
   the Studio, 404 for an unknown entry, 409 `download_refused` when macOS didn't start it.
 - `GET /studio/books/{id}/source`: the stored copy of the book (`source.epub` as `application/epub+zip`, or `source.pdf`),
   Range-capable; 404 for an unknown book, 404 "This book's stored copy is missing." when the file is gone.
+- `GET /studio/files?path=` and `GET /studio/files/content?path=` (Browse on Studio): list a folder of the audiobooks
+  folder (`output_dir`), or serve one of its files (Range-capable). `path` is POSIX and relative (`""` is the root).
+  The list is `{"path", "entries": [{name, kind: "folder"|"file", size (null for a folder), mtime}]}`, folders first,
+  then by name; hidden names and symlinks pointing outside the folder are left out. 400 for an absolute path, `~`,
+  `..` or NUL (and for `content` on a folder), 404 for a missing path or one that resolves outside. From another Mac
+  both need `remote_browse` (default off, `[studio] remote_browse`, changeable only on the Studio): otherwise 403
+  `browse_off`. Read only; logs carry no path.
 - `GET /studio/books/{id}/chapters/{section_id}/audio` and `GET /studio/takes/{id}/audio` answer `Range`
   requests (206 with `Content-Range`, `Accept-Ranges: bytes`; 416 past the end), locally and from a remote Mac.
 
@@ -331,7 +338,7 @@ code}}`; the app maps `code` to its message:
 | 403 `remote_not_configured` | remote access is off: the allowed-logins list is empty, the request did not come through Serve from your own (untagged) device, or the Studio has no remote key yet |
 | 403 `remote_key_required` | the request carried the API token (the Zotero key); the Studio needs the remote key |
 | 403 `local_only` | only the Studio itself can do this (import by path, change its folders) |
-| 403 `browse_off` | Browse on Studio is switched off on the Studio (`remote_browse`, changeable only there); not sent yet: Browse on Studio comes in a later update |
+| 403 `browse_off` | Browse on Studio is switched off on the Studio (`remote_browse`, changeable only there) |
 | 403, no code | this Tailscale login is not in the allowed list |
 | 401, no code | a missing or wrong key (`WWW-Authenticate: Bearer`) |
 

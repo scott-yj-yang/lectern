@@ -68,6 +68,7 @@ pronunciation_file = "config/pronunciations.toml"
 batch_holdoff_s = 60
 enrich_holdoff_s = 300
 output_dir = "~/Audiobooks"
+remote_browse = false       # other Macs may list and download the audiobooks folder (changed only on this Mac)
 asr_check = true            # Whisper transcript vs. text for every narrated paragraph
 asr_wer_threshold = 0.12    # regenerate a paragraph once above this word error rate
 llm_model = "qwen3.8-27b-mlx"   # LM Studio model key

@@ -30,6 +30,7 @@ STUDIO_DEFAULTS: dict[str, Any] = {
     "batch_holdoff_s": 60,          # Studio work waits this long after the last Zotero request
     "enrich_holdoff_s": 300,        # a render evicts Drama 3 for the LLM only after this much Zotero silence
     "output_dir": "~/Audiobooks",
+    "remote_browse": False,         # other Macs may list and download the audiobooks folder (changed only on this Mac)
     "data_dir": "~/Library/Application Support/lectern/studio",
     "asr_check": True,
     "asr_wer_threshold": 0.12,

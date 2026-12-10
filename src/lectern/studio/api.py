@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..remote import is_remote, log_refusal
 from . import uploads
+from .browse import BrowseError, list_folder, resolve_in
 from .ingest import IngestError
 from .library_api import build_library_router
 from .pages import epub_resource, section_page
@@ -28,9 +29,9 @@ from .pipelines import NotRendered, StudioServices
 
 VERSION = "0.2.0"
 SETTINGS_KEYS = ("batch_holdoff_s", "enrich_holdoff_s", "output_dir", "asr_check", "llm_model", "default_voice",
-                 "discover_apple_books", "apple_books_dir", "discover_interval_s")
+                 "discover_apple_books", "apple_books_dir", "discover_interval_s", "remote_browse")
 DISCOVERY_KEYS = ("discover_apple_books", "apple_books_dir", "discover_interval_s")
-LOCAL_ONLY_SETTINGS = ("output_dir", "apple_books_dir")   # the Studio's folders: changed only on the Studio
+LOCAL_ONLY_SETTINGS = ("output_dir", "apple_books_dir", "remote_browse")   # the Studio's folders and who may browse them: changed only on the Studio
 
 log = logging.getLogger("lectern.studio.api")
 
@@ -115,6 +116,7 @@ class SettingsBody(BaseModel):
     discover_apple_books: bool | None = None
     apple_books_dir: str | None = None
     discover_interval_s: int | None = Field(default=None, ge=60, le=86400)
+    remote_browse: bool | None = None
 
 
 def build_router(services: StudioServices, authorize, api_error, started: float) -> APIRouter:
@@ -607,6 +609,34 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
     @router.get("/palette")
     async def palette():
         return services.palette().to_json()
+
+    # ---- Browse on Studio (read only, confined to the audiobooks folder) ---------------
+
+    def browse_root(request: Request) -> Path:
+        if is_remote(request.headers) and not settings.studio.get("remote_browse", False):
+            log_refusal(True, 403, "browse_off")
+            raise api_error(403, "Browse on Studio is off; turn it on in Settings on the Studio.",
+                            type_="permission_error", code="browse_off")
+        return Path(settings.studio["output_dir"]).expanduser()
+
+    @router.get("/files")
+    async def browse_files(request: Request, path: str = ""):
+        root = browse_root(request)
+        try:
+            return list_folder(root, path)
+        except BrowseError as e:
+            raise api_error(e.status, e.message, param="path")
+
+    @router.get("/files/content")
+    async def browse_content(request: Request, path: str = ""):
+        root = browse_root(request)
+        try:
+            target = resolve_in(root, path)
+        except BrowseError as e:
+            raise api_error(e.status, e.message, param="path")
+        if target.is_dir():
+            raise api_error(400, "That's a folder.", param="path")
+        return FileResponse(target, filename=target.name)
 
     @router.get("/settings")
     async def get_settings():
