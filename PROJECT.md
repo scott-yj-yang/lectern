@@ -47,8 +47,9 @@ take/render job (jobs.py JobManager, one at a time, resumable steps) runs a pipe
             cross-paragraph history, sentence pauses at chunk joins) → checks.py (Whisper WER,
             one retry) → align.py (word timings: takes; renders if studio.align_renders)
   package ─ in the background on packaging.py's PackagePool while the next chapter is narrated:
-            assemble.py (one ffmpeg decodes all of a chapter's FLAC units + the pause after each, the
-            chapter's end included; BS.1770 loudness in-process → AAC −18 LUFS .m4a per chapter → .m4b
+            assemble.py (per pass, measure then encode, one ffmpeg decodes all of a chapter's FLAC
+            units + the pause after each, the chapter's end included; BS.1770 loudness in-process → AAC
+            −18 LUFS .m4a per chapter → .m4b
             with chapters + cover); how each chapter file is laid out and the gain it was measured at
             (reused next time) are recorded in jobs/<render>/package/<sid>.json (files from before
             2026-12-09 have none)

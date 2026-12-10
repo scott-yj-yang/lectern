@@ -378,7 +378,9 @@ def _fingerprint(paths: list[Path], infos: list[tuple[int, int]]) -> str:
 
 def units_fingerprint(paths: list[Path]) -> str:
     """SHA-256 over the units in order (name, samples, rate, audio MD5): the `basis` of a measured gain.
-    The pauses are not part of it (silence is gated out of BS.1770)."""
+    The pauses are not part of it, though they move the loudness a little: blocks of pause alone are gated
+    out, blocks mixing speech and pause are not (measured: at most 0.005 LU on every chapter but one, +0.040
+    LU; results/PACKAGE_SPEED.md)."""
     return _fingerprint(paths, [unit_info(Path(p)) for p in paths])
 
 

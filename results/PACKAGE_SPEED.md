@@ -21,8 +21,12 @@ service, in its narrate step (`lectern studio jobs`, checked before and after ea
 | after, 6 workers, `--reuse` | 16:40–16:41 | 52 % → 52 % | 8.0 → 8.4 |
 | before | 16:43–16:54 | 52 % → 54 % | 3.2 → 3.2 |
 
-One run at a time. `before` ran last: its first run was discarded (see the end). The design note's
-numbers were taken with nothing else running, so comparisons with them differ in that factor too.
+The load average counts every runnable process, the bench's own (its ffmpegs) and, in its first
+minute, those of the run before it, so it is not a measure of the load from outside the bench.
+
+One run at a time. `before` ran last: two earlier `before` runs were discarded (see the end). The
+design note's numbers were taken with nothing else running, so comparisons with them differ in that
+factor too.
 
 ## How
 
@@ -90,7 +94,7 @@ Responsiveness probe (ms; idle = 2 s before the run, during = the run):
 | s25 | 85.0 | 224 | 98.7 | 15.6 | -0.50 | -0.54 | -0.04 |
 | total | 645.1 | 1014 | 675.2 | 122.6 | | | |
 
-Largest |Δ gain| (every after run vs before): 0.05 LU (s07, after, 1 worker); 51 of 51 chapter results within 0.2 LU.
+Largest |Δ gain| (every after run vs before): 0.05 LU (s07, after, 1 worker); 34 of 34 measured chapter results within 0.2 LU (17 reused gains not counted).
 Largest pause effect (LUFS with pauses − without): +0.040 LU (s24).
 
 `before`'s time per pass, all chapters: decode 114.5 s, `loudnorm` 455.6 s, encode 105.1 s (s10: 5.5 /
@@ -110,7 +114,9 @@ louder than `loudnorm`'s `input_i`), all 17 within 0.05 LU, and the 6-worker and
 exactly the 1-worker gains. The pauses change a chapter's loudness by at most 0.005 LU except s24
 (2.1 min, 16 units: +0.040 LU). The probe's p50 sleep overshoot stayed 2.51 ms and its p99 moved by at
 most 0.15 ms between idle and during in every run (2.72 → 2.67 ms before, 2.54 → 2.69 ms with 6
-workers); the numpy task's p50 during the run was 2.2–2.5 ms in every run.
+workers); the numpy task's p50 during the run was 2.2–2.5 ms in every run. The probe's idle p50
+sleep overshoot is already about 2.5 ms (2.51–2.52 ms in every run), a floor that limits what it can
+detect.
 
 ## Hypotheses (not measured)
 
@@ -127,14 +133,23 @@ workers); the numpy task's p50 during the run was 2.2–2.5 ms in every run.
   the pipe) plus the ffmpeg processes; not itemized.
 - **The idle numpy-task times** (2.2–5.5 ms p50 over 38 samples) vary more than those during the runs;
   the cores' power state in a mostly idle window is one candidate. Not tested.
+- **Zotero first during a repackage.** Packaging is CPU work at nice 10; hypothesis: so a repackage
+  with 6 workers does not delay OpenReader's audio. Not measured: the probe is a thread in the bench's
+  own process, not a request to the service. Test: `bench/priority_test.py` against the live service
+  while a 6-worker repackage runs.
 
 ## Discarded runs
 
+Both discarded sets ran with the same render narrating on the live service (narrate 48–51 % at their
+checks).
+
 - **A first set of all four (16:06–16:23)** sampled RSS with psutil's `children()`, which scans every
-  process on the Mac: about 10 ms a call (940 processes), a third of a core, and the GIL held meanwhile.
-  Its probe p99 during the run was 10–12 ms in every mode, `before` included; with libproc's child list
-  (0.09 ms a sample) it is 2.5–2.7 ms. Hypothesis: that probe measured the sampler, so the set was
-  discarded (its wall times were within 7 % of these: 704.4 / 127.9 / 39.3 / 33.6 s).
+  process on the Mac (940 processes), and the GIL is held meanwhile. Its probe p99 during the run was
+  10–12 ms in every mode, `before` included; with libproc's child list it is 2.5–2.7 ms. What one call
+  costs (psutil about 10 ms, a third of a core with the sampler's 20 ms pause between calls; libproc
+  0.09 ms a sample) are one-off observations, not recorded in any run's data. Hypothesis: that probe
+  measured the sampler, so the set was discarded (its wall times were within 7 % of these: 704.4 /
+  127.9 / 39.3 / 33.6 s).
 - **A `before` run (16:25–16:36)** whose frozen copy kept the units' pieces alive through the encode
   (78b2357 frees them when `assemble_units` returns): peak extra RAM 3,424 MB, wall 681.6 s, the same
   gains. Re-run with the faithful copy (above).

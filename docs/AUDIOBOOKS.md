@@ -309,10 +309,11 @@ a listed book linked to a book appears once, as the book. `GET/PATCH /settings` 
   left — and after a change of encoding it re-encodes every chapter from the lossless units; a chapter whose narrated paragraphs are gone is kept as it was (the job says
   which). It runs after any queued renders (and pauses for one that is queued meanwhile); after a
   restart it waits paused — `lectern studio resume` continues it. It packages `package_workers`
-  chapters at once (default 6; `[studio]` in `config/local.toml`) at low priority, and each chapter's
+  chapters at once (default 6; `[studio]` in `config/local.toml`, read at the first render or
+  repackage after the service starts: `lectern restart` after changing it) at low priority, and each chapter's
   package record keeps the loudness measured for it, so the next repackage of the same narrated
-  paragraphs skips measuring it. Measured on a copy of a 17-chapter book (10 h 45 min): 37 s with 6
-  workers, 2 min 7 s with one, against 11 min 20 s before 2026-12-09
+  paragraphs skips measuring it. Measured on a copy of a 17-chapter book (10 h 45 min), with a render
+  running: 37 s with 6 workers, 2 min 7 s with one, against 11 min 20 s before 2026-12-09
   ([results/PACKAGE_SPEED.md](../results/PACKAGE_SPEED.md)). **Read-along stays exact:** each chapter file packaged since
   2026-12-09 has a record of the pause after every paragraph (`jobs/<render>/package/<sid>.json`), and
   the Read page times it with that; a chapter packaged before keeps the timings of its old layout

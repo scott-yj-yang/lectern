@@ -5,7 +5,8 @@
 
 DIR holds a copy of a render's units and package records: `units/<sid>/<sid>.title.flac` and
 `<sid>.pNNN-M.flac`, `package/<sid>.json` (its `gaps`: the pause after each unit). Unit order: the
-title, then by (NNN, M). Chapter files and the .m4b are written only under `DIR/out-<mode>-<workers>/`.
+title, then by (NNN, M). Chapter files and the .m4b are written only under `DIR/out-<mode>-<workers>/`
+(temporary files in its `tmp/`).
 
 before: master 78b2357's path, frozen below: per unit ffprobe + ffmpeg (float32), concatenated with the
 pauses, a `loudnorm` measurement pass and an encode pass, one chapter after another, normal priority.
@@ -45,8 +46,8 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from lectern.audio import ffmpeg_path  # noqa: E402
-from lectern.studio.assemble import (Loudness, audio_encoding, build_m4b, chapter_chunks,  # noqa: E402
-                                     chapter_layout, package_chapter_file)
+from lectern.studio.assemble import (LOUDNESS_METHOD, Loudness, audio_encoding, build_m4b,  # noqa: E402
+                                     chapter_chunks, chapter_layout, package_chapter_file)
 from lectern.studio.packaging import PackagePool  # noqa: E402
 
 PLACEHOLDER = "bench"
@@ -179,7 +180,10 @@ def after_chapter(paths: list[Path], gaps: list[float], out: Path, *, sid: str, 
     made = package_chapter_file(paths, gaps, out, title=sid, album=PLACEHOLDER, artist=PLACEHOLDER, track=track,
                                 previous=previous)
     seconds = time.perf_counter() - t0
-    reused = ((previous or {}).get("loudness") or {}).get("basis") == made.loudness["basis"]
+    before = (previous or {}).get("loudness")
+    before = before if isinstance(before, dict) else {}
+    reused = (before.get("method") == LOUDNESS_METHOD and before.get("basis") == made.loudness["basis"]
+              and before.get("gain_db") is not None)      # package_chapter_file's condition for reusing the gain
     record = {"gaps": gaps, "duration_s": made.duration_s, "encoding": audio_encoding(), "loudness": made.loudness}
     (out.parent / "package").mkdir(exist_ok=True)
     (out.parent / "package" / f"{sid}.json").write_text(json.dumps(record))
@@ -233,7 +237,8 @@ _libproc = ctypes.CDLL(ctypes.util.find_library("proc"))
 
 def _child_pids(pid: int) -> list[int]:
     """`pid`'s children from libproc. (psutil's `children()` scans every process on the Mac: about 10 ms
-    a call here, a third of a core at 20 ms and the GIL held meanwhile, which would show in the probe.)"""
+    a call here in a one-off observation, not recorded in any run's data; at 20 ms a third of a core with the
+    GIL held meanwhile, which would show in the probe.)"""
     buf = (ctypes.c_int * 4096)()
     n = _libproc.proc_listchildpids(pid, buf, ctypes.sizeof(buf))
     return [p for p in buf[:max(0, min(n, len(buf)))] if p > 0]
@@ -324,6 +329,9 @@ def run(args: argparse.Namespace) -> None:
                 raise SystemExit(f"{sid}: no record from an earlier after run with {workers} workers")
             previous[sid] = json.loads(record.read_text())
     out_dir.mkdir(parents=True, exist_ok=True)
+    tmp = out_dir / "tmp"           # the run's temporary files (concat listings, .m4b metadata) stay in its out dir
+    tmp.mkdir(exist_ok=True)
+    tempfile.tempdir = str(tmp)
 
     probe, sampler = Probe(), RssSampler()
     cpu0 = _cpu_s()
@@ -437,18 +445,27 @@ def report(paths: list[str]) -> None:
           f"| {_f(total['after'] if a else None)} | | | |")
 
     print()
+    # A reused gain is a copy of an earlier run's measurement, not another one: left out of the count.
     deltas = [(abs(c["gain_db"] - b[c["sid"]]["gain_db"]), c["sid"], r)
-              for r in runs if r["mode"] == "after" for c in r["chapters"] if c["sid"] in b]
+              for r in runs if r["mode"] == "after" for c in r["chapters"] if c["sid"] in b and not c.get("reused")]
+    copied = sum(1 for r in runs if r["mode"] == "after" for c in r["chapters"] if c["sid"] in b and c.get("reused"))
     if deltas:
         d, sid, r = max(deltas, key=lambda x: x[0])
         print(f"Largest |Δ gain| (every after run vs before): {d:.2f} LU ({sid}, {_name(r)}, "
-              f"{_workers(r['workers'])}); {sum(x[0] <= 0.2 for x in deltas)} of {len(deltas)} chapter results "
-              "within 0.2 LU.")
+              f"{_workers(r['workers'])}); {sum(x[0] <= 0.2 for x in deltas)} of {len(deltas)} measured chapter "
+              f"results within 0.2 LU ({copied} reused gains not counted).")
     effects = [(c["lufs"] - c["lufs_no_pauses"], c["sid"]) for c in (after or {}).get("chapters", [])
                if c.get("lufs") is not None and c.get("lufs_no_pauses") is not None]
     if effects:
         e, sid = max(effects, key=lambda x: abs(x[0]))
         print(f"Largest pause effect (LUFS with pauses − without): {e:+.3f} LU ({sid}).")
+
+
+def _at_least_one(text: str) -> int:
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, not {n}")
+    return n
 
 
 def main() -> None:
@@ -457,7 +474,7 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("--units", required=True)
     r.add_argument("--mode", choices=["before", "after"], required=True)
-    r.add_argument("--workers", type=int, default=1)
+    r.add_argument("--workers", type=_at_least_one, default=1)
     r.add_argument("--reuse", action="store_true")
     r.add_argument("--json", required=True)
     p = sub.add_parser("report")

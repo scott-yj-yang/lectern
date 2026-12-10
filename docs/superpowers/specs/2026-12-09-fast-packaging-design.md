@@ -66,8 +66,10 @@ the decoded output against `encode_m4a` of today's float array.
 "method": "bs1770"}`. `basis` is a SHA-256 over each unit's file name, sample count, rate and the MD5
 of its audio that FLAC keeps in its header (file size and mtime when that MD5 is unset), in order.
 A later packaging of the same chapter with the same basis and method reuses `gain_db` and skips
-pass 1. The pauses are not part of the basis: silence is below the absolute gate. Probe: measuring
-with and without the pauses differs by 0.002 LU on s10 and s25.
+pass 1. The pauses are not part of the basis, though they do move the measurement a little: blocks of
+pause alone fall below the absolute gate, but blocks that mix speech and pause are measured. Probe:
+measuring with and without the pauses differs by 0.002 LU on s10 and s25; the bench: at most 0.005 LU
+on every chapter but s24 (2.1 min, 16 units: +0.040 LU).
 
 ### 2. Repackaging in parallel
 
@@ -77,7 +79,9 @@ it costs nothing (s25 encode 13.55 s → 13.57 s), while `taskpolicy -b` (effici
 34.8 s and `taskpolicy -c utility` 18.1 s. The Python side is a few percent of the time.
 
 The step keys stay `repackage:{sid}` … `repackage:m4b`. The first chapter step that runs in a job run
-hands every chapter whose step is not done yet to the pool; each chapter step then waits for its own
+hands every chapter whose step is not done yet to the pool, once the book's other jobs have no
+chapter left in it (a paused render's chapter still packaged in the background would be a second
+writer of the same file, and the last rename would win); each chapter step then waits for its own
 chapter. The per-chapter skip (layout and encoding current) keeps a resumed or repeated job
 idempotent. A chapter task that has not started when the job is paused, cancelled or stopped does
 nothing; the next run hands it out again. `jobs.py` and `runtime.py` do not change.
@@ -112,8 +116,8 @@ the same per-file exclusion.
 ## Measured
 
 `bench/package_speed.py` on a scratch copy of the same 17 chapters (645 min, 1,014 units), with a render
-narrating another book on the GPU during every run (the probe above had nothing else running)
-([results/PACKAGE_SPEED.md](../../../results/PACKAGE_SPEED.md)):
+narrating another book on the GPU during every run (the design-phase probe above had nothing else
+running) ([results/PACKAGE_SPEED.md](../../../results/PACKAGE_SPEED.md)):
 
 | | before (78b2357) | after, 1 worker | after, 6 workers | after, 6 workers, gain reused |
 |---|---|---|---|---|
@@ -124,15 +128,18 @@ narrating another book on the GPU during every run (the probe above had nothing 
 Per chapter at one worker, s25 (85 min) 98.7 → 15.6 s and s10 (35 min) 36.2 → 6.8 s. Every chapter's
 gain is within 0.05 LU of `loudnorm`'s (largest |Δ| 0.05 LU, s07); the pauses moved a chapter's loudness
 by at most 0.005 LU except s24 (+0.040 LU). A probe thread in the same process saw its p99 sleep
-overshoot move by at most 0.15 ms between idle and packaging, with 1 or 6 workers. The `.m4b` took
-4.5–4.9 s.
+overshoot move by at most 0.15 ms between idle and packaging, with 1 or 6 workers; its idle p50 is
+already about 2.5 ms, a floor that limits what it can detect. The `.m4b` took 4.5–4.9 s.
 
 ## Invariants
 
-Zotero first: nothing new on the GPU; packaging is CPU work at nice 10. Resumable jobs: stable keys,
-idempotent steps, failures never terminal. The words never change. Read-along timings stay exact: the
-chapter's samples are laid out exactly as before (units, then `int(sr × gap)` zeros), and the package
-record keeps `layout`, `gaps` and `duration_s` with the same meaning.
+Zotero first: nothing new on the GPU, and packaging is CPU work at nice 10. Hypothesis: so it does not
+delay OpenReader's audio, even with 6 workers. Not measured (the bench's probe is a thread in its own
+process): `bench/priority_test.py` against the live service during a 6-worker repackage would test it.
+Resumable jobs: stable keys, idempotent steps, failures never terminal. The words never change.
+Read-along timings stay exact: the chapter's samples are laid out exactly as before (units, then
+`int(sr × gap)` zeros), and the package record keeps `layout`, `gaps` and `duration_s` with the same
+meaning.
 
 ## Not changed
 
