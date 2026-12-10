@@ -19,7 +19,7 @@ import Testing
 
     @Test func theFixedCopyOfTheOtherRefusals() {
         #expect(Refusal.localOnly.message == "Only the Studio itself can do this.")
-        #expect(Refusal.browseOff.message == "Browse on Studio is off. Turn it on in Settings on the Studio.")
+        #expect(Refusal.browseOff.message == "Browse on Studio is off; turn it on in Settings on the Studio.")   // the service's words
         #expect(Refusal.badRemoteKey.message == "The Studio didn't accept the remote key. Paste it again from `lectern remote-key --show` on the Studio.")
         #expect(Refusal.loginNotAllowed.message == "Your Tailscale login isn't allowed on the Studio (allowed_tailscale_logins in its config/local.toml).")
     }

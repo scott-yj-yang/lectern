@@ -25,6 +25,28 @@ private func serveEachPath(_ server: StubServer) async {
     }
 }
 
+/// Answers `/studio/files` per path: a one-entry folder for the paths in `found`, the service's 404 for any other.
+private func serveListings(_ server: StubServer, found: Set<String>) async {
+    await server.onRequest { s, request in
+        guard request.url?.path == "/studio/files", let path = servedPath(request.url!) else { return }
+        if found.contains(path) {
+            let body = try! JSONSerialization.data(withJSONObject: [
+                "path": path, "entries": [["name": "01 – Snow.m4a", "kind": "file", "size": 100, "mtime": 1.0]],
+            ])
+            s.on("GET /studio/files", json: String(decoding: body, as: UTF8.self))
+        } else {
+            s.on("GET /studio/files", status: 404,
+                 json: #"{"error":{"message":"No such file in the audiobooks folder.","type":"invalid_request_error","param":"path","code":null}}"#)
+        }
+    }
+}
+
+/// The folder a listing shows (nil: none).
+private func shownPath(_ listing: BrowseListing?) -> String? {
+    if case .folder(let folder)? = listing { return folder.path }
+    return nil
+}
+
 @MainActor @Suite("Browse on Studio") struct BrowseTests {
     /// A remote app whose Browse downloads land in `folder` (a temp folder, never ~/Downloads) and whose reveals are
     /// recorded instead of opening Finder.
@@ -186,6 +208,7 @@ private func serveEachPath(_ server: StubServer) async {
         let (s, revealed) = browsingState(server, folder: folder)
         await s.downloadFromStudio([snow], in: "Muir")
         #expect(s.alert == Refusal.browseOff.message)
+        #expect(s.alert == "Browse on Studio is off; turn it on in Settings on the Studio.")   // one string, the service's
         #expect(names(in: folder).isEmpty && revealed.value.isEmpty)
         // A file the Studio won't serve: its own words, as they are.
         await server.on("GET /studio/files/content", status: 404,
@@ -241,5 +264,135 @@ private func serveEachPath(_ server: StubServer) async {
         local.prefs = try decodeFixture(StudioPrefs.self, "settings")
         await local.updatePrefs(edited)
         #expect(try #require(bodyJSON(await patch(here)))["remote_browse"] as? Bool == true)
+    }
+
+    // MARK: Task 27: the sheet, its menu item and its switch
+
+    @Test func theBookMenuOffersBrowseOnlyFromAnotherMacWhoseStudioAllowsIt() {
+        var on = PreviewData.prefs; on.remoteBrowse = true
+        #expect(BrowseModel.offered(remote: true, prefs: on))
+        #expect(!BrowseModel.offered(remote: true, prefs: PreviewData.prefs))   // switched off on the Studio
+        #expect(!BrowseModel.offered(remote: true, prefs: nil))                 // its settings not read yet
+        #expect(!BrowseModel.offered(remote: false, prefs: on))                 // this Mac: the files are here
+        let remote = AppState(client: remoteClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+        let local = AppState(client: localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+        remote.prefs = on
+        local.prefs = on
+        #expect(remote.offersBrowse && !local.offersBrowse)
+        remote.prefs?.remoteBrowse = false
+        #expect(!remote.offersBrowse)
+    }
+
+    @Test func theSwitchIsChangedOnlyOnTheStudio() {
+        #expect(ControlsShown(remote: false).browseSwitchEditable)
+        #expect(!ControlsShown(remote: true).browseSwitchEditable)
+    }
+
+    @Test func downloadTakesTheSelectedFilesAndDownloadAllEveryFile() throws {
+        let entries = try decodeFixture(StudioFolder.self, "studio_files").entries
+        #expect(BrowseModel.files(in: entries).map(\.name) == ["01 – Snow.m4a", "The Yosemite.m4b"])
+        #expect(BrowseModel.files(in: entries, selected: ["Extras", "The Yosemite.m4b"]).map(\.name) == ["The Yosemite.m4b"])
+        #expect(BrowseModel.files(in: entries, selected: ["Extras"]).isEmpty)     // a folder isn't downloaded
+        #expect(BrowseModel.files(in: entries, selected: []).isEmpty)
+    }
+
+    @Test func theSheetOpensAtTheBooksFolderOrAtTheTopWhenItIsGone() async throws {
+        let server = StubServer(); await serveListings(server, found: ["", "Muir"])
+        let (s, _) = browsingState(server, folder: tempDir())
+        #expect(shownPath(await s.listStudioFolder("Muir", fallBackToTop: true)) == "Muir")
+        // Gone on the Studio: the top instead, quietly.
+        #expect(shownPath(await s.listStudioFolder("Gone", fallBackToTop: true)) == "")
+        #expect(s.alert == nil)
+        // A folder opened by hand that is gone says so.
+        #expect(await s.listStudioFolder("Gone", fallBackToTop: false) == .failed("No such file in the audiobooks folder."))
+        #expect(await server.requests.compactMap { $0.url.flatMap(servedPath) } == ["Muir", "Gone", "", "Gone"])
+    }
+
+    @Test func theTopIsTriedOnceAndBrowseOffIsItsRefusal() async throws {
+        let server = StubServer(); await serveListings(server, found: [])
+        let (s, _) = browsingState(server, folder: tempDir())
+        #expect(await s.listStudioFolder("Gone", fallBackToTop: true) == .failed("No such file in the audiobooks folder."))
+        #expect(await server.requests.compactMap { $0.url.flatMap(servedPath) } == ["Gone", ""])    // once, no loop
+        let off = StubServer()
+        await off.on("GET /studio/files", status: 403,
+                     json: #"{"error":{"message":"Browse on Studio is off; turn it on in Settings on the Studio.","type":"permission_error","param":null,"code":"browse_off"}}"#)
+        let (t, _) = browsingState(off, folder: tempDir())
+        #expect(await t.listStudioFolder("Muir", fallBackToTop: true) == .off)
+        #expect(await off.requests.count == 1 && t.alert == nil)                    // a refusal is not a missing folder
+    }
+
+    @Test func theDemoListsItsFoldersWithoutAsking() async throws {
+        let server = StubServer()
+        let s = AppState(client: remoteClient(server), preview: true, readerMemory: ReaderMemory(defaults: nil))
+        let demo = PreviewData.studioFolder
+        #expect(await s.listStudioFolder(demo.path, fallBackToTop: true) == .folder(demo))
+        guard case .folder(let top)? = await s.listStudioFolder("", fallBackToTop: false) else {
+            Issue.record("no top folder"); return
+        }
+        #expect(top.path == "" && top.entries.contains { $0.name == demo.path && $0.kind == .folder })
+        #expect(await server.requests.isEmpty)
+        // The book's chapter files and its m4b, each with a size.
+        #expect(demo.entries.allSatisfy { $0.kind == .file && ($0.size ?? 0) > 0 })
+        #expect(demo.entries.filter { $0.name.hasSuffix(".m4a") }.count == 10 && demo.entries.last?.name.hasSuffix(".m4b") == true)
+    }
+
+    @Test func progressComesForEachFileInOrderAndEndsWithTheDownload() async throws {
+        let server = StubServer(); await serveEachPath(server)
+        let (s, _) = browsingState(server, folder: tempDir().appending(path: "Lectern"))
+        let listing = try decodeFixture(StudioFolder.self, "studio_files")
+        let seen = Locked<[BrowseProgress]>([])
+        await s.downloadFromStudio(listing.entries, in: listing.path) { progress in seen.withLock { $0.append(progress) } }
+        let snowBytes = Int64("John Muir – The Yosemite/01 – Snow.m4a".utf8.count)
+        let m4bBytes = Int64("John Muir – The Yosemite/The Yosemite.m4b".utf8.count)
+        #expect(seen.value == [
+            BrowseProgress(name: "01 – Snow.m4a", index: 1, count: 2, written: 0, total: 4_812_345),     // the listing's size first
+            BrowseProgress(name: "01 – Snow.m4a", index: 1, count: 2, written: snowBytes, total: snowBytes),
+            BrowseProgress(name: "The Yosemite.m4b", index: 2, count: 2, written: 0, total: 100),
+            BrowseProgress(name: "The Yosemite.m4b", index: 2, count: 2, written: m4bBytes, total: m4bBytes),
+        ])
+        #expect(seen.value.last?.fraction == 1 && seen.value.first?.fraction == 0)
+        let delivered = seen.value.count
+        for _ in 0..<20 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(seen.value.count == delivered)          // nothing comes after the download returned
+    }
+
+    @Test func anEarlierDownloadNamedLikeAPartFileIsKept() async throws {
+        let server = StubServer(); await serveEachPath(server)
+        let folder = tempDir().appending(path: "Lectern")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: folder.appending(path: "01 – Snow.m4a.part"))   // once downloaded under that name
+        let (s, revealed) = browsingState(server, folder: folder)
+        await s.downloadFromStudio([snow], in: "Muir")
+        #expect((try Data(contentsOf: folder.appending(path: "01 – Snow.m4a.part"))) == Data("mine".utf8))
+        #expect(names(in: folder) == ["01 – Snow 2.m4a", "01 – Snow.m4a.part"])
+        #expect(revealed.value == [[folder.appending(path: "01 – Snow 2.m4a")]] && s.alert == nil)
+        // A link named like the .part counts as there, even one that points nowhere (lstat).
+        try FileManager.default.createSymbolicLink(atPath: folder.appending(path: "x.m4a.part").path,
+                                                   withDestinationPath: folder.appending(path: "nowhere").path)
+        #expect(try DownloadsFolder.reserve("x.m4a", in: folder).lastPathComponent == "x 2.m4a")
+    }
+
+    @Test func stoppingADownloadKeepsWhatWasSavedAndLeavesNothingHalfDone() async throws {
+        let server = StubServer(); await serveEachPath(server)
+        let gate = RequestGate()
+        let client = APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
+                               transport: { request in
+                                   if request.url.flatMap(servedPath)?.hasSuffix(".m4b") == true { await gate.hold() }
+                                   return try await server.handle(request)
+                               })
+        let folder = tempDir().appending(path: "Lectern")
+        let s = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
+        let revealed = Locked<[[URL]]>([])
+        s.browseDownloadsFolder = folder
+        s.revealFiles = { urls in revealed.withLock { $0.append(urls) } }
+        let listing = try decodeFixture(StudioFolder.self, "studio_files")
+        let run = Task { await s.downloadFromStudio(listing.entries, in: listing.path) }
+        #expect(await eventually { await gate.held == 1 })        // the chapter is saved, the m4b on its way
+        run.cancel()                                                // the sheet closed
+        await gate.open()
+        await run.value
+        #expect(names(in: folder) == ["01 – Snow.m4a"])             // no placeholder and no .part for the m4b
+        #expect(revealed.value.isEmpty && s.alert == nil)
     }
 }

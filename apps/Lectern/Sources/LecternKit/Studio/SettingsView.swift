@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Studio settings (the panel's ⚙ and ⌘,): Zotero hold-offs, output folder, ASR check, Apple Books, LLM model,
-/// default voice; plus the service address this app talks to.
+/// Studio settings (the panel's ⚙ and ⌘,): Zotero hold-offs, output folder, Browse on Studio, ASR check, Apple Books,
+/// LLM model, default voice; plus the service address this app talks to.
 public struct SettingsView: View {
     @Environment(AppState.self) private var state
     @State private var draft = SettingsDraft(prefs: nil, generation: 0)
@@ -45,7 +45,12 @@ public struct SettingsView: View {
                             .disabled(!folders)
                         if folders { Button("Choose…") { chooseFolder(binding.outputDir) } }
                     }
-                    if !folders { studioFolderNote }
+                    Toggle(isOn: binding.remoteBrowse) {
+                        Text("Browse on Studio")
+                        Text("Lets your other Macs with the remote key list and download the files in the audiobooks folder.")
+                    }
+                    .disabled(!state.controls.browseSwitchEditable)
+                    if !folders || !state.controls.browseSwitchEditable { studioFolderNote }
                     Toggle(isOn: binding.asrCheck) {
                         Text("Check every paragraph with Whisper")
                         Text("Redoes a paragraph once if words are missing or wrong.")

@@ -39,6 +39,11 @@ struct BookActionsMenu: View {
         if state.isRemote, books.count == 1, listed.isEmpty, let book = books.first {
             Divider()
             downloadItems(for: book)
+            if state.offersBrowse {
+                Button("Browse on Studio") { state.browse(book: book) }
+                    .disabled(!state.studioActionsEnabled)
+                    .help("The book's folder on the Studio: download its chapter files or the audiobook")
+            }
         }
         if state.libraryInfo != nil {
             Divider()
@@ -63,6 +68,7 @@ struct BookActionsMenu: View {
 
 extension BookActionsMenu {
     /// Another Mac: keep the book for offline reading, update it when the Studio re-rendered chapters, or remove it.
+    /// "Browse on Studio" follows when the Studio allows it (`AppState.offersBrowse`).
     @ViewBuilder fileprivate func downloadItems(for book: Book) -> some View {
         let badge = state.downloadBadges[book.id]
         if badge == nil {

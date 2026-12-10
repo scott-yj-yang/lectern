@@ -16,7 +16,7 @@ public enum Refusal: String, Sendable, Equatable, CaseIterable {
         case .remoteKeyRequired: return "This key is the Zotero key; paste the remote key from `lectern remote-key`."
         case .remoteNotConfigured: return "The Studio isn't set up for remote access yet: on the Studio, run `lectern remote-key` and add your Tailscale login to allowed_tailscale_logins (docs/TAILSCALE.md)."
         case .localOnly: return "Only the Studio itself can do this."
-        case .browseOff: return "Browse on Studio is off. Turn it on in Settings on the Studio."
+        case .browseOff: return "Browse on Studio is off; turn it on in Settings on the Studio."   // the service's own words
         case .badRemoteKey: return "The Studio didn't accept the remote key. Paste it again from `lectern remote-key --show` on the Studio."
         case .loginNotAllowed: return "Your Tailscale login isn't allowed on the Studio (allowed_tailscale_logins in its config/local.toml)."
         }
@@ -502,10 +502,13 @@ public actor APIClient {
     }
 
     /// Downloads a file of the Studio's audiobooks folder (`GET /studio/files/content`, in ranges) to `destination`
-    /// (0600, through `<destination>.part`), replacing what is there; returns the byte count.
+    /// (0600, through `<destination>.part`), replacing what is there; returns the byte count. `progress` gets the bytes
+    /// written and the file's length after each range.
     @discardableResult
-    public func downloadStudioFile(path: String, to destination: URL) async throws -> Int64 {
-        try await downloadFile(path: "/studio/files/content", query: [URLQueryItem(name: "path", value: path)], to: destination)
+    public func downloadStudioFile(path: String, to destination: URL,
+                                   progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> Int64 {
+        try await downloadFile(path: "/studio/files/content", query: [URLQueryItem(name: "path", value: path)], to: destination,
+                               progress: progress)
     }
 
     /// Applies and persists the idle-unload time for every model (like the old menu's submenu).

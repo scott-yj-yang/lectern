@@ -63,6 +63,9 @@ public struct StudioWindow: View {
         .sheet(isPresented: Binding(get: { state.queueSheetBookIDs != nil }, set: { if !$0 { state.queueSheetBookIDs = nil } })) {
             AddToQueueSheet(bookIDs: state.queueSheetBookIDs ?? []).environment(state)
         }
+        .sheet(item: $state.browsing) { request in
+            BrowseStudioSheet(request: request).environment(state)
+        }
         .confirmationDialog(DeleteText.title(deletingBooks), isPresented: Binding(
             get: { state.deletingBookIDs != nil }, set: { if !$0 { state.deletingBookIDs = nil } })) {
             Button(deletingBooks.count == 1 ? "Delete" : "Delete \(deletingBooks.count) Books", role: .destructive) {

@@ -563,6 +563,39 @@ public enum PreviewData {
                            tags: ["Book club", "Short", "Sierra Nevada", "Travel"], items: items)
     }()
 
+    // MARK: - Browse on Studio
+
+    /// Browse on Studio in the demo: *Travels in Alaska*'s folder on the Studio (a finished book), its ten chapter files
+    /// and the m4b.
+    public static let studioFolder = studioFolder(at: BrowseModel.startPath(for: thirdBook))
+
+    /// The demo's audiobooks folder on the Studio, ordered as the Studio lists it: at the top, a folder per book that
+    /// has one; in a book's folder, its rendered chapters and its m4b; any other folder is empty.
+    public static func studioFolder(at path: String) -> StudioFolder {
+        let byName = { (a: StudioFile, b: StudioFile) in a.name.lowercased() < b.name.lowercased() }
+        let foldered = books.filter { !BrowseModel.startPath(for: $0).isEmpty }
+        if path.isEmpty {
+            let folders = foldered.map { StudioFile(name: BrowseModel.startPath(for: $0), kind: .folder, mtime: $0.updatedAt) }
+            return StudioFolder(path: "", entries: folders.sorted(by: byName))
+        }
+        guard let book = foldered.first(where: { BrowseModel.startPath(for: $0) == path }) else {
+            return StudioFolder(path: path, entries: [])
+        }
+        let rendered = book.sections.compactMap(\.rendered)
+        var files = rendered.map {
+            StudioFile(name: ($0.file as NSString).lastPathComponent, kind: .file, size: aacBytes($0.durationS), mtime: $0.finishedAt)
+        }
+        if let m4b = book.output.m4b {
+            let seconds = rendered.reduce(0) { $0 + $1.durationS }
+            files.append(StudioFile(name: (m4b as NSString).lastPathComponent, kind: .file, size: aacBytes(seconds) + 61_440,
+                                    mtime: book.updatedAt))
+        }
+        return StudioFolder(path: path, entries: files.sorted(by: byName))
+    }
+
+    /// The size of `seconds` of the Studio's audio: AAC at 64 kbit/s, plus about 2 % for the container.
+    private static func aacBytes(_ seconds: Double) -> Int64 { Int64((seconds * 8_000 * 1.02).rounded()) }
+
     /// An AppState filled with the data above (no network).
     @MainActor
     public static func appState(status: StudioStatus? = PreviewData.status, connection: ConnectionState = .live,
@@ -614,7 +647,10 @@ public enum PreviewData {
         state.selectedSectionID = "s05"
         state.readerPlaces[bookID] = ReaderPlace(sectionID: "s05")
         state.fixedNow = now
-        if remote { demoDownloads(on: state) }
+        if remote {
+            demoDownloads(on: state)
+            state.prefs?.remoteBrowse = true   // the demo Studio lets other Macs browse: the book menu offers it
+        }
         return state
     }
 

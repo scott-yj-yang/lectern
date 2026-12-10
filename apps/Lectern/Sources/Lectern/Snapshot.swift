@@ -74,6 +74,7 @@ enum Snapshot {
             let remote = PreviewData.appState(remote: true)
             host(SettingsView(draft: remote.prefs, hasSavedKey: remote.remoteKeyStore.read() != nil).environment(remote), to: dir.appendingPathComponent("settings-remote-\(suffix).png"))
             host(PanelView().environment(remote), to: dir.appendingPathComponent("panel-remote-\(suffix).png"))
+            browseShots(remote, suffix: suffix, to: dir)
             if appearance == .aqua { offlineLibraryShots(to: dir) }
             if let book = state.selectedBook {
                 state.inspectorTab = .style
@@ -258,6 +259,27 @@ enum Snapshot {
         offline.page = .library
         host(LibraryView(importAction: {}).environment(offline), size: size,
              to: dir.appendingPathComponent("studio-library-offline-light.png"))
+    }
+
+    /// Browse on Studio from another Mac: Travels in Alaska's folder on the Studio with a chapter selected; in the light
+    /// run also a download under way and the Studio's switch off. The listing is the demo's (`PreviewData.studioFolder`):
+    /// nothing is asked of a Studio and nothing is written to ~/Downloads.
+    private static func browseShots(_ remote: AppState, suffix: String, to dir: URL) {
+        let folder = PreviewData.studioFolder
+        let request = BrowseRequest(bookID: PreviewData.thirdBook.id, path: folder.path)
+        let chapter = folder.entries.first { $0.name.hasPrefix("03 ") }.map(\.name)
+        host(BrowseStudioSheet(request: request, listing: .folder(folder), selection: Set([chapter].compactMap { $0 }))
+                .environment(remote),
+             to: dir.appendingPathComponent("browse-on-studio-\(suffix).png"))
+        guard suffix == "light" else { return }
+        if let m4b = folder.entries.last, let size = m4b.size {
+            let progress = BrowseProgress(name: m4b.name, index: 1, count: 1, written: size * 37 / 100, total: size)
+            host(BrowseStudioSheet(request: request, listing: .folder(folder), selection: [m4b.name], progress: progress)
+                    .environment(remote),
+                 to: dir.appendingPathComponent("browse-on-studio-downloading-light.png"))
+        }
+        host(BrowseStudioSheet(request: request, listing: .off).environment(remote),
+             to: dir.appendingPathComponent("browse-on-studio-off-light.png"))
     }
 
     private static func host(_ view: some View, size fixed: CGSize? = nil, to url: URL) {

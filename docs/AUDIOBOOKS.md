@@ -298,6 +298,25 @@ connection to the Studio.
 - **Remove All Downloads…** (Settings › Downloads) deletes everything stored for this Studio, after asking. The
   Studio keeps its books.
 
+### Browse on Studio
+
+From another Mac you can look into the Studio's audiobooks folder and download what is there: a chapter's audio file
+or the finished `.m4b`, to keep or to play in another app.
+
+- **The switch is on the Studio.** **Browse on Studio** in Settings › Output on the Studio itself (`[studio]
+  remote_browse`). It is off by default and only the Studio can change it; another Mac shows it read-only ("Change
+  these on the Studio"). Another Mac learns of a change when it next reads the Studio's settings (when it connects or
+  reconnects). While the switch is off the sheet says "Browse on Studio is off; turn it on in Settings on the Studio."
+- **Opening it.** On another Mac whose Studio has the switch on, a book's menu (Library, Home, the sidebar) has
+  **Browse on Studio**. The sheet opens at the book's folder, or at the top of the audiobooks folder when the book has
+  none or it is gone; the breadcrumbs, ⌘↑ and a double click on a folder move around. It only reads: nothing on the
+  Studio changes.
+- **Downloading.** **Download** takes the selected files (a double click on a file does too), **Download All** every
+  file of the folder shown (not its subfolders). They come one at a time, with progress, into `~/Downloads/Lectern/`
+  (folder 0700, files 0600); a name that is already there gets " 2", " 3", …, so nothing is ever replaced, and Finder
+  shows the last file when they are done. A file re-rendered on the Studio while it comes is fetched again, whole.
+  Closing the sheet (**Stop and Close** while a download runs) stops it; the files already saved stay.
+
 ### Remote access and error codes
 
 The Studio's API (`/studio`) answers this Mac with the API token, and another Mac only through
