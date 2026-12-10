@@ -22,7 +22,7 @@ struct BookActionsMenu: View {
         Button(books.count > 1 ? "Add \(books.count) Books to Render Queue…" : "Add to Render Queue…") {
             state.requestQueue(bookIDs: books.map(\.id))
         }
-        .disabled(books.isEmpty)
+        .disabled(books.isEmpty || !state.studioActionsEnabled)
         if books.count == 1, listed.isEmpty, let book = books.first {
             Divider()
             ForEach(StudioTab.allCases) { tab in
@@ -56,7 +56,7 @@ struct BookActionsMenu: View {
             Button(books.count == 1 ? "Delete “\(books[0].title)”…" : "Delete \(books.count) Books…", role: .destructive) {
                 state.requestDelete(bookIDs: books.map(\.id))
             }
-            .disabled(books.isEmpty)
+            .disabled(books.isEmpty || !state.studioActionsEnabled)
         }
     }
 }
@@ -67,11 +67,11 @@ extension BookActionsMenu {
         let badge = state.downloadBadges[book.id]
         if badge == nil {
             Button("Download for Offline") { state.downloads?.downloadBook(book.id) }
-                .disabled(state.isOffline)
+                .disabled(!state.studioActionsEnabled)
         } else {
             if case .updateAvailable? = badge {
                 Button("Update Download") { state.downloads?.update(book) }
-                    .disabled(state.isOffline)
+                    .disabled(!state.studioActionsEnabled)
             }
             Button("Remove Download") { state.removeDownload(bookID: book.id) }
         }

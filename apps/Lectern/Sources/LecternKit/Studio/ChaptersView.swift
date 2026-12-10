@@ -30,26 +30,26 @@ public struct ChaptersView: View {
                             .lineLimit(1)
                             .help(s.displayTitle)
                     }
-                    .width(min: state.isRemote ? 160 : 200, ideal: state.isRemote ? 190 : 290)
+                    .width(min: state.isRemote ? 140 : 200, ideal: state.isRemote ? 160 : 290)
                     TableColumn("Words") { (s: BookSection) in
                         Text(Format.count(s.words))
                             .monospacedDigit()
                             .foregroundStyle(s.include ? .secondary : .tertiary)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    .width(64)
+                    .width(state.isRemote ? 56 : 64)
                     TableColumn("Audio") { (s: BookSection) in
                         Text(s.include ? Format.compact(s.estAudioS) : "—")
                             .monospacedDigit()
                             .foregroundStyle(s.include ? .secondary : .tertiary)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    .width(64)
+                    .width(state.isRemote ? 56 : 64)
                     if state.isRemote {
                         TableColumn("Offline") { (s: BookSection) in
                             ChapterDownloadButton(bookID: book.id, section: s)
                         }
-                        .width(min: 110, ideal: 124, max: 140)
+                        .width(min: 104, ideal: 116, max: 140)
                     }
                     TableColumn("") { (s: BookSection) in
                         if let reason = s.reason {
@@ -61,15 +61,18 @@ public struct ChaptersView: View {
                                 .help(help(for: reason))
                         }
                     }
-                    .width(min: 84, ideal: 92, max: 110)
+                    .width(min: 84, ideal: state.isRemote ? 88 : 92, max: 110)
                 }
                 .frame(maxHeight: .infinity)
                 Divider()
-                HStack {
-                    Text("\(included.count) of \(book.sections.count) sections · \(Format.count(includedWords)) words")
-                    Spacer()
-                    if state.isRemote { downloadsFooter }
-                    Text("≈ \(Format.duration(includedAudio)) of audio")
+                VStack(spacing: 5) {
+                    HStack {
+                        Text("\(included.count) of \(book.sections.count) sections · \(Format.count(includedWords)) words")
+                        Spacer()
+                        Text("≈ \(Format.duration(includedAudio)) of audio")
+                    }
+                    // Another Mac: the downloads on a line of their own, so the first stays on one line.
+                    if state.isRemote { HStack(spacing: 8) { downloadsFooter }.frame(maxWidth: .infinity, alignment: .trailing) }
                 }
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
@@ -111,13 +114,11 @@ public struct ChaptersView: View {
         }
         if stored > 0 {
             Text("\(Format.bytes(stored)) downloaded").monospacedDigit()
-            Text("·").foregroundStyle(.tertiary)
         }
         Button("Download All Rendered") { state.downloads?.downloadAllRendered(book) }
             .controlSize(.small)
             .disabled(missing.isEmpty || state.isOffline)
             .help("Download every rendered chapter not stored yet, and the ones re-rendered on the Studio")
-        Text("·").foregroundStyle(.tertiary)
     }
 
     private var included: [BookSection] { book.sections.filter(\.include) }

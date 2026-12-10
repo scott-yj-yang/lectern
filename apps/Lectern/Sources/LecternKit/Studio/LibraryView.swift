@@ -118,14 +118,16 @@ public struct LibraryView: View {
             }
             .fixedSize()
             .help("Imported: books you added. Apple Books: books Lectern found there.")
-            Picker("Show", selection: $state.libraryQuery.render) {
-                ForEach(LibraryFilter.allCases) { f in
-                    Text("\(f.rawValue) (\(all.filter { f == .all || $0.status.map(f.includes) == true }.count))").tag(f)
+            if !state.isOffline {
+                Picker("Show", selection: $state.libraryQuery.render) {
+                    ForEach(LibraryFilter.allCases) { f in
+                        Text("\(f.rawValue) (\(all.filter { f == .all || $0.status.map(f.includes) == true }.count))").tag(f)
+                    }
                 }
+                .fixedSize()
+                .help("Show only books in this render state")
             }
-            .fixedSize()
-            .help("Show only books in this render state")
-            if state.isRemote {
+            if state.isRemote, !state.isOffline {
                 Toggle("Downloaded", isOn: $state.libraryQuery.downloaded)
                     .toggleStyle(.checkbox)
                     .help("Show only books stored on this Mac for offline reading")
@@ -165,9 +167,10 @@ public struct LibraryView: View {
         var parts = ["\(books) book\(books == 1 ? "" : "s")"]
         let listed = all.count - books
         if listed > 0 { parts.append("\(listed) more in Apple Books") }
-        let active = all.filter { $0.status.map(LibraryFilter.active.includes) == true }.count
+        // Offline the render states are the Studio's of before: not shown.
+        let active = state.isOffline ? 0 : all.filter { $0.status.map(LibraryFilter.active.includes) == true }.count
         if active > 0 { parts.append("\(active) rendering or queued") }
-        let attention = all.filter { $0.status.map(LibraryFilter.attention.includes) == true }.count
+        let attention = state.isOffline ? 0 : all.filter { $0.status.map(LibraryFilter.attention.includes) == true }.count
         if attention > 0 { parts.append("\(attention) need\(attention == 1 ? "s" : "") attention") }
         if shown.count != all.count { parts.append("\(shown.count) shown") }
         return parts.joined(separator: " · ")
@@ -184,7 +187,7 @@ public struct LibraryView: View {
             Button { state.requestQueue(bookIDs: selected.map(\.id)) } label: {
                 Label("Add to Render Queue…", systemImage: "text.line.last.and.arrowtriangle.forward")
             }
-            .disabled(selected.isEmpty)
+            .disabled(selected.isEmpty || !state.studioActionsEnabled)
             .help("Queue a render of each selected book (one after another)")
             Menu {
                 ForEach(StudioTab.allCases) { tab in
@@ -211,13 +214,14 @@ public struct LibraryView: View {
                 Text("\(chosen.count) selected").font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
             Button(action: importAction) { Label("Import…", systemImage: "plus") }
+                .disabled(!state.studioActionsEnabled)
             Button(role: .destructive) {
                 if !listed.isEmpty { Task { await state.removeListed(keys: listed.map(\.key)) } }
                 if !selected.isEmpty { state.requestDelete(bookIDs: selected.map(\.id)) }
             } label: {
                 Label(selected.isEmpty && !listed.isEmpty ? "Remove" : "Delete…", systemImage: "trash")
             }
-            .disabled(chosen.isEmpty)
+            .disabled(chosen.isEmpty || !state.studioActionsEnabled)
             .help("Books in the Studio: delete (asks first). Books listed from Apple Books: remove from the Library; Apple Books keeps them.")
         }
         .controlSize(.small)
@@ -246,8 +250,10 @@ public struct LibraryView: View {
                 .width(min: 80, ideal: 92)
             TableColumn("Tags") { row in TagChips(item: row.item) }
                 .width(min: 110, ideal: 170)
-            TableColumn("Status") { row in StatusCell(row: row, step: state.importSteps[row.id]) }
-                .width(min: 150, ideal: 190)
+            if !state.isOffline {
+                TableColumn("Status") { row in StatusCell(row: row, step: state.importSteps[row.id]) }
+                    .width(min: 150, ideal: 190)
+            }
             if state.isRemote {
                 TableColumn("Offline") { row in
                     if let badge = state.downloadBadges[row.id] { DownloadBadgeChip(badge: badge) }

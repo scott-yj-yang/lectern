@@ -624,7 +624,7 @@ public enum PreviewData {
     @MainActor
     static func demoDownloads(on state: AppState) {
         state.downloadBadges = [
-            bookID: .partly(downloaded: 3, rendered: 9),
+            bookID: .partly(downloaded: 2, rendered: 5),
             steepBook.id: .downloaded,
             thirdBook.id: .updateAvailable(2),
         ]

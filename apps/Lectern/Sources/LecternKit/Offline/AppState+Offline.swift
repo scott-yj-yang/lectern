@@ -81,6 +81,9 @@ extension AppState {
         }
     }
 
+    /// The render queue, importing, deleting and downloading talk to the Studio: not offline.
+    public var studioActionsEnabled: Bool { !isOffline }
+
     // MARK: Download actions (the book menu, Settings)
 
     /// Deletes a book's stored copy (and cancels its downloads); offline, it leaves the Library with it.
@@ -93,7 +96,10 @@ extension AppState {
     /// "Remove All Downloads…": every stored book, and what is queued.
     public func removeAllDownloads() {
         guard let downloads, let offline else { return }
-        for id in offline.bookIDs() {
+        // Stored books, and books only queued (nothing stored for them yet).
+        var ids = offline.bookIDs()
+        for id in (downloads.queue + [downloads.current].compactMap { $0 }).map(\.bookID) where !ids.contains(id) { ids.append(id) }
+        for id in ids {
             do { try downloads.remove(bookID: id) } catch { report(error) }
         }
         afterRemoving()
