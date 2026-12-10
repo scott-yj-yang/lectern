@@ -251,3 +251,30 @@ concurrency (sequential is fine), how the app detects "unreachable" (existing co
 - The same-sentence resume applies on the Read page; a chapter played from the chapter list stops with a message.
 - Remote takes stream with no waveform.
 - A remote reader never opens `audio.file`.
+
+## Decisions made in the build (Part 3)
+
+- Section texts are stored too.
+- Each page's EPUB path is kept in the manifest.
+- Offline resources are only CSS, images and fonts.
+- The download queue persists in `queue.json`.
+- A chapter is taken only when its timings name its audio's render; its audio is staged as `<sid>.next.m4a` and
+  committed reading-first.
+- Downloads and the offline store exist only in remote mode, and creating them touches no disk.
+- Online, a stale copy is not played for the new render; offline the stored copy plays; a re-render never deletes the
+  stored copy.
+- A chapter is stale when its render's `job_id` OR its duration differs (master's repackage keeps the `job_id`).
+- The manifest's per-chapter duration is the listing's `RenderedChapter.durationS` (0.1 s), compared with a 0.01 s
+  tolerance; "same render" checks compare reading to reading (`job_id` and duration), never across precisions.
+- Each chapter attempt reads the book listing once (for that duration); the commit drops the chapter's manifest entry
+  first (crash-safe) and restores the old pair if the commit fails.
+- Download-triggered aligns run one at a time after downloads, yield to new downloads, and are given up after 360 polls
+  (about 1 h at 10 s).
+- Work Offline pauses downloads and streams (the queue is kept) and resumes them when turned off; a brief drop keeps a
+  stream playing, and a stream that loses the Studio falls back to the stored copy.
+- Offline, nothing shows "Update available" (staleness is checked only against the Studio's listing).
+- Pending changes are sent in order, one per change; they are also sent whenever the Studio becomes reachable (for
+  example after a relaunch); an unreadable `pending.json` is set aside as `pending.json.corrupt`; a change refused with
+  a permanent 4xx is dropped (408 and 429 are kept).
+- "Update Download" is the manual update.
+- Offline, the Library's Studio-only actions (Add to Render Queue, Import, Delete) are disabled.
