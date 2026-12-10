@@ -2,7 +2,7 @@
 2026-12-03-audiobook-studio.md, "API contract"). Callers on this Mac use OpenReader's Bearer token; other Macs
 come through Tailscale Serve from an allowed login with the remote key (`authorize_studio` in app.py).
 Endpoints that take or change Studio paths stay local-only (403 `local_only` for remote callers): importing a
-book by its path (`POST /studio/books`), and changing `output_dir` or `apple_books_dir` in `PATCH /studio/settings`."""
+book by its path (`POST /studio/books`), and changing `output_dir`, `apple_books_dir` or `remote_browse` in `PATCH /studio/settings`."""
 
 from __future__ import annotations
 
@@ -612,32 +612,29 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
 
     # ---- Browse on Studio (read only, confined to the audiobooks folder) ---------------
 
-    def browse_root(request: Request) -> tuple[Path, tuple[Path, ...]]:
+    def browse_root(request: Request) -> tuple[Path, tuple[Path, ...], tuple[Path, ...]]:
+        """The root and the Studio's private places (cheap, no disk work: the thread helpers resolve them)."""
         if is_remote(request.headers) and settings.studio.get("remote_browse") is not True:
             log_refusal(True, 403, "browse_off")
             raise api_error(403, "Browse on Studio is off; turn it on in Settings on the Studio.",
                             type_="permission_error", code="browse_off")
-        root = Path(settings.studio["output_dir"]).expanduser()
-        # the Studio's own secrets are never browsable, even when the folder is pointed above them
-        private = [settings.token_file, settings.remote_token_file, Path(settings.studio["data_dir"]).expanduser()]
-        for folder in (settings.token_file.parent, settings.remote_token_file.parent):
-            if not root.resolve().is_relative_to(folder.resolve()):   # a root inside the key folder is the owner's own choice
-                private.append(folder)
-        return root, tuple(p.resolve() for p in private)
+        always = (settings.token_file, settings.remote_token_file, Path(settings.studio["data_dir"]).expanduser())
+        key_folders = (settings.token_file.parent, settings.remote_token_file.parent)   # unless the root is inside
+        return Path(settings.studio["output_dir"]).expanduser(), always, key_folders
 
     @router.get("/files")
     async def browse_files(request: Request, path: str = ""):
-        root, deny = browse_root(request)
+        root, always, key_folders = browse_root(request)
         try:
-            return await asyncio.to_thread(list_folder, root, path, deny)
+            return await asyncio.to_thread(list_folder, root, path, always, key_folders)
         except BrowseError as e:
             raise api_error(e.status, e.message, param="path")
 
     @router.get("/files/content")
     async def browse_content(request: Request, path: str = ""):
-        root, deny = browse_root(request)
+        root, always, key_folders = browse_root(request)
         try:
-            target, st = await asyncio.to_thread(locate_file, root, path, deny)
+            target, st = await asyncio.to_thread(locate_file, root, path, always, key_folders)
         except BrowseError as e:
             raise api_error(e.status, e.message, param="path")
         return FileResponse(target, filename=PurePath(path).name, stat_result=st)

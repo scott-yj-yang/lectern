@@ -322,9 +322,11 @@ From another Mac:
 - `GET /studio/files?path=` and `GET /studio/files/content?path=` (Browse on Studio): list a folder of the audiobooks
   folder (`output_dir`), or serve one of its files (Range-capable). `path` is POSIX and relative (`""` is the root).
   The list is `{"path", "entries": [{name, kind: "folder"|"file", size (null for a folder), mtime}]}`, folders first,
-  then by name; hidden names, symlinks pointing outside the folder (or at a hidden name) and the Studio's own key and data folders are left out and cannot be fetched. 400 for an absolute path, `~`,
-  `..` or NUL (and for `content` on a folder), 404 for a missing path or one that resolves outside. From another Mac
-  both need `remote_browse` (default off, `[studio] remote_browse`, changeable only on the Studio): otherwise 403
+  then by name; hidden names, symlinks pointing outside the folder (or at a hidden name) and the Studio's own key
+  and data folders are left out and cannot be fetched. 400 for a bad path (absolute, `~`, `..` or NUL), "That's a
+  file." on a listing, "That's a folder." and "That isn't a file that can be downloaded." on `content`; 404 for a
+  missing, hidden, private or unreadable path or one that resolves outside. From another Mac both need
+  `remote_browse` (default off, `[studio] remote_browse`, changeable only on the Studio): otherwise 403
   `browse_off`. Read only; logs carry no path.
 - `GET /studio/books/{id}/chapters/{section_id}/audio` and `GET /studio/takes/{id}/audio` answer `Range`
   requests (206 with `Content-Range`, `Accept-Ranges: bytes`; 416 past the end), locally and from a remote Mac.

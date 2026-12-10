@@ -177,8 +177,84 @@ def test_browse_disk_work_runs_off_the_event_loop(shelf, monkeypatch):
     seen = []
     from lectern.studio import api as api_mod
     real_list, real_loc = api_mod.list_folder, api_mod.locate_file
-    monkeypatch.setattr(api_mod, "list_folder", lambda *a: (seen.append(threading.current_thread()), real_list(*a))[1])
-    monkeypatch.setattr(api_mod, "locate_file", lambda *a: (seen.append(threading.current_thread()), real_loc(*a))[1])
+    import asyncio
+
+    def on_a_thread(real):
+        def run(*a):
+            with pytest.raises(RuntimeError):   # an event loop running here would mean the work blocks it
+                asyncio.get_running_loop()
+            seen.append(threading.current_thread())
+            return real(*a)
+        return run
+    monkeypatch.setattr(api_mod, "list_folder", on_a_thread(real_list))
+    monkeypatch.setattr(api_mod, "locate_file", on_a_thread(real_loc))
     c.get("/studio/files")
     c.get("/studio/files/content", params={"path": f"{name}/01 – Snow.m4a"})
     assert len(seen) == 2 and all(t is not threading.main_thread() for t in seen)
+
+
+def _case_sensitive(path):
+    probe = path / "case_probe"
+    probe.write_text("x")
+    try:
+        return not (path / "CASE_PROBE").exists()
+    finally:
+        probe.unlink()
+
+
+def test_case_variants_do_not_get_past_the_deny_list(shelf, settings, tmp_path):
+    from pathlib import Path
+    c, name = shelf
+    if _case_sensitive(tmp_path):
+        pytest.skip("this volume is case-sensitive: case variants are different names")
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    settings.auth["token_file"] = str(keys / "api.token")
+    (keys / "api.token").write_text("secret")
+    data = Path(settings.studio["data_dir"]).expanduser()
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "d.txt").write_text("secret")
+    settings.studio["output_dir"] = str(tmp_path)
+    for rel in ("KEYS/api.token", "keys/API.TOKEN", "Studio/d.txt"):
+        assert c.get("/studio/files/content", params={"path": rel}).status_code == 404, rel
+    for rel in ("KEYS", "STUDIO"):
+        assert c.get("/studio/files", params={"path": rel}).status_code == 404, rel
+
+
+def test_the_configured_token_files_are_denied_wherever_the_root_is(shelf, settings, tmp_path):
+    c, name = shelf
+    settings.token_file.write_text("secret")
+    settings.remote_token_file.write_text("secret")
+    settings.studio["output_dir"] = str(tmp_path)   # the key files sit directly in the root (their folder contains it)
+    names = [e["name"] for e in c.get("/studio/files").json()["entries"]]
+    assert settings.token_file.name not in names and settings.remote_token_file.name not in names
+    for f in (settings.token_file, settings.remote_token_file):
+        assert c.get("/studio/files/content", params={"path": f.name}).status_code == 404
+
+
+def test_an_unreadable_file_is_refused_before_the_response_starts(shelf, caplog):
+    from pathlib import Path
+    if os.geteuid() == 0:
+        pytest.skip("root can read anything")
+    c, name = shelf
+    f = Path(_root(c)) / name / "Locked Chapter.m4a"
+    f.write_bytes(b"z")
+    caplog.set_level(logging.DEBUG)
+    f.chmod(0)
+    try:
+        r = c.get("/studio/files/content", params={"path": f"{name}/Locked Chapter.m4a"})
+        assert r.status_code == 404 and r.json()["error"]["message"] == "No such file in the audiobooks folder."
+    finally:
+        f.chmod(0o644)
+    ours = lectern_logs(caplog)
+    assert "Locked" not in ours and "Yosemite" not in ours
+
+
+def test_a_symlink_loop_in_the_configured_folder_is_a_fixed_error(shelf, settings, tmp_path, caplog):
+    c, name = shelf
+    loop = tmp_path / "loopy"
+    os.symlink(loop, loop)
+    settings.studio["output_dir"] = str(loop / "x")
+    caplog.set_level(logging.DEBUG)
+    r = c.get("/studio/files")
+    assert r.status_code in (404, 500) and "loopy" not in r.text and "loopy" not in lectern_logs(caplog)

@@ -18,35 +18,73 @@ class BrowseError(Exception):
         self.message = message
 
 
-def _hidden_below(real: Path, base: Path) -> bool:
-    return any(part.startswith(".") for part in real.relative_to(base).parts)
+def _identity(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
 
 
-def _denied(real: Path, deny: tuple[Path, ...]) -> bool:
-    return any(real.is_relative_to(d) for d in deny)
+class _Guard:
+    """The root and the Studio's private places, compared by file identity (device and inode), so a name that
+    differs only in case on a case-insensitive volume is the same place. Does disk work: build it off the loop.
+
+    `always` entries (key files, the data folder) are denied wherever the root is. `unless_root_inside` folders
+    (the key folders) are denied unless the root sits inside them: that is the owner's own choice."""
+
+    def __init__(self, root: Path, always: tuple[Path, ...], unless_root_inside: tuple[Path, ...]):
+        try:
+            self.base = root.resolve()
+            root_chain = {_identity(p) for p in (self.base, *self.base.parents)}
+            ids = {_identity(Path(p).resolve()) for p in always}
+            ids |= {i for i in (_identity(Path(p).resolve()) for p in unless_root_inside) if i not in root_chain}
+        except (OSError, RuntimeError, ValueError):
+            raise BrowseError(500, "The audiobooks folder can't be read.") from None
+        self.ids = ids - {None}
+
+    def hidden_or_denied(self, real: Path) -> bool:
+        if not real.is_relative_to(self.base):
+            return True
+        if any(part.startswith(".") for part in real.relative_to(self.base).parts):
+            return True
+        cur = real
+        while True:
+            if _identity(cur) in self.ids:
+                return True
+            if cur == self.base or cur == cur.parent:
+                return False
+            cur = cur.parent
 
 
-def resolve_in(root: Path, rel: str, deny: tuple[Path, ...] = ()) -> Path:
-    """`rel` (POSIX, relative; "" is the root) resolved inside `root`, symlinks followed and still inside.
-    Hidden names (also reached through a symlink) and the `deny` folders are as good as missing."""
+def _resolve(guard: _Guard, rel: str) -> Path:
     if "\x00" in rel or rel.startswith(("/", "~")) or ".." in PurePosixPath(rel).parts:
         raise BrowseError(400, BAD_PATH)
     if any(part.startswith(".") for part in PurePosixPath(rel).parts):
         raise BrowseError(404, NOT_FOUND)
-    base = root.resolve()
     try:
-        target = (base / rel).resolve(strict=True)
+        target = (guard.base / rel).resolve(strict=True)
     except (OSError, RuntimeError, ValueError):
         raise BrowseError(404, NOT_FOUND) from None
-    if not target.is_relative_to(base) or _hidden_below(target, base) or _denied(target, deny):
+    if guard.hidden_or_denied(target):
         raise BrowseError(404, NOT_FOUND)
     return target
 
 
-def locate_file(root: Path, rel: str, deny: tuple[Path, ...] = ()) -> tuple[Path, os.stat_result]:
-    target = resolve_in(root, rel, deny)
+def resolve_in(root: Path, rel: str, always: tuple[Path, ...] = (), unless_root_inside: tuple[Path, ...] = ()) -> Path:
+    """`rel` (POSIX, relative; "" is the root) resolved inside `root`, symlinks followed and still inside.
+    Hidden names (also reached through a symlink) and the private places are as good as missing."""
+    return _resolve(_Guard(root, always, unless_root_inside), rel)
+
+
+def locate_file(root: Path, rel: str, always: tuple[Path, ...] = (),
+                unless_root_inside: tuple[Path, ...] = ()) -> tuple[Path, os.stat_result]:
+    target = resolve_in(root, rel, always, unless_root_inside)
     try:
         st = os.stat(target)
+        if statmod.S_ISREG(st.st_mode):
+            with open(target, "rb"):   # stat needs no read permission; the response must not fail after it starts
+                pass
     except OSError:
         raise BrowseError(404, NOT_FOUND) from None
     if statmod.S_ISDIR(st.st_mode):
@@ -56,9 +94,9 @@ def locate_file(root: Path, rel: str, deny: tuple[Path, ...] = ()) -> tuple[Path
     return target, st
 
 
-def list_folder(root: Path, rel: str, deny: tuple[Path, ...] = ()) -> dict:
-    folder = resolve_in(root, rel, deny)
-    base = root.resolve()
+def list_folder(root: Path, rel: str, always: tuple[Path, ...] = (), unless_root_inside: tuple[Path, ...] = ()) -> dict:
+    guard = _Guard(root, always, unless_root_inside)
+    folder = _resolve(guard, rel)
     entries = []
     try:
         children = list(folder.iterdir())
@@ -71,7 +109,7 @@ def list_folder(root: Path, rel: str, deny: tuple[Path, ...] = ()) -> dict:
             continue
         try:
             real = child.resolve(strict=True)
-            if not real.is_relative_to(base) or _hidden_below(real, base) or _denied(real, deny):
+            if guard.hidden_or_denied(real):
                 continue
             st = real.stat()
         except (OSError, RuntimeError):
