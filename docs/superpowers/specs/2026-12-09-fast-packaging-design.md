@@ -109,6 +109,24 @@ waits for any background rebuild of that file (and its follow-up), then runs in 
 no "Rendering: k of n" rebuild can land after it. Repackaging builds the `.m4b` once at the end, under
 the same per-file exclusion.
 
+## Measured
+
+`bench/package_speed.py` on a scratch copy of the same 17 chapters (645 min, 1,014 units), with a render
+narrating another book on the GPU during every run (the probe above had nothing else running)
+([results/PACKAGE_SPEED.md](../../../results/PACKAGE_SPEED.md)):
+
+| | before (78b2357) | after, 1 worker | after, 6 workers | after, 6 workers, gain reused |
+|---|---|---|---|---|
+| repackage wall time (chapters + `.m4b`) | 679.8 s | 127.4 s | 36.9 s | 32.7 s |
+| CPU | 789 s | 218 s | 262 s | 213 s |
+| peak extra RAM | 2,530 MB | 316 MB | 613 MB | 404 MB |
+
+Per chapter at one worker, s25 (85 min) 98.7 → 15.6 s and s10 (35 min) 36.2 → 6.8 s. Every chapter's
+gain is within 0.05 LU of `loudnorm`'s (largest |Δ| 0.05 LU, s07); the pauses moved a chapter's loudness
+by at most 0.005 LU except s24 (+0.040 LU). A probe thread in the same process saw its p99 sleep
+overshoot move by at most 0.15 ms between idle and packaging, with 1 or 6 workers. The `.m4b` took
+4.5–4.9 s.
+
 ## Invariants
 
 Zotero first: nothing new on the GPU; packaging is CPU work at nice 10. Resumable jobs: stable keys,

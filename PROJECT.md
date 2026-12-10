@@ -46,9 +46,12 @@ take/render job (jobs.py JobManager, one at a time, resumable steps) runs a pipe
   narrate ─ plan_units (≤ 1,200-byte units) → synth.py generate_unit (Drama 3, preemptible,
             cross-paragraph history, sentence pauses at chunk joins) → checks.py (Whisper WER,
             one retry) → align.py (word timings: takes; renders if studio.align_renders)
-  package ─ assemble.py (FLAC units + the pause after each, the chapter's end included → AAC −18 LUFS
-            .m4a per chapter → .m4b with chapters + cover); how each chapter file is laid out is
-            recorded in jobs/<render>/package/<sid>.json (files from before 2026-12-09 have none)
+  package ─ in the background on packaging.py's PackagePool while the next chapter is narrated:
+            assemble.py (one ffmpeg decodes all of a chapter's FLAC units + the pause after each, the
+            chapter's end included; BS.1770 loudness in-process → AAC −18 LUFS .m4a per chapter → .m4b
+            with chapters + cover); how each chapter file is laid out and the gain it was measured at
+            (reused next time) are recorded in jobs/<render>/package/<sid>.json (files from before
+            2026-12-09 have none)
 repackage job (RepackagePipeline) ─ a rendered book's chapter files and .m4b laid out again from the
             stored units with the current pauses, in place; nothing narrated
 align job (AlignPipeline) ─ align.py over a rendered chapter's stored units, on demand from the Read page
@@ -74,7 +77,8 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 | `synth.py` | Drama 3 unit generation (mirrors mlx-audio 0.6.9 `Model.generate`) + `join_chunks`; `pieces` (one chunk run per sentence, with their spans) for live reading |
 | `live.py` | `LiveReader`: the Read page's live pieces (plan, book voice, cache key, interactive-lane synthesis, trim/level/pad/encode, in-flight dedupe, dropped when the app leaves) |
 | `checks.py` / `align.py` | Whisper word-error check / Qwen3-ForcedAligner word timings |
-| `assemble.py` | ffmpeg plumbing: FLAC, AAC, loudness, m4b |
+| `assemble.py` | ffmpeg plumbing: one-pass chapter decode, BS.1770 loudness, AAC, m4b |
+| `packaging.py` | `PackagePool`: bounded daemon workers (`[studio] package_workers`) for chapter packaging, tasks per job, coalesced `.m4b` rebuilds |
 | `store.py` | the on-disk state (below) |
 
 ### `/studio` API (see `api.py`)
@@ -142,8 +146,8 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 | `voices/` | synthetic reference voices (personal recordings are git-ignored) |
 | `launchd/` | LaunchAgent templates; `scripts/install.sh`, `build-app.sh`, `uninstall.sh`, `readme-images.sh`, `fetch-openreader.sh` |
 | `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
-| `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, … |
-| `results/` | measured results (BENCHMARKS, PRIORITY, cue calibration, samples, app screenshots in `results/app/`) |
+| `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, `package_speed.py`, … |
+| `results/` | measured results (BENCHMARKS, PRIORITY, PACKAGE_SPEED, cue calibration, samples, app screenshots in `results/app/`) |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
 | `docs/` | user and design docs (`AGENTS.md`: driving Lectern from an AI agent); `docs/superpowers/specs|plans/` hold each round's design and plan |
 
