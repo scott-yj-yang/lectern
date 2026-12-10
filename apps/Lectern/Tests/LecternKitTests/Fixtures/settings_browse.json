@@ -1,0 +1,12 @@
+{
+  "batch_holdoff_s": 60,
+  "enrich_holdoff_s": 300,
+  "output_dir": "~/Audiobooks",
+  "asr_check": true,
+  "llm_model": "qwen3.8-27b-mlx",
+  "default_voice": "drama3-narrator",
+  "discover_apple_books": true,
+  "apple_books_dir": "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents",
+  "discover_interval_s": 300,
+  "remote_browse": true
+}

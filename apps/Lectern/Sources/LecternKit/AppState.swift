@@ -176,6 +176,12 @@ public final class AppState {
     public var queueSheetBookIDs: [String]?
     /// Books "Delete…" was chosen for (the confirmation shows while set).
     public var deletingBookIDs: [String]?
+    /// Browse on Studio is open (its sheet shows while set), at a book's folder or the top.
+    public var browsing: BrowseRequest?
+    /// Where Browse on Studio downloads go (`~/Downloads/Lectern`; tests give a temp folder).
+    @ObservationIgnored var browseDownloadsFolder: URL = DownloadsFolder.defaultURL
+    /// Shows downloaded files in Finder. Tests replace it, so they never open Finder.
+    @ObservationIgnored var revealFiles: @MainActor ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }
 
     // Read
     /// Rendered chapters as the Read page plays them, by "book/section".
@@ -367,6 +373,7 @@ public final class AppState {
         tagSheet = nil
         queueSheetBookIDs = nil
         deletingBookIDs = nil
+        browsing = nil
 
         readings = [:]
         readingProblems = [:]
@@ -1565,8 +1572,8 @@ public final class AppState {
     }
 
     /// Saves the Studio settings. `generation`: the connection the edited copy was read from; a copy from another
-    /// connection is not sent (a switch raced the Save). Remotely the Studio's folders are left out: they are changed
-    /// only on the Studio, and a stale value would be refused.
+    /// connection is not sent (a switch raced the Save). Remotely the Studio's folders and its Browse switch are left
+    /// out (`StudioPrefs.localOnlyKeys`): they are changed only on the Studio, and a stale value would be refused.
     public func updatePrefs(_ new: StudioPrefs, generation: Int? = nil) async {
         if let generation, generation != connectionGeneration { return }
         let omitted = isRemote ? StudioPrefs.localOnlyKeys : []

@@ -116,11 +116,13 @@ public actor APIClient {
     /// The token, re-read every time so a rotated key is picked up without restarting the app.
     public nonisolated func token() -> String? { tokenProvider.read() }
 
-    /// Absolute URL of a route (no credentials in it).
+    /// Absolute URL of a route (no credentials in it). Query values are percent-encoded by `URLComponents`, and `+` as
+    /// well: the service reads the query as a form, where a bare `+` is a space (a file named "C++" would be lost).
     public nonisolated func url(path: String, query: [URLQueryItem] = []) -> URL {
         var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false)!
         components.path = (components.path.hasSuffix("/") ? String(components.path.dropLast()) : components.path) + path
         components.queryItems = query.isEmpty ? nil : query
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.url!
     }
 
@@ -489,6 +491,21 @@ public actor APIClient {
         for key in keys { body.removeValue(forKey: key) }
         let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
         return try decode(StudioPrefs.self, try await perform(request("PATCH", "/studio/settings", body: data)), "/studio/settings")
+    }
+
+    // MARK: Browse on Studio
+
+    /// A folder of the Studio's audiobooks folder (`GET /studio/files`); `path` is relative to it ("" is the top) and
+    /// travels as a query item.
+    public func studioFiles(path: String) async throws -> StudioFolder {
+        try await get(StudioFolder.self, "/studio/files", query: [URLQueryItem(name: "path", value: path)])
+    }
+
+    /// Downloads a file of the Studio's audiobooks folder (`GET /studio/files/content`, in ranges) to `destination`
+    /// (0600, through `<destination>.part`), replacing what is there; returns the byte count.
+    @discardableResult
+    public func downloadStudioFile(path: String, to destination: URL) async throws -> Int64 {
+        try await downloadFile(path: "/studio/files/content", query: [URLQueryItem(name: "path", value: path)], to: destination)
     }
 
     /// Applies and persists the idle-unload time for every model (like the old menu's submenu).

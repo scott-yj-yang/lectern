@@ -1606,8 +1606,8 @@ extension String {
 public struct StudioPrefs: Codable, Sendable, Equatable {
     public static let defaultAppleBooksDir = "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"
     /// Settings only the Studio itself changes (the service refuses them from another Mac with `local_only`): the app
-    /// leaves them out of a remote Save.
-    public static let localOnlyKeys = ["output_dir", "apple_books_dir"]
+    /// leaves them out of a remote Save. Its folders, and whether other Macs may browse them.
+    public static let localOnlyKeys = ["output_dir", "apple_books_dir", "remote_browse"]
 
     public var batchHoldoffS: Double
     public var enrichHoldoffS: Double
@@ -1619,9 +1619,13 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
     public var discoverAppleBooks: Bool
     public var appleBooksDir: String
     public var discoverIntervalS: Double
+    /// Browse on Studio: other Macs with the remote key may list and download the audiobooks folder (changed only on
+    /// the Studio).
+    public var remoteBrowse: Bool
     public init(batchHoldoffS: Double, enrichHoldoffS: Double, outputDir: String, asrCheck: Bool,
                 llmModel: String, defaultVoice: String, discoverAppleBooks: Bool = true,
-                appleBooksDir: String = StudioPrefs.defaultAppleBooksDir, discoverIntervalS: Double = 300) {
+                appleBooksDir: String = StudioPrefs.defaultAppleBooksDir, discoverIntervalS: Double = 300,
+                remoteBrowse: Bool = false) {
         self.batchHoldoffS = batchHoldoffS
         self.enrichHoldoffS = enrichHoldoffS
         self.outputDir = outputDir
@@ -1631,6 +1635,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         self.discoverAppleBooks = discoverAppleBooks
         self.appleBooksDir = appleBooksDir
         self.discoverIntervalS = discoverIntervalS
+        self.remoteBrowse = remoteBrowse
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1645,6 +1650,61 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         discoverAppleBooks = ((try? c.decodeIfPresent(Bool.self, forKey: .discoverAppleBooks)) ?? nil) ?? true
         appleBooksDir = ((try? c.decodeIfPresent(String.self, forKey: .appleBooksDir)) ?? nil) ?? Self.defaultAppleBooksDir
         discoverIntervalS = ((try? c.decodeIfPresent(Double.self, forKey: .discoverIntervalS)) ?? nil) ?? 300
+        // a service from before Browse on Studio has no switch: off
+        remoteBrowse = ((try? c.decodeIfPresent(Bool.self, forKey: .remoteBrowse)) ?? nil) ?? false
+    }
+}
+
+// MARK: - Browse on Studio
+
+/// What a Browse entry is; anything else a newer service sends reads as `unknown`.
+public enum StudioFileKind: String, LenientStringEnum, CaseIterable {
+    case folder, file, unknown
+    public static var fallback: StudioFileKind { .unknown }
+}
+
+/// One entry of a Browse listing (`GET /studio/files`): a folder or a file in the Studio's audiobooks folder.
+public struct StudioFile: Codable, Sendable, Equatable, Identifiable, Hashable {
+    public var name: String
+    public var kind: StudioFileKind
+    /// Bytes; nil for a folder.
+    public var size: Int64?
+    /// Last change, epoch seconds.
+    public var mtime: Double?
+    /// Names are unique within a folder.
+    public var id: String { name }
+
+    public init(name: String, kind: StudioFileKind, size: Int64? = nil, mtime: Double? = nil) {
+        self.name = name
+        self.kind = kind
+        self.size = size
+        self.mtime = mtime
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        kind = ((try? c.decodeIfPresent(StudioFileKind.self, forKey: .kind)) ?? nil) ?? .unknown
+        size = (try? c.decodeIfPresent(Int64.self, forKey: .size)) ?? nil
+        mtime = (try? c.decodeIfPresent(Double.self, forKey: .mtime)) ?? nil
+    }
+}
+
+/// A folder of the Studio's audiobooks folder as Browse lists it: its path relative to that folder ("" is the top)
+/// and its entries (folders first).
+public struct StudioFolder: Codable, Sendable, Equatable {
+    public var path: String
+    public var entries: [StudioFile]
+
+    public init(path: String, entries: [StudioFile]) {
+        self.path = path
+        self.entries = entries
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = ((try? c.decodeIfPresent(String.self, forKey: .path)) ?? nil) ?? ""
+        entries = c.lenientList(StudioFile.self, forKey: .entries)
     }
 }
 
