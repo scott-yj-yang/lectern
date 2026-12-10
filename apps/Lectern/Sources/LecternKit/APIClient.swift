@@ -295,6 +295,13 @@ public actor APIClient {
         try await send(LibraryItem.self, "PATCH", "/studio/library/\(key)", json: TagsBody(tags: tags))
     }
 
+    /// One PATCH of an item's status and/or tags. `status`: `.none` leaves it, `.some(nil)` clears it. `changedAt`
+    /// (when the change was made, e.g. offline): the Studio keeps a record changed later and answers `stale`.
+    public func patchLibrary(_ key: String, status: ReadingStatus??, tags: [String]?, changedAt: Double?) async throws -> LibraryItem {
+        try await send(LibraryItem.self, "PATCH", "/studio/library/\(key)",
+                       json: LibraryPatchBody(status: status, tags: tags, changedAt: changedAt))
+    }
+
     /// Records that the book was opened now (Library › sort by Recently Opened).
     public func markOpened(_ key: String) async throws -> LibraryItem {
         try await send(LibraryItem.self, "PATCH", "/studio/library/\(key)", json: OpenedBody(opened: true))
@@ -584,6 +591,19 @@ private struct LibraryItemsResponse: Decodable {
         items = try decoder.container(keyedBy: CodingKeys.self).lenientList(LibraryItem.self, forKey: .items)
     }
     enum CodingKeys: String, CodingKey { case items }
+}
+
+private struct LibraryPatchBody: Encodable {
+    let status: ReadingStatus??
+    let tags: [String]?
+    let changedAt: Double?
+    enum CodingKeys: String, CodingKey { case status, tags, changedAt }
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if case .some(let status) = status { try c.encode(status, forKey: .status) }  // an explicit null clears it
+        if let tags { try c.encode(tags, forKey: .tags) }
+        if let changedAt { try c.encode(changedAt, forKey: .changedAt) }
+    }
 }
 
 private struct LibraryBatchBody: Encodable {

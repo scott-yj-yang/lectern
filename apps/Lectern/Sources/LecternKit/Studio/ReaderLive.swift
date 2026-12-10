@@ -39,6 +39,11 @@ extension AppState {
             live = session
         }
         let title = book(id: document.bookID)?.sections.first { $0.id == document.sectionID }?.shortTitle ?? document.sectionID
+        if isOffline {   // Drama 3 is on the Studio: nothing is asked for
+            player.beginLive(item: item, title: title)
+            live?.failure = Self.needsStudio
+            return
+        }
         if isPreview {
             previewLive(item: item, title: title)
             return

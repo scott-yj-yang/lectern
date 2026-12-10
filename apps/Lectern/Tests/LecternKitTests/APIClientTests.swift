@@ -8,9 +8,14 @@ actor StubServer {
         var status: Int = 200; var body: Data = Data("{}".utf8); var contentType = "application/json"
         var headers: [String: String] = [:]
         var ranged = false
+
+        static func json(_ text: String, status: Int = 200) -> Reply { Reply(status: status, body: Data(text.utf8)) }
+        /// Answered like `on(_:ranged:contentType:)`.
+        static func ranged(_ bytes: Data, contentType: String) -> Reply { Reply(body: bytes, contentType: contentType, ranged: true) }
     }
     private(set) var requests: [URLRequest] = []
     private var replies: [String: Reply] = [:]
+    private var sequences: [String: [Reply]] = [:]
     private var failure: URLError?
     private var hook: (@Sendable (isolated StubServer, URLRequest) -> Void)?
 
@@ -18,14 +23,26 @@ actor StubServer {
     /// (`replaceRanged`, `on`) or call `failAll` for that very request.
     func onRequest(_ hook: @escaping @Sendable (isolated StubServer, URLRequest) -> Void) { self.hook = hook }
 
-    func on(_ key: String, status: Int = 200, json: String) { replies[key] = Reply(status: status, body: Data(json.utf8)) }
-    func on(_ key: String, status: Int = 200, fixture name: String) throws { replies[key] = Reply(status: status, body: try fixture(name)) }
+    func on(_ key: String, status: Int = 200, json: String) { set(key, Reply(status: status, body: Data(json.utf8))) }
+    func on(_ key: String, status: Int = 200, fixture name: String) throws { set(key, Reply(status: status, body: try fixture(name))) }
     func on(_ key: String, bytes: Data, contentType: String, headers: [String: String] = [:]) {
-        replies[key] = Reply(body: bytes, contentType: contentType, headers: headers)
+        set(key, Reply(body: bytes, contentType: contentType, headers: headers))
     }
     /// A body answered with 206 slices for `Range: bytes=a-b` / `bytes=a-` (416 past the end); 200 and all of it without a Range.
     func on(_ key: String, ranged bytes: Data, contentType: String) {
-        replies[key] = Reply(body: bytes, contentType: contentType, ranged: true)
+        set(key, .ranged(bytes, contentType: contentType))
+    }
+    /// Answers in turn: the n-th call to `key` (counted by `calls(key)`, so register it before the calls it answers) gets
+    /// `sequence[n]`, and the last one repeats. A sequence wins over the table; registering anything else for `key`
+    /// clears it.
+    func on(_ key: String, sequence: [Reply]) {
+        precondition(!sequence.isEmpty, "a sequence needs a reply")
+        sequences[key] = sequence
+    }
+
+    private func set(_ key: String, _ reply: Reply) {
+        replies[key] = reply
+        sequences[key] = nil
     }
     /// Swaps the body of a ranged reply, as when a chapter is re-rendered in place.
     func replaceRanged(_ key: String, bytes: Data) { replies[key]?.body = bytes }
@@ -53,7 +70,8 @@ actor StubServer {
         hook?(self, request)
         if let failure { throw failure }
         let key = Self.key(of: request)
-        let reply = replies[key] ?? Reply(status: 404, body: Data(#"{"detail":"Not Found"}"#.utf8))
+        let reply = sequences[key].map { $0[min(calls(key) - 1, $0.count - 1)] }
+            ?? replies[key] ?? Reply(status: 404, body: Data(#"{"detail":"Not Found"}"#.utf8))
         if reply.ranged { return rangedAnswer(reply, for: request) }
         let response = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1",
                                        headerFields: reply.headers.merging(["Content-Type": reply.contentType]) { a, _ in a })!
@@ -256,6 +274,20 @@ struct APIClientTests {
         #expect(status.models.loaded.first?.key == "drama3-bf16")
         let paths = await server.requests.map { $0.url?.path ?? "" }
         #expect(paths == ["/studio/status", "/admin/status"])
+    }
+
+    @Test func aStubSequenceAnswersInTurnRepeatsItsLastAndYieldsToANewReply() async throws {
+        let server = StubServer()
+        let c = try client(server)
+        await server.on("GET /studio/books/b_1", json: #"{"id":"table"}"#)
+        await server.on("GET /studio/books/b_1", sequence: [.json(#"{"id":"one"}"#), .json(#"{"id":"two"}"#)])
+        let first = try await c.book(id: "b_1").id, second = try await c.book(id: "b_1").id, third = try await c.book(id: "b_1").id
+        #expect([first, second, third] == ["one", "two", "two"])
+        await server.on("GET /studio/books/b_1", json: #"{"id":"again"}"#)
+        let fourth = try await c.book(id: "b_1").id
+        #expect(fourth == "again")
+        await server.on("GET /studio/books/b_1", sequence: [.json(#"{"error":{"message":"gone"}}"#, status: 404)])
+        await #expect(throws: APIClientError.http(status: 404, message: "gone")) { _ = try await c.book(id: "b_1") }
     }
 }
 

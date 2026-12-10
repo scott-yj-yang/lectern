@@ -328,4 +328,11 @@ struct DecodingTests {
         #expect(s.job == nil)
         #expect(s.isLegacy)
     }
+
+    @Test func libraryItemsCarryTheirChangeTimeAndStaleness() throws {
+        let item = try decodeFixture(LibraryItem.self, "library_item_stale")
+        #expect(item.updatedAt == 2000 && item.stale)
+        let old = try decodeFixture(LibraryInfo.self, "library").items[0]
+        #expect(old.updatedAt == nil && !old.stale)
+    }
 }

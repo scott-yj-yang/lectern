@@ -351,6 +351,16 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         data, mime = found
         return Response(data, media_type=mime, headers={"Cache-Control": "max-age=3600"})
 
+    @router.get("/books/{book_id}/source")
+    async def source(book_id: str):
+        """The stored copy of the book (Range-capable), so another Mac can keep it offline."""
+        get_book(book_id)
+        d = store.book_dir(book_id)
+        for name, mime in (("source.epub", "application/epub+zip"), ("source.pdf", "application/pdf")):
+            if (d / name).exists():
+                return FileResponse(d / name, media_type=mime, filename=name)
+        raise api_error(404, "This book's stored copy is missing.")
+
     # ---- takes ------------------------------------------------------------------------
 
     @router.post("/books/{book_id}/takes")

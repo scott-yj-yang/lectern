@@ -72,6 +72,11 @@ def _is_empty(record: dict) -> bool:
     return record["status"] is None and not record["tags"] and record["last_opened_at"] is None
 
 
+def _is_newer(record: dict, changed_at: float | None) -> bool:
+    """The stored record was changed strictly later than a change made at `changed_at` (none: never)."""
+    return changed_at is not None and record["updated_at"] is not None and record["updated_at"] > changed_at
+
+
 def _union(first: list[str], second: list[str]) -> list[str]:
     seen = {_fold(t) for t in first}
     return first + [t for t in second if _fold(t) not in seen and not seen.add(_fold(t))]
@@ -118,7 +123,9 @@ class Library:
     # ---- changing -----------------------------------------------------------------------
 
     def patch(self, key: str, *, status=KEEP, tags: list[str] | None = None, opened: bool = False,
-              now: float | None = None) -> dict:
+              now: float | None = None, changed_at: float | None = None) -> dict:
+        """Last write wins: with `changed_at` (when the change was made, maybe offline), a record already changed
+        later is left alone and the returned copy carries `"stale": True`. `opened` is not a change to compare."""
         if status is not KEEP:
             _check_status(status)
         cleaned = clean_tags(tags) if tags is not None else None
@@ -126,20 +133,24 @@ class Library:
         with self._lock:
             items = self._load()
             rec = items.get(key) or _empty()
+            stale = False
             if status is not KEEP or cleaned is not None:
-                if status is not KEEP:
-                    rec["status"] = status
-                if cleaned is not None:
-                    rec["tags"] = cleaned
-                rec["updated_at"] = now
+                if _is_newer(rec, changed_at):
+                    stale = True
+                else:
+                    if status is not KEEP:
+                        rec["status"] = status
+                    if cleaned is not None:
+                        rec["tags"] = cleaned
+                    rec["updated_at"] = now if changed_at is None else changed_at
             if opened:
                 rec["last_opened_at"] = now
             items[key] = rec
             self._save(items)
-            return dict(rec)
+            return {**rec, "stale": True} if stale else dict(rec)
 
-    def batch(self, keys: list[str], *, status=KEEP, add_tags=(), remove_tags=(), now: float | None = None
-              ) -> dict[str, dict]:
+    def batch(self, keys: list[str], *, status=KEEP, add_tags=(), remove_tags=(), now: float | None = None,
+              changed_at: float | None = None) -> dict[str, dict]:
         if status is not KEEP:
             _check_status(status)
         add = clean_tags(list(add_tags))
@@ -150,6 +161,9 @@ class Library:
             out = {}
             for key in dict.fromkeys(keys):
                 rec = dict(items.get(key) or _empty())
+                if _is_newer(rec, changed_at):
+                    out[key] = {**rec, "stale": True}
+                    continue
                 tags = _union([t for t in rec["tags"] if _fold(t) not in remove], add)
                 if len(tags) > MAX_TAGS:
                     raise LibraryError(f"A book can have at most {MAX_TAGS} tags.")
@@ -158,9 +172,9 @@ class Library:
                 if status is not KEEP:
                     rec["status"] = status
                 if changed:
-                    rec["updated_at"] = now
+                    rec["updated_at"] = now if changed_at is None else changed_at
                 out[key] = rec
-            items.update(out)
+            items.update({k: {f: v for f, v in r.items() if f != "stale"} for k, r in out.items()})
             self._save(items)
             return {k: dict(v) for k, v in out.items()}
 

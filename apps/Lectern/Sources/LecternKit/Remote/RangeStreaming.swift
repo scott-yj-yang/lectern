@@ -134,3 +134,64 @@ public struct RangeStreamer: Sendable {
         }
     }
 }
+
+/// Appends to the `.part` file from the streamer's `@Sendable` deliver closure; the reads are sequential.
+private final class PartSink: @unchecked Sendable {
+    private let handle: FileHandle
+    private(set) var written: Int64 = 0
+    private(set) var failure: (any Error)?
+    init(handle: FileHandle) { self.handle = handle }
+    func append(_ data: Data) -> Bool {
+        do { try handle.write(contentsOf: data); written += Int64(data.count); return true } catch { failure = error; return false }
+    }
+    func close() { try? handle.close() }
+}
+
+extension APIClient {
+    /// The GET body exactly as served (offline copies keep the service's own JSON).
+    public func rawJSON(path: String) async throws -> Data {
+        try await perform(request("GET", path))
+    }
+
+    /// Fetches the file in `chunk`-sized ranges into `<destination>.part` (0600; the parent folder 0700 when this
+    /// creates it), then renames it onto `destination` and returns the byte count. Any error, cancellation included,
+    /// removes the `.part` and leaves `destination` as it was. A file that changes while it downloads throws
+    /// `RangeStreamError.changed`: the caller starts again, so two versions are never mixed.
+    @discardableResult
+    public func downloadFile(path: String, query: [URLQueryItem] = [], to destination: URL,
+                             chunk: Int64 = RangePlan.downloadChunk,
+                             progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws -> Int64 {
+        let fm = FileManager.default
+        let part = URL(fileURLWithPath: destination.path + ".part")
+        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true,
+                               attributes: [.posixPermissions: 0o700])
+        try? fm.removeItem(at: part)
+        guard fm.createFile(atPath: part.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let sink = PartSink(handle: try FileHandle(forWritingTo: part))
+        do {
+            let streamer = RangeStreamer(path: path, query: query, client: self)
+            let info = try await streamer.info()
+            try await streamer.read(offset: 0, length: nil, total: info.length, chunk: chunk) { data in
+                let ok = sink.append(data)
+                if ok { progress?(sink.written, info.length) }
+                return ok
+            }
+            if let failure = sink.failure { throw failure }
+            guard sink.written == info.length else { throw RangeStreamError.changed }
+            sink.close()
+            if fm.fileExists(atPath: destination.path) {
+                _ = try fm.replaceItemAt(destination, withItemAt: part)
+            } else {
+                try fm.moveItem(at: part, to: destination)
+            }
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)   // replaceItemAt keeps the old file's mode
+            return info.length
+        } catch {
+            sink.close()
+            try? fm.removeItem(at: part)
+            throw error
+        }
+    }
+}

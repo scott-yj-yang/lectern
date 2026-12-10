@@ -6,24 +6,35 @@ import SwiftUI
 /// filters (reading status, tags, source, render status), sorting, grouping by reading status and multi-select;
 /// actions on the selection (Set Status, Tags, Add to Render Queue, Open, Show in Finder, Open in Books,
 /// Remove/Delete) and Import. Opening a listed book imports it first ("Preparing…").
-struct LibraryView: View {
+public struct LibraryView: View {
     @Environment(AppState.self) private var state
     var importAction: () -> Void
 
-    var body: some View {
+    public init(importAction: @escaping () -> Void) {
+        self.importAction = importAction
+    }
+
+    public var body: some View {
         @Bindable var state = state
         let items = state.libraryInfo?.items ?? []
         let jobs = Array(state.jobs.values)
+        // Offline only the stored books show; the "Downloaded" filter keeps those; otherwise nothing is hidden.
+        let stored = Set(state.downloadBadges.keys)
         let all = LibraryModel.rows(items: items, books: state.books, jobs: jobs, queue: state.liveQueue,
-                                    takes: state.takes, query: LibraryQuery(sort: state.libraryQuery.sort))
+                                    takes: state.takes, query: LibraryQuery(sort: state.libraryQuery.sort),
+                                    downloaded: state.isOffline ? stored : nil)
         let rows = LibraryModel.rows(items: items, books: state.books, jobs: jobs, queue: state.liveQueue,
-                                     takes: state.takes, query: state.libraryQuery)
+                                     takes: state.takes, query: state.libraryQuery,
+                                     downloaded: state.isOffline || state.libraryQuery.downloaded ? stored : nil)
         VStack(spacing: 0) {
             header(all: all, shown: rows)
             filterBar(all: all)
             actionBar(rows)
             Divider()
-            if all.isEmpty {
+            if all.isEmpty, state.isOffline {
+                ContentUnavailableView("No downloaded books", systemImage: "arrow.down.circle",
+                                       description: Text("Download books while the Studio is reachable to read and listen to them offline."))
+            } else if all.isEmpty {
                 ContentUnavailableView {
                     Label("No books yet", systemImage: "books.vertical")
                 } description: {
@@ -107,13 +118,20 @@ struct LibraryView: View {
             }
             .fixedSize()
             .help("Imported: books you added. Apple Books: books Lectern found there.")
-            Picker("Show", selection: $state.libraryQuery.render) {
-                ForEach(LibraryFilter.allCases) { f in
-                    Text("\(f.rawValue) (\(all.filter { f == .all || $0.status.map(f.includes) == true }.count))").tag(f)
+            if !state.isOffline {
+                Picker("Show", selection: $state.libraryQuery.render) {
+                    ForEach(LibraryFilter.allCases) { f in
+                        Text("\(f.rawValue) (\(all.filter { f == .all || $0.status.map(f.includes) == true }.count))").tag(f)
+                    }
                 }
+                .fixedSize()
+                .help("Show only books in this render state")
             }
-            .fixedSize()
-            .help("Show only books in this render state")
+            if state.isRemote, !state.isOffline {
+                Toggle("Downloaded", isOn: $state.libraryQuery.downloaded)
+                    .toggleStyle(.checkbox)
+                    .help("Show only books stored on this Mac for offline reading")
+            }
             Spacer()
             Toggle("Group by Status", isOn: $state.libraryQuery.grouped)
                 .toggleStyle(.checkbox)
@@ -149,9 +167,10 @@ struct LibraryView: View {
         var parts = ["\(books) book\(books == 1 ? "" : "s")"]
         let listed = all.count - books
         if listed > 0 { parts.append("\(listed) more in Apple Books") }
-        let active = all.filter { $0.status.map(LibraryFilter.active.includes) == true }.count
+        // Offline the render states are the Studio's of before: not shown.
+        let active = state.isOffline ? 0 : all.filter { $0.status.map(LibraryFilter.active.includes) == true }.count
         if active > 0 { parts.append("\(active) rendering or queued") }
-        let attention = all.filter { $0.status.map(LibraryFilter.attention.includes) == true }.count
+        let attention = state.isOffline ? 0 : all.filter { $0.status.map(LibraryFilter.attention.includes) == true }.count
         if attention > 0 { parts.append("\(attention) need\(attention == 1 ? "s" : "") attention") }
         if shown.count != all.count { parts.append("\(shown.count) shown") }
         return parts.joined(separator: " · ")
@@ -168,7 +187,7 @@ struct LibraryView: View {
             Button { state.requestQueue(bookIDs: selected.map(\.id)) } label: {
                 Label("Add to Render Queue…", systemImage: "text.line.last.and.arrowtriangle.forward")
             }
-            .disabled(selected.isEmpty)
+            .disabled(selected.isEmpty || !state.studioActionsEnabled)
             .help("Queue a render of each selected book (one after another)")
             Menu {
                 ForEach(StudioTab.allCases) { tab in
@@ -195,13 +214,14 @@ struct LibraryView: View {
                 Text("\(chosen.count) selected").font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
             Button(action: importAction) { Label("Import…", systemImage: "plus") }
+                .disabled(!state.studioActionsEnabled)
             Button(role: .destructive) {
                 if !listed.isEmpty { Task { await state.removeListed(keys: listed.map(\.key)) } }
                 if !selected.isEmpty { state.requestDelete(bookIDs: selected.map(\.id)) }
             } label: {
                 Label(selected.isEmpty && !listed.isEmpty ? "Remove" : "Delete…", systemImage: "trash")
             }
-            .disabled(chosen.isEmpty)
+            .disabled(chosen.isEmpty || !state.studioActionsEnabled)
             .help("Books in the Studio: delete (asks first). Books listed from Apple Books: remove from the Library; Apple Books keeps them.")
         }
         .controlSize(.small)
@@ -230,8 +250,16 @@ struct LibraryView: View {
                 .width(min: 80, ideal: 92)
             TableColumn("Tags") { row in TagChips(item: row.item) }
                 .width(min: 110, ideal: 170)
-            TableColumn("Status") { row in StatusCell(row: row, step: state.importSteps[row.id]) }
-                .width(min: 150, ideal: 190)
+            if !state.isOffline {
+                TableColumn("Status") { row in StatusCell(row: row, step: state.importSteps[row.id]) }
+                    .width(min: 150, ideal: 190)
+            }
+            if state.isRemote {
+                TableColumn("Offline") { row in
+                    if let badge = state.downloadBadges[row.id] { DownloadBadgeChip(badge: badge) }
+                }
+                .width(min: 100, ideal: 130)
+            }
             TableColumn("Chapters") { row in
                 if row.book != nil { ChaptersCell(row: row) } else { Text("—").foregroundStyle(.tertiary) }
             }

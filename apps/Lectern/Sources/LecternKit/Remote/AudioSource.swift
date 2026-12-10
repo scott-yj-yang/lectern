@@ -57,11 +57,15 @@ extension AppState {
 
     /// The take or chapter loaded now couldn't be played, or stopped short: it is unloaded (a failed item plays nothing
     /// more, so the next Play loads it again) and `report` says why: a refused stream its refusal's copy (a rotated
-    /// remote key, by code), a lost Studio the unreachable copy. A changed file is the stream's `onChanged`'s.
+    /// remote key, by code), a lost Studio the unreachable copy. A changed file is the stream's `onChanged`'s. Offline,
+    /// a chapter the Read page streamed now reads from the store (its stored copy plays next).
     func playbackFailed(_ item: AudioPlayer.Item, error: any Error) {
         guard player.item == item else { return }
         if case .changed? = error as? RangeStreamError { return }
         player.stop()
         report(error)
+        if isOffline, case .chapter(let bookID, let sectionID) = item, readings[Self.readingKey(bookID, sectionID)] != nil {
+            showStoredReading(bookID: bookID, sectionID: sectionID)
+        }
     }
 }

@@ -22,7 +22,7 @@ struct BookActionsMenu: View {
         Button(books.count > 1 ? "Add \(books.count) Books to Render Queue…" : "Add to Render Queue…") {
             state.requestQueue(bookIDs: books.map(\.id))
         }
-        .disabled(books.isEmpty)
+        .disabled(books.isEmpty || !state.studioActionsEnabled)
         if books.count == 1, listed.isEmpty, let book = books.first {
             Divider()
             ForEach(StudioTab.allCases) { tab in
@@ -35,6 +35,10 @@ struct BookActionsMenu: View {
                 Button("Open in Books") { BookFiles.openInBooks(book) }
                     .disabled(BookFiles.m4b(book) == nil)
             }
+        }
+        if state.isRemote, books.count == 1, listed.isEmpty, let book = books.first {
+            Divider()
+            downloadItems(for: book)
         }
         if state.libraryInfo != nil {
             Divider()
@@ -52,7 +56,24 @@ struct BookActionsMenu: View {
             Button(books.count == 1 ? "Delete “\(books[0].title)”…" : "Delete \(books.count) Books…", role: .destructive) {
                 state.requestDelete(bookIDs: books.map(\.id))
             }
-            .disabled(books.isEmpty)
+            .disabled(books.isEmpty || !state.studioActionsEnabled)
+        }
+    }
+}
+
+extension BookActionsMenu {
+    /// Another Mac: keep the book for offline reading, update it when the Studio re-rendered chapters, or remove it.
+    @ViewBuilder fileprivate func downloadItems(for book: Book) -> some View {
+        let badge = state.downloadBadges[book.id]
+        if badge == nil {
+            Button("Download for Offline") { state.downloads?.downloadBook(book.id) }
+                .disabled(!state.studioActionsEnabled)
+        } else {
+            if case .updateAvailable? = badge {
+                Button("Update Download") { state.downloads?.update(book) }
+                    .disabled(!state.studioActionsEnabled)
+            }
+            Button("Remove Download") { state.removeDownload(bookID: book.id) }
         }
     }
 }

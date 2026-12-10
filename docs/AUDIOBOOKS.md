@@ -267,6 +267,37 @@ gone, because the files are on the Studio.
   "paste it again" copy), and a lost connection says the Studio isn't answering.
 - **When the Studio doesn't answer** the app says so by name and offers **Retry**.
 
+### Offline library
+
+From another Mac the app can keep books for offline use, so the Read page, the Library and the audio work with no
+connection to the Studio.
+
+- **What is stored, and where.** A downloaded book keeps its stored copy (chapters and metadata), the original pages
+  with their styles and images, every section's cleaned-up text and its cover; each downloaded chapter adds its
+  audio file and the reading that times it. Everything is in
+  `~/Library/Application Support/Lectern/Offline/<server-key>/<book_id>/` (folders 0700, files 0600), one folder per
+  Studio address, so another Studio never mixes in. Settings › **Downloads** shows the total.
+- **Download for Offline.** The book menu (Library rows, Home, the sidebar) has **Download for Offline** for a book
+  that is not stored, **Update Download** when chapters changed on the Studio, and **Remove Download**. It downloads
+  the book itself; chapters are separate.
+- **Per chapter.** The Chapters tab has an *Offline* column: a download button on each rendered chapter, a progress
+  ring while it comes, its size once stored. **Download All Rendered** in the footer fetches every rendered chapter
+  not stored yet. Downloads run one at a time, queue across launches, and go on when the Studio answers again.
+- **Update available.** A book or chapter shows **Update available** when the Studio re-rendered a stored chapter
+  (another render) or repackaged it (same render, another length). The old copy keeps playing until the new one
+  replaces it. Offline nothing shows as stale: the Studio's renders are not known.
+- **Work Offline** (Settings › Downloads, and the panel's ••• menu): the app stops talking to the Studio, pauses
+  downloads and shows only the downloaded books (the Library's **Downloaded** filter does the same while online).
+  The app also goes offline by itself when the Studio does not answer. Tune, Render and Rendering say **Needs the
+  Studio**; Read, the original pages and the stored chapters' audio work.
+- **Changes sync on reconnect.** A reading status or tag changed offline is queued and sent when the Studio answers,
+  in order, with the time it was made. Last write wins: if the Studio's record was changed later, its record is
+  kept and the app shows it.
+- **The listening position stays per Mac.** Where you stopped is kept on this Mac only; it is not sent to the Studio
+  or to your other Macs.
+- **Remove All Downloads…** (Settings › Downloads) deletes everything stored for this Studio, after asking. The
+  Studio keeps its books.
+
 ### Remote access and error codes
 
 The Studio's API (`/studio`) answers this Mac with the API token, and another Mac only through
@@ -286,6 +317,8 @@ Two imports work from another Mac:
 - `POST /studio/discovered/{id}/download`: asks the Studio's iCloud (`brctl download`) to fetch a listed
   book that is in iCloud. `{"requested": true}`, or `{"requested": false}` when the book is already on
   the Studio, 404 for an unknown entry, 409 `download_refused` when macOS didn't start it.
+- `GET /studio/books/{id}/source`: the stored copy of the book (`source.epub` as `application/epub+zip`, or `source.pdf`),
+  Range-capable; 404 for an unknown book, 404 "This book's stored copy is missing." when the file is gone.
 - `GET /studio/books/{id}/chapters/{section_id}/audio` and `GET /studio/takes/{id}/audio` answer `Range`
   requests (206 with `Content-Range`, `Accept-Ranges: bytes`; 416 past the end), locally and from a remote Mac.
 
@@ -317,8 +350,8 @@ All under `/studio`, with the API token on this Mac or the remote key from anoth
 | Method and path | Does |
 |---|---|
 | `GET /library` | `{scanned_at, scan_error: {code, message} \| null, discover_enabled, entries, removed, tags, items}` |
-| `PATCH /library/{key}` | `{status?: "to_read"\|"reading"\|"finished"\|"abandoned"\|null, tags?: [str], opened?: bool}` → the item (`status` left out keeps it; `null` clears it) |
-| `POST /library/batch` | `{keys (1–1000), status?, add_tags?, remove_tags?}` → `{items}` |
+| `PATCH /library/{key}` | `{status?: "to_read"\|"reading"\|"finished"\|"abandoned"\|null, tags?: [str], opened?: bool, changed_at?: number}` → `{...item, stale}` (`status` left out keeps it; `null` clears it) |
+| `POST /library/batch` | `{keys (1–1000), status?, add_tags?, remove_tags?, changed_at?}` → `{items: [{...item, stale}]}` |
 | `POST /library/tags/rename` | `{from, to}` → `{changed}` (merges into `to` where it exists) |
 | `DELETE /library/tags/{name}` | → `{changed}` |
 | `POST /discovery/scan` | scans now → `{scanned_at, entries, available, in_icloud, protected, unreadable, missing, removed, error}` (`{enabled: false}` when off) |
@@ -330,8 +363,11 @@ All under `/studio`, with the API token on this Mac or the remote key from anoth
 An item is `{key, kind: "book"|"discovered", book_id, name, title, author, has_cover, cover_url,
 status, tags, auto_discovered, link: "opened"|"matched"|null, availability:
 "available"|"in_icloud"|"protected"|"unreadable"|"missing"|null, added_at, first_seen, last_opened_at,
-render_status}`. `key` is the book id (`b_…`), or the entry id (`d_…`) of a listed book not opened yet;
-a listed book linked to a book appears once, as the book. `GET/PATCH /settings` also carry
+render_status, updated_at}`. `key` is the book id (`b_…`), or the entry id (`d_…`) of a listed book not opened yet;
+a listed book linked to a book appears once, as the book. Last write wins: `changed_at` (epoch seconds, when
+the change was made, e.g. offline) is compared with the item's `updated_at` (when its status or tags last
+changed, or null); a record changed strictly later is left alone and the answer carries `stale: true`
+(otherwise `false`; without `changed_at` a change always applies, stamped now). `GET/PATCH /settings` also carry
 `discover_apple_books` (bool), `apple_books_dir` (inside your home folder) and `discover_interval_s`
 (60–86400).
 

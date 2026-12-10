@@ -744,3 +744,17 @@ def test_only_a_changed_discovery_setting_wakes_the_scanner(api, monkeypatch):
     assert woken == []                       # the app sends every setting back on each change
     c.patch("/studio/settings", json={"discover_interval_s": 900})
     assert woken == [1]
+
+
+def test_source_returns_the_stored_copy(api):
+    from conftest import remote_headers
+    c, tmp_path = api
+    path = make_epub(tmp_path, [("Chapter 1", [P1])], name="src.epub")
+    book = c.post("/studio/books", json={"path": str(path)}).json()
+    r = c.get(f"/studio/books/{book['id']}/source", headers=remote_headers())
+    assert r.status_code == 200 and r.content == path.read_bytes() and r.headers["content-type"] == "application/epub+zip"
+    assert c.get(f"/studio/books/{book['id']}/source", headers={"Range": "bytes=0-3"}).content == b"PK\x03\x04"
+    (tmp_path / "studio" / "books" / book["id"] / "source.epub").unlink()
+    r = c.get(f"/studio/books/{book['id']}/source")
+    assert r.status_code == 404 and r.json()["error"]["message"] == "This book's stored copy is missing."
+    assert c.get("/studio/books/b_nope/source").status_code == 404

@@ -3,11 +3,15 @@ import SwiftUI
 /// Chapters: what gets read. Include toggles, words, estimated audio, why a row is off; selecting
 /// a row shows its cleaned-up text (approved mockup, screen 2). The table fills the height and the
 /// first readable chapter is selected, so the preview is never blank.
-struct ChaptersView: View {
+public struct ChaptersView: View {
     @Environment(AppState.self) private var state
     var book: Book
 
-    var body: some View {
+    public init(book: Book) {
+        self.book = book
+    }
+
+    public var body: some View {
         @Bindable var state = state
         HSplitView {
             VStack(spacing: 0) {
@@ -26,21 +30,27 @@ struct ChaptersView: View {
                             .lineLimit(1)
                             .help(s.displayTitle)
                     }
-                    .width(min: 200, ideal: 290)
+                    .width(min: state.isRemote ? 140 : 200, ideal: state.isRemote ? 160 : 290)
                     TableColumn("Words") { (s: BookSection) in
                         Text(Format.count(s.words))
                             .monospacedDigit()
                             .foregroundStyle(s.include ? .secondary : .tertiary)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    .width(64)
+                    .width(state.isRemote ? 56 : 64)
                     TableColumn("Audio") { (s: BookSection) in
                         Text(s.include ? Format.compact(s.estAudioS) : "—")
                             .monospacedDigit()
                             .foregroundStyle(s.include ? .secondary : .tertiary)
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    .width(64)
+                    .width(state.isRemote ? 56 : 64)
+                    if state.isRemote {
+                        TableColumn("Offline") { (s: BookSection) in
+                            ChapterDownloadButton(bookID: book.id, section: s)
+                        }
+                        .width(min: 104, ideal: 116, max: 140)
+                    }
                     TableColumn("") { (s: BookSection) in
                         if let reason = s.reason {
                             Text(reason)
@@ -51,14 +61,18 @@ struct ChaptersView: View {
                                 .help(help(for: reason))
                         }
                     }
-                    .width(min: 84, ideal: 92, max: 110)
+                    .width(min: 84, ideal: state.isRemote ? 88 : 92, max: 110)
                 }
                 .frame(maxHeight: .infinity)
                 Divider()
-                HStack {
-                    Text("\(included.count) of \(book.sections.count) sections · \(Format.count(includedWords)) words")
-                    Spacer()
-                    Text("≈ \(Format.duration(includedAudio)) of audio")
+                VStack(spacing: 5) {
+                    HStack {
+                        Text("\(included.count) of \(book.sections.count) sections · \(Format.count(includedWords)) words")
+                        Spacer()
+                        Text("≈ \(Format.duration(includedAudio)) of audio")
+                    }
+                    // Another Mac: the downloads on a line of their own, so the first stays on one line.
+                    if state.isRemote { HStack(spacing: 8) { downloadsFooter }.frame(maxWidth: .infinity, alignment: .trailing) }
                 }
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
@@ -80,6 +94,31 @@ struct ChaptersView: View {
         if !book.sections.contains(where: { $0.id == state.selectedSectionID }) {
             state.selectedSectionID = book.firstReadableSection?.id
         }
+    }
+
+    /// "Download All Rendered" and what this book holds offline.
+    @ViewBuilder private var downloadsFooter: some View {
+        let mine = state.chapterDownloads.filter { $0.key.hasPrefix(book.id + "/") }
+        let stored: Int64 = mine.values.reduce(0) {
+            switch $1 {
+            case .downloaded(let bytes), .updateAvailable(let bytes): return $0 + bytes
+            default: return $0
+            }
+        }
+        let missing = book.sections.filter { s in
+            guard s.rendered != nil else { return false }
+            switch mine[AppState.readingKey(book.id, s.id)] {
+            case nil, .updateAvailable?: return true
+            default: return false
+            }
+        }
+        if stored > 0 {
+            Text("\(Format.bytes(stored)) downloaded").monospacedDigit()
+        }
+        Button("Download All Rendered") { state.downloads?.downloadAllRendered(book) }
+            .controlSize(.small)
+            .disabled(missing.isEmpty || state.isOffline)
+            .help("Download every rendered chapter not stored yet, and the ones re-rendered on the Studio")
     }
 
     private var included: [BookSection] { book.sections.filter(\.include) }

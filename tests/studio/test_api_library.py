@@ -247,3 +247,17 @@ def test_a_book_already_here_needs_no_download(lib_api):
     key = next(i["key"] for i in c.get("/studio/library").json()["items"])
     c.app.state.studio.discovery.downloader = lambda path: pytest.fail("asked iCloud for a local book")
     assert c.post(f"/studio/discovered/{key}/download").json() == {"requested": False}
+
+
+def test_library_changes_compare_their_times(lib_api):
+    c, tmp_path, ab = lib_api
+    book = c.post("/studio/books", json={"path": str(make_epub_folder(tmp_path, [("C", [P1])], name="M.epub", title="M"))}).json()
+    key = book["id"]
+    assert c.patch(f"/studio/library/{key}", json={"status": "reading", "changed_at": 2000}).json()["stale"] is False
+    r = c.patch(f"/studio/library/{key}", json={"status": "finished", "changed_at": 1000}).json()
+    assert (r["stale"], r["status"], r["updated_at"]) == (True, "reading", 2000)
+    now = c.patch(f"/studio/library/{key}", json={"tags": ["Later"]}).json()
+    assert now["stale"] is False and now["updated_at"] > 2000                # no changed_at: as today
+    items = c.post("/studio/library/batch", json={"keys": [key], "status": "abandoned", "changed_at": 1500}).json()["items"]
+    assert items[0]["stale"] is True and items[0]["status"] == "reading"
+    assert next(i for i in c.get("/studio/library").json()["items"] if i["key"] == key)["updated_at"] == now["updated_at"]

@@ -147,9 +147,12 @@ public struct LibraryQuery: Equatable, Sendable {
     public var render: LibraryFilter
     public var sort: LibrarySort
     public var grouped: Bool
+    /// Only books stored for offline reading ("Downloaded"; shown when the app is remote).
+    public var downloaded: Bool
 
     public init(search: String = "", reading: ReadingFilter = .all, tags: Set<String> = [], source: SourceFilter = .all,
-                render: LibraryFilter = .all, sort: LibrarySort = .recent, grouped: Bool = false) {
+                render: LibraryFilter = .all, sort: LibrarySort = .recent, grouped: Bool = false,
+                downloaded: Bool = false) {
         self.search = search
         self.reading = reading
         self.tags = tags
@@ -157,12 +160,13 @@ public struct LibraryQuery: Equatable, Sendable {
         self.render = render
         self.sort = sort
         self.grouped = grouped
+        self.downloaded = downloaded
     }
 
     /// True when a filter (not the sort or grouping) hides something.
     public var isFiltered: Bool {
         !search.trimmingCharacters(in: .whitespaces).isEmpty || reading != .all || !tags.isEmpty || source != .all
-            || render != .all
+            || render != .all || downloaded
     }
 }
 
@@ -203,7 +207,10 @@ public enum LibraryModel {
     public static let autoDiscoveredTag = "Auto-discovered"
 
     public static func rows(items: [LibraryItem], books: [Book], jobs: [JobSummary], queue: RenderQueue?,
-                            takes: [String: [Take]], query: LibraryQuery) -> [LibraryRow] {
+                            takes: [String: [Take]], query: LibraryQuery, downloaded: Set<String>? = nil) -> [LibraryRow] {
+        // The downloaded filter, or the offline library (the caller passes the stored keys): only those books.
+        // Otherwise nil, and badges never hide a row.
+        let stored: Set<String>? = query.downloaded ? (downloaded ?? []) : downloaded
         let booksByID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let known = Set(items.compactMap { $0.isListed ? nil : ($0.bookId ?? $0.key) })
         let all = items + books.filter { !known.contains($0.id) }.map(LibraryItem.init(book:))
@@ -215,6 +222,7 @@ public enum LibraryModel {
             if !q.isEmpty, item.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil,
                author.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil { return nil }
             guard query.reading.includes(item.status), query.source.includes(item) else { return nil }
+            if let stored, !stored.contains(item.key) { return nil }
             let tags = Set(item.tags.map { $0.lowercased() })
             for tag in wanted {
                 if tag == autoDiscoveredTag.lowercased() ? !item.autoDiscovered : !tags.contains(tag) { return nil }

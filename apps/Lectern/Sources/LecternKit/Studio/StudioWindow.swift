@@ -107,15 +107,15 @@ public struct StudioWindow: View {
         if state.page == .home {
             HomeView(importAction: importWithPanel)
         } else if state.page == .rendering {
-            RenderingView()
+            if state.isOffline { NeedsStudioView() } else { RenderingView() }
         } else if state.page == .library {
             LibraryView(importAction: importWithPanel)
         } else if let book = state.selectedBook {
             switch state.tab {
             case .chapters: ChaptersView(book: book)
             case .read: ReaderView(book: book)
-            case .tune: TuneView(book: book)
-            case .render: RenderView(book: book)
+            case .tune: if state.isOffline { NeedsStudioView() } else { TuneView(book: book) }
+            case .render: if state.isOffline { NeedsStudioView() } else { RenderView(book: book) }
             }
         } else if !state.serviceUp {
             let remote = state.isRemote
@@ -127,6 +127,7 @@ public struct StudioWindow: View {
             } actions: {
                 if remote {
                     Button("Retry") { Task { await state.refreshStatus() } }
+                    Button("Work Offline") { state.setWorkOffline(true) }
                 } else {
                     Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
                         .disabled(state.actionNote != nil)

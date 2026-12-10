@@ -614,6 +614,25 @@ public enum PreviewData {
         state.selectedSectionID = "s05"
         state.readerPlaces[bookID] = ReaderPlace(sectionID: "s05")
         state.fixedNow = now
+        if remote { demoDownloads(on: state) }
         return state
+    }
+
+    /// What the demo's other Mac has stored: The Yosemite partly (chapter 1 stored, chapter 2 coming in at 40 %, chapter 3
+    /// re-rendered on the Studio since), Steep Trails whole, and Travels in Alaska with an update waiting. Set directly:
+    /// the demo never reads (or writes) this Mac's Offline folder.
+    @MainActor
+    static func demoDownloads(on state: AppState) {
+        state.downloadBadges = [
+            bookID: .partly(downloaded: 2, rendered: 5),
+            steepBook.id: .downloaded,
+            thirdBook.id: .updateAvailable(2),
+        ]
+        state.chapterDownloads = [
+            "\(bookID)/s03": .downloaded(bytes: 18_400_000),
+            "\(bookID)/s04": .downloading(0.4),
+            "\(bookID)/s05": .updateAvailable(bytes: 12_100_000),
+        ]
+        state.downloadsTotalBytes = 1_240_000_000
     }
 }
