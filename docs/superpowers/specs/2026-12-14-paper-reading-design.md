@@ -105,9 +105,21 @@ fixed list of kinds, as long as each cut is verbatim and carries a category.
   - It looks like a paper when it is 60 pages or fewer and has two or more of these: an "Abstract" heading, a
     "References" or "Bibliography" heading, a DOI, or two-column pages.
   - *(Builder's call; the owner may prefer an explicit choice. See the open questions.)*
-- A paper's page has **Read as a book instead**, and a book from a PDF has **Read as a paper**. Each one imports the
-  same PDF again the other way.
+- A paper's page has **Read as a book instead**, and a book from a PDF has **Read as a paper**.
+  - Each one re-imports the same PDF in place, the other way.
+  - It is allowed only while nothing of it is rendered, the rule `reingest_book` already applies.
+  - After a render, import the PDF again as a new copy.
 - Upload from the remote client works as it does for books today.
+- **Contract:** a book carries a new `kind` field, `"book"` or `"paper"`. Old data has none and decodes as `"book"`.
+  `source` stays `"pdf"`.
+- **Between import and commit,** a paper is a book whose text is the rule-based extraction:
+  - Its sections are built from the rules alone, so it can be previewed straight away.
+  - It **can't be rendered until it is committed**: the render endpoint refuses with `paper_not_committed`, and the app
+    shows "Review the paper's text first" with a button to the Preview.
+  - The `extract` job (the LLM step) is **queued automatically on import**, like any job. It waits its turn behind
+    renders and Zotero, and the owner can move it up the queue.
+  - If LM Studio can't be reached, the job fails resumably. The preview stays usable on the rules alone, with a note
+    saying so, and the owner may commit without the LLM.
 
 ### 2. Extraction (code)
 
@@ -166,8 +178,14 @@ fixed list of kinds, as long as each cut is verbatim and carries a category.
 
 - **Cuts:** citation, figure_ref, footnote_mark, figure_text and equation_inline are all cut by default.
 - **Switches:** citations have their own switch ("Keep citations"), since some readers want to hear who is cited.
-- **Sections:** each heading starts a section (chapter). A section made only of references or back matter is excluded,
-  the same way a book's back matter is today.
+- **Sections:**
+  - **Top-level headings start chapters.** The level comes from numbering ("2", not "2.1") or else from font size
+    relative to the other headings.
+  - Lower headings stay inside their chapter as subheadings, the way the book importer treats them.
+  - The abstract is its own first chapter, which begins with the paper's title.
+  - A chapter made only of references or back matter is excluded, the same way a book's back matter is today.
+- **Title and author:** from the paper's own title and authors blocks, falling back to the PDF's metadata. The title is
+  read, the author list isn't.
 
 ### 5. The preview, before rendering
 
@@ -181,8 +199,25 @@ fixed list of kinds, as long as each cut is verbatim and carries a category.
 - **Use this text** commits the choice:
   - The book's sections and paragraphs become exactly the kept text.
   - Skipped parts are entirely absent from the narration and from the Read page's text.
-- **Afterwards:** changing the choice after rendering marks changed chapters as needing a re-render, as a reingest
-  does today.
+- **Switches and overrides,** in order of precedence:
+  1. an explicit choice for one block, or for one cut;
+  2. the category switch;
+  3. the default.
+  
+  Block ids come from the rule-based extraction (page and position), not from the LLM, so a rerun of the LLM keeps the
+  owner's choices.
+- **Changing the choice after rendering:** committing again asks first, then discards the paper's rendered audio, and
+  its chapters go back to "not rendered". Papers render in minutes, not hours, so this replaces the per-chapter
+  re-render tracking the Studio doesn't have. This is a builder's call; see below.
+- **What "the words never change" means for a paper:** the committed text is the PDF's text with only removals and
+  joins:
+  - skipped blocks and cuts;
+  - masked superscripts;
+  - a hyphen dropped where a word was split across a line, column or page;
+  - whitespace normalized.
+  
+  The check confirms that the committed words, in order, are the source's words with those removals and joins and
+  nothing else. From the commit on, invariant 3 applies to the committed text exactly as it does to a book's.
 
 ### 6. Narration
 
@@ -237,7 +272,16 @@ suit papers; the owner can change it per paper.
 
 ## Builder's calls
 
-- The paper-detection rule, and the switch either way on the paper's page.
+- **The state before commit:**
+  - a rule-based paper that can be previewed but not rendered;
+  - the LLM step queued automatically on import;
+  - usable on the rules alone if LM Studio is down.
+- **Recommitting after a render** discards the paper's audio, after a confirmation. There is no per-chapter staleness.
+- **Switching between book and paper** happens in place, and only before any render.
+- **Chapters** come from top-level headings. The abstract is the first chapter, with the title.
+- **Overrides** apply per block and per cut, over the category switches. Block ids come from the rules, so they stay
+  stable across LLM reruns.
+- **The paper-detection rule.**
 - Page-sized windows; the categories and cut kinds listed above; the 50% cap on cuts per block.
 - The plain narrator style by default for papers.
 - No caption placement logic. Captions are off by default, and when switched on they are read where they appear in
