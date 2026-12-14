@@ -16,6 +16,30 @@ from lectern.config import PROJECT_ROOT, load_settings
 from lectern.engines import Engine
 
 TOKEN = "test-token-123"
+REMOTE_KEY = "remote-key-456"
+TS_HOST = "studio.example.ts.net"
+LOCAL_URL = "http://127.0.0.1:8000"
+
+
+def remote_headers(key: str | None = REMOTE_KEY, *, via: str = "serve",
+                   login: str = "owner@example.com") -> dict[str, str]:
+    """A request from another Mac. via="serve": as Tailscale Serve sends it (the login, X-Forwarded-For and the
+    ts.net Host); "forwarded": only X-Forwarded-For; "host": only the ts.net Host. key=None: an empty Authorization."""
+    if via not in ("serve", "forwarded", "host"):
+        raise ValueError(f"unknown via {via!r}")
+    headers = {"Authorization": f"Bearer {key}" if key is not None else ""}
+    if via == "serve":
+        headers["Tailscale-User-Login"] = login
+    if via in ("serve", "forwarded"):
+        headers["X-Forwarded-For"] = "100.64.0.7"
+    if via in ("serve", "host"):
+        headers["Host"] = TS_HOST
+    return headers
+
+
+def lectern_logs(caplog) -> str:
+    """The messages our own loggers wrote (httpx logs request URLs at INFO; those are not ours)."""
+    return "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("lectern"))
 
 
 class FakeEngine(Engine):
@@ -89,6 +113,10 @@ class _NoLMStudioPopen(subprocess.Popen):
         exe = Path(str(argv[0]).split()[0]) if argv else Path()
         if exe.name == "lms" or ".lmstudio" in exe.parts:
             raise PermissionError(f"tests must not run LM Studio's CLI ({exe}): the live service shares it")
+        if exe.name == "ioreg":
+            raise PermissionError("tests must not read the GPU (inject a runner)")
+        if exe.name == "brctl":
+            raise PermissionError("tests must not ask iCloud to download")
         super().__init__(args, *a, **kw)
 
 
@@ -148,8 +176,10 @@ def settings(tmp_path: Path, monkeypatch):
             lines.append(line)
     (cfg / "models.toml").write_text("\n".join(lines))
     (tmp_path / "token").write_text(TOKEN)
+    (tmp_path / "remote.token").write_text(REMOTE_KEY)
+    (tmp_path / "remote.token").chmod(0o600)
     local = (
-        f'[auth]\ntoken_file = "{tmp_path / "token"}"\nallowed_tailscale_logins = ["owner@example.com"]\n'
+        f'[auth]\ntoken_file = "{tmp_path / "token"}"\nremote_token_file = "{tmp_path / "remote.token"}"\nallowed_tailscale_logins = ["owner@example.com"]\n'
         f'[cache]\ndir = "{tmp_path / "cache"}"\n'
         f'[studio]\ndata_dir = "{tmp_path / "studio"}"\noutput_dir = "{tmp_path / "Audiobooks"}"\n'
         # never the live LM Studio: nothing listens on port 9, and there is no CLI at this path
@@ -174,6 +204,6 @@ def client(settings):
 
     from lectern.app import create_app
 
-    with TestClient(create_app(settings)) as c:
+    with TestClient(create_app(settings), base_url=LOCAL_URL) as c:   # a loopback Host: TestClient's own is remote
         c.headers.update({"Authorization": f"Bearer {TOKEN}"})
         yield c

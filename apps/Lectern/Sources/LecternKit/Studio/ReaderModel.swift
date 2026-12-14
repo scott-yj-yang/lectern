@@ -246,6 +246,18 @@ public struct ReaderDocument: Equatable, Sendable {
         guard isRendered, let i = CueLayout.segmentIndex(at: time, in: segments) else { return nil }
         return segments[i].paragraphId
     }
+
+    /// Where to go on in this render of the chapter after `old` (another render of it) played to `seconds`: the start
+    /// of the sentence that was playing, found by its paragraph's id and its index (the book's words never change, so
+    /// a re-render has the same paragraphs and sentences, with new times). Its paragraph's start when `old` timed only
+    /// paragraphs; 0 when the paragraph isn't here.
+    public func resumeTime(after old: ReaderDocument, at seconds: Double) -> Double {
+        guard let cursor = PlaybackCursor(segments: old.segments, time: seconds) else { return 0 }
+        let playing = old.segments[cursor.segment]
+        guard let i = index(ofParagraph: playing.paragraphId) else { return 0 }
+        let sentence = playing.sentencesAreTimed ? playing.sentences.lastIndex { $0.t0 <= seconds } : nil
+        return startTime(segment: i, target: sentence.map { .sentence($0) }) ?? segments[i].startS
+    }
 }
 
 /// The sentences selected on the Read page's text: in one chapter's document (by its id: a new

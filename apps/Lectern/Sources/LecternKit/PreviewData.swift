@@ -563,12 +563,59 @@ public enum PreviewData {
                            tags: ["Book club", "Short", "Sierra Nevada", "Travel"], items: items)
     }()
 
+    // MARK: - Browse on Studio
+
+    /// Browse on Studio in the demo: *Travels in Alaska*'s folder on the Studio (a finished book), its ten chapter files
+    /// and the m4b.
+    public static let studioFolder = studioFolder(at: BrowseModel.startPath(for: thirdBook))
+
+    /// The demo's audiobooks folder on the Studio, ordered as the Studio lists it: at the top, a folder per book that
+    /// has one; in a book's folder, its rendered chapters and its m4b; any other folder is empty.
+    public static func studioFolder(at path: String) -> StudioFolder {
+        let byName = { (a: StudioFile, b: StudioFile) in a.name.lowercased() < b.name.lowercased() }
+        let foldered = books.filter { !BrowseModel.startPath(for: $0).isEmpty }
+        if path.isEmpty {
+            let folders = foldered.map { StudioFile(name: BrowseModel.startPath(for: $0), kind: .folder, mtime: $0.updatedAt) }
+            return StudioFolder(path: "", entries: folders.sorted(by: byName))
+        }
+        guard let book = foldered.first(where: { BrowseModel.startPath(for: $0) == path }) else {
+            return StudioFolder(path: path, entries: [])
+        }
+        let rendered = book.sections.compactMap(\.rendered)
+        var files = rendered.map {
+            StudioFile(name: ($0.file as NSString).lastPathComponent, kind: .file, size: aacBytes($0.durationS), mtime: $0.finishedAt)
+        }
+        if let m4b = book.output.m4b {
+            let seconds = rendered.reduce(0) { $0 + $1.durationS }
+            files.append(StudioFile(name: (m4b as NSString).lastPathComponent, kind: .file, size: aacBytes(seconds) + 61_440,
+                                    mtime: book.updatedAt))
+        }
+        return StudioFolder(path: path, entries: files.sorted(by: byName))
+    }
+
+    /// The size of `seconds` of the Studio's audio: AAC at 64 kbit/s, plus about 2 % for the container.
+    private static func aacBytes(_ seconds: Double) -> Int64 { Int64((seconds * 8_000 * 1.02).rounded()) }
+
     /// An AppState filled with the data above (no network).
     @MainActor
     public static func appState(status: StudioStatus? = PreviewData.status, connection: ConnectionState = .live,
-                                tab: StudioTab = .tune) -> AppState {
-        let state = AppState(client: APIClient(baseURL: URL(string: "http://127.0.0.1:9")!), preview: true,
-                             gpuHistory: status?.job != nil ? gpuHistory : [])
+                                tab: StudioTab = .tune, remote: Bool = false) -> AppState {
+        var client = APIClient(baseURL: URL(string: "http://127.0.0.1:9")!)
+        // Never this Mac's real remote.key: a path in the temp folder that holds no key (or, remote, the demo key).
+        // One fixed path each, so runs don't pile up files.
+        let demoDir = FileManager.default.temporaryDirectory
+        var keyStore = RemoteKeyStore(url: demoDir.appendingPathComponent("lectern-demo-no-key/remote.key"))
+        var status = status
+        if remote {
+            // A saved key in the demo folder; the same store is the app's, so Settings
+            // shows "Saved: paste a new one to replace it".
+            keyStore = RemoteKeyStore(url: demoDir.appendingPathComponent("lectern-demo-remote/remote.key"))
+            try? keyStore.save("demo-remote-key")
+            client = APIClient(baseURL: URL(string: "https://mac-studio.example.ts.net")!, token: .remoteKey(keyStore))
+            status?.caller = .remote
+        }
+        let state = AppState(client: client, preview: true, gpuHistory: status?.job != nil ? gpuHistory : [],
+                             remoteKeyStore: keyStore)
         state.status = status
         state.connection = connection
         state.books = books
@@ -600,6 +647,28 @@ public enum PreviewData {
         state.selectedSectionID = "s05"
         state.readerPlaces[bookID] = ReaderPlace(sectionID: "s05")
         state.fixedNow = now
+        if remote {
+            demoDownloads(on: state)
+            state.prefs?.remoteBrowse = true   // the demo Studio lets other Macs browse: the book menu offers it
+        }
         return state
+    }
+
+    /// What the demo's other Mac has stored: The Yosemite partly (chapter 1 stored, chapter 2 coming in at 40 %, chapter 3
+    /// re-rendered on the Studio since), Steep Trails whole, and Travels in Alaska with an update waiting. Set directly:
+    /// the demo never reads (or writes) this Mac's Offline folder.
+    @MainActor
+    static func demoDownloads(on state: AppState) {
+        state.downloadBadges = [
+            bookID: .partly(downloaded: 2, rendered: 5),
+            steepBook.id: .downloaded,
+            thirdBook.id: .updateAvailable(2),
+        ]
+        state.chapterDownloads = [
+            "\(bookID)/s03": .downloaded(bytes: 18_400_000),
+            "\(bookID)/s04": .downloading(0.4),
+            "\(bookID)/s05": .updateAvailable(bytes: 12_100_000),
+        ]
+        state.downloadsTotalBytes = 1_240_000_000
     }
 }

@@ -152,7 +152,7 @@ struct ReaderPlayerBar: View {
         let renderNote = LiveStatus.renderActive(state.status) ? " · " + LiveStatus.renderPauses : ""
         let text: String
         if let failure {
-            text = "\(failure) Press ▶ to try again."
+            text = state.isOffline ? failure : "\(failure) Press ▶ to try again."   // offline a retry can't help
         } else if waiting {
             text = LiveStatus.waiting(drama3Loaded: LiveStatus.drama3Loaded(state.status), llmLoaded: state.status?.llm.loaded ?? false) + renderNote
         } else {

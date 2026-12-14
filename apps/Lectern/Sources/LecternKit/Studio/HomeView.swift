@@ -41,13 +41,21 @@ struct HomeView: View {
     @ViewBuilder private var emptyLibrary: some View {
         if state.connection == .connecting || (state.serviceUp && !state.libraryLoaded && state.status?.isLegacy != true) {
             HomeNotice(icon: nil, title: state.connection == .connecting ? "Connecting to the service…" : "Loading your library…",
-                       text: "The Lectern service on this Mac keeps your books, takes and renders.")
+                       text: state.isRemote ? "The Lectern service on the Studio keeps your books, takes and renders."
+                                            : "The Lectern service on this Mac keeps your books, takes and renders.")
         } else if !state.serviceUp {
-            HomeNotice(icon: "power.circle", title: "The service isn't running",
-                       text: "The Studio talks to the Lectern service on this Mac; your books, takes and renders are kept there.") {
-                Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(state.actionNote != nil)
+            HomeNotice(icon: state.isRemote ? "network.slash" : "power.circle",
+                       title: state.isRemote ? ConnectionCopy.serviceDownTitle(remote: true) : "The service isn't running",
+                       text: state.isRemote ? ConnectionCopy.serviceDownDetail(remote: true, host: state.client.baseURL.host)
+                                            : "The Studio talks to the Lectern service on this Mac; your books, takes and renders are kept there.") {
+                if state.isRemote {
+                    Button("Retry") { Task { await state.refreshStatus() } }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(state.actionNote != nil)
+                }
             }
         } else if state.status?.isLegacy == true {
             HomeNotice(icon: "arrow.triangle.2.circlepath", title: "The Studio needs Lectern 0.2",
@@ -101,12 +109,18 @@ private struct ServiceStrip: View {
                          help: job.current ?? job.displayTitle)
                 }
             } else {
-                pill(dot: Tint.red, icon: "power", state.connection.isReachable ? "Service starting…" : "Service not running",
-                     help: "The Studio talks to the Lectern service on this Mac")
+                pill(dot: Tint.red, icon: "power",
+                     state.connection.isReachable ? "Service starting…" : ConnectionCopy.serviceDownTitle(remote: state.isRemote),
+                     help: state.isRemote ? "The Studio talks to the Lectern service on the Studio over Tailscale"
+                                          : "The Studio talks to the Lectern service on this Mac")
                 if !state.connection.isReachable {
-                    Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                        .controlSize(.small)
-                        .disabled(state.actionNote != nil)
+                    if state.isRemote {
+                        Button("Retry") { Task { await state.refreshStatus() } }.controlSize(.small)
+                    } else {
+                        Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
+                            .controlSize(.small)
+                            .disabled(state.actionNote != nil)
+                    }
                 }
             }
             Spacer(minLength: 0)
@@ -169,7 +183,7 @@ private struct ContinueCard: View {
                         Label("Chapters", systemImage: "list.bullet")
                     }
                     .help("What gets read")
-                    if let url = outputURL {
+                    if state.controls.finderActions, let url = outputURL {
                         Button { Finder.reveal(url) } label: { Label("Show in Finder", systemImage: "folder") }
                             .help(abbreviateHome(url.path))
                     }

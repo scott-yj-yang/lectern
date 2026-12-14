@@ -50,3 +50,30 @@ def test_empty_records_are_not_kept(store):
     lib = Library(store)
     lib.patch("b_1", tags=["A"]); lib.patch("b_1", tags=[])
     assert lib.records() == {}
+
+
+def test_an_older_change_never_overwrites_a_newer_one(store):
+    lib = Library(store)
+    assert lib.patch("b_1", status="reading", changed_at=2000.0)["updated_at"] == 2000.0
+    stale = lib.patch("b_1", status="finished", changed_at=1000.0)
+    assert stale["stale"] is True and lib.record("b_1")["status"] == "reading"
+    assert lib.patch("b_1", tags=["X"], changed_at=3000.0).get("stale") is not True
+    assert lib.record("b_1") == {"status": "reading", "tags": ["X"], "updated_at": 3000.0, "last_opened_at": None}
+
+
+@pytest.mark.parametrize("bad", [1.7e12, 5000.0, 1e300])   # milliseconds, a clock ahead, out of range
+def test_a_change_time_later_than_the_studios_clock_is_clamped_and_still_applies(store, bad):
+    lib = Library(store)
+    assert lib.patch("b_1", status="reading", changed_at=bad, now=1000.0)["updated_at"] == 1000.0
+    assert lib.batch(["b_2"], status="reading", changed_at=bad, now=1000.0)["b_2"]["updated_at"] == 1000.0
+    later = lib.patch("b_1", status="finished", changed_at=1500.0, now=2000.0)   # a real offline change after it
+    assert later.get("stale") is not True and lib.record("b_1")["status"] == "finished"
+
+
+def test_a_batch_compares_each_key_on_its_own(store):
+    lib = Library(store)
+    lib.patch("b_new", status="reading", changed_at=2000.0)
+    out = lib.batch(["b_new", "b_old"], status="finished", changed_at=1500.0)
+    assert out["b_new"]["stale"] is True and out["b_new"]["status"] == "reading"
+    assert out["b_old"].get("stale") is not True and out["b_old"]["status"] == "finished"
+    assert out["b_old"]["updated_at"] == 1500.0

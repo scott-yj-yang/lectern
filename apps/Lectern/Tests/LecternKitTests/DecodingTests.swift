@@ -38,6 +38,13 @@ struct DecodingTests {
         #expect(job.phase == .narrate)
     }
 
+    @Test func remoteStatusSaysWhoIsCallingAndTheGPU() throws {
+        let s = try decodeFixture(StudioStatus.self, "status_remote")
+        #expect(s.caller == .remote && s.gpuPercent == 87.5)
+        let old = try decodeFixture(StudioStatus.self, "status_idle")
+        #expect(old.caller == nil && old.gpuPercent == nil)
+    }
+
     @Test func idleStatusHasNulls() throws {
         let s = try decodeFixture(StudioStatus.self, "status_idle")
         #expect(s.job == nil)
@@ -320,5 +327,12 @@ struct DecodingTests {
         #expect(s.llm.reachable == false)
         #expect(s.job == nil)
         #expect(s.isLegacy)
+    }
+
+    @Test func libraryItemsCarryTheirChangeTimeAndStaleness() throws {
+        let item = try decodeFixture(LibraryItem.self, "library_item_stale")
+        #expect(item.updatedAt == 2000 && item.stale)
+        let old = try decodeFixture(LibraryInfo.self, "library").items[0]
+        #expect(old.updatedAt == nil && !old.stale)
     }
 }

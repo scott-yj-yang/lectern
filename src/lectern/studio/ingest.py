@@ -475,7 +475,7 @@ def ingest_pdf(path: Path) -> Book:
     try:
         doc = pymupdf.open(path)
     except Exception as exc:  # noqa: BLE001 - pymupdf raises its own types
-        raise IngestError(f"Could not open the PDF: {exc}") from exc
+        raise IngestError("Could not open the PDF.") from exc
     if doc.needs_pass:
         raise IngestError("This PDF is password-protected.")
     if doc.page_count == 0:

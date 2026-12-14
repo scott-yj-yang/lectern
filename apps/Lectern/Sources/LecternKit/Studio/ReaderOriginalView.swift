@@ -45,9 +45,10 @@ struct ReaderOriginalView: View {
 }
 
 extension AppState {
-    /// Fetches a page or EPUB resource for the Original view: from the service, or the demo's pages.
+    /// Fetches a page or EPUB resource for the Original view: from the service, the offline store, or the demo's pages.
     /// A page gets a `<base>` at its place in the EPUB (Content-Location), so its own CSS,
-    /// images and fonts resolve to `/studio/books/{id}/epub/{path}`.
+    /// images and fonts resolve to `/studio/books/{id}/epub/{path}`. Store or service is decided per request: a page
+    /// opened online reads the store after a drop, and one opened offline reads the Studio once it is back.
     func bookPageFetcher() -> @Sendable (String) async throws -> (Data, String?) {
         if isPreview {
             return { path in
@@ -60,13 +61,41 @@ extension AppState {
             }
         }
         let client = self.client
-        return { path in
+        let store = offline   // nil: this Mac's service, never offline
+        return { [weak self] path in
+            if let store, await self?.isOffline == true {
+                return try Self.storedBookResource(path, store: store, serviceBase: client.baseURL)
+            }
             let resource = try await client.bookResource(path: path)
             guard path.contains("/pages/"), let book = path.split(separator: "/").dropFirst(2).first else {
                 return (resource.data, resource.mimeType)
             }
             let page = BookPageScheme.localized(resource.data, serviceBase: client.baseURL)
             return (BookPageScheme.based(page, location: resource.location, bookID: String(book)), resource.mimeType)
+        }
+    }
+
+    /// Offline: `/studio/books/{id}/pages/{sid}` from the stored page (based at its place in the EPUB) and
+    /// `/studio/books/{id}/epub/{path}` from the stored EPUB's styles, images and fonts (the path percent-encoded as
+    /// requested); anything else isn't there.
+    nonisolated static func storedBookResource(_ path: String, store: OfflineStore, serviceBase: URL) throws -> (Data, String?) {
+        let prefix = "/studio/books/"
+        let parts = path.hasPrefix(prefix)
+            ? path.dropFirst(prefix.count).split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false) : []
+        guard parts.count == 3, let book = parts[0].removingPercentEncoding else { throw URLError(.fileDoesNotExist) }
+        switch parts[1] {
+        case "pages":
+            guard let section = parts[2].removingPercentEncoding,
+                  let page = store.page(bookID: book, sectionID: section) else { throw URLError(.fileDoesNotExist) }
+            let localized = BookPageScheme.localized(page.data, serviceBase: serviceBase)
+            return (BookPageScheme.based(localized, location: page.location, bookID: book), "text/html")
+        case "epub":
+            guard let (data, type) = store.resource(bookID: book, epubPath: String(parts[2])) else {
+                throw URLError(.fileDoesNotExist)
+            }
+            return (data, type)
+        default:
+            throw URLError(.fileDoesNotExist)
         }
     }
 }

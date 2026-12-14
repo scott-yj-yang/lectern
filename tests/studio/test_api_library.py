@@ -156,7 +156,7 @@ def test_disabled_discovery_lists_only_books(lib_api):
     assert c.post("/studio/discovery/scan").json() == {"enabled": False}
 
 
-def test_library_routes_are_local_only_and_need_the_token(lib_api):
+def test_library_routes_need_the_token_and_an_allowed_login(lib_api):
     c, tmp_path, ab = lib_api
     assert c.get("/studio/library", headers={"Authorization": ""}).status_code == 401
     assert c.get("/studio/library", headers={"tailscale-user-login": "a@b"}).status_code == 403
@@ -222,3 +222,71 @@ def test_a_listed_book_imported_by_hand_keeps_its_status_and_tags(lib_api):
     items = c.get("/studio/library").json()["items"]
     assert [(i["key"], i["status"], i["tags"], i["link"]) for i in items] == [(book["id"], "to_read", ["Winter"], "matched")]
     assert key not in c.app.state.studio.library.records()
+
+
+def test_the_studio_asks_icloud_for_a_listed_book(lib_api):
+    from conftest import remote_headers
+    c, tmp_path, ab = lib_api
+    make_placeholder(ab, "Cloud.epub")
+    c.post("/studio/discovery/scan")
+    key = next(i["key"] for i in c.get("/studio/library").json()["items"])
+    asked = []
+    c.app.state.studio.discovery.downloader = lambda path: asked.append(path) or True
+    r = c.post(f"/studio/discovered/{key}/download", headers=remote_headers())
+    assert r.json() == {"requested": True} and asked == [ab / "Cloud.epub"]
+    c.app.state.studio.discovery.downloader = lambda path: False
+    r = c.post(f"/studio/discovered/{key}/download")
+    assert (r.status_code, r.json()["error"]["code"]) == (409, "download_refused")
+    assert c.post("/studio/discovered/d_nope/download").status_code == 404
+
+
+def test_a_book_already_here_needs_no_download(lib_api):
+    c, tmp_path, ab = lib_api
+    make_epub_folder(ab, [("C", [P1])], name="Snow.epub", title="Snow")
+    c.post("/studio/discovery/scan")
+    key = next(i["key"] for i in c.get("/studio/library").json()["items"])
+    c.app.state.studio.discovery.downloader = lambda path: pytest.fail("asked iCloud for a local book")
+    assert c.post(f"/studio/discovered/{key}/download").json() == {"requested": False}
+
+
+def test_library_changes_compare_their_times(lib_api):
+    c, tmp_path, ab = lib_api
+    book = c.post("/studio/books", json={"path": str(make_epub_folder(tmp_path, [("C", [P1])], name="M.epub", title="M"))}).json()
+    key = book["id"]
+    assert c.patch(f"/studio/library/{key}", json={"status": "reading", "changed_at": 2000}).json()["stale"] is False
+    r = c.patch(f"/studio/library/{key}", json={"status": "finished", "changed_at": 1000}).json()
+    assert (r["stale"], r["status"], r["updated_at"]) == (True, "reading", 2000)
+    now = c.patch(f"/studio/library/{key}", json={"tags": ["Later"]}).json()
+    assert now["stale"] is False and now["updated_at"] > 2000                # no changed_at: as today
+    items = c.post("/studio/library/batch", json={"keys": [key], "status": "abandoned", "changed_at": 1500}).json()["items"]
+    assert items[0]["stale"] is True and items[0]["status"] == "reading"
+    assert next(i for i in c.get("/studio/library").json()["items"] if i["key"] == key)["updated_at"] == now["updated_at"]
+
+
+@pytest.mark.parametrize("raw", ["1e999", "-1e999", "NaN", "Infinity"])
+def test_a_change_time_that_is_not_a_number_is_refused_and_the_library_still_lists(lib_api, raw):
+    c, tmp_path, ab = lib_api
+    key = c.post("/studio/books", json={"path": str(make_epub_folder(tmp_path, [("C", [P1])], name="M.epub"))}).json()["id"]
+    json_ = {"Content-Type": "application/json"}
+    r = c.patch(f"/studio/library/{key}", content=f'{{"status": "reading", "changed_at": {raw}}}', headers=json_)
+    assert r.status_code == 400 and r.json()["error"]["param"] == "changed_at"
+    r = c.post("/studio/library/batch", content=f'{{"keys": ["{key}"], "status": "reading", "changed_at": {raw}}}',
+               headers=json_)
+    assert r.status_code == 400
+    assert c.get("/studio/library").status_code == 200
+
+
+@pytest.mark.parametrize("ahead", [lambda now: now * 1000, lambda now: now + 86400])   # milliseconds; a clock ahead
+def test_a_change_time_later_than_now_still_applies_and_is_stored_as_now(lib_api, ahead):
+    import time
+    c, tmp_path, ab = lib_api
+    key = c.post("/studio/books", json={"path": str(make_epub_folder(tmp_path, [("C", [P1])], name="M.epub"))}).json()["id"]
+    before = time.time()
+    r = c.patch(f"/studio/library/{key}", json={"status": "reading", "changed_at": ahead(before)})
+    assert r.status_code == 200 and r.json()["stale"] is False and r.json()["status"] == "reading"
+    assert before <= r.json()["updated_at"] <= time.time()
+    item = c.post("/studio/library/batch", json={"keys": [key], "add_tags": ["X"], "changed_at": ahead(before)}).json()["items"][0]
+    assert item["tags"] == ["X"] and before <= item["updated_at"] <= time.time()
+    later = c.patch(f"/studio/library/{key}", json={"status": "finished", "changed_at": time.time()}).json()
+    assert later["stale"] is False and later["status"] == "finished"   # a later offline change isn't dropped
+    assert c.get("/studio/library").status_code == 200

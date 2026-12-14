@@ -2,9 +2,9 @@ import AVFoundation
 import Foundation
 import Observation
 
-/// Plays a downloaded take or chapter file (never a URL carrying the token), or a chapter read
-/// live: its pieces (`LivePlan`) queued back to back as they come from the service, so the next
-/// one starts without a gap (an `AVQueuePlayer` loads it ahead).
+/// Plays a take or chapter file, a take or chapter streamed from the Studio (`StreamingAudio`; never a
+/// URL carrying the token), or a chapter read live: its pieces (`LivePlan`) queued back to back as
+/// they come from the service, so the next one starts without a gap (an `AVQueuePlayer` loads it ahead).
 @MainActor @Observable
 public final class AudioPlayer {
     public enum Item: Equatable, Sendable {
@@ -28,6 +28,8 @@ public final class AudioPlayer {
     }
 
     public private(set) var item: Item?
+    /// Where the loaded take or chapter plays from (nil for live pieces, previews and when stopped).
+    public private(set) var source: AudioSource?
     public private(set) var title = ""
     public private(set) var isPlaying = false
     public private(set) var currentTime: Double = 0
@@ -42,6 +44,9 @@ public final class AudioPlayer {
     @ObservationIgnored public var onFinish: (@MainActor (Item) -> Void)?
     /// Live: called when a piece has played to its end (or couldn't be played), with its index.
     @ObservationIgnored public var onPieceEnded: (@MainActor (Item, Int) -> Void)?
+    /// Called once when the loaded take or chapter can't be played or stops short: a stream says why (refused, the
+    /// Studio lost, the file changed), else AVFoundation's error for the item.
+    @ObservationIgnored public var onFailed: (@MainActor (Item, any Error) -> Void)?
 
     /// Live: the piece playing (nil while none is: waiting for the next one, or not live).
     public private(set) var piece: Int?
@@ -49,6 +54,10 @@ public final class AudioPlayer {
     public private(set) var isStarved = false
 
     @ObservationIgnored private let player = AVQueuePlayer()
+    /// A stream's resource loader: its asset holds it weakly, so it is kept here until `stop()` or the next load.
+    @ObservationIgnored private var streamLoader: AnyObject?
+    /// Watches the loaded take or chapter for a failure (until `stop()` or the next load).
+    @ObservationIgnored private var failureWatch: (item: ObjectIdentifier, status: NSKeyValueObservation, failed: any NSObjectProtocol)?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     /// Live: the queued pieces in order (the first is playing), with their observers.
@@ -87,6 +96,7 @@ public final class AudioPlayer {
     public func showPreview(take: Take, at time: Double, playing: Bool) {
         clearPieces()
         player.removeAllItems()
+        dropSource()
         isPreview = true
         item = .take(take.id)
         title = take.displayName
@@ -104,6 +114,7 @@ public final class AudioPlayer {
     public func showPreview(item: Item, title: String, duration: Double, at time: Double, playing: Bool, piece: Int? = nil) {
         clearPieces()
         player.removeAllItems()
+        dropSource()
         isPreview = true
         self.item = item
         self.title = title
@@ -116,14 +127,33 @@ public final class AudioPlayer {
         isStarved = item.isLive && piece == nil
     }
 
+    /// Plays a file on this Mac; `waveform` computes the scrubber's envelope (files only: a stream has none).
     public func load(file: URL, item: Item, title: String, startAt: Double = 0, autoplay: Bool = true,
                      waveform wantsWaveform: Bool = false) {
+        load(asset: AVURLAsset(url: file), retaining: nil, source: .file(file), item: item, title: title,
+             startAt: startAt, autoplay: autoplay)
+        if wantsWaveform {
+            Task { [weak self] in
+                let peaks = await Waveform.peaks(of: file)
+                // Still this file: the same take loaded again as a stream has no envelope.
+                if self?.item == item, self?.source == .file(file) { self?.waveform = peaks }
+            }
+        }
+    }
+
+    /// Plays `asset`, keeping `loader` (a stream's resource loader, which the asset holds only weakly) until `stop()`
+    /// or the next load.
+    public func load(asset: AVURLAsset, retaining loader: AnyObject?, source: AudioSource, item: Item, title: String,
+                     startAt: Double = 0, autoplay: Bool = true) {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         clearPieces()
         isPreview = false
         seekTarget = nil
-        let playerItem = AVPlayerItem(url: file)
+        let playerItem = AVPlayerItem(asset: asset)
         player.removeAllItems()
+        streamLoader = loader
+        self.source = source
+        watchFailure(of: playerItem)
         player.insert(playerItem, after: nil)
         self.item = item
         self.title = title
@@ -137,12 +167,6 @@ public final class AudioPlayer {
         Task { [weak self] in
             let seconds = (try? await playerItem.asset.load(.duration))?.seconds ?? 0
             self?.duration = seconds.isFinite ? seconds : 0
-        }
-        if wantsWaveform {
-            Task { [weak self] in
-                let peaks = await Waveform.peaks(of: file)
-                if self?.item == item { self?.waveform = peaks }
-            }
         }
         if startAt > 0 { seek(to: startAt) }
         if autoplay { play() }
@@ -188,6 +212,7 @@ public final class AudioPlayer {
         seekTarget = nil
         clearPieces()
         player.removeAllItems()
+        dropSource()
         item = nil
         title = ""
         currentTime = 0
@@ -209,6 +234,7 @@ public final class AudioPlayer {
         endObserver = nil
         clearPieces()
         player.removeAllItems()
+        dropSource()
         isPreview = false
         seekTarget = nil
         previewPiece = nil
@@ -286,6 +312,47 @@ public final class AudioPlayer {
     private func forget(_ entry: (index: Int, item: AVPlayerItem, observers: [any NSObjectProtocol], status: NSKeyValueObservation)) {
         for observer in entry.observers { NotificationCenter.default.removeObserver(observer) }
         entry.status.invalidate()
+    }
+
+    /// Forgets the loaded take or chapter's source and stops watching it; releasing a stream's loader cancels its reads.
+    private func dropSource() {
+        forgetFailureWatch()
+        streamLoader = nil
+        source = nil
+    }
+
+    /// Watches `playerItem` for a failure: its status (it can't be loaded) or a stop short of its end (a stream cut off).
+    private func watchFailure(of playerItem: AVPlayerItem) {
+        forgetFailureWatch()
+        let id = ObjectIdentifier(playerItem)
+        let status = playerItem.observe(\.status) { [weak self] observed, _ in
+            guard observed.status == .failed else { return }
+            let error = observed.error
+            Task { @MainActor in self?.itemFailed(id, error) }
+        }
+        let failed = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+                                                            object: playerItem, queue: .main) { [weak self] note in
+            let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error
+            MainActor.assumeIsolated { self?.itemFailed(id, error) }
+        }
+        failureWatch = (id, status, failed)
+    }
+
+    private func forgetFailureWatch() {
+        guard let watch = failureWatch else { return }
+        watch.status.invalidate()
+        NotificationCenter.default.removeObserver(watch.failed)
+        failureWatch = nil
+    }
+
+    /// The item loaded now failed (once: the watch ends): the stream's own reason first.
+    private func itemFailed(_ id: ObjectIdentifier, _ itemError: (any Error)?) {
+        guard failureWatch?.item == id, let item else { return }
+        forgetFailureWatch()
+        isPlaying = false
+        let error = (streamLoader as? StreamingResourceLoader)?.failure ?? itemError
+            ?? NSError(domain: AVFoundationErrorDomain, code: AVError.Code.unknown.rawValue)
+        onFailed?(item, error)
     }
 
     private func clearPieces() {

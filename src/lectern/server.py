@@ -15,6 +15,20 @@ os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 
+def bind_refusal(host: str, settings) -> str | None:
+    """Why the service must not bind to `host`, or None. Other Macs reach it through Tailscale Serve only."""
+    from .config import env
+
+    if host in LOOPBACK:
+        return None
+    if settings.remote_token_file.exists():
+        return (f"refusing to bind to {host}: a remote key exists (`lectern remote-key`), so other Macs reach "
+                "the Studio only through Tailscale Serve; bind to 127.0.0.1")
+    if env("ALLOW_NONLOCAL") != "1":
+        return f"refusing to bind to {host}: expose the API through Tailscale Serve, not the LAN"
+    return None
+
+
 def configure_logging(log_dir) -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(log_dir, 0o700)
@@ -39,13 +53,13 @@ def main() -> None:
     import uvicorn
 
     from .app import create_app
-    from .config import LOG_DIR, env, load_settings
+    from .config import LOG_DIR, load_settings
 
     configure_logging(LOG_DIR)
     settings = load_settings()
     host, port = settings.server["host"], int(settings.server["port"])
-    if host not in LOOPBACK and env("ALLOW_NONLOCAL") != "1":
-        sys.exit(f"refusing to bind to {host}: expose the API through Tailscale Serve, not the LAN")
+    if reason := bind_refusal(host, settings):
+        sys.exit(reason)
     uvicorn.run(create_app(settings), host=host, port=port, log_config=None, access_log=False,
                 timeout_graceful_shutdown=30, workers=1)
 

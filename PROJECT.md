@@ -21,7 +21,7 @@ of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
 | Module | Role |
 |---|---|
 | `server.py` | entry point launchd runs; sets offline/telemetry env, starts uvicorn (refuses to start beside unmigrated data) |
-| `app.py` | FastAPI app: `/health`, `/v1/models`, `/v1/audio/voices`, `/v1/audio/speech`, `/admin/*`; mounts the Studio router; auth (token + Tailscale identity); model id `lectern` plus the aliases in `legacy.py` |
+| `app.py` | FastAPI app: `/health`, `/v1/models`, `/v1/audio/voices`, `/v1/audio/speech`, `/admin/*`; mounts the Studio router; auth (api.token; from an allowed Tailscale login the remote key; `/studio` is local or remote-with-key, see `remote.py`); model id `lectern` plus the aliases in `legacy.py` |
 | `runtime.py` | **the GPU runtime**: one worker thread owns every model; interactive lane (FIFO) before batch lane (priority heap); hold-off, per-frame preemption, memory-yield hooks, idle unload |
 | `engines.py` | MLX engines (Drama 3 BF16/int8): load, synthesize, `synthesize_unit` for the Studio |
 | `normalize.py` | scientific-text normalization (symbols, units, Greek, notation) |
@@ -32,6 +32,8 @@ of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
 | `studio_cli.py` | `lectern studio …` batch commands (books, sections, renders, jobs, queue, takes, outputs, transcripts): arguments and printing, `--json` everywhere |
 | `control.py` | the operations behind `lectern studio …` and `lectern mcp`: each takes `cli.api` and returns stable JSON shapes (no book text); `transcripts` writes the only text, to a 0600 file |
 | `mcp_server.py` | `lectern mcp`: stdio MCP server (stdlib JSON-RPC) whose tools are `control.py`'s operations; guide `docs/AGENTS.md` |
+| `remote.py` | remote access: telling local from remote callers (headers), the remote key (`remote.token`, `lectern remote-key`), the auth decision and its refusal log (ids and booleans only) |
+| `gpu.py` | GPU utilization for remote callers' `/studio/status` (the local app reads IOKit itself); sampled at most every 5 s, `close_fds=False` |
 | `doctor.py` | `lectern doctor` |
 | `legacy.py` | every name from before the rename, in one file the rename script skips: the model-id alias, `ATTS_*` env names, the old layout |
 | `migrate.py` | `lectern migrate` (also run by `lectern install`): moves a Mac from the old names, step by step, idempotent, `--dry-run`; see `docs/UPGRADING.md` |
@@ -61,7 +63,7 @@ reading ─ render_units + unit_layout (the chapter's package record, else the o
 live ─ live.py: sentences of any chapter read now by Drama 3 on the interactive lane (no LLM, no job),
        each sentence its own chunk (synth pieces) so it is timed; cached in the OpenReader audio cache
 pages.py ─ the EPUB's original pages, paragraphs marked with data-pid, scripts stripped
-api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample reports
+api.py ─ /studio/* routes (local, or remote with the remote key; the endpoints that take Studio paths stay local-only); report.py ─ HTML/Markdown sample reports
 ```
 
 | Module | Role |
@@ -71,7 +73,9 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 | `pages.py` | original EPUB pages for the Read page: `data-pid` on the elements ingest read, cleaning, manifest-only resources; `section_breaks` (paragraphs after an ornament or `<hr>`, for the pauses) |
 | `discover.py` | Apple Books discovery: `scan` lists the iCloud folder from metadata alone (incremental, read-only; `FolderPackage` + the OPF helpers in `ingest.py`), links entries to books; `Discovery` runs it in its own thread (`studio-discovery`) and keeps `discovery.json` |
 | `library.py` | reading status and tags per library key (`b_…` book, `d_…` listed entry) in `library.json`; tag rules, rename/merge, batch |
+| `uploads.py` | `books/upload`: a book sent by a remote client (≤ 300 MiB, `.epub`/`.pdf`), staged in `<data>/uploads/` (0700/0600), imported, removed |
 | `library_api.py` | `/studio/library`, `/studio/discovery/scan`, `/studio/discovered/*`: one list of books and listed entries, import on open; included by `api.py`'s router |
+| `browse.py` | Browse on Studio (`files`, `files/content`): the audiobooks folder listed and served read-only, paths confined to it; hidden names and the Studio's key files and data folder refused (compared by file identity); run off the event loop; another Mac only when `remote_browse` is `true` (checked in `api.py`) |
 | `api.py` | the router; thin — logic belongs in `StudioServices` |
 | `cues.py` | cue grammar, palette (`config/cues.toml`), rendering cues into TTS text, escaping book brackets |
 | `enrich.py` / `llm.py` | windows of paragraphs → LLM edits → applied cues; cache per window |
@@ -85,12 +89,13 @@ api.py ─ /studio/* routes (local-only); report.py ─ HTML/Markdown sample rep
 ### `/studio` API (see `api.py`)
 
 `GET status, events (SSE), books, books/{id}, books/{id}/sections/{sid}, books/{id}/sections/{sid}/reading,
-books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/passages, books/{id}/transcripts,
+books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/source (the book's source file, for offline), books/{id}/passages, books/{id}/transcripts,
 books/{id}/cover, books/{id}/takes, takes/{id}, takes/{id}/audio, books/{id}/chapters/{sid}/audio,
-queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover` ·
-`POST books, books/{id}/reingest, books/{id}/repackage, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/sections/{sid}/live, books/{id}/renders, queue/order, queue/hold,
+queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover,
+files (Browse on Studio: a folder of the audiobooks folder), files/content (one of its files)` ·
+`POST books ({path}: local only), books/upload, books/{id}/reingest, books/{id}/repackage, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/sections/{sid}/live, books/{id}/renders, queue/order, queue/hold,
 queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy, library/batch, library/tags/rename, discovery/scan,
-discovered/{id}/import, discovered/unhide` ·
+discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 `PATCH books/{id}/sections, takes/{id}, settings, library/{key}` ·
 `DELETE books/{id}, takes/{id}, library/tags/{name}, discovered/{id}`
 
@@ -101,7 +106,11 @@ discovered/{id}/import, discovered/unhide` ·
 | `Sources/Lectern/LecternApp.swift` | `@main`: `MenuBarExtra` + `Window("Audiobook Studio")`; launch intent, single instance |
 | `Sources/Lectern/Snapshot.swift`, `StatusItemDump.swift` | dev aids: `--snapshot DIR [--demo]`, `--dump-status-item DIR` |
 | `Sources/LecternKit/Models.swift` | every API type (lenient `Decodable`) |
-| `…/APIClient.swift`, `EventStream.swift` | HTTP client (token from `~/Library/Application Support/lectern/api.token`), SSE |
+| `…/APIClient.swift`, `EventStream.swift` | HTTP client (token from `~/Library/Application Support/lectern/api.token`, or the remote key when connected to another Mac), SSE |
+| `…/Remote/` | the connection to another Mac: `RemoteKey` (`remote.key`, 0600), `Connection` (This Mac / Another Mac), `ConnectionApply` (Connect), `AppState+Remote`, `RemoteUI` (what is hidden when remote) |
+| `…/Remote/RangeStreaming.swift`, `StreamingAudio.swift`, `AudioSource.swift` | streaming over the connection: Range GETs in 512 KiB chunks (`fetchRange`, `RangeStreamer`, `RangePlan`; a changed file is detected by the `Content-Range` total), an `AVAssetResourceLoader` delegate that plays them, and `AudioSource` / `AudioSourcing` / `AppState.play` choosing a local file or a stream |
+| `…/Remote/BrowseModel.swift`, `BrowseStudioSheet.swift` | Browse on Studio from another Mac: `BrowseModel` (the book's folder, crumbs, what Download / Download All take), `DownloadsFolder` (`~/Downloads/Lectern`, 0700; each file claims a free name first, never replacing one), `AppState.listStudioFolder` / `downloadFromStudio`; the sheet opened from a book's menu (folder table, crumbs, progress, Stop and Close) |
+| `…/Offline/` | the offline library of a Studio: `OfflineStore` (per-Studio folder, manifest, private atomic writes, stale chapters), `DownloadManager` (one download at a time from `queue.json`; a chapter's audio is staged as `<sid>.next.m4a` and taken only when its reading names the same render before and after), `PendingChanges` (reading status, tags and place changed offline, kept in `pending.json` and sent in order when the Studio is reachable), `OfflineViews` (download buttons, badges, the Downloads and offline states), `AppState+Offline` (Work Offline, downloads, the offline fallbacks of the Library and Read page) |
 | `…/AppState.swift` | the observable app state: status, books, jobs, takes, selection, player |
 | `…/AudioPlayer.swift` | playback (word highlighting polls it at ~30 Hz while playing); an `AVQueuePlayer`, so live pieces queue back to back |
 | `…/GPUMonitor.swift` | GPU utilization from IOKit (`IOAccelerator` → `PerformanceStatistics`), sampled every 2 s, 10-minute history |
@@ -127,6 +136,10 @@ so it can be tested without UI.
 | What | Where |
 |---|---|
 | API token | `~/Library/Application Support/lectern/api.token` (0600) |
+| Remote key, on the Studio (made by `lectern remote-key`) | `~/Library/Application Support/lectern/remote.token` (0600) |
+| Remote key, on the client Mac | `~/Library/Application Support/Lectern/remote.key` (0600, directory 0700) |
+| Uploads from a remote client (transient; removed after import) | `<data>/uploads/` (0700) |
+| Offline library on the client Mac (remote mode only): per book `book.json`, `cover`, `sections/`, `pages/`, `source/`, `manifest.json`, `chapters/<sid>.m4a` + `<sid>.reading.json`; per Studio `library.json` (reading status, tags), `queue.json` (downloads), `pending.json` (changes made offline) | `~/Library/Application Support/Lectern/Offline/<server-key>/` (files 0600, folders 0700) |
 | Studio data: books, takes, jobs (a render's narrated units in `jobs/<id>/units/<sid>/`, how each chapter file is laid out in `jobs/<id>/package/<sid>.json`), enrichment cache, `settings.json`, `queue.json`, `discovery.json` (Apple Books listing), `library.json` (reading status, tags) | `~/Library/Application Support/lectern/studio/` |
 | Apple Books' library (read only, never written) | `~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents/` |
 | Finished audiobooks | `~/Audiobooks/<Author> – <Title>/` |
@@ -149,6 +162,7 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 | `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
 | `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, `package_speed.py`, … |
 | `results/` | measured results (BENCHMARKS, PRIORITY, PACKAGE_SPEED, cue calibration, samples, app screenshots in `results/app/`) |
+| `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift` | shared Swift test helpers; `withTestDefaults` keeps UserDefaults suites out of `~/Library/Preferences` (use it, never a bare `UserDefaults(suiteName:)`) |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
 | `docs/` | user and design docs (`AGENTS.md`: driving Lectern from an AI agent); `docs/superpowers/specs|plans/` hold each round's design and plan |
 
