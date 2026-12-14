@@ -18,6 +18,7 @@ from urllib.parse import unquote
 
 from lxml import etree, html
 
+from ..text_units import reading_units
 from .textmodel import Book, Paragraph, Section
 
 
@@ -49,7 +50,8 @@ BLOCK = {"p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "li", "div", "ta
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 SKIP = {"img", "figure", "figcaption", "pre", "script", "style", "svg", "nav", "aside", "hr"}
 SKIP_CLASS = re.compile(r"pagenum|page-?number|caption|footnote|fnanchor|noteref|toc", re.I)
-FRONT_TITLES = re.compile(r"^(contents|table of contents|copyright|title page|cover|half title|also by|list of illustrations|illustrations)$", re.I)
+FRONT_TITLES = re.compile(r"^(contents|table of contents|copyright|title page|cover|half title|also by|list of illustrations|"
+                          r"illustrations|目[录錄]|版[权權](?:信息|資訊|页|頁)?|封面|扉[页頁])$", re.I)
 BACK_TITLES = re.compile(r"^(index|about the author|colophon|acknowledg(e)?ments)$", re.I)
 LABELLED = re.compile(r"^((?:chapter|book|part|appendix|letter|section)\s+[\w.]+)[.:]?\s+(.+)$", re.I)
 MIN_WORDS = 40
@@ -239,7 +241,7 @@ def section_blocks(body) -> tuple[str, str, object | None, list[tuple[str, str, 
     table_words = 0
     for tag, el in _blocks(body):
         if tag == "table":
-            table_words += len(_norm(el.text_content()).split())
+            table_words += reading_units(_norm(el.text_content()))
             continue
         if tag in HEADINGS:
             if not blocks and not label and not title:

@@ -334,6 +334,17 @@ at this expressiveness, overlapping cues, over the density cap). The book's own 
 text, never as cues. Every paragraph is also checked after narration with Whisper (word error rate);
 a paragraph above 12 % is regenerated once.
 
+**Chinese books.** Each Han character and each embedded Latin word counts as one unit in
+the Studio's word counts and cue budget. Chinese sentences can touch without a space.
+The LLM receives the original text, including its punctuation. A request that would exceed
+the model context loses its read-only lead-in first, then splits into smaller requests.
+Whisper checks Mandarin by character, ignoring punctuation and spaces. The duration
+estimate still uses the default narration pace, so treat it as approximate.
+
+If an earlier Chinese render paused during enrichment with a context-length error, use
+**Resume** after updating the service. Lectern keeps the selected sections and voice,
+replans enrichment for the new sentence boundaries and leaves existing audio alone.
+
 Which cues Drama 3 honours on *this* Mac was measured, not assumed: `lectern studio calibrate` reads probe
 sentences with every candidate cue and without, checks with Whisper that no cue is read aloud, and
 measures pause length, loudness and duration against the no-cue takes. The passing cues are the

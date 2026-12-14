@@ -24,7 +24,7 @@ import psutil
 class LLMError(Exception):
     def __init__(self, reason: str, message: str):
         super().__init__(message)
-        self.reason = reason  # unreachable | missing_model | memory | bad_output | cancelled
+        self.reason = reason  # unreachable | missing_model | memory | bad_output | context | cancelled
 
 
 def _available_gb() -> float:
@@ -134,6 +134,8 @@ class LMStudio:
         except httpx.HTTPError as exc:
             raise LLMError("unreachable", f"LM Studio request failed ({exc}).") from exc
         if r.status_code >= 400:
+            if r.status_code == 400 and "context length" in r.text.lower():
+                raise LLMError("context", "The enrichment request exceeds the loaded model's context length.")
             raise LLMError("unreachable", f"LM Studio answered {r.status_code}: {r.text[:200]}")
         try:
             payload = r.json()

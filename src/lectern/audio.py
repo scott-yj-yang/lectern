@@ -8,6 +8,8 @@ import subprocess
 
 import numpy as np
 
+from .text_units import HAN
+
 FORMATS = {
     # OpenAI's response_format values -> content type
     "mp3": "audio/mpeg",
@@ -66,7 +68,9 @@ def plausibility(audio: np.ndarray, sr: int, text: str) -> str | None:
         return "empty or non-finite audio"
     seconds = audio.size / sr
     chars = len(text.strip())
-    if seconds > 3.0 + 0.2 * chars:  # slower than ~5 characters per second
+    # Allow up to half a second per Mandarin syllable, including pauses.
+    han = len(HAN.findall(text))
+    if seconds > 3.0 + 0.2 * (chars - han) + 0.5 * han:
         return f"{seconds:.1f}s of audio for {chars} characters (too long)"
     if seconds < 0.02 * chars:  # faster than ~50 characters per second
         return f"{seconds:.1f}s of audio for {chars} characters (too short)"

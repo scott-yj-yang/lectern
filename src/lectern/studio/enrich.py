@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from ..text_units import HAN, reading_units
 from .cues import Cue, Palette, cue_positions_valid, valid_cue_words
 from .llm import LLMError
 from .textmodel import Paragraph
@@ -70,6 +71,10 @@ class Window:
     def words(self) -> int:
         return sum(p.words for p in self.paragraphs)
 
+    @property
+    def has_han(self) -> bool:
+        return any(HAN.search(p.text) for p in self.paragraphs)
+
     def sentences(self) -> list[tuple[Paragraph, int, str]]:
         """(paragraph, offset of the sentence in the paragraph, sentence) in reading order."""
         out = []
@@ -86,14 +91,18 @@ def make_windows(paragraphs: list[Paragraph], target_words: int = 1000) -> list[
     windows: list[Window] = []
     current: list[Paragraph] = []
     previous: Paragraph | None = None
+    words = 0
     for p in paragraphs:
         if p.kind != "text":
             continue
-        if current and sum(q.words for q in current) + p.words > target_words:
+        size = p.words
+        if current and words + size > target_words:
             windows.append(Window(current, previous))
             previous = current[-1]
             current = []
+            words = 0
         current.append(p)
+        words += size
     if current:
         windows.append(Window(current, previous))
     return windows
@@ -119,6 +128,7 @@ def build_request(window: Window, settings: dict, palette: Palette) -> tuple[str
     expressiveness = int(settings.get("expressiveness", 35))
     cap = edit_cap(window.words, expressiveness) if expressiveness > 0 else 0
     kinds = (["line"] if allowed["line"] else []) + allowed["point"] + allowed["span"]
+    phrase_length = "2-8 words or Chinese characters" if window.has_han else "2-8 words"
     help_lines = []
     if allowed["line"]:
         examples = ", ".join(f'"{e}"' for e in palette.line_examples[:5]) or '"with quiet wonder"'
@@ -126,10 +136,10 @@ def build_request(window: Window, settings: dict, palette: Palette) -> tuple[str
                           'phrase = "".')
     for name in allowed["point"]:
         help_lines.append(f'- "{name}": {POINT_HELP.get(name, name + " before the phrase")}; cue = "{name}"; '
-                          "phrase = the 2-8 words it comes before.")
+                          f"phrase = the {phrase_length} it comes before.")
     for name in allowed["span"]:
         help_lines.append(f'- "{name}": {SPAN_HELP.get(name, name + " on exactly these words")}; cue = "{name}"; '
-                          "phrase = those 2-8 words.")
+                          f"phrase = those {phrase_length}.")
     system = (
         "You direct an audiobook narrator: the Fish Audio Drama 3 text-to-speech model, one voice for the whole book. "
         "You shape the reading with timing: you mark where the narrator pauses or slows down by returning edits. "
@@ -145,6 +155,8 @@ def build_request(window: Window, settings: dict, palette: Palette) -> tuple[str
         "7. Follow the listener's direction where these edit kinds can serve it.\n"
         "Return only the JSON object."
     )
+    if window.has_han:
+        system += "\nCopy Chinese phrases verbatim, without adding spaces, translating or changing script."
     numbered = "\n".join(f"[{i}] {s}" for i, (_p, _o, s) in enumerate(window.sentences(), 1))
     direction = (settings.get("direction") or "").strip() or "(none)"
     context = f"Context, already read (do not edit):\n{window.context.text}\n\n" if window.context else ""
@@ -209,7 +221,7 @@ def apply_edits(window: Window, edits: list[dict], palette: Palette, level: str,
                 cue = Cue("point", kind, start, start)
             else:
                 cue = Cue("span", kind, start, start + len(phrase))
-                if not 1 <= len(paragraph.text[cue.start:cue.end].split()) <= 12:
+                if not 1 <= reading_units(paragraph.text[cue.start:cue.end]) <= 12:
                     result.dropped.append((edit, "invalid cue words"))
                     continue
         else:
@@ -245,6 +257,10 @@ class Enricher:
                     "direction": (settings.get("direction") or "").strip(), "allowed": allowed,
                     "palette": self.palette.to_json(), "prompt": PROMPT_VERSION,
                     "model": getattr(self.llm, "model_key", "")}
+        if window.has_han:
+            # Old windows used whitespace counts and English sentence boundaries.
+            material["han"] = 1
+            material["ids"] = [p.id for p in window.paragraphs]
         return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
     def pending(self, windows: list[Window], settings: dict) -> list[Window]:
@@ -257,6 +273,33 @@ class Enricher:
             return []  # 0 = the plain read: no cues, no LLM
         return [w for w in windows if edit_cap(w.words, int(settings.get("expressiveness", 35))) > 0
                 and not (self.cache_dir / f"{self._key(w, settings)}.json").exists()]
+
+    def _smaller(self, window: Window, settings: dict, cap: int) -> dict[str, list[Cue]]:
+        """Drop read-only context first. Bisect oversized input without changing job batches."""
+        ps = window.paragraphs
+        if window.context:
+            return self._one(Window(ps, None), settings)
+        if len(ps) > 1:
+            mid = len(ps) // 2
+            out = self._one(Window(ps[:mid], None), settings) | self._one(Window(ps[mid:], None), settings)
+            # Rounding the two halves independently can otherwise exceed the original cap.
+            for p in ps:
+                out[p.id] = out[p.id][:cap]
+                cap -= len(out[p.id])
+            return out
+        p, = ps
+        mid = len(p.text) // 2
+        if not mid:
+            raise LLMError("context", "No room for text in the LLM context. Shorten the direction or increase llm_context.")
+        # Prefer a nearby sentence break. Even a single unpunctuated run must make progress.
+        cuts = [a for a, _ in p.sentence_spans if mid // 2 < a < mid + mid // 2]
+        cut = min(cuts, key=lambda a: abs(a - mid), default=mid)
+        cues = []
+        for offset, part in ((0, p.text[:cut]), (cut, p.text[cut:])):
+            sub = Window([Paragraph(p.id, p.kind, part)], None)
+            for c in self._one(sub, settings)[p.id]:
+                cues.append(Cue(c.kind, c.name, offset + c.start, offset + c.end))
+        return {p.id: cues[:cap]}
 
     def _one(self, window: Window, settings: dict) -> dict[str, list[Cue]]:
         if int(settings.get("expressiveness", 35)) <= 0:
@@ -274,17 +317,25 @@ class Enricher:
         if cap <= 0 or not kinds:
             self.stats["skipped"] += 1
             return {p.id: [] for p in window.paragraphs}
+        max_tokens = max(400, 60 * cap + 200)
+        # UTF-8 bytes upper-bound byte-level BPE tokens, even for rare ideographs. Count
+        # numbering, instructions and previous context too, with headroom for chat framing.
+        context = getattr(self.llm, "context", 16384)
+        if len(system.encode()) + len(user.encode()) + max_tokens + 512 > context:
+            return self._smaller(window, settings, cap)
         t0 = time.monotonic()
         edits, usage = None, {}
         for attempt, temperature in enumerate((0.3, 0.1)):
             try:
-                data, usage = self.llm.chat_json(system, user, schema, max_tokens=max(400, 60 * cap + 200),
+                data, usage = self.llm.chat_json(system, user, schema, max_tokens=max_tokens,
                                                  temperature=temperature)
                 edits = data.get("edits") if isinstance(data, dict) else None
                 if isinstance(edits, list):
                     break
                 edits = None
             except LLMError as exc:
+                if exc.reason == "context":
+                    return self._smaller(window, settings, cap)
                 if exc.reason != "bad_output":
                     raise
                 log.warning("enrichment window gave bad output (attempt %d)", attempt + 1)
