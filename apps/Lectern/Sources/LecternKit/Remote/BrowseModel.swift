@@ -185,8 +185,9 @@ extension AppState {
 
     /// The Studio folder at `path` for the Browse on Studio sheet. Opened at a book's folder (`fallBackToTop`) that is
     /// gone on the Studio (404), it shows the top instead: once, without a message. Nil when the answer belongs to a
-    /// Studio this app no longer talks to, or the sheet stopped waiting. The demo lists `PreviewData`'s folders and asks
-    /// no one.
+    /// Studio this app no longer talks to, or the sheet stopped waiting. A `browse_off` answer also turns the book menu's
+    /// item off (`prefs.remoteBrowse`) until the next settings read. The demo lists `PreviewData`'s folders and asks no
+    /// one.
     public func listStudioFolder(_ path: String, fallBackToTop: Bool) async -> BrowseListing? {
         if isPreview { return .folder(PreviewData.studioFolder(at: path)) }
         do {
@@ -198,6 +199,7 @@ extension AppState {
         } catch is CancellationError {
             return nil
         } catch APIClientError.refused(.browseOff) {
+            prefs?.remoteBrowse = false                   // the book menu stops offering it at once
             return .off
         } catch {
             return Task.isCancelled ? nil : .failed(message(error))
@@ -206,14 +208,15 @@ extension AppState {
 
     /// Downloads the files among `files` (folders are skipped) of the Studio folder at `path` into
     /// `browseDownloadsFolder` (made 0700), each under a name nothing there has yet (0600), then shows the last one in
-    /// Finder. A refusal or failure stops there and shows its message (the Studio's own words, or the refusal's copy);
-    /// the files already saved stay and nothing is shown in Finder. `progress` hears, on the main actor, each file as it
+    /// Finder. A refusal or failure stops there and shows its message (the Studio's own words, the refusal's copy, or
+    /// that the Studio isn't answering: the sheet covers the window's banner); the files already saved stay and nothing
+    /// is shown in Finder. The demo downloads nothing. `progress` hears, on the main actor, each file as it
     /// starts (0 of the listing's size) and as it comes (the newest only, when ranges come faster than it is drawn),
     /// in order; nothing after this returns.
     public func downloadFromStudio(_ files: [StudioFile], in path: String,
                                    progress: (@MainActor @Sendable (BrowseProgress) -> Void)? = nil) async {
         let wanted = BrowseModel.files(in: files)
-        guard !wanted.isEmpty else { return }
+        guard !isPreview, !wanted.isEmpty else { return }   // the demo and Xcode's canvas download nothing
         let folder = browseDownloadsFolder
         var last: URL?
         do {
@@ -235,7 +238,10 @@ extension AppState {
             alert = "This file changed on the Studio while it downloaded. Download it again."
             return
         } catch {
+            if case APIClientError.refused(.browseOff)? = error as? APIClientError { prefs?.remoteBrowse = false }
             report(error)
+            // A lost connection is shown in the window's banner, which the sheet covers: the sheet says it too.
+            if case APIClientError.unreachable? = error as? APIClientError { alert = message(error) }
             return
         }
         if let last { revealFiles([last]) }

@@ -464,12 +464,14 @@ public final class AppState {
                 leftOffline()
             } else if state.isReachable, !isOffline, isRemote {
                 Task { await flushPending() }   // changes an earlier run left queued (nothing to do when none)
+                downloads?.retryStalled()       // a download a lost request stopped while the app stayed online
             }
         case .problem(let message):
             if !connection.isReachable { handle(.connection(.polling)) }  // it answered
             if alert != message { alert = message }
         case .event(.status(let s)):
             if case .unreachable = connection { handle(.connection(.polling)) }   // it answered
+            if !isOffline { downloads?.retryStalled() }   // the stream may stay up while one download request failed
             if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { loadedStudioData = false }  // restarted
             status = s
             statusGPU.update(s.gpuPercent)

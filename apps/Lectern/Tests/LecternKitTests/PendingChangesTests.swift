@@ -120,3 +120,30 @@ import Testing
         #expect(await pending.flush(send: send) == 0 && tries.value == [100, 200, 200])      // the next flush tries once
     }
 }
+
+// MARK: - Final review
+
+extension PendingChangesTests {
+    /// C7: a change stamped by a clock that ran ahead of the Studio's (or by mistake in milliseconds, or not at all) is sent
+    /// as made now: the Studio would otherwise keep it as the latest change and call every later one stale.
+    @Test(arguments: [4.0e9, 1.7e12, 0, -5])
+    func aChangeTimeAheadOfThisMacsClockIsSentAsNow(stamped: Double) async throws {
+        let server = StubServer(); try await server.on("PATCH /studio/library/b_off1", fixture: "library_item_stale")
+        let (s, store) = try offlineAppState(server)
+        try PendingChanges(store: store).append(PendingChange(key: "b_off1", setsStatus: true, status: .finished, tags: nil,
+                                                              changedAt: stamped))
+        let before = Date().timeIntervalSince1970
+        await s.flushPending()
+        let sent = try #require(bodyJSON(await server.requests.first)?["changed_at"] as? Double)
+        #expect(sent >= before && sent <= Date().timeIntervalSince1970)
+    }
+
+    @Test func aChangeTimeInThePastIsSentAsItIs() async throws {
+        let server = StubServer(); try await server.on("PATCH /studio/library/b_off1", fixture: "library_item_stale")
+        let (s, store) = try offlineAppState(server)
+        try PendingChanges(store: store).append(PendingChange(key: "b_off1", setsStatus: true, status: .finished, tags: nil,
+                                                              changedAt: 1_700_000_000))
+        await s.flushPending()
+        #expect(bodyJSON(await server.requests.first)?["changed_at"] as? Double == 1_700_000_000)
+    }
+}

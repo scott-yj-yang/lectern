@@ -274,6 +274,22 @@ concurrency (sequential is fine), how the app detects "unreachable" (existing co
   first (crash-safe) and restores the old pair if the commit fails.
 - Download-triggered aligns run one at a time after downloads, yield to new downloads, and are given up after 360 polls
   (about 1 h at 10 s).
+- *(Final review, C6.)* A stored chapter with paragraph (or sentence) timings is looked at again whenever the Studio
+  lists its book with the same render (`refreshDownloadState` → `DownloadManager.improveTimings`): it joins the same
+  one-at-a-time align follow-up. The follow-up first reads the reading and takes words the Studio already has (no align,
+  no GPU time); a re-rendered chapter is left alone. A given-up align is asked again at the next refresh (the Studio
+  hands back its running job); a "turned off" answer stops refreshes from asking (until an align is accepted), and a
+  failed align, or one that gave nothing finer, isn't asked again by refreshes (a new render downloaded is).
+- *(Final review.)* A download stopped by a lost request while the app stays online goes on by itself: the app asks
+  the manager at each connection and status update, which retries 5 s after the stop, then waits twice as long after
+  each stop in a row (at most 5 min). A failed download says so in the banner (also inside Browse on Studio) and in
+  Settings › Downloads; a refusal says that downloads stopped. A Browse download that loses the connection says so
+  in the sheet.
+- *(Final review.)* The library is saved for offline as soon as the first book is stored, so offline changes made
+  before any later library read are kept. Back online, every reading the store stood in for is read again; a chapter
+  playing from a stored copy the Studio has re-rendered since goes on in the Studio's render at the same sentence.
+- *(Final review, C7.)* A pending change is sent with `changed_at` no later than this Mac's clock (a stamp that isn't
+  a time is sent as now); the Studio clamps it to its own clock too.
 - Work Offline pauses downloads and streams (the queue is kept) and resumes them when turned off; a brief drop keeps a
   stream playing, and a stream that loses the Studio falls back to the stored copy.
 - Offline, nothing shows "Update available" (staleness is checked only against the Studio's listing).
@@ -308,4 +324,7 @@ concurrency (sequential is fine), how the app detects "unreachable" (existing co
 - The app and the Studio use the same `browse_off` sentence.
 - Closing the sheet ("Stop and Close") stops a download in progress; the files already saved stay.
 - Another Mac sees the switch change at its next settings read (when it connects, reconnects or sees the service
-  restart); a switch turned off shows as `browse_off` in the sheet.
+  restart); a switch turned off shows as `browse_off` in the sheet, and a `browse_off` answer also hides the book
+  menu's item at once.
+- *(Final review.)* For `remote_not_configured` the app shows the Studio's own message (its three causes need
+  different fixes); the other codes keep the app's fixed copy. The demo's Browse sheet downloads nothing.

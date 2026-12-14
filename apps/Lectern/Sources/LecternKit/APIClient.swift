@@ -2,10 +2,11 @@ import Foundation
 import os
 
 /// Why the service (or its Tailscale front) refused a request, with the app's fixed copy for each.
-/// The first four come from the service's `error.code`; the last two are the app's reading of a bare 401/403 from a remote service.
+/// The first three come from the service's `error.code`; the last two are the app's reading of a bare 401/403 from a remote
+/// service. `remote_not_configured` is not one of them: it has three causes, so the service's own message is shown
+/// (`APIClientError.notConfigured`).
 public enum Refusal: String, Sendable, Equatable, CaseIterable {
     case remoteKeyRequired = "remote_key_required"
-    case remoteNotConfigured = "remote_not_configured"
     case localOnly = "local_only"
     case browseOff = "browse_off"
     case badRemoteKey = "bad_remote_key"
@@ -14,7 +15,6 @@ public enum Refusal: String, Sendable, Equatable, CaseIterable {
     public var message: String {
         switch self {
         case .remoteKeyRequired: return "This key is the Zotero key; paste the remote key from `lectern remote-key`."
-        case .remoteNotConfigured: return "The Studio isn't set up for remote access yet: on the Studio, run `lectern remote-key` and add your Tailscale login to allowed_tailscale_logins (docs/TAILSCALE.md)."
         case .localOnly: return "Only the Studio itself can do this."
         case .browseOff: return "Browse on Studio is off; turn it on in Settings on the Studio."   // the service's own words
         case .badRemoteKey: return "The Studio didn't accept the remote key. Paste it again from `lectern remote-key --show` on the Studio."
@@ -23,7 +23,7 @@ public enum Refusal: String, Sendable, Equatable, CaseIterable {
     }
 
     /// Codes the service sends; the two app-side cases are never read from an answer.
-    static let serviceCodes: [Refusal] = [.remoteKeyRequired, .remoteNotConfigured, .localOnly, .browseOff]
+    static let serviceCodes: [Refusal] = [.remoteKeyRequired, .localOnly, .browseOff]
 }
 
 public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
@@ -36,6 +36,12 @@ public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
     /// Any other non-2xx answer, with the service's own message.
     case http(status: Int, message: String)
     case decoding(String)
+    /// 403 `remote_not_configured`: remote access is off on the Studio, in the Studio's own words (no allowed login, a
+    /// request that didn't come through Serve from your own untagged device, or no remote key yet: each with its fix).
+    case notConfigured(String)
+
+    /// `notConfigured`'s copy when the Studio's answer carries no message.
+    static let notConfiguredFallback = "The Studio isn't set up for remote access yet: on the Studio, run `lectern remote-key` and add your Tailscale login to allowed_tailscale_logins (docs/TAILSCALE.md)."
 
     public var errorDescription: String? {
         switch self {
@@ -44,6 +50,7 @@ public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
         case .refused(let refusal): return refusal.message
         case .http(_, let message): return message
         case .decoding(let path): return "The service's answer to \(path) wasn't understood (details in Console)."
+        case .notConfigured(let message): return message
         }
     }
 }
@@ -164,13 +171,17 @@ public actor APIClient {
         }
     }
 
-    /// A 401/403: a code the service knows becomes its refusal; else a remote client reads a bare 401 as a refused remote
-    /// key and a bare 403 as a login the Studio doesn't allow; a local client keeps `.unauthorized` (the api.token).
+    /// A 401/403: a code the service knows becomes its refusal (`remote_not_configured`: the service's own message);
+    /// else a remote client reads a bare 401 as a refused remote key and a bare 403 as a login the Studio doesn't allow; a
+    /// local client keeps `.unauthorized` (the api.token).
     static func authError(status: Int, data: Data, remote: Bool) -> APIClientError {
         if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-           let error = obj["error"] as? [String: Any], let code = error["code"] as? String,
-           let refusal = Refusal.serviceCodes.first(where: { $0.rawValue == code }) {
-            return .refused(refusal)
+           let error = obj["error"] as? [String: Any], let code = error["code"] as? String {
+            if code == "remote_not_configured" {
+                let said = (error["message"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                return .notConfigured(said ?? APIClientError.notConfiguredFallback)
+            }
+            if let refusal = Refusal.serviceCodes.first(where: { $0.rawValue == code }) { return .refused(refusal) }
         }
         if remote { return .refused(status == 401 ? .badRemoteKey : .loginNotAllowed) }
         return .unauthorized

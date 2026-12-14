@@ -63,6 +63,7 @@ public struct DiscoveredImporter: Sendable {
         switch error as? APIClientError {
         case .http(_, let message)?: return message
         case .refused(let refusal)?: return refusal.message
+        case .notConfigured(let message)?: return message
         case .unreachable?: return ConnectionCopy.unreachable(remote: remote)
         case .unauthorized?: return (error as? LocalizedError)?.errorDescription ?? downloadRefused
         default: return downloadRefused

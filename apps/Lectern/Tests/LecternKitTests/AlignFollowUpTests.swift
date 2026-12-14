@@ -21,10 +21,10 @@ import Testing
         for (sid, job) in [("s01", "a_1"), ("s02", "a_2")] {
             await server.on("POST /studio/books/b_off1/sections/\(sid)/align", sequence: [try self.job(job, .queued)])
             await server.on("GET /studio/jobs/\(job)", sequence: [try self.job(job, .running), try self.job(job, .done)])
-            // the download reads the reading twice (r1, r2), and the follow-up once more after the align
+            // the download reads the reading twice (r1, r2); the follow-up looks first (no words yet), then after the align
             await server.on("GET /studio/books/b_off1/sections/\(sid)/reading",
                             sequence: [try reading(sid, "j_1", .paragraphs), try reading(sid, "j_1", .paragraphs),
-                                       try reading(sid, "j_1", .words)])
+                                       try reading(sid, "j_1", .paragraphs), try reading(sid, "j_1", .words)])
         }
         let (downloads, store) = manager(server)
         downloads.downloadChapters(["s01", "s02"], bookID: "b_off1"); await downloads.idle()
@@ -50,7 +50,7 @@ import Testing
         await server.on("GET /studio/jobs/a_1", sequence: [try job("a_1", .done)])
         await server.on("GET /studio/books/b_off1/sections/s01/reading",           // re-rendered as j_2 meanwhile
                         sequence: [try reading("s01", "j_1", .paragraphs), try reading("s01", "j_1", .paragraphs),
-                                   try reading("s01", "j_2", .words)])
+                                   try reading("s01", "j_1", .paragraphs), try reading("s01", "j_2", .words)])
         let (downloads, store) = manager(server)
         downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
         #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.timing == .paragraphs)
@@ -120,8 +120,9 @@ import Testing
         let server = StubServer(); try await stubOfflineStudio(server, timing: .paragraphs)
         await server.on("POST /studio/books/b_off1/sections/s01/align", sequence: [try job("a_1", .queued)])
         await server.on("GET /studio/jobs/a_1", sequence: [try job("a_1", .running), try job("a_1", .done)])
-        await server.on("GET /studio/books/b_off1/sections/s01/reading",
+        await server.on("GET /studio/books/b_off1/sections/s01/reading",            // r1, r2, a look before each ask, then words
                         sequence: [try reading("s01", "j_1", .paragraphs), try reading("s01", "j_1", .paragraphs),
+                                   try reading("s01", "j_1", .paragraphs), try reading("s01", "j_1", .paragraphs),
                                    try reading("s01", "j_1", .words)])
         await server.on("POST /studio/books/b_off1/sections/s02/align", status: 404, json: #"{"error":{"message":"gone"}}"#)
         let (downloads, store) = manager(server)
@@ -165,7 +166,7 @@ import Testing
         await server.on("GET /studio/jobs/a_1", sequence: [try job("a_1", .done)])
         await server.on("GET /studio/books/b_off1/sections/s01/reading",
                         sequence: [try reading("s01", "j_1", .paragraphs), try reading("s01", "j_1", .paragraphs),
-                                   try reading("s01", "j_2", .words)])
+                                   try reading("s01", "j_1", .paragraphs), try reading("s01", "j_2", .words)])
         let (downloads, _) = manager(server)
         let changes = Locked(0)
         downloads.onChange = { _ in changes.withLock { $0 += 1 } }
@@ -177,8 +178,9 @@ import Testing
         let server = StubServer(); try await stubOfflineStudio(server, rendered: ["s01": "j_1"], timing: .paragraphs)
         await server.on("POST /studio/books/b_off1/sections/s01/align", sequence: [try job("a_1", .queued)])
         await server.on("GET /studio/jobs/a_1", sequence: [try job("a_1", .done)])
-        await server.on("GET /studio/books/b_off1/sections/s01/reading",
+        await server.on("GET /studio/books/b_off1/sections/s01/reading",            // r1, r2, a look before each ask, then words
                         sequence: [try reading("s01", "j_1", .paragraphs), try reading("s01", "j_1", .paragraphs),
+                                   try reading("s01", "j_1", .paragraphs), try reading("s01", "j_1", .paragraphs),
                                    try reading("s01", "j_1", .words)])
         let away = Locked(true)
         let client = APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
@@ -194,5 +196,104 @@ import Testing
         #expect(downloads.aligns.isEmpty && store.reading(bookID: "b_off1", sectionID: "s01")?.timing == .words)
         #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.timing == .words)
         #expect(await server.calls("POST /studio/books/b_off1/sections/s01/align") == 2)
+    }
+}
+
+// MARK: - Final review: a stored chapter gets better timings (C6)
+
+extension AlignFollowUpTests {
+    /// b_off1 with `sections` stored from render j_1 with `timing`, as a finished download leaves them.
+    private func stored(_ store: OfflineStore, timing: ReadingTiming, sections: [String] = ["s01"]) throws {
+        try store.write(encoded(offlineBook(rendered: ["s01": "j_1"])), "book.json", bookID: "b_off1")
+        var chapters: [String: OfflineChapter] = [:]
+        for sid in sections {
+            try store.write(OfflineStudio.audio("j_1"), "chapters/\(sid).m4a", bookID: "b_off1")
+            try store.write(encoded(offlineReading(sid, jobID: "j_1", timing: timing)), "chapters/\(sid).reading.json", bookID: "b_off1")
+            chapters[sid] = OfflineChapter(jobId: "j_1", bytes: 300_000, durationS: 2, timing: timing, downloadedAt: 1)
+        }
+        try store.saveManifest(OfflineManifest(bookId: "b_off1", source: "epub", downloadedAt: 1, pages: [:], chapters: chapters))
+    }
+
+    private var listed: Book { offlineBook(rendered: ["s01": "j_1"]) }
+
+    @Test func aStoredChapterWithParagraphTimingsGetsTheWordsOfItsRender() async throws {
+        let server = StubServer()
+        await server.on("POST /studio/books/b_off1/sections/s01/align", sequence: [try job("a_1", .queued)])
+        await server.on("GET /studio/jobs/a_1", sequence: [try job("a_1", .running), try job("a_1", .done)])
+        await server.on("GET /studio/books/b_off1/sections/s01/reading",
+                        sequence: [try reading("s01", "j_1", .paragraphs), try reading("s01", "j_1", .words)])
+        let (downloads, store) = manager(server)
+        try stored(store, timing: .paragraphs)
+        downloads.improveTimings(listed); await downloads.idle()
+        #expect(await server.calls("POST /studio/books/b_off1/sections/s01/align") == 1)
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.timing == .words)
+        #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.timing == .words)
+        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s01") != nil && downloads.aligns.isEmpty)
+        downloads.improveTimings(listed); await downloads.idle()                  // words now: nothing more to ask
+        #expect(await server.calls("POST /studio/books/b_off1/sections/s01/align") == 1)
+    }
+
+    @Test func wordsTheStudioAlreadyHasAreTakenWithoutAnAlign() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: try readingJSON("s01", "j_1", timing: .words))
+        let (downloads, store) = manager(server)
+        try stored(store, timing: .paragraphs)
+        downloads.improveTimings(listed); await downloads.idle()
+        #expect(await server.requests.allSatisfy { $0.httpMethod == "GET" })     // no align: no Studio GPU time
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.timing == .words)
+        #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.timing == .words)
+    }
+
+    @Test func onlyChaptersStoredFromTheRenderTheStudioListsAreTimed() async throws {
+        let server = StubServer()
+        let (downloads, store) = manager(server)
+        try stored(store, timing: .paragraphs, sections: ["s01", "s02"])
+        downloads.improveTimings(offlineBook(rendered: ["s01": "j_2"]))          // s01 re-rendered, s02 no longer rendered
+        await downloads.idle()
+        #expect(await server.requests.isEmpty && downloads.aligns.isEmpty)
+    }
+
+    @Test func aStoredChapterAskedForAgainGetsItsWordsTimed() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server, rendered: ["s01": "j_1"], timing: .paragraphs)
+        await server.on("POST /studio/books/b_off1/sections/s01/align", sequence: [try job("a_1", .done)])
+        let (downloads, store) = manager(server)
+        try stored(store, timing: .paragraphs)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
+        #expect(await server.calls("GET /studio/books/b_off1/chapters/s01/audio") == 0)   // the same render: not fetched
+        #expect(await server.calls("POST /studio/books/b_off1/sections/s01/align") == 1)
+    }
+
+    @Test func aGivenUpAlignIsAskedForAgainAtTheNextRefresh() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: try readingJSON("s01", "j_1", timing: .paragraphs))
+        await server.on("POST /studio/books/b_off1/sections/s01/align", sequence: [try job("a_1", .running)])
+        await server.on("GET /studio/jobs/a_1", sequence: [try job("a_1", .running)])
+        let (downloads, store) = manager(server)
+        downloads.alignPollLimit = 2
+        try stored(store, timing: .paragraphs)
+        downloads.improveTimings(listed); await downloads.idle()
+        #expect(downloads.aligns.isEmpty)                                          // given up behind the renders
+        downloads.improveTimings(listed); await downloads.idle()
+        #expect(await server.calls("POST /studio/books/b_off1/sections/s01/align") == 2)   // the Studio hands back its job
+    }
+
+    /// Word timing turned off on the Studio, or an align that failed: refreshing doesn't ask again (the next one would
+    /// only meet the same answer); the manager remembers it while it lives.
+    @Test(arguments: [true, false])
+    func aRefusedOrFailedAlignIsNotAskedForAgainByARefresh(turnedOff: Bool) async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: try readingJSON("s01", "j_1", timing: .paragraphs))
+        if turnedOff {
+            await server.on("POST /studio/books/b_off1/sections/s01/align", status: 409,
+                            json: #"{"error":{"message":"Word timing is turned off (studio.align_words).","type":"invalid_request_error"}}"#)
+        } else {
+            await server.on("POST /studio/books/b_off1/sections/s01/align", sequence: [try job("a_1", .queued)])
+            await server.on("GET /studio/jobs/a_1", sequence: [try job("a_1", .failed)])
+        }
+        let (downloads, store) = manager(server)
+        try stored(store, timing: .paragraphs)
+        downloads.improveTimings(listed); await downloads.idle()
+        downloads.improveTimings(listed); await downloads.idle()
+        #expect(await server.calls("POST /studio/books/b_off1/sections/s01/align") == 1 && downloads.aligns.isEmpty)
     }
 }

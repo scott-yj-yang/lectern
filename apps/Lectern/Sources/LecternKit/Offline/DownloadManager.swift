@@ -116,6 +116,10 @@ public final class DownloadManager {
     @ObservationIgnored public var sleep: @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     /// Called with the book's id after each job that ended (stored or failed; not when cancelled or stopped).
     @ObservationIgnored public var onChange: (@MainActor (String) -> Void)?
+    /// Called with what to show when a job failed, or downloads stopped on a refusal (no book or chapter named).
+    @ObservationIgnored public var onFailure: (@MainActor (String) -> Void)?
+    /// Seconds on a clock that only goes forward (tests set it): when a lost connection stopped the queue.
+    @ObservationIgnored public var uptime: () -> Double = { ProcessInfo.processInfo.systemUptime }
 
     @ObservationIgnored public let store: OfflineStore
     @ObservationIgnored private let client: APIClient
@@ -143,6 +147,19 @@ public final class DownloadManager {
     @ObservationIgnored private var interrupted = false
     /// `resume()` came while an interrupted worker was still stopping: processing starts again once it has.
     @ObservationIgnored private var resumeWhenStopped = false
+    /// When the worker last stopped because the Studio couldn't be reached (nil: it didn't, or something ran since), and
+    /// how many times in a row: `retryStalled()` waits longer after each.
+    @ObservationIgnored private var stalledAt: Double?
+    @ObservationIgnored private var stalls = 0
+    /// The Studio answered that word timing is turned off: a refresh asks for no aligns (until an align is accepted).
+    @ObservationIgnored private var wordTimingOff = false
+    /// Chapters whose align the Studio refused, failed, or finished without better timings: a refresh doesn't ask again
+    /// for them (it would meet the same answer); the chapter downloaded again (a new render) does.
+    @ObservationIgnored private var noBetterTimings: Set<ChapterRef> = []
+
+    /// `retryStalled()` waits this long after a first stall, twice as long after each next one, at most `longestRetry`.
+    static let firstRetry = 5.0
+    static let longestRetry = 300.0
 
     static let queueFileName = "queue.json"
     static let log = Logger(subsystem: "local.lectern.app", category: "downloads")
@@ -185,6 +202,50 @@ public final class DownloadManager {
         let stale = store.staleChapters(bookID: book.id, book: book)
         guard !stale.isEmpty else { return }
         enqueue(stale.map { .chapter(bookID: book.id, sectionID: $0) })
+    }
+
+    /// Better timings for the chapters stored from the render the Studio lists now (`book` is its listing) whose words
+    /// aren't timed (a download made while word timing was off, an align given up on, a chapter the Studio aligned later
+    /// for its own Read page): each is queued for the word-timing follow-up, one align at a time after the downloads,
+    /// which first takes the words the Studio may have already. Not while the Studio says word timing is off, and not for
+    /// a chapter whose align gave nothing better (`noBetterTimings`).
+    public func improveTimings(_ book: Book) {
+        guard !stopped, !wordTimingOff else { return }
+        if !loadedQueueFile { loadQueueFile() }
+        guard let manifest = store.manifest(bookID: book.id) else { return }
+        let stale = Set(store.staleChapters(bookID: book.id, book: book))
+        let wanted = book.sections.compactMap { section -> ChapterRef? in
+            guard let stored = manifest.chapters[section.id], stored.timing.canImprove,
+                  section.rendered?.jobId == stored.jobId, !stale.contains(section.id) else { return nil }
+            let chapter = ChapterRef(bookID: book.id, sectionID: section.id)
+            return noBetterTimings.contains(chapter) || aligns.contains(chapter) ? nil : chapter
+        }
+        guard !wanted.isEmpty else { return }
+        setQueue(queue, aligns: aligns + wanted)
+        startWorker()
+    }
+
+    /// Starts the queue again after a lost connection stopped it while the app stayed online (a Wi-Fi hand-off, one
+    /// request that timed out): only once `firstRetry` seconds have passed since that stop, twice as long after each stop
+    /// in a row (at most `longestRetry`), so a Studio that keeps dropping a request isn't asked in a loop. The app calls it
+    /// on every connection and status update while online. Nothing when nothing stalled, while a worker runs, or when
+    /// paused or stopped.
+    public func retryStalled() {
+        guard let stalledAt, !stopped, !paused, worker == nil, !queue.isEmpty || !aligns.isEmpty else { return }
+        let wait = min(Self.longestRetry, Self.firstRetry * pow(2, Double(max(0, stalls - 1))))
+        guard uptime() - stalledAt >= wait else { return }
+        resume()
+    }
+
+    private func stalled() {
+        stalledAt = uptime()
+        stalls += 1
+    }
+
+    /// The Studio answered: the next stall waits `firstRetry` again.
+    private func answered() {
+        stalledAt = nil
+        stalls = 0
     }
 
     /// Drops the book's jobs, stops its running one at the next chunk, and deletes what they left half written (all of
@@ -338,6 +399,7 @@ public final class DownloadManager {
             }
             switch result {
             case .success:
+                answered()
                 if queue.first == job { setQueue(Array(queue.dropFirst())) }
                 onChange?(job.bookID)
             case .failure(let error):
@@ -345,14 +407,19 @@ public final class DownloadManager {
                 switch error {
                 case APIClientError.unreachable, is CancellationError:
                     Self.log.info("downloads stopped: the Studio can't be reached")
+                    stalled()
                     return
-                case APIClientError.unauthorized, APIClientError.refused:
+                case APIClientError.unauthorized, APIClientError.refused, APIClientError.notConfigured:
                     Self.log.error("downloads stopped: the Studio refused the key")
+                    answered()
                     lastError = error.localizedDescription
+                    onFailure?("Downloads stopped: \(error.localizedDescription)")
                     return
                 default:
                     Self.log.error("download failed: \(Self.kind(job), privacy: .public) \(Self.code(error), privacy: .public)")
+                    answered()
                     lastError = error.localizedDescription
+                    onFailure?("A download didn't finish: \(error.localizedDescription)")
                     var rest = queue.first == job ? Array(queue.dropFirst()) : queue
                     if store.manifest(bookID: job.bookID) == nil {       // the book itself failed: its chapters can't be stored
                         rest.removeAll { $0.bookID == job.bookID }
@@ -474,6 +541,11 @@ public final class DownloadManager {
             let listed = listing.sections.first(where: { $0.id == sectionID })?.rendered
             if isStored(bookID, sectionID, audio) {
                 if let listed, listed.jobId == jobID { try await takeListedLength(bookID, sectionID, listed.durationS, r1: audio) }
+                let chapter = ChapterRef(bookID: bookID, sectionID: sectionID)
+                if store.manifest(bookID: bookID)?.chapters[sectionID]?.timing.canImprove == true, !wordTimingOff,
+                   !noBetterTimings.contains(chapter) {
+                    askForWords(chapter)                     // stored with paragraph timings: better ones may be had
+                }
                 return
             }
             if let rendered = listed, rendered.jobId == jobID {
@@ -490,7 +562,9 @@ public final class DownloadManager {
                         try commit(bookID, sectionID, reading: raw,
                                    chapter: OfflineChapter(jobId: jobID, bytes: bytes, durationS: rendered.durationS,
                                                            timing: second.timing, downloadedAt: Date().timeIntervalSince1970))
-                        if second.timing.canImprove { askForWords(ChapterRef(bookID: bookID, sectionID: sectionID)) }
+                        let chapter = ChapterRef(bookID: bookID, sectionID: sectionID)
+                        noBetterTimings.remove(chapter)       // a new render: its words may be timed
+                        if second.timing.canImprove { askForWords(chapter) }
                         return
                     }
                 }
@@ -558,13 +632,15 @@ public final class DownloadManager {
         if !waiting.contains(chapter) { setQueue(queue, aligns: aligns + [chapter]) }
     }
 
-    private enum AlignOutcome { case finished(wrote: Bool), yielded, gaveUp }
+    /// `noBetter`: the align failed, or ended with no finer timings than those stored.
+    private enum AlignOutcome { case finished(wrote: Bool), noBetter, yielded, gaveUp }
 
     /// Times the first queued chapter. Returns false when processing must stop (the Studio can't be reached or refused
     /// the key); the chapter stays queued then. The Studio's own answer that it won't, or can't, drops the chapter (a
-    /// "turned off" answer, every chapter). A job still not done after `alignPollLimit` looks is given up on: the
-    /// chapter's align is dropped so the ones behind it run. When a download is waiting the align yields: it stays
-    /// queued, the downloads run, and it asks again later (the Studio hands back the job already doing it).
+    /// "turned off" answer, every chapter, and refreshes ask no more); so does an align that gave nothing better, which
+    /// a refresh then doesn't ask again. A job still not done after `alignPollLimit` looks is given up on: the chapter's
+    /// align is dropped so the ones behind it run (a refresh asks again: the Studio hands back the same job). When a
+    /// download is waiting the align yields: it stays queued, the downloads run, and it asks again later.
     private func alignFirst() async -> Bool {
         guard let chapter = aligns.first else { return true }
         aligning = chapter
@@ -579,28 +655,40 @@ public final class DownloadManager {
             return true
         }
         switch result {
-        case .success(.yielded):
-            break
-        case .success(.gaveUp):
-            Self.log.info("word timing given up on: the job didn't end")
-            dropAlign(chapter)
-        case .success(.finished(let wrote)):
-            dropAlign(chapter)
-            if wrote { onChange?(chapter.bookID) }
+        case .success(let outcome):
+            answered()
+            switch outcome {
+            case .yielded:
+                break
+            case .gaveUp:
+                Self.log.info("word timing given up on: the job didn't end")
+                dropAlign(chapter)
+            case .noBetter:
+                noBetterTimings.insert(chapter)
+                dropAlign(chapter)
+            case .finished(let wrote):
+                dropAlign(chapter)
+                if wrote { onChange?(chapter.bookID) }
+            }
         case .failure(let error):
             if interrupted { return false }                 // the chapter stays queued
             switch error {
             case APIClientError.unreachable, is CancellationError:
                 Self.log.info("word timings stopped: the Studio can't be reached")
+                stalled()
                 return false
-            case APIClientError.unauthorized, APIClientError.refused:
+            case APIClientError.unauthorized, APIClientError.refused, APIClientError.notConfigured:
                 Self.log.error("word timings stopped: the Studio refused the key")
+                answered()
                 return false
             default:
                 Self.log.error("word timing dropped: \(Self.code(error), privacy: .public)")
+                answered()
                 if case APIClientError.http(409, let message) = error, message.contains("turned off") {
+                    wordTimingOff = true
                     setQueue(queue, aligns: [])
                 } else {
+                    noBetterTimings.insert(chapter)
                     dropAlign(chapter)
                 }
             }
@@ -608,9 +696,20 @@ public final class DownloadManager {
         return true
     }
 
-    /// Asks for the align, looks every `alignPoll` seconds until the job ends, then takes the better reading.
+    /// Takes the words the Studio has already for the stored render (its Read page may have asked); else asks for the
+    /// align, looks every `alignPoll` seconds until the job ends, then takes the better reading. Nothing is asked for a
+    /// chapter stored with its words since it was queued, or stored from another render than the Studio's now.
     private func timeWords(_ chapter: ChapterRef) async throws -> AlignOutcome {
+        guard store.manifest(bookID: chapter.bookID)?.chapters[chapter.sectionID]?.timing.canImprove == true else {
+            return .finished(wrote: false)
+        }
+        switch try await takeWords(chapter) {
+        case .taken: return .finished(wrote: true)
+        case .otherRender: return .finished(wrote: false)
+        case .notFiner: break
+        }
         var job = try await client.align(bookID: chapter.bookID, sectionID: chapter.sectionID)
+        wordTimingOff = false                                   // it took the request: word timing is on
         try Task.checkCancellation()
         var looks = 0
         while job.status.isActive {
@@ -623,7 +722,12 @@ public final class DownloadManager {
             job = try await client.job(id: job.id)
             try Task.checkCancellation()
         }
-        return .finished(wrote: job.status == .done ? try await takeWords(chapter) : false)
+        guard job.status == .done else { return .noBetter }
+        switch try await takeWords(chapter) {
+        case .taken: return .finished(wrote: true)
+        case .otherRender: return .finished(wrote: false)
+        case .notFiner: return .noBetter
+        }
     }
 
     private func dropAlign(_ chapter: ChapterRef) {
@@ -633,9 +737,12 @@ public final class DownloadManager {
         setQueue(queue, aligns: rest)
     }
 
-    /// The reading again, over the stored one, when it is the render stored for the chapter (job id and length); the
-    /// manifest follows. Both checks and both writes happen without a suspension between them.
-    private func takeWords(_ chapter: ChapterRef) async throws -> Bool {
+    private enum TakenWords { case taken, notFiner, otherRender }
+
+    /// The reading as the Studio has it now, over the stored one, when it is the render stored for the chapter (job id
+    /// and length) and its timings are finer (`taken`); the manifest follows. Both checks and both writes happen without
+    /// a suspension between them. `otherRender`: nothing playable of the stored render (re-rendered, or not stored).
+    private func takeWords(_ chapter: ChapterRef) async throws -> TakenWords {
         let path = "/studio/books/\(chapter.bookID)/sections/\(chapter.sectionID)/reading"
         let raw = try await client.rawJSON(path: path)
         let reading = try decode(SectionReading.self, raw, path: path)
@@ -645,12 +752,23 @@ public final class DownloadManager {
               var stored = manifest.chapters[chapter.sectionID], stored.jobId == audio.jobId,
               let had = store.reading(bookID: chapter.bookID, sectionID: chapter.sectionID)?.audio, had.isSameRender(as: audio),
               store.chapterAudio(bookID: chapter.bookID, sectionID: chapter.sectionID) != nil
-        else { return false }
+        else { return .otherRender }
+        guard Self.rank(reading.timing) > Self.rank(stored.timing) else { return .notFiner }
         try store.write(raw, "chapters/\(chapter.sectionID).reading.json", bookID: chapter.bookID)
         stored.timing = reading.timing
         manifest.chapters[chapter.sectionID] = stored
         try store.saveManifest(manifest)
-        return true
+        return .taken
+    }
+
+    /// Words over sentences over paragraphs; `.unknown` (a newer value) is never counted finer.
+    private static func rank(_ timing: ReadingTiming) -> Int {
+        switch timing {
+        case .words: 3
+        case .sentences: 2
+        case .paragraphs: 1
+        case .unknown: 0
+        }
     }
 
     // MARK: Helpers

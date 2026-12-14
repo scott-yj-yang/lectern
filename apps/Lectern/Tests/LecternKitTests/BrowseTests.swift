@@ -321,6 +321,43 @@ private func shownPath(_ listing: BrowseListing?) -> String? {
         #expect(await off.requests.count == 1 && t.alert == nil)                    // a refusal is not a missing folder
     }
 
+    @Test func theDemoDownloadsNothing() async throws {
+        let server = StubServer()
+        let s = AppState(client: remoteClient(server), preview: true, readerMemory: ReaderMemory(defaults: nil))
+        let folder = tempDir().appending(path: "Lectern")
+        s.browseDownloadsFolder = folder
+        s.revealFiles = { _ in Issue.record("the demo showed a download in Finder") }
+        await s.downloadFromStudio([snow], in: "Muir")
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(await server.requests.isEmpty)
+    }
+
+    /// A read the Studio answers with `browse_off`: the book menu stops offering Browse on Studio at once.
+    @Test func browseOffTurnsTheMenuItemOff() async throws {
+        let off = StubServer()
+        let refusal = #"{"error":{"message":"Browse on Studio is off; turn it on in Settings on the Studio.","type":"permission_error","param":null,"code":"browse_off"}}"#
+        await off.on("GET /studio/files", status: 403, json: refusal)
+        await off.on("GET /studio/files/content", status: 403, json: refusal)
+        let (s, _) = browsingState(off, folder: tempDir())
+        s.prefs = try decodeFixture(StudioPrefs.self, "settings_browse")
+        #expect(s.offersBrowse)
+        #expect(await s.listStudioFolder("Muir", fallBackToTop: true) == .off)
+        #expect(s.prefs?.remoteBrowse == false && !s.offersBrowse)
+        s.prefs?.remoteBrowse = true
+        await s.downloadFromStudio([snow], in: "Muir")
+        #expect(s.prefs?.remoteBrowse == false && s.alert == Refusal.browseOff.message)
+    }
+
+    /// The connection dropped mid-download: the sheet says so (the window's banner is behind it).
+    @Test func aConnectionLostMidDownloadSaysSoInTheSheet() async throws {
+        let server = StubServer(); await server.failAll(URLError(.networkConnectionLost))
+        let folder = tempDir().appending(path: "Lectern")
+        let (s, revealed) = browsingState(server, folder: folder)
+        await s.downloadFromStudio([snow], in: "Muir")
+        #expect(s.alert == ConnectionCopy.unreachable(remote: true))
+        #expect(names(in: folder).isEmpty && revealed.value.isEmpty)
+    }
+
     @Test func theDemoListsItsFoldersWithoutAsking() async throws {
         let server = StubServer()
         let s = AppState(client: remoteClient(server), preview: true, readerMemory: ReaderMemory(defaults: nil))

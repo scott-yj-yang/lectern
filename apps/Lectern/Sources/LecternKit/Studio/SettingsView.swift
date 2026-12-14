@@ -197,6 +197,10 @@ public struct SettingsView: View {
             LabeledContent("Stored on this Mac") {
                 Text(Format.bytes(state.downloadsTotalBytes)).monospacedDigit()
             }
+            if let problem = state.downloads?.lastError {
+                Label("Last download: \(problem)", systemImage: "exclamationmark.triangle")
+                    .font(.system(size: 12)).foregroundStyle(Tint.orange)
+            }
             Toggle(isOn: Binding(get: { state.workOffline }, set: { state.setWorkOffline($0) })) {
                 Text("Work Offline")
                 Text("Stops talking to the Studio and pauses downloads; the books you downloaded still read and play.")

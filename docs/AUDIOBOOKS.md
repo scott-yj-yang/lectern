@@ -285,7 +285,12 @@ connection to the Studio.
   the book itself; chapters are separate.
 - **Per chapter.** The Chapters tab has an *Offline* column: a download button on each rendered chapter, a progress
   ring while it comes, its size once stored. **Download All Rendered** in the footer fetches every rendered chapter
-  not stored yet. Downloads run one at a time, queue across launches, and go on when the Studio answers again.
+  not stored yet. Downloads run one at a time, queue across launches, and go on when the Studio answers again (also
+  after one request was lost while the app stayed online: it tries again after 5 s, waiting longer after each loss in
+  a row, at most 5 min). A download that fails says why in the window's banner and in Settings › **Downloads**.
+- **Word timings offline.** A chapter stored with paragraph timings gets its words timed: right after it downloads,
+  and again whenever the Studio lists its book with the same render (words the Studio already has are taken without
+  a new align). The aligns run one at a time, after the downloads. Until then the chapter highlights by paragraph.
 - **Update available.** A book or chapter shows **Update available** when the Studio re-rendered a stored chapter
   (another render) or repackaged it (same render, another length). The old copy keeps playing until the new one
   replaces it. Offline nothing shows as stale: the Studio's renders are not known.
@@ -361,7 +366,7 @@ code}}`; the app maps `code` to its message:
 
 | Status and code | Means |
 |---|---|
-| 403 `remote_not_configured` | remote access is off: the allowed-logins list is empty, the request did not come through Serve from your own (untagged) device, or the Studio has no remote key yet |
+| 403 `remote_not_configured` | remote access is off: the allowed-logins list is empty, the request did not come through Serve from your own (untagged) device, or the Studio has no remote key yet (the app shows the Studio's own message, which says which) |
 | 403 `remote_key_required` | the request carried the API token (the Zotero key); the Studio needs the remote key |
 | 403 `local_only` | only the Studio itself can do this (import by path, change its folders or `remote_browse`) |
 | 403 `browse_off` | Browse on Studio is switched off on the Studio (`remote_browse`, changeable only there) |

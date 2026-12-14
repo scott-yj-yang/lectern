@@ -58,10 +58,7 @@ extension AppState {
         loadedStudioData = false
         showStoredLibrary(offline)
         if workOffline, case .stream? = player.source { player.stop() }
-        let streamed: String? = {
-            guard case .stream? = player.source, let (bookID, sectionID) = player.item?.chapter else { return nil }
-            return Self.readingKey(bookID, sectionID)
-        }()
+        let streamed = streamingReadingKey
         for key in readings.keys where key != streamed {
             guard let (bookID, sectionID) = Self.readingParts(key) else { continue }
             showStoredReading(bookID: bookID, sectionID: sectionID)
@@ -69,16 +66,39 @@ extension AppState {
         refreshDownloadState()
     }
 
-    /// Back from offline (the Studio answers again, or Work Offline is off): downloads go on, and the chapters found not
-    /// downloaded are read from the Studio again.
+    /// Back from offline (the Studio answers again, or Work Offline is off): downloads go on, and every reading the store
+    /// stood in for (all of them but a chapter still streaming from the Studio) is read from the Studio again, so online
+    /// the Studio's render plays, never a stale copy (spec Part 3).
     func leftOffline() {
         offlineShown = false
         Task { await flushPending() }   // what was changed offline goes first
         downloads?.resume()
-        for (key, reading) in readings where !reading.isPlayable && readingProblems[key] == Self.notDownloaded {
+        let streamed = streamingReadingKey
+        for key in readings.keys where key != streamed {
             guard let (bookID, sectionID) = Self.readingParts(key) else { continue }
-            Task { await loadReading(bookID: bookID, sectionID: sectionID) }
+            Task { await readAgainFromStudio(bookID: bookID, sectionID: sectionID) }
         }
+    }
+
+    /// The chapter the player streams from the Studio now ("book/section"), if any: its reading is the Studio's own.
+    private var streamingReadingKey: String? {
+        guard case .stream? = player.source, let (bookID, sectionID) = player.item?.chapter else { return nil }
+        return Self.readingKey(bookID, sectionID)
+    }
+
+    /// Online again: the chapter's reading from the Studio. A chapter playing from its stored copy that the Studio has
+    /// rendered again since goes on in the Studio's render from the same sentence, playing or paused as it was (its
+    /// stored timings belong to the stored copy only).
+    private func readAgainFromStudio(bookID: String, sectionID: String) async {
+        let key = Self.readingKey(bookID, sectionID)
+        let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
+        let loaded = player.item == item && readerRender?.item == item ? readerRender?.audio : nil
+        let played = loaded == nil ? nil : readings[key].map { ReaderDocument(bookID: bookID, reading: $0) }
+        await loadReading(bookID: bookID, sectionID: sectionID)
+        guard let loaded, let played, !isOffline, player.item == item,
+              let now = readings[key]?.audio, !now.isSameRender(as: loaded) else { return }
+        _ = await reloadChangedChapter(bookID: bookID, sectionID: sectionID, at: player.currentTime, from: played,
+                                       autoplay: player.isPlaying)
     }
 
     /// The render queue, importing, deleting and downloading talk to the Studio: not offline.
@@ -162,14 +182,22 @@ extension AppState {
         let generation = connectionGeneration
         let answers = Answers()
         _ = await queue.flush { change in
+            let changedAt = Self.sentChangeTime(change.changedAt, now: Date().timeIntervalSince1970)
             let item = try await client.patchLibrary(change.key, status: change.setsStatus ? .some(change.status) : nil,
-                                                     tags: change.tags, changedAt: change.changedAt)
+                                                     tags: change.tags, changedAt: changedAt)
             answers.add(item)
             return item
         }
         let items = answers.items.map { item -> LibraryItem in var i = item; i.stale = false; return i }
         saveLibraryItems(items, to: offline)
         if generation == connectionGeneration { applyLibraryItems(items) }   // another Studio since: not its list
+    }
+
+    /// When a change made offline is said to have been made: never later than now (this Mac's clock may run ahead of the
+    /// Studio's after days offline, and a time ahead would make the Studio call every later change stale); a stamp that
+    /// isn't a time (not finite, ≤ 0) is now. The Studio clamps too.
+    nonisolated static func sentChangeTime(_ stamped: Double, now: Double) -> Double {
+        stamped.isFinite && stamped > 0 ? min(stamped, now) : now
     }
 
     // MARK: The store's library
@@ -264,6 +292,7 @@ extension AppState {
         for id in ids {
             let listed = isOffline ? nil : book(id: id)   // the Studio's listing (offline `books` are the stored ones)
             guard let manifest = offline.manifest(bookID: id), let book = listed ?? offline.book(id: id) else { continue }
+            if let listed { downloads?.improveTimings(listed) }   // stored chapters whose words the Studio can time
             let checkingUpdates = listed != nil
             let stale = checkingUpdates ? Set(offline.staleChapters(bookID: id, book: book)) : []
             for (sectionID, chapter) in manifest.chapters {
@@ -294,13 +323,30 @@ extension AppState {
     }
 
     /// Keeps the download state in step with `downloads` (until another manager replaces it): a job that ended reads its
-    /// book's state again; what is queued and what runs, and how far, is laid over at once.
+    /// book's state again (the first book stored also saves the library for offline); what is queued and what runs, and
+    /// how far, is laid over at once; a job that failed, or downloads stopped by a refusal, says so in the banner (the
+    /// window's, and the Browse on Studio sheet's).
     func follow(_ downloads: DownloadManager) {
         downloads.onChange = { [weak self, weak downloads] bookID in
             guard let self, let downloads, self.downloads === downloads else { return }
+            self.saveLibraryForOffline()
             self.refreshDownloadState(bookID: bookID)
         }
+        downloads.onFailure = { [weak self, weak downloads] message in
+            guard let self, let downloads, self.downloads === downloads else { return }
+            self.alert = message
+        }
         watchProgress(of: downloads)
+    }
+
+    /// The Studio's library, saved for offline once a book is stored and none is saved yet (`refreshLibrary` keeps it
+    /// current from then on): without it, a change made offline would have no list to go into and be lost.
+    func saveLibraryForOffline() {
+        guard let offline, !isOffline, let info = libraryInfo, offline.library() == nil, !offline.bookIDs().isEmpty
+        else { return }
+        do { try offline.saveLibrary(info) } catch {
+            Self.offlineLog.error("the library wasn't saved for offline: \(String(describing: type(of: error)), privacy: .public)")
+        }
     }
 
     private func watchProgress(of downloads: DownloadManager) {

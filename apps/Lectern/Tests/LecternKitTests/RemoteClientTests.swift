@@ -10,6 +10,27 @@ import Testing
         await #expect(throws: APIClientError.refused(refusal)) { _ = try await remoteClient(server).books() }
     }
 
+    /// `remote_not_configured` has three causes on the Studio, each with its own remedy: the Studio's own message says
+    /// which (the app's one fixed sentence gave a tagged device advice that couldn't help).
+    @Test(arguments: [
+        "Remote access to the Studio is off: add your Tailscale login to [auth] allowed_tailscale_logins on the Studio.",
+        "Remote access to the Studio works only through Tailscale Serve from your own (untagged) device.",
+        "The Studio has no remote key yet: run `lectern remote-key` on the Studio.",
+    ])
+    func notConfiguredSaysTheStudiosOwnWords(_ said: String) async throws {
+        let server = StubServer()
+        let body = try JSONSerialization.data(withJSONObject: ["error": ["message": said, "type": "permission_error",
+                                                                         "code": "remote_not_configured"]])
+        await server.on("GET /studio/books", status: 403, json: String(decoding: body, as: UTF8.self))
+        await #expect(throws: APIClientError.notConfigured(said)) { _ = try await remoteClient(server).books() }
+        #expect(APIClientError.notConfigured(said).errorDescription == said)
+    }
+
+    @Test func notConfiguredWithoutAMessageHasTheAppsCopy() {
+        let error = APIClient.authError(status: 403, data: Data(#"{"error":{"code":"remote_not_configured"}}"#.utf8), remote: true)
+        #expect(error == .notConfigured(APIClientError.notConfiguredFallback))
+    }
+
     @Test func theZoteroKeyMessageIsTheSpecsNotTheServers() async {
         #expect(Refusal.remoteKeyRequired.message == "This key is the Zotero key; paste the remote key from `lectern remote-key`.")
         let error = APIClient.authError(status: 403, data: Data(

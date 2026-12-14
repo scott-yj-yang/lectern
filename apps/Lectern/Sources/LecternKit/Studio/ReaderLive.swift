@@ -228,6 +228,7 @@ extension AppState {
     static func liveProblem(_ error: any Error, remote: Bool = false) -> String {
         switch error as? APIClientError {
         case .refused(let refusal)?: return refusal.message
+        case .notConfigured(let message)?: return message
         case .http(404, _)?: return "This service can't read live yet: restart it after updating Lectern."
         case .http(_, let message)?: return message
         case .unreachable?: return ConnectionCopy.unreachable(remote: remote)

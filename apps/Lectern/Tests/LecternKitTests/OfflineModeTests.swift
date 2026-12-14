@@ -422,3 +422,138 @@ extension OfflineModeTests {
 private func coverPNG() throws -> Data {
     try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
 }
+
+// MARK: - Final review
+
+extension OfflineModeTests {
+    private func alignJob(_ status: JobStatus) throws -> StubServer.Reply {
+        var j = try decodeFixture(JobSummary.self, "job"); j.id = "a_1"; j.kind = .align; j.status = status
+        return .json(try jsonText(j))
+    }
+
+    /// The store's s01 (j_1) as a download made while word timing was off left it: paragraph timings.
+    private func storedWithParagraphs(_ store: OfflineStore) throws {
+        try store.write(encoded(offlineReading("s01", jobID: "j_1", timing: .paragraphs)), "chapters/s01.reading.json", bookID: "b_off1")
+        var manifest = try #require(store.manifest(bookID: "b_off1"))
+        manifest.chapters["s01"]?.timing = .paragraphs
+        try store.saveManifest(manifest)
+    }
+
+    /// C6: the Studio listing a stored chapter's render asks for its words (one align at a time, after downloads);
+    /// offline nothing is asked.
+    @Test func aListedBookGetsBetterTimingsForItsStoredChapters() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_off1/sections/s01/reading",
+                        sequence: [.json(try readingJSON("s01", "j_1", timing: .paragraphs)),
+                                   .json(try readingJSON("s01", "j_1", timing: .words))])
+        await server.on("POST /studio/books/b_off1/sections/s01/align", sequence: [try alignJob(.done)])
+        let (s, store) = try offlineAppState(server)
+        try storedWithParagraphs(store)
+        s.handle(.connection(.unreachable("x")))
+        s.refreshDownloadState()                                                  // offline: the Studio isn't asked
+        await s.downloads?.idle()
+        #expect(await server.requests.isEmpty)
+        s.handle(.connection(.polling))
+        s.books = [offlineBook(rendered: ["s01": "j_1"])]                         // the Studio's listing (refreshBooks)
+        s.refreshDownloadState(bookID: "b_off1")
+        await s.downloads?.idle()
+        #expect(await server.calls("POST /studio/books/b_off1/sections/s01/align") == 1)
+        #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.timing == .words)
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.timing == .words)
+    }
+
+    /// I3: a chapter request that fails on its own (a Wi-Fi hand-off) while the app stays online: the queue goes on by
+    /// itself at a later connection or status update, not at once (no tight loop).
+    @Test func aDownloadThatLostTheStudioOnceGoesOnWhileTheAppStaysOnline() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let audio = "/studio/books/b_off1/chapters/s02/audio"
+        let tries = Locked(0)
+        let client = APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
+                               transport: { request in
+                                   if request.url!.path == audio, tries.withLock({ $0 += 1; return $0 }) == 1 {
+                                       throw URLError(.networkConnectionLost)
+                                   }
+                                   return try await server.handle(request)
+                               })
+        let (s, store) = try offlineAppState(server, client: client)
+        let clock = Locked(100.0)
+        s.downloads?.uptime = { clock.value }
+        s.handle(.connection(.live))
+        s.loadedStudioData = true                                                 // no Studio data to load in this test
+        s.downloads?.downloadChapters(["s02"], bookID: "b_off1")
+        await s.downloads?.idle()
+        #expect(tries.value == 1 && !s.isOffline && s.downloads?.queue.isEmpty == false)   // stalled; the app never heard
+        s.handle(.event(.status(try decodeFixture(StudioStatus.self, "status_idle"))))
+        s.handle(.connection(.live))
+        await s.downloads?.idle()
+        #expect(tries.value == 1)                                                 // too soon: not tried again yet
+        clock.withLock { $0 += 30 }
+        s.handle(.event(.status(try decodeFixture(StudioStatus.self, "status_idle"))))
+        await s.downloads?.idle()
+        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil && s.downloads?.queue.isEmpty == true)
+    }
+
+    /// I4: a download that fails says so, in the window's banner (which the Browse sheet shows too), with no name in it.
+    @Test func aFailedDownloadIsShown() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        await server.on("GET /studio/books/b_off1/sections/s03/reading",
+                        json: #"{"section_id":"s03","rendered":false,"audio":null,"timing":"paragraphs","segments":[]}"#)
+        let (s, _) = try offlineAppState(server)
+        s.downloads?.downloadChapters(["s03"], bookID: "b_off1")
+        await s.downloads?.idle()
+        #expect(s.alert == "A download didn't finish: This chapter isn't rendered on the Studio.")
+        #expect(s.downloads?.lastError == "This chapter isn't rendered on the Studio.")
+        s.alert = nil
+        await server.on("GET /studio/books/b_off1/sections/s02/reading", status: 401, json: #"{"error":{"message":"Missing or invalid API key"}}"#)
+        s.downloads?.downloadChapters(["s02"], bookID: "b_off1")
+        await s.downloads?.idle()
+        #expect(s.alert == "Downloads stopped: \(Refusal.badRemoteKey.message)")
+    }
+
+    /// M2: changes made offline before the library was ever saved are kept: the library is saved with the first book.
+    @Test func theLibraryIsSavedWithTheFirstStoredBook() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let s = AppState(client: remoteClient(server), readerMemory: ReaderMemory(defaults: nil), offlineBase: tempDir())
+        let store = try #require(s.offline)
+        s.libraryInfo = LibraryInfo(items: [LibraryItem(key: "b_off1", kind: "book", title: "Offline"),
+                                            LibraryItem(key: "b_2", kind: "book", title: "Other")])   // read online
+        s.downloads?.downloadBook("b_off1")
+        await s.downloads?.idle()
+        #expect(store.library()?.items.map(\.key) == ["b_off1", "b_2"])
+        s.setWorkOffline(true)
+        await s.setReadingStatus(.finished, keys: ["b_off1"])
+        #expect(PendingChanges(store: store).load().map(\.status) == [.finished])
+        #expect(s.libraryItem(bookID: "b_off1")?.status == .finished)
+    }
+
+    /// M4: back online, every reading the store stood in for is read from the Studio again, not only the chapters that
+    /// weren't downloaded: a stale copy isn't played online.
+    @Test func backOnlineStoredReadingsAreReadAgain() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: try readingJSON("s01", "j_2"))
+        let (s, _) = try offlineAppState(server)
+        s.connection = .live
+        s.readings["b_off1/s01"] = offlineReading("s01", jobID: "j_2")           // the Studio's newer render
+        s.handle(.connection(.unreachable("blip")))
+        #expect(s.readings["b_off1/s01"]?.audio?.jobId == "j_1")                  // the stored copy, offline
+        s.handle(.connection(.polling))
+        #expect(await eventually { s.readings["b_off1/s01"]?.audio?.jobId == "j_2" })
+    }
+
+    /// M4: the stored copy playing when the Studio is back, re-rendered there since: it goes on in the Studio's render.
+    @Test func backOnlineAStaleStoredCopyPlayingGivesWayToTheStudiosRender() async throws {
+        let route = "/studio/books/b_off1/chapters/s01/audio"
+        let server = StubServer()
+        await server.on("GET \(route)", ranged: try m4a(seconds: 2, amplitude: 0), contentType: "audio/mp4")
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: try readingJSON("s01", "j_2"))
+        let (s, store) = try offlineAppState(server)
+        try store.write(try m4a(seconds: 2, amplitude: 0), "chapters/s01.m4a", bookID: "b_off1")
+        s.handle(.connection(.unreachable("x")))
+        await s.loadReading(bookID: "b_off1", sectionID: "s01")
+        await s.playReader(try #require(s.readerDocument(bookID: "b_off1", sectionID: "s01")), at: 0, autoplay: false)
+        #expect(s.player.source == .file(try #require(store.chapterAudio(bookID: "b_off1", sectionID: "s01"))))
+        s.handle(.connection(.polling))
+        #expect(await eventually { s.player.source == .stream(path: route) })
+        #expect(s.readings["b_off1/s01"]?.audio?.jobId == "j_2" && !s.player.isPlaying)   // paused stays paused
+    }
+}

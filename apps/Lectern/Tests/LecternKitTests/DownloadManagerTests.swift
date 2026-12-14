@@ -295,6 +295,66 @@ import Testing
         #expect(try savedQueue(store).jobs == downloads.queue)
     }
 
+    @Test func aStudioNotSetUpForRemoteAccessStopsAndKeepsTheQueue() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        await server.on("GET /studio/books/b_off1", status: 403,
+                        json: #"{"error":{"message":"The Studio has no remote key yet: run `lectern remote-key` on the Studio.","code":"remote_not_configured"}}"#)
+        let (downloads, store) = offlineDownloads(server)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
+        #expect(downloads.queue == [.book(bookID: "b_off1"), .chapter(bookID: "b_off1", sectionID: "s01")])
+        #expect(downloads.lastError == "The Studio has no remote key yet: run `lectern remote-key` on the Studio.")
+        #expect(try savedQueue(store).jobs == downloads.queue)
+    }
+
+    /// I3: a lost connection stops the worker with the queue kept; `retryStalled` starts it again only once a wait has
+    /// passed since the stall, doubling with each stall in a row (5 s, 10 s, … at most 5 min): no tight loop.
+    @Test func aStalledQueueIsTriedAgainAfterAWaitThatGrows() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let down = Locked(true), tries = Locked(0)
+        let client = APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
+                               transport: { request in
+                                   tries.withLock { $0 += 1 }
+                                   if down.value { throw URLError(.networkConnectionLost) }
+                                   return try await server.handle(request)
+                               })
+        let (downloads, store) = offlineDownloads(server, client: client)
+        let clock = Locked(1000.0)
+        downloads.uptime = { clock.value }
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
+        #expect(tries.value == 1)                                                // stalled at 1000
+        downloads.retryStalled(); await downloads.idle()
+        #expect(tries.value == 1)                                                // too soon
+        clock.withLock { $0 = 1005 }
+        downloads.retryStalled(); await downloads.idle()
+        #expect(tries.value == 2)                                                // 5 s on: tried, stalled again
+        clock.withLock { $0 = 1010 }
+        downloads.retryStalled(); await downloads.idle()
+        #expect(tries.value == 2)                                                // the wait doubled: 10 s now
+        clock.withLock { $0 = 1015 }
+        down.withLock { $0 = false }
+        downloads.retryStalled(); await downloads.idle()
+        #expect(store.chapterAudio(bookID: "b_off1", sectionID: "s01") != nil && downloads.queue.isEmpty)
+        let afterwards = tries.value
+        clock.withLock { $0 = 5000 }
+        downloads.retryStalled(); await downloads.idle()
+        #expect(tries.value == afterwards)                                       // nothing stalled: nothing to do
+    }
+
+    @Test func aPausedOrStoppedManagerIsNotRetried() async throws {
+        let server = StubServer(); await server.failAll(URLError(.networkConnectionLost))
+        let (downloads, _) = offlineDownloads(server)
+        let clock = Locked(0.0)
+        downloads.uptime = { clock.value }
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
+        downloads.pause()
+        clock.withLock { $0 = 1000 }
+        downloads.retryStalled(); await downloads.idle()
+        #expect(await server.requests.count == 1)                                // Work Offline holds it
+        downloads.stop()
+        downloads.retryStalled(); await downloads.idle()
+        #expect(await server.requests.count == 1)
+    }
+
     @Test func theQueueFileIsPrivate() async throws {
         let server = StubServer(); await server.failAll(URLError(.cannotConnectToHost))
         let (downloads, store) = offlineDownloads(server)
