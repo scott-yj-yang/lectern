@@ -56,11 +56,17 @@ public enum LibraryCollection: Hashable, Identifiable, Sendable {
         case .inQueue: q.render = .active
         case .needsAttention: q.render = .attention
         case .done: q.render = .done
-        case .appleBooks: q.source = .appleBooks
+        case .appleBooks: q.source = .listed
         case .downloaded: q.downloaded = true
         case .tag(let t): q.tags = [t]
         }
         return q
+    }
+
+    /// The header's count after the collection's name: how many show ("12"), and of how many while a search narrows
+    /// the collection ("3 of 12").
+    public static func countText(shown: Int, total: Int) -> String {
+        shown == total ? "\(total)" : "\(shown) of \(total)"
     }
 
     /// The sidebar's collections: the fixed ones, "Downloaded" when remote, then one per tag.
@@ -94,11 +100,6 @@ public struct LibraryShelves: Equatable {
     /// The cards shown, in display order: a collapsed Apple Books shelf shows none (and so is out of a ⇧-click range).
     public func visible(appleBooksCollapsed: Bool) -> [LibraryRow] {
         appleBooksCollapsed ? studio : ordered
-    }
-
-    /// The selection once the Apple Books shelf collapses: its cards leave it, so no action reaches a hidden card.
-    public func collapsingAppleBooks(_ selection: Set<String>) -> Set<String> {
-        selection.subtracting(appleBooks.map(\.id))
     }
 }
 
@@ -171,9 +172,12 @@ public struct ClickModifiers: OptionSet, Sendable {
 public enum LibraryGridSelection {
     /// A plain click selects only `key`; ⌘ toggles it; ⇧ selects the range from the anchor to `key` in `order`
     /// (either direction, anchor kept) and ⌘⇧ adds that range to the selection, like Finder. ⇧ with no anchor, or
-    /// one that is not in `order`, acts as a plain click (⌘⇧: adds `key`).
-    public static func click(_ key: String, modifiers: ClickModifiers, current: Set<String>, anchor: String?,
-                             order: [String]) -> (selection: Set<String>, anchor: String?) {
+    /// one that is not in `order`, acts as a plain click (⌘⇧: adds `key`). The second click of a double-click
+    /// (`clickCount` 2 or more) changes nothing: the double-click opens the book, and a ⌘-double-click doesn't toggle
+    /// the card back out.
+    public static func click(_ key: String, modifiers: ClickModifiers, clickCount: Int = 1, current: Set<String>,
+                             anchor: String?, order: [String]) -> (selection: Set<String>, anchor: String?) {
+        if clickCount > 1 { return (current, anchor) }
         if modifiers.contains(.shift) {
             let kept = modifiers.contains(.command) ? current : []
             if let anchor, let a = order.firstIndex(of: anchor), let b = order.firstIndex(of: key) {
@@ -187,6 +191,12 @@ public enum LibraryGridSelection {
             return (selection, key)
         }
         return ([key], key)
+    }
+
+    /// The selection once what shows changes (another collection or search, the other view, the Apple Books shelf
+    /// collapsed): keys no longer shown leave it, so no action reaches a hidden book.
+    public static func pruned(_ selection: Set<String>, shown: [LibraryRow]) -> Set<String> {
+        selection.intersection(shown.map(\.id))
     }
 
     /// What a right-click acts on, in display order: the selection when the clicked card is in it (cards not shown
@@ -216,6 +226,12 @@ public struct LibraryViewSettings: Equatable {
         self.sort = sort
         self.coverWidth = Self.clamped(coverWidth)
         self.appleShelfCollapsed = appleShelfCollapsed
+    }
+
+    /// What shows of `rows`: every row in the list; in the grid both shelves in display order, or the Studio shelf
+    /// alone while the Apple Books shelf is collapsed.
+    public func shown(_ rows: [LibraryRow]) -> [LibraryRow] {
+        mode == .list ? rows : LibraryShelves.split(rows).visible(appleBooksCollapsed: appleShelfCollapsed)
     }
 
     private static func clamped(_ width: Double) -> Double {

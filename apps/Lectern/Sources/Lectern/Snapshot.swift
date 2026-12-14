@@ -127,17 +127,19 @@ enum Snapshot {
                 state.librarySelection = [PreviewData.bookID, PreviewData.secondBook.id]
                 await shot("studio-library")
                 state.librarySelection = []
-                // Grouped by reading status, a listed book being opened.
+                // The list, grouped by reading status, a listed book being opened.
+                state.libraryView.mode = .list
                 state.libraryQuery.grouped = true
                 state.importSteps[PreviewData.originKey] = .preparing
                 await shot("studio-library-grouped")
                 state.libraryQuery.grouped = false
+                state.libraryView.mode = .grid
                 state.importSteps = [:]
-                // Only Apple Books books tagged "Travel".
+                // The "Travel" collection.
                 if demo, appearance == .aqua {
-                    state.libraryQuery = LibraryQuery(tags: ["Travel"], source: .appleBooks)
+                    state.selectCollection(.tag("Travel"))
                     await shot("studio-library-filtered")
-                    state.libraryQuery = LibraryQuery()
+                    state.selectCollection(.all)
                 }
                 // Add to Render Queue for three books: one with a starred take, two without (custom).
                 let picks = ["The Yosemite", "A Thousand-Mile Walk to the Gulf", "Steep Trails"]

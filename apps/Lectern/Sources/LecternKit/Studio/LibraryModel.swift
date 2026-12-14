@@ -121,9 +121,10 @@ public enum ReadingFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Where a library item came from: imported by hand, or found in Apple Books (auto-discovered).
+/// Where a library item came from: imported by hand, or found in Apple Books (auto-discovered); or only the Apple
+/// Books titles not imported yet (listed: the "In Apple Books" collection, the grid's Apple Books shelf).
 public enum SourceFilter: String, CaseIterable, Identifiable, Sendable {
-    case all = "All", imported = "Imported", appleBooks = "Apple Books"
+    case all = "All", imported = "Imported", appleBooks = "Apple Books", listed = "Not imported"
     public var id: String { rawValue }
     public var title: String { rawValue }
 
@@ -132,6 +133,7 @@ public enum SourceFilter: String, CaseIterable, Identifiable, Sendable {
         case .all: return true
         case .imported: return !item.autoDiscovered
         case .appleBooks: return item.autoDiscovered
+        case .listed: return item.isListed
         }
     }
 }

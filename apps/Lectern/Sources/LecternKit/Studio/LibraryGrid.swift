@@ -4,8 +4,9 @@ import SwiftUI
 /// The Library as covers, like the Books app: the "In the Studio" shelf, then the "In Apple Books" shelf, whose
 /// header collapses it. A click selects, ⌘-click toggles, ⇧-click selects a range in display order (⌘⇧ adds it);
 /// a double-click opens (a listed book is imported first); a right-click offers the table's actions
-/// (`BookActionsMenu`). The selection is the table's, `AppState.librarySelection`. The decisions are
-/// `LibraryShelves`, `CoverBadges` and `LibraryGridSelection`.
+/// (`BookActionsMenu`). The selection is the table's, `AppState.librarySelection`; collapsing the shelf drops its
+/// cards from it (`AppState.libraryView`). The decisions are `LibraryShelves`, `CoverBadges` and
+/// `LibraryGridSelection`.
 struct LibraryGrid: View {
     @Environment(AppState.self) private var state
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -81,10 +82,10 @@ struct LibraryGrid: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    /// Collapsing drops the shelf's cards from the selection: the action bar must not reach a hidden card.
+    /// Collapsing drops the shelf's cards from the selection (`AppState.libraryView`): the action bar must not reach a
+    /// hidden card.
     private func toggleAppleBooks() {
         let collapse = !settings.appleShelfCollapsed
-        if collapse { state.librarySelection = shelves.collapsingAppleBooks(state.librarySelection) }
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { settings.appleShelfCollapsed = collapse }
     }
 
@@ -107,7 +108,9 @@ struct LibraryGrid: View {
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { open(row) }
             .simultaneousGesture(TapGesture().onEnded {
-                click(row.id, modifiers: ClickModifiers(flags: NSEvent.modifierFlags), order: order)
+                // Each click of a double-click ends a tap: the second (click count 2) leaves the selection alone.
+                click(row.id, modifiers: ClickModifiers(flags: NSEvent.modifierFlags),
+                      clickCount: LibraryGridSelection.clickCount(of: NSApp.currentEvent), order: order)
             })
             .contextMenu {
                 let keys = LibraryGridSelection.menuKeys(clicked: row.id, selection: state.librarySelection, order: order)
@@ -119,9 +122,9 @@ struct LibraryGrid: View {
             .task(id: row.id) { await loadCover(row) }
     }
 
-    private func click(_ key: String, modifiers: ClickModifiers, order: [String]) {
-        let result = LibraryGridSelection.click(key, modifiers: modifiers, current: state.librarySelection,
-                                                anchor: anchor, order: order)
+    private func click(_ key: String, modifiers: ClickModifiers, clickCount: Int = 1, order: [String]) {
+        let result = LibraryGridSelection.click(key, modifiers: modifiers, clickCount: clickCount,
+                                                current: state.librarySelection, anchor: anchor, order: order)
         state.librarySelection = result.selection
         anchor = result.anchor
     }
@@ -141,8 +144,10 @@ struct LibraryGrid: View {
 }
 
 /// One book on a shelf: the cover at 2:3 with its badges in the corners (reading status top left, availability or
-/// download top right, render state or import step bottom right), then the title (two lines) and the author.
+/// download top right, render state or import step bottom right), then the title (two lines) and the author. The
+/// selection ring is the accent color, or neutral grey while the window isn't active (like the table's selection).
 struct CoverCard: View {
+    @Environment(\.appearsActive) private var appearsActive
     var row: LibraryRow
     var image: NSImage?
     var badges: CoverBadges
@@ -163,7 +168,7 @@ struct CoverCard: View {
                 .overlay {
                     if selected {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.accentColor, lineWidth: 3)
+                            .strokeBorder(appearsActive ? Color.accentColor : Color.secondary, lineWidth: 3)
                             .padding(-5)
                     }
                 }
@@ -252,6 +257,20 @@ private struct CoverBadge<Content: View>: View {
             .overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.5))
             .environment(\.colorScheme, .dark)
             .padding(6)
+    }
+}
+
+extension LibraryGridSelection {
+    /// The click count of the event being handled (2 for a double-click's second click). Only a mouse event has one
+    /// (asking any other raises), so anything else counts as a single click.
+    static func clickCount(of event: NSEvent?) -> Int {
+        guard let event else { return 1 }
+        switch event.type {
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            return event.clickCount
+        default:
+            return 1
+        }
     }
 }
 

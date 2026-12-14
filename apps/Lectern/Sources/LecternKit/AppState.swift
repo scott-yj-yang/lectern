@@ -151,8 +151,31 @@ public final class AppState {
     public let gpu: GPUMonitor
 
     // Library page
-    /// Search, filters, sort and grouping of the Library page.
-    public var libraryQuery = LibraryQuery()
+    /// Search, filters, sort and grouping of the Library page: the collection's preset (`selectCollection`) with the
+    /// toolbar's search and sort. Showing other items drops the selected ones it hides; the sort is remembered
+    /// (`libraryView`).
+    public var libraryQuery = LibraryQuery() {
+        didSet {
+            if libraryQuery.sort != libraryView.sort { libraryView.sort = libraryQuery.sort }
+            if libraryQuery != oldValue { pruneLibrarySelection() }
+        }
+    }
+    /// The sidebar collection the Library shows: All Books when the app starts (not remembered).
+    public internal(set) var libraryCollection: LibraryCollection = .all
+    /// Grid or list, the sort, the cover size and whether the Apple Books shelf is collapsed: loaded once from
+    /// `libraryDefaults`, saved there when they change. Showing fewer items drops the selected ones it hides.
+    public var libraryView = LibraryViewSettings() {
+        didSet {
+            guard libraryView != oldValue else { return }
+            libraryView.save(libraryDefaults)
+            if libraryQuery.sort != libraryView.sort { libraryQuery.sort = libraryView.sort }
+            if libraryView.mode != oldValue.mode || libraryView.appleShelfCollapsed != oldValue.appleShelfCollapsed {
+                pruneLibrarySelection()
+            }
+        }
+    }
+    /// Where `libraryView` is remembered (nil: in memory only, for previews and the demo).
+    @ObservationIgnored let libraryDefaults: UserDefaults?
     /// Every library item (books and listed Apple Books books) with reading status and tags; nil until loaded
     /// (or from a service older than Apple Books discovery).
     public var libraryInfo: LibraryInfo?
@@ -282,9 +305,11 @@ public final class AppState {
     /// only in previews).
     /// `offlineBase`: where a remote client's downloads are stored (nil: no offline library; only the running app
     /// passes `OfflineStore.defaultBase`).
+    /// `defaults`: where the Library's view settings are remembered (UserDefaults unless given; memory only in
+    /// previews).
     public init(client: APIClient = APIClient(), preview: Bool = false, gpuSource: (any GPUUtilizationSource)? = nil,
                 gpuHistory: [Double] = [], readerMemory: ReaderMemory? = nil,
-                remoteKeyStore: RemoteKeyStore = .standard, offlineBase: URL? = nil) {
+                remoteKeyStore: RemoteKeyStore = .standard, offlineBase: URL? = nil, defaults: UserDefaults? = nil) {
         self.client = client
         self.givenKeyStore = remoteKeyStore
         self.isPreview = preview
@@ -292,6 +317,11 @@ public final class AppState {
         self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : Self.gpuSource(for: client, statusGPU: statusGPU)),
                               history: gpuHistory)
         self.readerMemory = readerMemory ?? ReaderMemory(defaults: preview ? nil : .standard)
+        let libraryDefaults = defaults ?? (preview ? nil : .standard)
+        self.libraryDefaults = libraryDefaults
+        let view = LibraryViewSettings.load(libraryDefaults)
+        libraryView = view
+        libraryQuery = LibraryQuery(sort: view.sort)
         readerContinues = self.readerMemory.continuesToNextChapter
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }
         player.onPieceEnded = { [weak self] item, piece in self?.livePieceEnded(item, piece: piece) }
@@ -743,6 +773,49 @@ public final class AppState {
     public func refreshLibraryIfStale(maxAge: Double) async {
         if let at = libraryFetchedAt, Date().timeIntervalSince1970 - at < maxAge { return }
         await refreshLibrary()
+    }
+
+    // MARK: - Library page: collections, what shows, the selection
+
+    /// The Library's rows for `query`: offline, or with the "Downloaded" filter, only the stored books.
+    public func libraryRows(query: LibraryQuery) -> [LibraryRow] {
+        let stored = Set(downloadBadges.keys)
+        return LibraryModel.rows(items: libraryInfo?.items ?? [], books: books, jobs: Array(jobs.values),
+                                 queue: liveQueue, takes: takes, query: query,
+                                 downloaded: isOffline || query.downloaded ? stored : nil)
+    }
+
+    /// What the Library lists: the collection, narrowed by the search (the grid leaves out a collapsed shelf:
+    /// `libraryView.shown`).
+    public var libraryRows: [LibraryRow] { libraryRows(query: libraryQuery) }
+
+    /// How many items the collection holds before the search narrows it (the header's "3 of 12").
+    public var libraryCollectionTotal: Int {
+        var query = libraryQuery
+        query.search = ""
+        return libraryRows(query: query).count
+    }
+
+    /// Opens the Library on a sidebar collection, keeping the search and the sort. Selected items the collection
+    /// hides leave the selection.
+    public func selectCollection(_ collection: LibraryCollection) {
+        libraryCollection = collection
+        libraryQuery = collection.query(base: libraryQuery)
+        goLibrary()
+    }
+
+    /// "Show All Books" (when nothing matches): every item, the search cleared; the sort and grouping stay.
+    public func showAllLibraryBooks() {
+        libraryQuery.search = ""
+        selectCollection(.all)
+    }
+
+    /// Drops selected items the Library no longer shows (another collection or search, the other view, the Apple
+    /// Books shelf collapsed), so no action reaches a hidden book.
+    func pruneLibrarySelection() {
+        guard !librarySelection.isEmpty else { return }
+        let kept = LibraryGridSelection.pruned(librarySelection, shown: libraryView.shown(libraryRows))
+        if kept != librarySelection { librarySelection = kept }
     }
 
     /// The library item of a book in the Studio.

@@ -38,9 +38,31 @@ struct LibraryGridModelTests {
         #expect(LibraryCollection.finished.query(base: base).reading == .finished)
         #expect(LibraryCollection.inQueue.query(base: base).render == .active)
         #expect(LibraryCollection.needsAttention.query(base: base).render == .attention)
-        #expect(LibraryCollection.appleBooks.query(base: base).source == .appleBooks)
+        #expect(LibraryCollection.appleBooks.query(base: base).source == .listed)
         #expect(LibraryCollection.downloaded.query(base: base).downloaded)
         #expect(LibraryCollection.tag("Travel").query(base: base).tags == ["Travel"])
+    }
+
+    /// "In Apple Books" is the titles not imported yet (the Apple Books shelf): a book imported from Apple Books is in
+    /// the Studio, so it isn't in this collection (no Studio shelf under it).
+    @Test func inAppleBooksIsTheTitlesNotImported() {
+        var opened = LibraryItem(key: "b_2", kind: "book", title: "Opened", autoDiscovered: true)
+        opened.link = "opened"
+        let items = [LibraryItem(key: "d_1", kind: "discovered", title: "Listed", autoDiscovered: true), opened,
+                     LibraryItem(key: "b_1", kind: "book", title: "Imported")]
+        let query = LibraryCollection.appleBooks.query(base: LibraryQuery())
+        let rows = LibraryModel.rows(items: items, books: [], jobs: [], queue: nil, takes: [:], query: query)
+        #expect(rows.map(\.id) == ["d_1"])
+        #expect(LibraryShelves.split(rows).studio.isEmpty)
+        #expect(SourceFilter.listed.includes(items[0]) && !SourceFilter.listed.includes(opened))
+        #expect(!SourceFilter.listed.includes(items[2]))
+    }
+
+    /// The header's count: what shows, and of how many while a search narrows the collection.
+    @Test func headerCountSaysWhatShows() {
+        #expect(LibraryCollection.countText(shown: 12, total: 12) == "12")
+        #expect(LibraryCollection.countText(shown: 3, total: 12) == "3 of 12")
+        #expect(LibraryCollection.countText(shown: 0, total: 0) == "0")
     }
 
     @Test func collectionQueryReplacesTheBaseFilters() {
@@ -75,8 +97,23 @@ struct LibraryGridModelTests {
         let shelves = LibraryShelves.split([Self.row("a"), Self.row("d1", listed: true), Self.row("b")])
         #expect(shelves.visible(appleBooksCollapsed: false).map(\.id) == ["a", "b", "d1"])
         #expect(shelves.visible(appleBooksCollapsed: true).map(\.id) == ["a", "b"])
-        // Collapsing drops the shelf's cards from the selection: actions never reach a hidden card.
-        #expect(shelves.collapsingAppleBooks(["a", "d1", "x"]) == ["a", "x"])
+    }
+
+    /// What shows: every row in the list; in the grid both shelves in display order, or the Studio shelf alone when
+    /// the Apple Books shelf is collapsed.
+    @Test func shownRowsFollowTheView() {
+        let rows = [Self.row("a"), Self.row("d1", listed: true), Self.row("b")]
+        #expect(LibraryViewSettings(mode: .list, appleShelfCollapsed: true).shown(rows).map(\.id) == ["a", "d1", "b"])
+        #expect(LibraryViewSettings(mode: .grid).shown(rows).map(\.id) == ["a", "b", "d1"])
+        #expect(LibraryViewSettings(mode: .grid, appleShelfCollapsed: true).shown(rows).map(\.id) == ["a", "b"])
+    }
+
+    /// When what shows changes, selected keys no longer shown leave the selection: actions never reach a hidden book.
+    @Test func pruningKeepsOnlyShownKeys() {
+        let shown = [Self.row("a"), Self.row("b")]
+        #expect(LibraryGridSelection.pruned(["a", "d1", "x"], shown: shown) == ["a"])
+        #expect(LibraryGridSelection.pruned([], shown: shown).isEmpty)
+        #expect(LibraryGridSelection.pruned(["a"], shown: []).isEmpty)
     }
 
     // MARK: Badges
@@ -195,6 +232,23 @@ struct LibraryGridModelTests {
         #expect(gone.selection == ["a", "c"] && gone.anchor == "c")
     }
 
+    /// The second click of a double-click opens the book and leaves the selection as the first click left it: a
+    /// ⌘-double-click must not toggle the card twice (and end deselected).
+    @Test func secondClickOfADoubleClickChangesNothing() {
+        let order = ["a", "b", "c", "d"]
+        let first = LibraryGridSelection.click("c", modifiers: .command, current: ["a"], anchor: "a", order: order)
+        #expect(first.selection == ["a", "c"] && first.anchor == "c")
+        let second = LibraryGridSelection.click("c", modifiers: .command, clickCount: 2, current: first.selection,
+                                                anchor: first.anchor, order: order)
+        #expect(second.selection == ["a", "c"] && second.anchor == "c")
+        let shift = LibraryGridSelection.click("d", modifiers: .shift, clickCount: 2, current: ["b", "c", "d"],
+                                               anchor: "b", order: order)
+        #expect(shift.selection == ["b", "c", "d"] && shift.anchor == "b")
+        let plain = LibraryGridSelection.click("b", modifiers: [], clickCount: 2, current: ["b"], anchor: "b",
+                                               order: order)
+        #expect(plain.selection == ["b"] && plain.anchor == "b")
+    }
+
     /// A right-click acts on the selection when the card is in it, else on that card alone; in display order, and
     /// never on a selected card that isn't shown.
     @Test func menuKeysFollowTheClickedCard() {
@@ -203,6 +257,21 @@ struct LibraryGridModelTests {
                 == ["b", "c", "d"])
         #expect(LibraryGridSelection.menuKeys(clicked: "a", selection: ["b", "c"], order: order) == ["a"])
         #expect(LibraryGridSelection.menuKeys(clicked: "a", selection: [], order: order) == ["a"])
+    }
+
+    /// The click count comes from a mouse event only: any other event has none (asking one raises), so it counts as 1.
+    @Test func clickCountIsReadFromMouseEventsOnly() throws {
+        func mouse(_ type: NSEvent.EventType, clicks: Int) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                            context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
+        }
+        #expect(LibraryGridSelection.clickCount(of: try mouse(.leftMouseUp, clicks: 2)) == 2)
+        #expect(LibraryGridSelection.clickCount(of: try mouse(.leftMouseDown, clicks: 1)) == 1)
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                windowNumber: 0, context: nil, characters: " ",
+                                                charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+        #expect(LibraryGridSelection.clickCount(of: key) == 1)
+        #expect(LibraryGridSelection.clickCount(of: nil) == 1)
     }
 
     @Test func modifierFlagsMapToClickModifiers() {
@@ -242,5 +311,131 @@ struct LibraryGridModelTests {
 
     @Test func settingsClampOnInit() {
         #expect(LibraryViewSettings(coverWidth: 5000).coverWidth == 220)
+    }
+}
+
+/// The Library page's state in `AppState`: the collection, what shows, the selection, and the remembered settings.
+@MainActor @Suite("Library page state")
+struct LibraryPageStateTests {
+
+    /// A collection opens the Library and leaves out what it hides: selected items it hides leave the selection, so
+    /// the action bar never reaches a book that isn't shown.
+    @Test func selectCollectionDropsHiddenSelection() {
+        let state = PreviewData.appState()
+        state.goHome()
+        // The Yosemite (a book, Reading), Walden (listed, To read), The Voyage of the Beagle (listed, no status).
+        state.librarySelection = [PreviewData.bookID, PreviewData.waldenKey, PreviewData.beagleKey]
+        state.selectCollection(.toRead)
+        #expect(state.page == .library && state.libraryCollection == .toRead)
+        #expect(state.libraryQuery == LibraryCollection.toRead.query(base: LibraryQuery()))
+        #expect(state.librarySelection == [PreviewData.waldenKey])
+
+        state.librarySelection = [PreviewData.bookID, PreviewData.waldenKey, PreviewData.beagleKey]
+        state.selectCollection(.all)
+        #expect(state.librarySelection == [PreviewData.bookID, PreviewData.waldenKey, PreviewData.beagleKey])
+        state.selectCollection(.done)   // books only: every listed title leaves
+        #expect(!state.librarySelection.contains(PreviewData.waldenKey))
+        #expect(!state.librarySelection.contains(PreviewData.beagleKey))
+        state.selectCollection(.appleBooks)
+        #expect(state.libraryRows.allSatisfy { $0.item.isListed })
+        #expect(!state.libraryRows.contains { $0.id == PreviewData.secondBook.id })   // imported from Apple Books
+    }
+
+    /// The search narrows the collection and keeps it; the toolbar's sort and search write into the query.
+    @Test func searchNarrowsTheCollection() {
+        let state = PreviewData.appState()
+        state.libraryQuery.search = "Thoreau"
+        state.libraryQuery.sort = .title
+        state.selectCollection(.toRead)
+        #expect(state.libraryQuery.search == "Thoreau" && state.libraryQuery.sort == .title)
+        #expect(state.libraryRows.map(\.id) == [PreviewData.waldenKey])
+        #expect(state.libraryCollectionTotal > state.libraryRows.count)
+    }
+
+    /// Changing what shows (the search, the other view, collapsing the Apple Books shelf) drops the selected items
+    /// it hides; switching to the list hides nothing.
+    @Test func changingWhatShowsDropsHiddenSelection() {
+        let state = PreviewData.appState()
+        state.selectCollection(.all)
+        let both: Set = [PreviewData.bookID, PreviewData.waldenKey]
+
+        state.librarySelection = both
+        state.libraryQuery.search = "Walden"
+        #expect(state.librarySelection == [PreviewData.waldenKey])
+        state.libraryQuery.search = ""
+
+        state.libraryView.mode = .list
+        state.libraryView.appleShelfCollapsed = true
+        state.librarySelection = both
+        state.libraryView.mode = .list   // unchanged: nothing to drop
+        #expect(state.librarySelection == both)
+        state.libraryView.mode = .grid   // the collapsed shelf hides Walden
+        #expect(state.librarySelection == [PreviewData.bookID])
+
+        state.libraryView.appleShelfCollapsed = false
+        state.librarySelection = both
+        state.libraryView.appleShelfCollapsed = true
+        #expect(state.librarySelection == [PreviewData.bookID])
+        state.libraryView.mode = .list
+        #expect(state.librarySelection == [PreviewData.bookID])
+    }
+
+    /// "Show All Books" (the no-match page): the whole library, the search cleared.
+    @Test func showAllBooksResetsTheCollectionAndSearch() {
+        let state = PreviewData.appState()
+        state.libraryQuery.sort = .author
+        state.libraryQuery.search = "nothing like this"
+        state.selectCollection(.needsAttention)
+        state.showAllLibraryBooks()
+        #expect(state.libraryCollection == .all)
+        #expect(state.libraryQuery == LibraryQuery(sort: .author))
+    }
+
+    /// The view, sort, cover size and shelf are loaded once from the app's defaults and saved when they change; the
+    /// toolbar's sort (the query's) is the remembered one.
+    @Test func settingsChangesPersist() {
+        withTestDefaults { defaults in
+            let state = AppState(preview: true, defaults: defaults)
+            #expect(state.libraryView == LibraryViewSettings())
+            #expect(defaults.object(forKey: "library.view") == nil)   // nothing written until something changes
+            state.libraryView.mode = .list
+            state.libraryView.coverWidth = 180
+            state.libraryView.appleShelfCollapsed = true
+            state.libraryQuery.sort = .author
+            #expect(state.libraryView.sort == .author)
+            let saved = LibraryViewSettings(mode: .list, sort: .author, coverWidth: 180, appleShelfCollapsed: true)
+            #expect(LibraryViewSettings.load(defaults) == saved)
+
+            let again = AppState(preview: true, defaults: defaults)
+            #expect(again.libraryView == saved)
+            #expect(again.libraryQuery.sort == .author)
+            again.libraryView.sort = .title
+            #expect(again.libraryQuery.sort == .title)
+            #expect(LibraryViewSettings.load(defaults).sort == .title)
+
+            defaults.set(9999.0, forKey: "library.coverWidth")
+            defaults.set("table", forKey: "library.view")
+            let corrupt = AppState(preview: true, defaults: defaults)
+            #expect(corrupt.libraryView.coverWidth == 220 && corrupt.libraryView.mode == .grid)
+        }
+        // Previews and the demo remember nothing.
+        let preview = AppState(preview: true)
+        preview.libraryView.mode = .list
+        #expect(AppState(preview: true).libraryView.mode == .grid)
+    }
+
+    /// Offline (remote, Studio unreachable) every collection holds only the stored books.
+    @Test func offlineCollectionsCountStoredOnly() {
+        let state = PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true)
+        #expect(state.isOffline)
+        let stored = Set(state.downloadBadges.keys)
+        #expect(!stored.isEmpty)
+        for collection in LibraryCollection.list(tags: state.libraryInfo?.tags ?? [], remote: true) {
+            state.selectCollection(collection)
+            #expect(Set(state.libraryRows.map(\.id)).isSubset(of: stored), "\(collection.title)")
+            #expect(state.libraryCollectionTotal <= stored.count, "\(collection.title)")
+        }
+        state.selectCollection(.all)
+        #expect(Set(state.libraryRows.map(\.id)) == stored)
     }
 }
