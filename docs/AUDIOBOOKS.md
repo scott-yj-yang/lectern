@@ -201,11 +201,11 @@ Home's cards and the sidebar. Selecting several books shows the action bar at th
 chapters or every included chapter — and its style: its starred take or a custom one).
 
 **Collections.** Under *Library* the sidebar lists *All Books*, *To Read*, *Reading*, *Finished*, *In the Queue*
-(rendering or queued), *Needs Attention*, *Done* (the books with audio) and *In Apple Books*, each with its count;
+(rendering or queued), *Needs Attention*, *Done* (every included chapter rendered) and *In Apple Books*, each with its count;
 *Downloaded* is added on another Mac. Under *Tags* there is one row per tag of yours. Choosing one opens the
 Library on it; the page header names it and says how many books it holds (*3 of 12* while a search narrows it).
 The search and the sort stay when you change collection, and a selected book that the new collection hides leaves
-the selection. The Library opens on *All Books* each time. The sidebar's *Books* section (the books being read or
+the selection. The sidebar's *All Books* row shows everything, ⇧⌘L returns to the collection you were last on, and the app starts on *All Books*. The sidebar's *Books* section (the books being read or
 rendered) is unchanged.
 
 **Toolbar.** Search by title or author (it covers both shelves), a cover-size slider (grid only), **Sort**
@@ -226,7 +226,7 @@ or every selected one: *Set Status* and *Tags* (checkmarks, *New Tag…*, *Manag
 context menu, the sidebar's and Home's menus, and in the toolbar of a book's page. Tags are trimmed, at most 40
 characters, at most 20 per book, and the same tag in another case is the same tag; renaming a tag into one that
 exists merges them. The sidebar's Books section leaves out Finished and Abandoned books (unless one is rendering or
-queued). The reading-status, tag, source and render-state filter menus are gone: collections do that job.
+queued).
 
 ### Books from Apple Books
 
@@ -250,8 +250,8 @@ found within a minute.
 - **Remove** hides a listed book from the Library (Apple Books keeps it, and scans don't bring it
   back); *Settings › Apple Books › Show Again* brings every removed book back.
 - **Auto-discovered** is a fixed chip, not a tag: listed books and the books Lectern imported from
-  Apple Books carry it,. A book you imported by hand stays
-  *Imported* even when the same book is in Apple Books; its page says *Also in Apple Books*.
+  Apple Books carry it. A book you imported by hand doesn't get it, even when the same book is in Apple
+  Books; its page says *Also in Apple Books*.
 - **Reading on playback**: starting playback on the Read page moves a book with no status, or To
   read, to Reading. It is the only status Lectern sets by itself.
 - **Settings › Apple Books**: *Find books in Apple Books* (on by default), the folder (*Choose…*),
