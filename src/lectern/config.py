@@ -21,6 +21,7 @@ def env(name: str, default: Any = None) -> Any:
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = Path(env("CONFIG_DIR", PROJECT_ROOT / "config"))
 APP_SUPPORT = Path.home() / "Library/Application Support/lectern"
+DEFAULT_REMOTE_TOKEN_FILE = "~/Library/Application Support/lectern/remote.token"
 LOG_DIR = Path(env("LOG_DIR", Path.home() / "Library/Logs/lectern"))
 
 
@@ -29,6 +30,7 @@ STUDIO_DEFAULTS: dict[str, Any] = {
     "batch_holdoff_s": 60,          # Studio work waits this long after the last Zotero request
     "enrich_holdoff_s": 300,        # a render evicts Drama 3 for the LLM only after this much Zotero silence
     "output_dir": "~/Audiobooks",
+    "remote_browse": False,         # other Macs may list and download the audiobooks folder (changed only on this Mac)
     "data_dir": "~/Library/Application Support/lectern/studio",
     "asr_check": True,
     "asr_wer_threshold": 0.12,
@@ -157,6 +159,10 @@ class Settings:
     @property
     def token_file(self) -> Path:
         return expand_path(self.auth["token_file"])
+
+    @property
+    def remote_token_file(self) -> Path:
+        return expand_path(self.auth.get("remote_token_file", DEFAULT_REMOTE_TOKEN_FILE))
 
     @property
     def cache_dir(self) -> Path:

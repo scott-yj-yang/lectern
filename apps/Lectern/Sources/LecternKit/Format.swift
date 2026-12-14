@@ -51,6 +51,11 @@ public enum Format {
         return "\(Int((clamped * 100 + 1e-6).rounded(.down)))%"
     }
 
+    /// 18_400_000 → "18.4 MB" (decimal units, as Finder shows file sizes).
+    public static func bytes(_ n: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+    }
+
     /// 60584 → "60,584".
     public static func count(_ n: Int) -> String {
         n.formatted(.number.locale(Locale(identifier: "en_US")))

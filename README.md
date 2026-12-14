@@ -125,6 +125,11 @@ This Passage* takes them straight to Tune.
 
 <p align="center"><img src="docs/images/read-pages.png" width="860" alt="The Read page in Pages: the chapter as two pages side by side, the sentence and word being read highlighted, page numbers under the pages"></p>
 
+**Use the Studio from another Mac.** Install the same app on a MacBook, choose *Settings › Connection ›
+Another Mac*, enter the Studio's Tailscale address and paste the remote key: browse, read along, tune
+and render there; the books, voices and GPU stay on the Studio. See
+[docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#using-the-studio-from-another-mac).
+
 Under the hood: cue calibration measured on this Mac (which cues Drama 3 actually honors), a
 Whisper check of every paragraph (regenerated once above 12 % word errors), word timings from a
 forced aligner, sentence pauses where Drama 3's internal chunks join, and AAC at −18 LUFS.
@@ -154,7 +159,7 @@ remote access: [docs/TAILSCALE.md](docs/TAILSCALE.md).
 ```mermaid
 flowchart LR
     Z["Zotero + OpenReader"] -- "/v1/audio/speech<br/>interactive lane: always first" --> RT
-    APP["Menu bar app +<br/>Audiobook Studio (SwiftUI)"] -- "/studio/* (this Mac only)" --> API
+    APP["Menu bar app +<br/>Audiobook Studio (SwiftUI)"] -- "/studio/* (this Mac, or another Mac<br/>through Tailscale with the remote key)" --> API
     subgraph SVC ["Lectern service · 127.0.0.1:8000 (FastAPI)"]
         API["Studio API"] --> JM["Job manager<br/>takes · render queue"]
         JM -- "batch lane: waits for Zotero" --> RT["GPU runtime<br/>one model owner"]
@@ -180,6 +185,7 @@ macOS 26, [uv](https://docs.astral.sh/uv/), Xcode 26 (for the app), ffmpeg, and
 ```bash
 scripts/install.sh --int8   # locked deps (uv.lock), pinned weights, 8-bit build, service, CLI
 lectern menubar             # build and install the menu bar app (~/Applications/Lectern.app)
+lectern menubar --client    # on a second Mac that uses the Studio's service: only the app, no service
 lectern doctor              # check dependencies, GPU, weights, memory, API, Tailscale
 ```
 
@@ -263,7 +269,10 @@ measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MO
 
 - The API listens on `127.0.0.1:8000` only; other devices reach it through Tailscale Serve
   (tailnet only, no Funnel), with a bearer token **and** a Tailscale identity allowlist.
-- The Studio API answers this Mac only, and only writes under your home folder.
+- The Studio API answers this Mac, or another Mac through Tailscale Serve from an allowed login
+  with a second key (the remote key, `lectern remote-key`; the Zotero key doesn't open it). Endpoints
+  that take or change folders on the Studio stay local-only. It only writes under your home folder.
+  On the other Mac the remote key lives in a private file (0600), never in logs or URLs.
 - Logs record a hash of each text, never the text. Token, cache, voices and Studio data are
   private to your user (0600/0700). Runs offline from pinned weights (`HF_HUB_OFFLINE=1`).
 

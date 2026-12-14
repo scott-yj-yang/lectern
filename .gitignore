@@ -38,3 +38,6 @@ results/cues/_archive/
 
 # Docs site: local preview link to docs/images (the Pages workflow copies them instead)
 /site/images
+
+# Packaged app for another Mac (scripts/package-app.sh)
+/dist/

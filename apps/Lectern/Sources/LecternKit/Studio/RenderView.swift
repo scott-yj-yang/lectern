@@ -381,14 +381,16 @@ private struct RenderProgress: View {
             Button("Rendering Page") { state.goRendering() }
                 .help("Every render: the queue, GPU and history")
             Spacer()
-            Button {
-                revealOutput()
-            } label: {
-                Label(outputFolder(book: book, prefs: state.prefs, job: job), systemImage: "arrow.right")
-                    .labelStyle(ArrowFirstLabelStyle())
+            if state.controls.finderActions {
+                Button {
+                    revealOutput()
+                } label: {
+                    Label(outputFolder(book: book, prefs: state.prefs, job: job), systemImage: "arrow.right")
+                        .labelStyle(ArrowFirstLabelStyle())
+                }
+                .buttonStyle(.link)
+                .help("Show in Finder")
             }
-            .buttonStyle(.link)
-            .help("Show in Finder")
         }
         .controlSize(.small)
         .padding(.horizontal, 14)

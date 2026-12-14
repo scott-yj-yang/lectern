@@ -95,7 +95,7 @@ def test_bad_requests(api):
     r = c.post(f"{base}/s01/live", json={"paragraph_id": "s01.p001", "voice": "nobody"})
     assert r.status_code == 400 and "voice" in r.json()["error"]["message"]
     assert c.post(f"{base}/s01/live", json={"paragraph_id": "s01.p001"},
-                  headers={"tailscale-user-login": "owner@example.com"}).status_code == 403   # this Mac only
+                  headers={"tailscale-user-login": "owner@example.com"}).status_code == 403   # the Zotero key, remotely
     assert FakeEngine.piece_calls == []
 
 

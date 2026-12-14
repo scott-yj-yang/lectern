@@ -79,6 +79,12 @@ extension LenientStringEnum {
 
 // MARK: - Status
 
+/// Who is calling `/studio/status`, as the service sees them.
+public enum CallerKind: String, LenientStringEnum, CaseIterable {
+    case local, remote, unknown
+    public static var fallback: CallerKind { .unknown }
+}
+
 public struct StudioStatus: Codable, Sendable, Equatable {
     public var service: ServiceInfo
     public var models: ModelsInfo
@@ -87,9 +93,16 @@ public struct StudioStatus: Codable, Sendable, Equatable {
     public var zotero: ZoteroInfo
     public var policy: PolicyInfo
     public var job: JobSummary?
+    /// Absent from an older service.
+    public var caller: CallerKind?
+    /// GPU utilisation 0...100, sent only to remote callers (the app on the Studio reads IOKit itself).
+    public var gpuPercent: Double?
 
     public init(service: ServiceInfo, models: ModelsInfo, memory: MemoryInfo, llm: LLMInfo,
-                zotero: ZoteroInfo, policy: PolicyInfo, job: JobSummary?) {
+                zotero: ZoteroInfo, policy: PolicyInfo, job: JobSummary?,
+                caller: CallerKind? = nil, gpuPercent: Double? = nil) {
+        self.caller = caller
+        self.gpuPercent = gpuPercent
         self.service = service
         self.models = models
         self.memory = memory
@@ -109,6 +122,8 @@ public struct StudioStatus: Codable, Sendable, Equatable {
         policy = try c.decode(PolicyInfo.self, forKey: .policy)
         // A job the app can't read must not hide the rest of the status.
         job = (try? c.decodeIfPresent(JobSummary.self, forKey: .job)) ?? nil
+        caller = (try? c.decodeIfPresent(CallerKind.self, forKey: .caller)) ?? nil
+        gpuPercent = (try? c.decodeIfPresent(Double.self, forKey: .gpuPercent)) ?? nil
     }
 
     /// Built from the pre-Studio `/admin/status` (service 0.1): no LLM, no jobs.
@@ -744,6 +759,10 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable, Hashable 
     public var addedAt: Double?
     public var firstSeen: Double?
     public var lastOpenedAt: Double?
+    /// When the Studio's record of status and tags last changed (nil: never, or an older Studio).
+    public var updatedAt: Double?
+    /// Set on an answer to a change that was not applied because the Studio's record is newer.
+    public var stale: Bool
     public var renderStatus: BookStatus?
 
     public var id: String { key }
@@ -754,7 +773,8 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable, Hashable 
                 author: String? = nil, hasCover: Bool = false, coverUrl: String? = nil, status: ReadingStatus? = nil,
                 tags: [String] = [], autoDiscovered: Bool = false, link: String? = nil,
                 availability: Availability? = nil, addedAt: Double? = nil, firstSeen: Double? = nil,
-                lastOpenedAt: Double? = nil, renderStatus: BookStatus? = nil) {
+                lastOpenedAt: Double? = nil, updatedAt: Double? = nil, stale: Bool = false,
+                renderStatus: BookStatus? = nil) {
         self.key = key
         self.kind = kind
         self.bookId = bookId ?? (kind == "book" ? key : nil)
@@ -771,6 +791,8 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable, Hashable 
         self.addedAt = addedAt
         self.firstSeen = firstSeen
         self.lastOpenedAt = lastOpenedAt
+        self.updatedAt = updatedAt
+        self.stale = stale
         self.renderStatus = renderStatus
     }
 
@@ -792,6 +814,8 @@ public struct LibraryItem: Codable, Sendable, Equatable, Identifiable, Hashable 
         addedAt = (try? c.decodeIfPresent(Double.self, forKey: .addedAt)) ?? nil
         firstSeen = (try? c.decodeIfPresent(Double.self, forKey: .firstSeen)) ?? nil
         lastOpenedAt = (try? c.decodeIfPresent(Double.self, forKey: .lastOpenedAt)) ?? nil
+        updatedAt = (try? c.decodeIfPresent(Double.self, forKey: .updatedAt)) ?? nil
+        stale = ((try? c.decodeIfPresent(Bool.self, forKey: .stale)) ?? nil) ?? false
         renderStatus = (try? c.decodeIfPresent(BookStatus.self, forKey: .renderStatus)) ?? nil
     }
 }
@@ -1356,6 +1380,12 @@ public struct ReadingAudio: Codable, Sendable, Equatable, Hashable {
         durationS = ((try? c.decodeIfPresent(Double.self, forKey: .durationS)) ?? nil) ?? 0
         jobId = (try? c.decodeIfPresent(String.self, forKey: .jobId)) ?? nil
     }
+
+    /// The same render of the chapter: the same job and the same length (a repackage keeps the job but changes the
+    /// length and the timings).
+    public func isSameRender(as other: ReadingAudio) -> Bool {
+        jobId == other.jobId && durationS == other.durationS
+    }
 }
 
 /// A chapter as the Read page plays it (reader round): the segments of its newest rendered file
@@ -1575,6 +1605,9 @@ extension String {
 
 public struct StudioPrefs: Codable, Sendable, Equatable {
     public static let defaultAppleBooksDir = "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"
+    /// Settings only the Studio itself changes (the service refuses them from another Mac with `local_only`): the app
+    /// leaves them out of a remote Save. Its folders, and whether other Macs may browse them.
+    public static let localOnlyKeys = ["output_dir", "apple_books_dir", "remote_browse"]
 
     public var batchHoldoffS: Double
     public var enrichHoldoffS: Double
@@ -1586,9 +1619,13 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
     public var discoverAppleBooks: Bool
     public var appleBooksDir: String
     public var discoverIntervalS: Double
+    /// Browse on Studio: other Macs with the remote key may list and download the audiobooks folder (changed only on
+    /// the Studio).
+    public var remoteBrowse: Bool
     public init(batchHoldoffS: Double, enrichHoldoffS: Double, outputDir: String, asrCheck: Bool,
                 llmModel: String, defaultVoice: String, discoverAppleBooks: Bool = true,
-                appleBooksDir: String = StudioPrefs.defaultAppleBooksDir, discoverIntervalS: Double = 300) {
+                appleBooksDir: String = StudioPrefs.defaultAppleBooksDir, discoverIntervalS: Double = 300,
+                remoteBrowse: Bool = false) {
         self.batchHoldoffS = batchHoldoffS
         self.enrichHoldoffS = enrichHoldoffS
         self.outputDir = outputDir
@@ -1598,6 +1635,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         self.discoverAppleBooks = discoverAppleBooks
         self.appleBooksDir = appleBooksDir
         self.discoverIntervalS = discoverIntervalS
+        self.remoteBrowse = remoteBrowse
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1612,6 +1650,61 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         discoverAppleBooks = ((try? c.decodeIfPresent(Bool.self, forKey: .discoverAppleBooks)) ?? nil) ?? true
         appleBooksDir = ((try? c.decodeIfPresent(String.self, forKey: .appleBooksDir)) ?? nil) ?? Self.defaultAppleBooksDir
         discoverIntervalS = ((try? c.decodeIfPresent(Double.self, forKey: .discoverIntervalS)) ?? nil) ?? 300
+        // a service from before Browse on Studio has no switch: off
+        remoteBrowse = ((try? c.decodeIfPresent(Bool.self, forKey: .remoteBrowse)) ?? nil) ?? false
+    }
+}
+
+// MARK: - Browse on Studio
+
+/// What a Browse entry is; anything else a newer service sends reads as `unknown`.
+public enum StudioFileKind: String, LenientStringEnum, CaseIterable {
+    case folder, file, unknown
+    public static var fallback: StudioFileKind { .unknown }
+}
+
+/// One entry of a Browse listing (`GET /studio/files`): a folder or a file in the Studio's audiobooks folder.
+public struct StudioFile: Codable, Sendable, Equatable, Identifiable, Hashable {
+    public var name: String
+    public var kind: StudioFileKind
+    /// Bytes; nil for a folder.
+    public var size: Int64?
+    /// Last change, epoch seconds.
+    public var mtime: Double?
+    /// Names are unique within a folder.
+    public var id: String { name }
+
+    public init(name: String, kind: StudioFileKind, size: Int64? = nil, mtime: Double? = nil) {
+        self.name = name
+        self.kind = kind
+        self.size = size
+        self.mtime = mtime
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        kind = ((try? c.decodeIfPresent(StudioFileKind.self, forKey: .kind)) ?? nil) ?? .unknown
+        size = (try? c.decodeIfPresent(Int64.self, forKey: .size)) ?? nil
+        mtime = (try? c.decodeIfPresent(Double.self, forKey: .mtime)) ?? nil
+    }
+}
+
+/// A folder of the Studio's audiobooks folder as Browse lists it: its path relative to that folder ("" is the top)
+/// and its entries (folders first).
+public struct StudioFolder: Codable, Sendable, Equatable {
+    public var path: String
+    public var entries: [StudioFile]
+
+    public init(path: String, entries: [StudioFile]) {
+        self.path = path
+        self.entries = entries
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = ((try? c.decodeIfPresent(String.self, forKey: .path)) ?? nil) ?? ""
+        entries = c.lenientList(StudioFile.self, forKey: .entries)
     }
 }
 

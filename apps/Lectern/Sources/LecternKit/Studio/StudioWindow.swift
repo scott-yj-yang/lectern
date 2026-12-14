@@ -50,7 +50,7 @@ public struct StudioWindow: View {
                 Button(action: importWithPanel) { Label("Import", systemImage: "plus") }
                     .keyboardShortcut("o", modifiers: .command)
                     .help("Import an EPUB or PDF (⌘O)")
-                ExportMenu(book: showsBook ? state.selectedBook : nil)
+                if state.controls.finderActions { ExportMenu(book: showsBook ? state.selectedBook : nil) }
             }
         }
         .frame(minWidth: 1000, minHeight: 600)
@@ -62,6 +62,9 @@ public struct StudioWindow: View {
         }
         .sheet(isPresented: Binding(get: { state.queueSheetBookIDs != nil }, set: { if !$0 { state.queueSheetBookIDs = nil } })) {
             AddToQueueSheet(bookIDs: state.queueSheetBookIDs ?? []).environment(state)
+        }
+        .sheet(item: $state.browsing) { request in
+            BrowseStudioSheet(request: request).environment(state)
         }
         .confirmationDialog(DeleteText.title(deletingBooks), isPresented: Binding(
             get: { state.deletingBookIDs != nil }, set: { if !$0 { state.deletingBookIDs = nil } })) {
@@ -107,24 +110,31 @@ public struct StudioWindow: View {
         if state.page == .home {
             HomeView(importAction: importWithPanel)
         } else if state.page == .rendering {
-            RenderingView()
+            if state.isOffline { NeedsStudioView() } else { RenderingView() }
         } else if state.page == .library {
             LibraryView(importAction: importWithPanel)
         } else if let book = state.selectedBook {
             switch state.tab {
             case .chapters: ChaptersView(book: book)
             case .read: ReaderView(book: book)
-            case .tune: TuneView(book: book)
-            case .render: RenderView(book: book)
+            case .tune: if state.isOffline { NeedsStudioView() } else { TuneView(book: book) }
+            case .render: if state.isOffline { NeedsStudioView() } else { RenderView(book: book) }
             }
         } else if !state.serviceUp {
+            let remote = state.isRemote
             ContentUnavailableView {
-                Label("Service not running", systemImage: "power.circle")
+                Label(ConnectionCopy.serviceDownTitle(remote: remote), systemImage: remote ? "network.slash" : "power.circle")
             } description: {
-                Text("The Studio talks to the Lectern service on this Mac.")
+                Text(remote ? ConnectionCopy.serviceDownDetail(remote: true, host: state.client.baseURL.host)
+                            : "The Studio talks to the Lectern service on this Mac.")
             } actions: {
-                Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                    .disabled(state.actionNote != nil)
+                if remote {
+                    Button("Retry") { Task { await state.refreshStatus() } }
+                    Button("Work Offline") { state.setWorkOffline(true) }
+                } else {
+                    Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
+                        .disabled(state.actionNote != nil)
+                }
             }
         } else if state.status?.isLegacy == true {
             ContentUnavailableView("The Studio needs Lectern 0.2", systemImage: "arrow.triangle.2.circlepath",

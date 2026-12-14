@@ -3,7 +3,7 @@
   lectern install | uninstall | start | stop | restart | status | logs [-f] | migrate [--dry-run] [--force]
   lectern models | load MODEL | unload [MODEL] | idle [MIN|never] | resident MODEL|none | warmup [VOICE]
   lectern menubar
-  lectern cache-clear | token [--show | --rotate]
+  lectern cache-clear | token [--show | --rotate] | remote-key [--show | --rotate]
   lectern doctor | contract-test [VOICE...] | benchmark [ARGS...]
   lectern studio books | sections BOOK | import PATH… | render BOOK… [--sections s03-s07] [--todo] [--wait]
               | jobs | job JOB | wait JOB… | pause|resume|cancel [JOB…|--book B|--all] | queue [order|hold|release]
@@ -223,8 +223,16 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def install_menubar(python: bool = False) -> None:
-    if not python and not build_app():
+def install_menubar(python: bool = False, client: bool = False) -> int:
+    """Build and start the menu bar app. `client`: a Mac that uses another Mac's service, so only the app and its login
+    agent (never the service, its launcher or its plist)."""
+    if client:
+        if not build_app():
+            print("building the app failed: `lectern menubar --client` needs Xcode's command line tools "
+                  "(`xcode-select --install`)")
+            return 1
+        python = False
+    elif not python and not build_app():
         python = True
     rendered = render_menubar_plist(python)
     MENU_PLIST.write_text(rendered)
@@ -240,6 +248,7 @@ def install_menubar(python: bool = False) -> None:
         print(f"installed {install_app()}  (open it to bring the menu bar item back after quitting it)")
     else:
         print(f"menu bar: {APP_BINARY.parents[2]}  (open it to bring the menu bar item back after quitting it)")
+    return 0
 
 
 def cmd_uninstall(a) -> int:
@@ -416,9 +425,10 @@ def cmd_idle(a) -> int:
 
 
 def cmd_menubar(a) -> int:
+    if getattr(a, "client", False):
+        return install_menubar(client=True)
     ensure_launcher()
-    install_menubar(python=getattr(a, "python", False))
-    return 0
+    return install_menubar(python=getattr(a, "python", False))
 
 
 def cmd_resident(a) -> int:
@@ -464,6 +474,43 @@ def cmd_token(a) -> int:
             sys.stdout.write(tok + ("\n" if sys.stdout.isatty() else ""))
     else:
         print(f"token file: {s.token_file}  (use --show to print it)")
+    return 0
+
+
+def tailscale_address(run=subprocess.run) -> str | None:
+    """https://<this Mac's MagicDNS name>, from `tailscale status --json`; None when Tailscale doesn't answer."""
+    try:
+        out = run([TAILSCALE, "status", "--json"], capture_output=True, text=True, timeout=10, check=True)
+        name = json.loads(out.stdout)["Self"]["DNSName"].rstrip(".")
+    except Exception:
+        return None
+    return f"https://{name}" if name else None
+
+
+def cmd_remote_key(a) -> int:
+    from .remote import KeyFile, write_key
+
+    path = _settings().remote_token_file
+    existing = KeyFile(path).value()
+
+    def address() -> str:
+        return tailscale_address() or "unknown (Tailscale isn't running; see docs/TAILSCALE.md)"
+
+    if a.show:
+        if existing is None:
+            print("No remote key yet: run `lectern remote-key`.")
+            return 1
+        sys.stdout.write(existing + ("\n" if sys.stdout.isatty() else ""))   # no newline when piped (pbcopy)
+    elif existing is not None and not a.rotate:
+        print("A remote key already exists: `lectern remote-key --show` prints it, `--rotate` replaces it.")
+    else:
+        key = write_key(path)
+        print("New remote key (the old one stops working at its next request):" if a.rotate else
+              "Remote key (shown once; `lectern remote-key --show` prints it again):")
+        print(f"  {key}")
+        print(f"Studio address: {address()}")
+        if not a.rotate:
+            print("On the other Mac: Lectern › Settings › Connection › Another Mac; paste both.")
     return 0
 
 
@@ -652,10 +699,15 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("idle", help="unload models after N minutes idle: `lectern idle 30`, `lectern idle 2h`, `lectern idle never`")
     sp.add_argument("minutes", nargs="?")
     sp.add_argument("--model")
-    sub.add_parser("menubar", help="(re)build and (re)start the menu bar app").add_argument(
-        "--python", action="store_true", help="use the PyObjC menu instead of the SwiftUI app")
+    sp = sub.add_parser("menubar", help="(re)build and (re)start the menu bar app")
+    sp.add_argument("--python", action="store_true", help="use the PyObjC menu instead of the SwiftUI app")
+    sp.add_argument("--client", action="store_true", help="build and install only the app and its login agent "
+                    "(a Mac that uses another Mac's service)")
     sub.add_parser("cache-clear")
     sp = sub.add_parser("token")
+    sp.add_argument("--show", action="store_true")
+    sp.add_argument("--rotate", action="store_true")
+    sp = sub.add_parser("remote-key", help="the key the Lectern app on another Mac uses (shown once; --show, --rotate)")
     sp.add_argument("--show", action="store_true")
     sp.add_argument("--rotate", action="store_true")
     sub.add_parser("doctor").add_argument("--synth", action="store_true", help="also synthesize a test sentence (loads the model if needed)")

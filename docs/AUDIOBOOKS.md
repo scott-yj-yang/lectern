@@ -238,15 +238,161 @@ chapter is in, its comment tag says *Rendering: N of M chapters*. Each chapter f
 chapter-end pause (2.5 s), so in the `.m4b` the next chapter doesn't start right away (see *Pauses*
 below; books rendered before 2026-12-09 get it with `lectern studio repackage`).
 
+### Using the Studio from another Mac
+
+Install the same Lectern app on the other Mac (a MacBook, say) and open **Settings › Connection**. Pick
+**Another Mac**, enter the Studio's address (for example `https://mac-studio.tailnet.ts.net`, the Tailscale Serve
+name from [TAILSCALE.md](TAILSCALE.md)), paste the remote key printed by `lectern remote-key` on the Studio, and
+press **Connect**. The key is kept in a private file on this Mac (`~/Library/Application Support/Lectern/remote.key`,
+0600), never in the settings, logs or URLs; once it is saved the field says "Saved: paste a new one to replace it".
+Your Tailscale login must be in the Studio's `allowed_tailscale_logins`. A first launch on a Mac with no local
+service opens Settings by itself. **This Mac** goes back to the local service.
+
+What the app hides or locks when it is connected to another Mac, and why: the service belongs to the Studio, so
+Start/Stop/Restart Service, Copy API Key and Open Log are gone (the panel's service-down card offers **Retry**
+instead); the output and Apple Books folders show the Studio's paths but are read-only ("Change these on the
+Studio"), because they name folders on the Studio's disk; Show in Finder, Open in Books and the Export menu are
+gone, because the files are on the Studio.
+
+- **Uploads.** *Import* sends the book file (an EPUB or PDF, at most 300 MB; an Apple Books package is zipped
+  first) to the Studio, which imports it and deletes the upload.
+- **iCloud books.** A book listed from Apple Books is the Studio's: when it is only in iCloud, the Studio's own Mac
+  downloads it (the app asks the Studio, not this Mac's Apple Books folder), and the app waits for the next scans.
+- **GPU graph.** The graph in the Rendering page comes from the Studio (its status carries `gpu_percent`); this Mac's
+  GPU isn't measured.
+- **Listening.** Chapters and takes stream from the Studio (Range requests with the remote key in the header, never in
+  a URL), so playback starts without downloading the whole file and you can seek anywhere; the aim is to start within
+  about 2 s, not yet measured over Tailscale. Read-along and live reading work as on the Studio. On the **Read** page,
+  a chapter re-rendered or repackaged while you listen is loaded again and goes on at the same sentence, playing or
+  paused as it was (also when the render finished just before you pressed play: the app checks the chapter's reading
+  once the stream has started). A chapter played from a chapter list has no text to place you by: it stops, and a
+  message says it changed on the Studio. A stream the Studio refuses says why (a remote key rotated on the Studio gets
+  "paste it again" copy), and a lost connection says the Studio isn't answering.
+- **When the Studio doesn't answer** the app says so by name and offers **Retry**.
+
+### Offline library
+
+From another Mac the app can keep books for offline use, so the Read page, the Library and the audio work with no
+connection to the Studio.
+
+- **What is stored, and where.** A downloaded book keeps its stored copy (chapters and metadata), the original pages
+  with their styles and images, every section's cleaned-up text and its cover; each downloaded chapter adds its
+  audio file and the reading that times it. Everything is in
+  `~/Library/Application Support/Lectern/Offline/<server-key>/<book_id>/` (folders 0700, files 0600), one folder per
+  Studio address, so another Studio never mixes in. Settings › **Downloads** shows the total.
+- **Download for Offline.** The book menu (Library rows, Home, the sidebar) has **Download for Offline** for a book
+  that is not stored, **Update Download** when chapters changed on the Studio, and **Remove Download**. It downloads
+  the book itself; chapters are separate.
+- **Per chapter.** The Chapters tab has an *Offline* column: a download button on each rendered chapter, a progress
+  ring while it comes, its size once stored. **Download All Rendered** in the footer fetches every rendered chapter
+  not stored yet. Downloads run one at a time, queue across launches, and go on when the Studio answers again (also
+  after one request was lost while the app stayed online: it tries again after 5 s, waiting longer after each loss in
+  a row, at most 5 min). A download that fails says why in the window's banner and in Settings › **Downloads**.
+- **Word timings offline.** A chapter stored with paragraph timings gets its words timed: right after it downloads,
+  and again whenever the Studio lists its book with the same render (words the Studio already has are taken without
+  a new align). The aligns run one at a time, after the downloads. Until then the chapter highlights by paragraph.
+- **Update available.** A book or chapter shows **Update available** when the Studio re-rendered a stored chapter
+  (another render) or repackaged it (same render, another length). The old copy keeps playing until the new one
+  replaces it. Offline nothing shows as stale: the Studio's renders are not known.
+- **Work Offline** (Settings › Downloads, and the panel's ••• menu): the app stops talking to the Studio, pauses
+  downloads and shows only the downloaded books (the Library's **Downloaded** filter does the same while online).
+  The app also goes offline by itself when the Studio does not answer. Tune, Render and Rendering say **Needs the
+  Studio**; Read, the original pages and the stored chapters' audio work.
+- **Changes sync on reconnect.** A reading status or tag changed offline is queued and sent when the Studio answers,
+  in order, with the time it was made. Last write wins: if the Studio's record was changed later, its record is
+  kept and the app shows it.
+- **The listening position stays per Mac.** Where you stopped is kept on this Mac only; it is not sent to the Studio
+  or to your other Macs.
+- **Remove All Downloads…** (Settings › Downloads) deletes everything stored for this Studio, after asking. The
+  Studio keeps its books.
+
+### Browse on Studio
+
+From another Mac you can look into the Studio's audiobooks folder and download what is there: a chapter's audio file
+or the finished `.m4b`, to keep or to play in another app.
+
+- **The switch is on the Studio.** **Browse on Studio** in Settings › Output on the Studio itself (`[studio]
+  remote_browse`). It is off by default and only the Studio can change it; another Mac shows it read-only ("Change
+  these on the Studio"). Another Mac learns of a change when it next reads the Studio's settings (when it connects or
+  reconnects). While the switch is off the sheet says "Browse on Studio is off; turn it on in Settings on the Studio."
+- **Opening it.** On another Mac whose Studio has the switch on, a book's menu (Library, Home, the sidebar) has
+  **Browse on Studio**. The sheet opens at the book's folder, or at the top of the audiobooks folder when the book has
+  none or it is gone; the breadcrumbs, ⌘↑ and a double click on a folder move around. It only reads: nothing on the
+  Studio changes.
+- **Downloading.** **Download** takes the selected files (a double click on a file does too), **Download All** every
+  file of the folder shown (not its subfolders). They come one at a time, with progress, into `~/Downloads/Lectern/`
+  (folder 0700, files 0600); a name that is already there gets " 2", " 3", …, so nothing is ever replaced, and Finder
+  shows the last file when they are done. A file re-rendered on the Studio while it comes is fetched again, whole.
+  Closing the sheet (**Stop and Close** while a download runs) stops it; the files already saved stay.
+
+### Remote access and error codes
+
+The Studio's API (`/studio`) answers this Mac with the API token, and another Mac only through
+Tailscale Serve, from a login in `[auth] allowed_tailscale_logins`, with the **remote key**
+(`lectern remote-key`; see [TAILSCALE.md](TAILSCALE.md)). The API token is the Zotero key: it never
+opens `/studio` from another Mac (there, `/v1` and `/admin` take either key). Importing a book by its
+path (`POST /books` with `{path}`) and changing `output_dir`, `apple_books_dir` or `remote_browse`
+(`PATCH /settings`) work only on the Studio itself; a settings form that sends them back unchanged is fine.
+
+From another Mac:
+
+- `POST /studio/books/upload`: the raw body is an EPUB or PDF (at most 300 MB) and `X-Filename` its
+  percent-encoded name (only its last part is used). Answers the book, like `POST /books`. Refusals:
+  400 `invalid_upload` (no name, hidden, control characters, over 255 bytes, other suffix), 413
+  `upload_too_large` (also at once when `Content-Length` is over the limit), 422 `import_failed` (its message
+  never names the file or a Studio path). The file is kept in `uploads/` (0700) only while it is imported; one
+  left behind by a service that stopped mid-import is removed when the service starts.
+- `POST /studio/discovered/{id}/download`: asks the Studio's iCloud (`brctl download`) to fetch a listed
+  book that is in iCloud. `{"requested": true}`, or `{"requested": false}` when the book is already on
+  the Studio, 404 for an unknown entry, 409 `download_refused` when macOS didn't start it.
+- `GET /studio/books/{id}/source`: the stored copy of the book (`source.epub` as `application/epub+zip`, or `source.pdf`),
+  Range-capable; 404 for an unknown book, 404 "This book's stored copy is missing." when the file is gone.
+- `GET /studio/files?path=` and `GET /studio/files/content?path=` (Browse on Studio): list a folder of the audiobooks
+  folder (`output_dir`), or serve one of its files (Range-capable). `path` is POSIX and relative (`""` is the root).
+  The list is `{"path", "entries": [{name, kind: "folder"|"file", size (null for a folder), mtime}]}`, folders first,
+  then by name; hidden names, an audiobook still being packaged (`*.tmp.m4b`, renamed into place when done),
+  symlinks pointing outside the folder (or at a hidden name) and the Studio's own key and data folders are left out
+  and cannot be fetched. 400 for a bad path (absolute, `~`, `..` or NUL), "That's a
+  file." on a listing, "That's a folder." and "That isn't a file that can be downloaded." on `content`; 404 for a
+  missing, hidden, private or unreadable path or one that resolves outside. From another Mac both need
+  `remote_browse` (default off, `[studio] remote_browse`, changeable only on the Studio): otherwise 403
+  `browse_off`. Read only; logs carry no path.
+- `GET /studio/books/{id}/chapters/{section_id}/audio` and `GET /studio/takes/{id}/audio` answer `Range`
+  requests (206 with `Content-Range`, `Accept-Ranges: bytes`; 416 past the end), locally and from a remote Mac.
+
+A request is remote when it carries `Tailscale-User-Login` or `X-Forwarded-For`, or a `Host` other
+than `127.0.0.1`, `localhost` or `[::1]` (any port). Refusals are `{"error": {message, type, param,
+code}}`; the app maps `code` to its message:
+
+| Status and code | Means |
+|---|---|
+| 403 `remote_not_configured` | remote access is off: the allowed-logins list is empty, the request did not come through Serve from your own (untagged) device, or the Studio has no remote key yet (the app shows the Studio's own message, which says which) |
+| 403 `remote_key_required` | the request carried the API token (the Zotero key); the Studio needs the remote key |
+| 403 `local_only` | only the Studio itself can do this (import by path, change its folders or `remote_browse`) |
+| 403 `browse_off` | Browse on Studio is switched off on the Studio (`remote_browse`, changeable only there) |
+| 403, no code | this Tailscale login is not in the allowed list |
+| 401, no code | a missing or wrong key (`WWW-Authenticate: Bearer`) |
+
+The SSE stream (`GET /events`) checks the caller again at each status tick (every 2 s) and ends once it would be
+refused, so a rotated remote key also closes a stream opened with the old one.
+
+`GET /status` and the SSE `status` events also say who is calling and how busy the GPU is: `caller`
+(`"local"` or `"remote"`) and `gpu_percent` (0 to 100, from `ioreg`, read at most every 5 s and only
+when a remote caller asks; always `null` for a local caller, whose app reads IOKit itself, and `null`
+when `ioreg` gives no value). The cost of sampling is unmeasured; a hypothesis to test with
+`bench/priority_test.py` with and without a remote app connected.
+
+The log records each refusal as `remote=True|False`, the status and the code; never the login or a key.
+
 ### The library API
 
-All under `/studio` (this Mac only, with the API token, like the rest of the Studio):
+All under `/studio`, with the API token on this Mac or the remote key from another Mac (see above):
 
 | Method and path | Does |
 |---|---|
 | `GET /library` | `{scanned_at, scan_error: {code, message} \| null, discover_enabled, entries, removed, tags, items}` |
-| `PATCH /library/{key}` | `{status?: "to_read"\|"reading"\|"finished"\|"abandoned"\|null, tags?: [str], opened?: bool}` → the item (`status` left out keeps it; `null` clears it) |
-| `POST /library/batch` | `{keys (1–1000), status?, add_tags?, remove_tags?}` → `{items}` |
+| `PATCH /library/{key}` | `{status?: "to_read"\|"reading"\|"finished"\|"abandoned"\|null, tags?: [str], opened?: bool, changed_at?: number}` → `{...item, stale}` (`status` left out keeps it; `null` clears it) |
+| `POST /library/batch` | `{keys (1–1000), status?, add_tags?, remove_tags?, changed_at?}` → `{items: [{...item, stale}]}` |
 | `POST /library/tags/rename` | `{from, to}` → `{changed}` (merges into `to` where it exists) |
 | `DELETE /library/tags/{name}` | → `{changed}` |
 | `POST /discovery/scan` | scans now → `{scanned_at, entries, available, in_icloud, protected, unreadable, missing, removed, error}` (`{enabled: false}` when off) |
@@ -258,8 +404,13 @@ All under `/studio` (this Mac only, with the API token, like the rest of the Stu
 An item is `{key, kind: "book"|"discovered", book_id, name, title, author, has_cover, cover_url,
 status, tags, auto_discovered, link: "opened"|"matched"|null, availability:
 "available"|"in_icloud"|"protected"|"unreadable"|"missing"|null, added_at, first_seen, last_opened_at,
-render_status}`. `key` is the book id (`b_…`), or the entry id (`d_…`) of a listed book not opened yet;
-a listed book linked to a book appears once, as the book. `GET/PATCH /settings` also carry
+render_status, updated_at}`. `key` is the book id (`b_…`), or the entry id (`d_…`) of a listed book not opened yet;
+a listed book linked to a book appears once, as the book. Last write wins: `changed_at` (epoch seconds, when
+the change was made, e.g. offline) is compared with the item's `updated_at` (when its status or tags last
+changed, or null); a record changed strictly later is left alone and the answer carries `stale: true`
+(otherwise `false`; without `changed_at` a change always applies, stamped now). `changed_at` must be a finite
+number ≥ 0 (otherwise 400); a time later than the Studio's clock (milliseconds by mistake, a Mac whose clock runs
+ahead) counts as made now, so the change still applies. `GET/PATCH /settings` also carry
 `discover_apple_books` (bool), `apple_books_dir` (inside your home folder) and `discover_interval_s`
 (60–86400).
 

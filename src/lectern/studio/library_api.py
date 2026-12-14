@@ -41,6 +41,9 @@ class PatchBody(BaseModel):
     status: Status | None = None
     tags: list[str] | None = Field(default=None, max_length=100)
     opened: bool = False
+    # When the change was made (an offline one); last write wins. Finite only: a stored Infinity would make every
+    # library listing fail. A time later than the Studio's clock is clamped by `Library`, never refused.
+    changed_at: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class BatchBody(BaseModel):
@@ -49,6 +52,7 @@ class BatchBody(BaseModel):
     status: Status | None = None
     add_tags: list[str] = Field(default_factory=list, max_length=100)
     remove_tags: list[str] = Field(default_factory=list, max_length=100)
+    changed_at: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class RenameBody(BaseModel):
@@ -138,7 +142,7 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
                         "auto_discovered": link == "opened", "link": link,
                         "availability": e.get("availability") if e else None,
                         "added_at": b["meta"].get("added_at"), "first_seen": None,
-                        "last_opened_at": rec.get("last_opened_at"),
+                        "last_opened_at": rec.get("last_opened_at"), "updated_at": rec.get("updated_at"),
                         "render_status": b["meta"].get("status", "new")})
         show = disc_enabled() or hidden
         for eid, e in entries.items():
@@ -152,7 +156,8 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
                         "status": rec.get("status"), "tags": rec.get("tags") or [],
                         "auto_discovered": True, "link": None, "availability": e.get("availability"),
                         "added_at": None, "first_seen": e.get("first_seen"),
-                        "last_opened_at": rec.get("last_opened_at"), "render_status": None})
+                        "last_opened_at": rec.get("last_opened_at"), "updated_at": rec.get("updated_at"),
+                        "render_status": None})
         return out, idx
 
     def resolve(keys: list[str]) -> list[str]:
@@ -211,10 +216,11 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
         def change() -> dict:
             (target,) = resolve([key])
             try:
-                library().patch(target, status=status, tags=body.tags, opened=body.opened)
+                changed = library().patch(target, status=status, tags=body.tags, opened=body.opened,
+                                          changed_at=body.changed_at)
             except LibraryError as exc:
                 raise api_error(400, str(exc), code="invalid_library_change")
-            return items_for([target])[0]
+            return {**items_for([target])[0], "stale": bool(changed.get("stale"))}
         return await asyncio.to_thread(change)
 
     @router.post("/library/batch")
@@ -224,11 +230,12 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
         def change() -> dict:
             targets = resolve(body.keys)
             try:
-                library().batch(targets, status=status, add_tags=body.add_tags, remove_tags=body.remove_tags)
+                changed = library().batch(targets, status=status, add_tags=body.add_tags,
+                                          remove_tags=body.remove_tags, changed_at=body.changed_at)
             except LibraryError as exc:
                 raise api_error(400, str(exc), code="invalid_library_change")
             log.info("library: batch change on %d items", len(targets))
-            return {"items": items_for(targets)}
+            return {"items": [{**i, "stale": bool(changed[i["key"]].get("stale"))} for i in items_for(targets)]}
         return await asyncio.to_thread(change)
 
     @router.post("/library/tags/rename")
@@ -303,6 +310,22 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
             status, message = REFUSALS[refusal]
             raise api_error(status, message, code=refusal, param="id")
         return book_json(book)
+
+    @router.post("/discovered/{entry_id}/download")
+    async def download_discovered(entry_id: str):
+        """Asks the Studio's iCloud to download a listed book (it only asks; the scan sees the result)."""
+        def ask():
+            entry = entry_or_404(entry_id)
+            if entry.get("availability") != "in_icloud" and not _ingest.is_dataless(discovery().path_of(entry_id)):
+                return None
+            return discovery().request_download(entry_id)
+        asked = await asyncio.to_thread(ask)
+        if asked is None:
+            return {"requested": False}
+        if not asked:
+            raise api_error(409, "macOS on the Studio didn't start downloading this book from iCloud. Open it "
+                                 "once in Books on the Studio, then try again.", code="download_refused", param="id")
+        return {"requested": True}
 
     @router.delete("/discovered/{entry_id}")
     async def remove_discovered(entry_id: str):

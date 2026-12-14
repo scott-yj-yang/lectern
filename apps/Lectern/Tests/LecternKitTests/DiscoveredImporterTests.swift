@@ -17,7 +17,7 @@ private actor Log {
     func refreshCalled() -> Int { refreshes += 1; return refreshes }
 }
 
-/// requestDownload is synchronous: what it was asked for, behind a lock.
+/// What requestDownload was asked for, behind a lock.
 private final class Downloads: @unchecked Sendable {
     private let lock = NSLock()
     private var list: [String] = []
@@ -35,7 +35,7 @@ private func importer(_ log: Log, importEntry: @escaping @Sendable (String) asyn
                       refresh: @escaping @Sendable () async throws -> [LibraryItem] = { [] },
                       interval: Double = 2, timeout: Double = 300) -> DiscoveredImporter {
     DiscoveredImporter(importEntry: importEntry,
-                       requestDownload: { name in log.downloadBox.add(name) },
+                       requestDownload: { item in log.downloadBox.add(item.name ?? item.title) },
                        refresh: refresh, sleep: { _ in }, interval: interval, timeout: timeout)
 }
 
@@ -93,16 +93,27 @@ private func importer(_ log: Log, importEntry: @escaping @Sendable (String) asyn
         let result = await failing.run(inCloud) { _ in }
         #expect(result == .failure(ImportFailure(message: DiscoveredImporter.downloadRefused)))
     }
+
+    @Test func aLocalFailureKeepsThisMacsWording() {
+        #expect(DiscoveredImporter.downloadFailure(APIClientError.unreachable("x"), remote: false) == "The Lectern service is not running.")
+        #expect(DiscoveredImporter.downloadFailure(APIClientError.unreachable("x"), remote: true) == ConnectionCopy.unreachable(remote: true))
+        #expect(DiscoveredImporter.downloadFailure(CocoaError(.fileReadNoPermission)) == DiscoveredImporter.downloadRefused)
+        #expect(DiscoveredImporter.downloadFailure(APIClientError.refused(.localOnly)) == Refusal.localOnly.message)
+    }
+
+    @Test func aDownloadTheStudioRefusesKeepsTheStudiosMessage() async {
+        let studio = "macOS on the Studio didn't start downloading this book; open it once in Books on the Studio, then try again."
+        let failing = DiscoveredImporter(importEntry: { _ in throw APIClientError.http(status: 409, message: "in iCloud") },
+                                         requestDownload: { _ in throw APIClientError.http(status: 502, message: studio) },
+                                         refresh: { [] }, sleep: { _ in })
+        let result = await failing.run(inCloud) { _ in }
+        #expect(result == .failure(ImportFailure(message: studio)))
+    }
 }
 
 private func stubClient(_ server: StubServer) -> APIClient {
     APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
               transport: { try await server.handle($0) })
-}
-
-private func bodyJSON(_ request: URLRequest?) -> [String: Any]? {
-    guard let data = request?.httpBody else { return nil }
-    return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
 }
 
 @MainActor @Suite("Library state") struct LibraryStateTests {

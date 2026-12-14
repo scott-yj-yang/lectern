@@ -70,6 +70,12 @@ enum Snapshot {
             // Settings, with the Apple Books group.
             host(SettingsView(draft: state.prefs).environment(state), to: dir.appendingPathComponent("settings-\(suffix).png"))
             state.showsHome = showedHome
+            // Another Mac: the connection with a saved key and read-only folders, and the panel without service items.
+            let remote = PreviewData.appState(remote: true)
+            host(SettingsView(draft: remote.prefs, hasSavedKey: remote.remoteKeyStore.read() != nil).environment(remote), to: dir.appendingPathComponent("settings-remote-\(suffix).png"))
+            host(PanelView().environment(remote), to: dir.appendingPathComponent("panel-remote-\(suffix).png"))
+            browseShots(remote, suffix: suffix, to: dir)
+            if appearance == .aqua { offlineLibraryShots(to: dir) }
             if let book = state.selectedBook {
                 state.inspectorTab = .style
                 state.tuneAdvancedExpanded = true  // shows the paragraph and sentence pauses
@@ -235,6 +241,45 @@ enum Snapshot {
 
     private static func panel(state: AppState, to url: URL) {
         host(PanelView().environment(state), to: url)
+    }
+
+    /// Another Mac with downloads: the Library with its badges and "Downloaded" filter, a book's chapters with their
+    /// download buttons and sizes, and the Library offline (only the stored books). Hosted: the window can't draw the
+    /// sidebar. These states are set up in memory; the demo never touches this Mac's Offline folder.
+    private static func offlineLibraryShots(to dir: URL) {
+        let size = CGSize(width: 1240, height: 740)
+        let remote = PreviewData.appState(remote: true)
+        remote.page = .library
+        host(LibraryView(importAction: {}).environment(remote), size: size,
+             to: dir.appendingPathComponent("studio-library-downloads-light.png"))
+        let chapters = PreviewData.appState(tab: .chapters, remote: true)
+        host(ChaptersView(book: PreviewData.book).environment(chapters), size: size,
+             to: dir.appendingPathComponent("studio-chapters-downloads-light.png"))
+        let offline = PreviewData.appState(status: nil, connection: .unreachable("offline"), tab: .chapters, remote: true)
+        offline.page = .library
+        host(LibraryView(importAction: {}).environment(offline), size: size,
+             to: dir.appendingPathComponent("studio-library-offline-light.png"))
+    }
+
+    /// Browse on Studio from another Mac: Travels in Alaska's folder on the Studio with a chapter selected; in the light
+    /// run also a download under way and the Studio's switch off. The listing is the demo's (`PreviewData.studioFolder`):
+    /// nothing is asked of a Studio and nothing is written to ~/Downloads.
+    private static func browseShots(_ remote: AppState, suffix: String, to dir: URL) {
+        let folder = PreviewData.studioFolder
+        let request = BrowseRequest(bookID: PreviewData.thirdBook.id, path: folder.path)
+        let chapter = folder.entries.first { $0.name.hasPrefix("03 ") }.map(\.name)
+        host(BrowseStudioSheet(request: request, listing: .folder(folder), selection: Set([chapter].compactMap { $0 }))
+                .environment(remote),
+             to: dir.appendingPathComponent("browse-on-studio-\(suffix).png"))
+        guard suffix == "light" else { return }
+        if let m4b = folder.entries.last, let size = m4b.size {
+            let progress = BrowseProgress(name: m4b.name, index: 1, count: 1, written: size * 37 / 100, total: size)
+            host(BrowseStudioSheet(request: request, listing: .folder(folder), selection: [m4b.name], progress: progress)
+                    .environment(remote),
+                 to: dir.appendingPathComponent("browse-on-studio-downloading-light.png"))
+        }
+        host(BrowseStudioSheet(request: request, listing: .off).environment(remote),
+             to: dir.appendingPathComponent("browse-on-studio-off-light.png"))
     }
 
     private static func host(_ view: some View, size fixed: CGSize? = nil, to url: URL) {
