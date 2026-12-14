@@ -277,6 +277,7 @@ measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MO
 | [OPENREADER.md](docs/OPENREADER.md) · [TAILSCALE.md](docs/TAILSCALE.md) | Zotero setup, remote access |
 | [MODELS.md](docs/MODELS.md) · [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) · [UNINSTALL.md](docs/UNINSTALL.md) | models, fixes, rollback |
 | [UPGRADING.md](docs/UPGRADING.md) | moving a Mac from the old name to Lectern (`lectern migrate`) |
+| [BACKLOG.md](docs/BACKLOG.md) | features planned for later, and paused work |
 | [PROJECT.md](PROJECT.md) · [CLAUDE.md](CLAUDE.md) | a map of the code, and the rules for working on it |
 
 ## Development
