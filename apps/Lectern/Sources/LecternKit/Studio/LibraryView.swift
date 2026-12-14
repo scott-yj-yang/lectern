@@ -1,14 +1,16 @@
 import AppKit
 import SwiftUI
 
-/// Library: every book in the Studio and every book listed from Apple Books, in a table (cover, title and author,
-/// reading status, tags, render status or availability, chapters rendered, audio, last activity) with search,
-/// filters (reading status, tags, source, render status), sorting, grouping by reading status and multi-select;
-/// actions on the selection (Set Status, Tags, Add to Render Queue, Open, Show in Finder, Open in Books,
-/// Remove/Delete) and Import. Opening a listed book imports it first ("Preparing…").
+/// Library: every book in the Studio and every book listed from Apple Books, as covers on two shelves (`LibraryGrid`)
+/// or in a table (cover, title and author, reading status, tags, render status or availability, chapters rendered,
+/// audio, last activity), with search, filters (reading status, tags, source, render status), sorting, grouping by
+/// reading status and multi-select; actions on the selection (Set Status, Tags, Add to Render Queue, Open, Show in
+/// Finder, Open in Books, Remove/Delete) and Import. Opening a listed book imports it first ("Preparing…").
 public struct LibraryView: View {
     @Environment(AppState.self) private var state
     var importAction: () -> Void
+    /// Grid or list, and the grid's cover size and collapsed shelf (not remembered yet).
+    @State private var viewSettings = LibraryViewSettings()
 
     public init(importAction: @escaping () -> Void) {
         self.importAction = importAction
@@ -55,6 +57,8 @@ public struct LibraryView: View {
                         state.libraryQuery = LibraryQuery(sort: state.libraryQuery.sort, grouped: state.libraryQuery.grouped)
                     }
                 }
+            } else if viewSettings.mode == .grid {
+                LibraryGrid(shelves: LibraryShelves.split(rows), settings: $viewSettings)
             } else {
                 table(rows)
             }
@@ -96,6 +100,14 @@ public struct LibraryView: View {
                 ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
             }
             .fixedSize()
+            Picker("View", selection: $viewSettings.mode) {
+                Label("Grid", systemImage: "square.grid.2x2").tag(LibraryViewMode.grid)
+                Label("List", systemImage: "list.bullet").tag(LibraryViewMode.list)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help("Show the books as covers or as a list")
         }
         .padding(.horizontal, 20)
         .padding(.top, 16)

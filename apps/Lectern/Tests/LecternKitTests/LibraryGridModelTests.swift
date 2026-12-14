@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import LecternKit
@@ -65,6 +66,19 @@ struct LibraryGridModelTests {
         #expect(LibraryShelves.split([]).ordered.isEmpty)
     }
 
+    @Test func shelfTitles() {
+        #expect(LibraryShelves.studioTitle == "In the Studio")
+        #expect(LibraryShelves.appleBooksTitle == "In Apple Books")
+    }
+
+    @Test func collapsedAppleShelfShowsNothing() {
+        let shelves = LibraryShelves.split([Self.row("a"), Self.row("d1", listed: true), Self.row("b")])
+        #expect(shelves.visible(appleBooksCollapsed: false).map(\.id) == ["a", "b", "d1"])
+        #expect(shelves.visible(appleBooksCollapsed: true).map(\.id) == ["a", "b"])
+        // Collapsing drops the shelf's cards from the selection: actions never reach a hidden card.
+        #expect(shelves.collapsingAppleBooks(["a", "d1", "x"]) == ["a", "x"])
+    }
+
     // MARK: Badges
 
     @Test func badgesForEachStatus() {
@@ -102,10 +116,38 @@ struct LibraryGridModelTests {
     @Test func accessibilityLabelNamesTheBook() {
         let row = Self.row("a", "Walden", author: "Thoreau", status: .partlyRendered(rendered: 5, of: 17))
         let label = CoverBadges.of(row, download: .downloaded).accessibilityLabel
-        #expect(label.contains("Walden") && label.contains("Thoreau") && label.contains("5/17"))
+        #expect(label.contains("Walden") && label.contains("Thoreau") && label.contains("5 of 17"))
         #expect(label.contains("Downloaded"))
         let noAuthor = CoverBadges.of(Self.row("b", "Solo", author: ""), download: nil).accessibilityLabel
         #expect(noAuthor.contains("Solo"))
+    }
+
+    /// The render state is said once: the badge's short words never repeat the status title.
+    @Test func accessibilityLabelSaysTheRenderStateOnce() {
+        func label(_ status: LibraryStatus?) -> String {
+            CoverBadges.of(Self.row("a", "Walden", author: "Thoreau", status: status), download: nil).accessibilityLabel
+        }
+        #expect(label(.attention(chapters: 2)) == "Walden, Thoreau, Needs attention (2 chapters)")
+        #expect(label(.inQueue(position: nil)) == "Walden, Thoreau, In queue")
+        #expect(label(.inQueue(position: 2)) == "Walden, Thoreau, In queue #2")
+        #expect(label(.rendering(progress: 0.41, paused: true)) == "Walden, Thoreau, Paused 41%")
+        #expect(label(.done) == "Walden, Thoreau, Done")
+        #expect(label(.tuning) == "Walden, Thoreau, Tuning")
+        #expect(label(.partlyRendered(rendered: 5, of: 17)) == "Walden, Thoreau, Partly rendered, 5 of 17 chapters")
+        #expect(label(.notStarted) == "Walden, Thoreau")
+        var finished = Self.row("b", "Walden", author: "Thoreau", status: .done)
+        finished.item.status = .finished
+        #expect(CoverBadges.of(finished, download: nil).accessibilityLabel == "Walden, Thoreau, Done, Finished")
+    }
+
+    /// Offline the render states are the Studio's of before: no badge says one and VoiceOver doesn't either (like the
+    /// table, which drops its Status column).
+    @Test func offlineHidesTheRenderState() {
+        let row = Self.row("a", "Walden", author: "Thoreau", status: .attention(chapters: 1))
+        let offline = CoverBadges.of(row, download: .downloaded, showsRenderState: false)
+        #expect(offline.render == nil && offline.renderSymbol == nil)
+        #expect(offline.accessibilityLabel == "Walden, Thoreau, Downloaded")
+        #expect(CoverBadges.of(row, download: nil).render == "Attention")
     }
 
     // MARK: Selection
@@ -133,6 +175,42 @@ struct LibraryGridModelTests {
         #expect(none.selection == ["c"] && none.anchor == "c")
         let gone = click("c", .shift, ["x"], "x")   // anchor no longer visible
         #expect(gone.selection == ["c"] && gone.anchor == "c")
+    }
+
+    /// ⌘⇧-click adds the range to the selection, like Finder; ⇧-click alone replaces it.
+    @Test func commandShiftClickExtendsTheSelection() {
+        let order = ["a", "b", "c", "d", "e"]
+        let both: ClickModifiers = [.command, .shift]
+        let extended = LibraryGridSelection.click("d", modifiers: both, current: ["a", "e"], anchor: "b", order: order)
+        #expect(extended.selection == ["a", "b", "c", "d", "e"] && extended.anchor == "b")
+        let up = LibraryGridSelection.click("a", modifiers: both, current: ["e"], anchor: "c", order: order)
+        #expect(up.selection == ["a", "b", "c", "e"] && up.anchor == "c")
+        let replaced = LibraryGridSelection.click("d", modifiers: .shift, current: ["a", "e"], anchor: "b",
+                                                  order: order)
+        #expect(replaced.selection == ["b", "c", "d"])
+        // No anchor (or one no longer shown): the card is added, nothing is dropped.
+        let none = LibraryGridSelection.click("c", modifiers: both, current: ["a"], anchor: nil, order: order)
+        #expect(none.selection == ["a", "c"] && none.anchor == "c")
+        let gone = LibraryGridSelection.click("c", modifiers: both, current: ["a"], anchor: "x", order: order)
+        #expect(gone.selection == ["a", "c"] && gone.anchor == "c")
+    }
+
+    /// A right-click acts on the selection when the card is in it, else on that card alone; in display order, and
+    /// never on a selected card that isn't shown.
+    @Test func menuKeysFollowTheClickedCard() {
+        let order = ["a", "b", "c", "d"]
+        #expect(LibraryGridSelection.menuKeys(clicked: "c", selection: ["d", "b", "c", "hidden"], order: order)
+                == ["b", "c", "d"])
+        #expect(LibraryGridSelection.menuKeys(clicked: "a", selection: ["b", "c"], order: order) == ["a"])
+        #expect(LibraryGridSelection.menuKeys(clicked: "a", selection: [], order: order) == ["a"])
+    }
+
+    @Test func modifierFlagsMapToClickModifiers() {
+        #expect(ClickModifiers(flags: []) == [])
+        #expect(ClickModifiers(flags: .command) == .command)
+        #expect(ClickModifiers(flags: .shift) == .shift)
+        #expect(ClickModifiers(flags: [.command, .shift, .capsLock]) == [.command, .shift])
+        #expect(ClickModifiers(flags: [.option, .control]) == [])
     }
 
     // MARK: Settings

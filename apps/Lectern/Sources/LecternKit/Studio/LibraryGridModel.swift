@@ -72,6 +72,9 @@ public enum LibraryCollection: Hashable, Identifiable, Sendable {
 
 /// The grid's two shelves: Studio books, then Apple Books titles that have not been opened yet.
 public struct LibraryShelves: Equatable {
+    public static let studioTitle = "In the Studio"
+    public static let appleBooksTitle = "In Apple Books"
+
     public var studio: [LibraryRow]
     public var appleBooks: [LibraryRow]
 
@@ -87,6 +90,16 @@ public struct LibraryShelves: Equatable {
 
     /// Display order: the Studio shelf, then the Apple Books shelf.
     public var ordered: [LibraryRow] { studio + appleBooks }
+
+    /// The cards shown, in display order: a collapsed Apple Books shelf shows none (and so is out of a ⇧-click range).
+    public func visible(appleBooksCollapsed: Bool) -> [LibraryRow] {
+        appleBooksCollapsed ? studio : ordered
+    }
+
+    /// The selection once the Apple Books shelf collapses: its cards leave it, so no action reaches a hidden card.
+    public func collapsingAppleBooks(_ selection: Set<String>) -> Set<String> {
+        selection.subtracting(appleBooks.map(\.id))
+    }
 }
 
 /// What a cover card shows over the cover and says to VoiceOver.
@@ -101,10 +114,16 @@ public struct CoverBadges: Equatable {
     public var download: DownloadBadge?
     public var accessibilityLabel: String
 
-    public static func of(_ row: LibraryRow, download: DownloadBadge?) -> CoverBadges {
+    /// `showsRenderState` false: offline, where the render states are the Studio's of before (the table drops its
+    /// Status column too).
+    public static func of(_ row: LibraryRow, download: DownloadBadge?, showsRenderState: Bool = true) -> CoverBadges {
         var text: String?
         var symbol: String?
-        switch row.status {
+        // What VoiceOver says for the render state: the status title alone (the badge's short words would repeat it),
+        // with the counts for a partly rendered book.
+        let status = showsRenderState ? row.status : nil
+        var spoken = status?.title
+        switch status {
         case .rendering(let progress, let paused)?:
             text = Format.percent(progress)
             symbol = paused ? "pause.circle.fill" : "waveform.circle.fill"
@@ -120,21 +139,19 @@ public struct CoverBadges: Equatable {
         case .partlyRendered(let rendered, let of)?:
             text = "\(rendered)/\(of)"
             symbol = "waveform.circle"
+            spoken = "Partly rendered, \(rendered) of \(of) chapters"
         case .tuning?:
             text = "Tuning"
             symbol = "slider.horizontal.3"
         case .notStarted?, nil:
-            break
+            spoken = nil
         }
         let reading = row.item.status.flatMap { $0 == .unknown ? nil : $0 }
         let availability = row.item.isListed ? row.item.availability?.note : nil
 
         var parts = [row.title]
         if !row.author.isEmpty { parts.append(row.author) }
-        if let status = row.status, status != .notStarted {
-            parts.append(status.title)
-            if let text, !status.title.contains(text) { parts.append(text) }
-        }
+        if let spoken { parts.append(spoken) }
         if let reading { parts.append(reading.title) }
         if let availability { parts.append(availability) }
         if let download { parts.append(download.title) }
@@ -153,14 +170,16 @@ public struct ClickModifiers: OptionSet, Sendable {
 /// Click selection over the cards in display order.
 public enum LibraryGridSelection {
     /// A plain click selects only `key`; ⌘ toggles it; ⇧ selects the range from the anchor to `key` in `order`
-    /// (either direction, anchor kept). ⇧ with no anchor, or one that is not in `order`, acts as a plain click.
+    /// (either direction, anchor kept) and ⌘⇧ adds that range to the selection, like Finder. ⇧ with no anchor, or
+    /// one that is not in `order`, acts as a plain click (⌘⇧: adds `key`).
     public static func click(_ key: String, modifiers: ClickModifiers, current: Set<String>, anchor: String?,
                              order: [String]) -> (selection: Set<String>, anchor: String?) {
         if modifiers.contains(.shift) {
+            let kept = modifiers.contains(.command) ? current : []
             if let anchor, let a = order.firstIndex(of: anchor), let b = order.firstIndex(of: key) {
-                return (Set(order[min(a, b)...max(a, b)]), anchor)
+                return (kept.union(order[min(a, b)...max(a, b)]), anchor)
             }
-            return ([key], key)
+            return (kept.union([key]), key)
         }
         if modifiers.contains(.command) {
             var selection = current
@@ -168,6 +187,12 @@ public enum LibraryGridSelection {
             return (selection, key)
         }
         return ([key], key)
+    }
+
+    /// What a right-click acts on, in display order: the selection when the clicked card is in it (cards not shown
+    /// left out), else the clicked card alone.
+    public static func menuKeys(clicked key: String, selection: Set<String>, order: [String]) -> [String] {
+        selection.contains(key) ? order.filter(selection.contains) : [key]
     }
 }
 
