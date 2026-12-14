@@ -178,25 +178,55 @@ not a render and adds nothing to the audiobook.
 
 ## The Library
 
-**Library** (sidebar, ⇧⌘L) is one table of every book: status (*Not started*, *Tuning*, *In
-queue #n*, *Rendering n %*, *Needs attention (n chapters)*, *Partly rendered*, *Done*), chapters
-rendered of those included, audio length (≈ estimated until rendered) and last activity. Search
-by title or author and filter by render status (*Show*). Select several books to
-**Add to Render Queue** in one sheet (each with what to render — its not-yet-rendered chapters or
-every included chapter — and its style: its starred take or a custom one); *Open*,
-*Show in Finder*, *Open in Books* and *Delete…* (which also cancels the book's queued render;
-finished audiobooks in `~/Audiobooks` are kept). The same menu is on Home's cards and the sidebar.
+**Library** (sidebar, ⇧⌘L) shows your books as covers, like the Books app. By default (**Grid**) the page has
+two shelves:
 
-Each row also carries your **reading status** (*To read*, *Reading*, *Finished*, *Abandoned*, or
-*No status*) and your **tags**. Filter by reading status, by tags (a book must carry every tag you
-tick) and by source (*All*, *Imported*, *Apple Books*); sort by *Recently Added*, *Recently Opened*,
-*Title*, *Author* or *Render Status*; tick *Group by Status* to see Reading, To read, No status,
-Finished and Abandoned as sections. *Set Status* and *Tags* (checkmarks, *New Tag…*, *Manage
-Tags…*) work on one book or every selected one; they are in the action bar, the context menu, the
-sidebar's and Home's menus, and in the toolbar of a book's page. Tags are trimmed, at most 40
-characters, at most 20 per book, and the same tag in another case is the same tag; renaming a tag
-into one that exists merges them. The sidebar's Books section leaves out Finished and Abandoned
-books (unless one is rendering or queued).
+- **In the Studio**: the books Lectern has imported, sorted by the sort you chose.
+- **In Apple Books**: books listed from Apple Books that you haven't opened in Lectern yet. Click the
+  shelf's header to collapse it; Lectern remembers whether it is collapsed.
+
+A shelf with nothing in it isn't shown, so a collection that only holds one kind of book shows one shelf.
+
+Each cover has the title (two lines at most) and the author under it. Small badges sit on the cover: the
+render state of a Studio book (*Rendering n %*, *#n* in the queue, *Attention*, *n/m* chapters rendered, *Tuning*,
+*Done*; a book not started has none), your reading status as an icon, and for a listed book *In iCloud* or
+*Protected*. A book with no cover image shows a generated one. From another Mac, a book also shows its
+offline-download badge. Click a cover to select it, ⌘-click to add or remove one, and ⇧-click to select every
+visible cover from the last one you clicked, in the order shown (a collapsed shelf adds nothing). Double-click
+opens a book; a listed one is imported first. The context menu has *Open*, *Add to Render Queue…*, *Set
+Status*, *Tags*, *Show in Finder*, *Open in Books* and *Delete…* (which also cancels the book's queued
+render; finished audiobooks in `~/Audiobooks` are kept) for that kind of book, and the same menu is on
+Home's cards and the sidebar. Selecting several books shows the action bar at the bottom, where
+**Add to Render Queue** opens one sheet for all of them (each with what to render — its not-yet-rendered
+chapters or every included chapter — and its style: its starred take or a custom one).
+
+**Collections.** Under *Library* the sidebar lists *All Books*, *To Read*, *Reading*, *Finished*, *In the Queue*
+(rendering or queued), *Needs Attention*, *Done* (the books with audio) and *In Apple Books*, each with its count;
+*Downloaded* is added on another Mac. Under *Tags* there is one row per tag of yours. Choosing one opens the
+Library on it; the page header names it and says how many books it holds (*3 of 12* while a search narrows it).
+The search and the sort stay when you change collection, and a selected book that the new collection hides leaves
+the selection. The Library opens on *All Books* each time. The sidebar's *Books* section (the books being read or
+rendered) is unchanged.
+
+**Toolbar.** Search by title or author (it covers both shelves), a cover-size slider (grid only), **Sort**
+(*Recently Added*, *Recently Opened*, *Title*, *Author*, *Render Status*), the **Grid / List** switch, Import and
+Export (the window's own menu). The view, the sort, the cover size and whether the Apple Books shelf is collapsed are remembered between
+launches.
+
+**List** is the table of every book: reading status, tags, render status (*Not started*, *Tuning*, *In queue #n*,
+*Rendering n %*, *Needs attention (n chapters)*, *Partly rendered*, *Done*), chapters rendered of those included,
+audio length (≈ estimated until rendered) and last activity. It has the same selection, menus and action bar, and a
+**Group by Status** toggle in the toolbar that sections it as Reading, To read, No status, Finished and Abandoned.
+Switching between Grid and List keeps the selection.
+
+<p align="center"><img src="images/library.png" width="860" alt="The Library as a cover grid: the Studio's books with their render and reading badges, and below them a shelf of books listed from Apple Books"></p>
+
+Your **reading status** (*To read*, *Reading*, *Finished*, *Abandoned*, or *No status*) and **tags** work on one book
+or every selected one: *Set Status* and *Tags* (checkmarks, *New Tag…*, *Manage Tags…*) are in the action bar, the
+context menu, the sidebar's and Home's menus, and in the toolbar of a book's page. Tags are trimmed, at most 40
+characters, at most 20 per book, and the same tag in another case is the same tag; renaming a tag into one that
+exists merges them. The sidebar's Books section leaves out Finished and Abandoned books (unless one is rendering or
+queued). The reading-status, tag, source and render-state filter menus are gone: collections do that job.
 
 ### Books from Apple Books
 
@@ -220,7 +250,7 @@ found within a minute.
 - **Remove** hides a listed book from the Library (Apple Books keeps it, and scans don't bring it
   back); *Settings › Apple Books › Show Again* brings every removed book back.
 - **Auto-discovered** is a fixed chip, not a tag: listed books and the books Lectern imported from
-  Apple Books carry it, and the Tags filter can pick it. A book you imported by hand stays
+  Apple Books carry it,. A book you imported by hand stays
   *Imported* even when the same book is in Apple Books; its page says *Also in Apple Books*.
 - **Reading on playback**: starting playback on the Read page moves a book with no status, or To
   read, to Reading. It is the only status Lectern sets by itself.

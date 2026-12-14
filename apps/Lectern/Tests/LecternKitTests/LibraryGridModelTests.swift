@@ -98,8 +98,8 @@ struct LibraryGridModelTests {
         // The demo library is varied enough that a wrong filter shows in a count.
         let counts = LibraryCollection.counts(of: collections, rows: rows(LibraryQuery(), downloaded: nil),
                                               query: LibraryQuery(), downloaded: stored)
-        #expect(counts[.all] == 12 && counts[.toRead] == 3 && counts[.reading] == 1 && counts[.finished] == 2)
-        #expect(counts[.appleBooks] == 4 && counts[.downloaded] == 3 && counts[.tag("Travel")] == 3)
+        #expect(counts[.all] == 13 && counts[.toRead] == 3 && counts[.reading] == 1 && counts[.finished] == 2)
+        #expect(counts[.appleBooks] == 5 && counts[.downloaded] == 3 && counts[.tag("Travel")] == 3)
         #expect(counts[.tag("travel")] == nil)   // only the collections asked for
         let offline = LibraryCollection.counts(of: collections, rows: rows(LibraryQuery(), downloaded: stored),
                                                query: LibraryQuery(), downloaded: stored)
