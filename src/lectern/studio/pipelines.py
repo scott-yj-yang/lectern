@@ -29,6 +29,7 @@ from .. import audio as audiolib
 from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
+from ..text_units import HAN, reading_units
 from .align import sentence_times
 from .assemble import (audio_encoding, concat, encode_m4a, build_m4b, flac_samples, package_chapter_file, probe_tags,
                        read_flac, silence, write_flac)
@@ -930,8 +931,13 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
         wer = heard = errors = None
         if asr and problem is None:
             pcm = trimmed
-            heard = runtime.submit("studio:asr", lambda: services.checker.transcribe(pcm, sr), lane="batch",
-                                   priority=priority).future.result()
+            # Missing or incorrect EPUB language tags are common. Also handle Chinese PDFs.
+            lang = (language or "").lower().replace("_", "-").split("-")[0]
+            han = len(HAN.findall(unit.plain_text))
+            chinese = lang in ("zh", "zho", "chi") or (han and 2 * han >= len(unit.plain_text) and lang != "ja")
+            options = {"language": "zh"} if chinese else {}
+            heard = runtime.submit("studio:asr", lambda: services.checker.transcribe(pcm, sr, **options),
+                                   lane="batch", priority=priority).future.result()
             comparison = compare(unit.plain_text, heard)
             wer, errors = comparison.wer, comparison.errors
         ok = problem is None and (wer is None or not speech_failed(comparison, threshold))
@@ -961,7 +967,7 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
         result.first.to_npz(units_dir / f"{stem}.first.npz")
     meta = {"key": unit.key, "paragraph_id": unit.paragraph_id, "kind": unit.kind, "duration_s": round(len(trimmed) / sr, 3),
             "sample_rate": sr, "attempts": attempts, "wer": wer, "errors": errors, "problem": problem, "ok": ok,
-            "gen_s": round(gen_s, 2), "words": len(unit.plain_text.split()), "cues": [c.name for c in unit.cues],
+            "gen_s": round(gen_s, 2), "words": reading_units(unit.plain_text), "cues": [c.name for c in unit.cues],
             "sentence_pause_s": sentence_pause_s,
             "chunk_starts": [round(max(0.0, t - lead_s), 3) for t in (getattr(result, "chunk_starts", None) or [0.0])],
             "word_times": word_times,
@@ -1258,20 +1264,32 @@ class RenderPipeline:
         total_words = sum(s.words for s in sections)
         windows = [w for s in sections for w in make_windows(s.paragraphs)]
         batches = [windows[i:i + parallel] for i in range(0, len(windows), parallel)]
+        prefix = "enrich:"
+        if any(w.has_han for w in windows):
+            # A saved whitespace batch may have skipped whole chapters. Its number no
+            # longer identifies the same text. Never change cues underneath existing audio.
+            prefix = f"enrich:han1:{parallel}:"
+            if any(key.startswith("narrate:") for key in job.done):
+                job.phases["enrich"] = {"done": len(batches), "total": len(batches)}
+                batches = []
+            else:
+                job.audio_total_s = round(total_words / WORDS_PER_MINUTE * 60, 1)
+                job.phases["enrich"] = {"done": sum(k.startswith(prefix) for k in job.done), "total": len(batches)}
         for bi, batch in enumerate(batches):
             def enrich(c: JobContext, bi=bi, batch=batch):
                 c.set_current(f"Adding cues · batch {bi + 1} of {len(batches)}")
+                dropped_before = enricher.stats["dropped"]
                 cues = enricher.enrich_windows(batch, settings, parallel=parallel, should_stop=c.should_stop)
                 if c.should_stop():
                     raise StepInterrupted("enrichment interrupted")
                 saved = store.read_json(rel / "cues.json", default={"cues": {}, "dropped": 0})
                 saved["cues"].update({pid: [x.to_json() for x in v] for pid, v in cues.items()})
-                saved["dropped"] = saved.get("dropped", 0) + enricher.stats["dropped"]
+                saved["dropped"] = saved.get("dropped", 0) + enricher.stats["dropped"] - dropped_before
                 store.write_json(rel / "cues.json", saved)
                 # windows of a batch run concurrently, so a batch takes about one window's time
                 per_batch = max(enricher.stats["seconds"] / max(1, enricher.stats["windows"]), 5.0)
                 c.set_eta((len(batches) - bi - 1) * per_batch + total_words * SECONDS_PER_WORD_GUESS)
-            yield Step("enrich", f"enrich:{bi}", enrich, "llm" if enricher.pending(batch, settings) else "none")
+            yield Step("enrich", f"{prefix}{bi}", enrich, "llm" if enricher.pending(batch, settings) else "none")
 
         cues = saved_cues(store, rel / "cues.json")
         sentence_pause = float(advanced.get("sentence_pause_s", self.s.studio.get("sentence_pause_s", 0.6)))

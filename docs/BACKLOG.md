@@ -18,6 +18,20 @@ When an entry is picked up, it gets a design doc in `docs/superpowers/specs/` an
 *Reported on 2026-12-09.* On a Chinese book, the Studio's time estimates are wrong because the text isn't split into
 words or characters correctly.
 
+**Status, 2026-12-14:** the first pass is merged in `feature/chinese-support`.
+- **Done.** Each of these now handles Han text:
+  - counting (`text_units.reading_units`), so estimates and thresholds see Han characters;
+  - sentence splitting on `。！？` and `……`;
+  - enrichment windows and cue length;
+  - the speech check: Whisper runs in Mandarin, and Han is scored by character;
+  - the plausibility check on audio length;
+  - the front-matter titles.
+- **Still open:**
+  - a measured narration pace for Han characters (estimates still use 155 a minute);
+  - whether Drama 3's Mandarin is good enough (not measured);
+  - Japanese and Korean;
+  - setting the book's language for PDFs.
+
 ### Why it happens
 
 The Studio assumes text where words are separated by spaces, as in English.

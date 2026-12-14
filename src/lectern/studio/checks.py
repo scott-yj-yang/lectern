@@ -11,6 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..text_units import HAN
+
 _TOKEN = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 # Symbols a narrator speaks that the book prints ("www.gutenberg.org/ebooks" → "slash").
 _SPOKEN_SYMBOLS = frozenset({"slash", "dot"})
@@ -24,6 +26,8 @@ def _words(text: str) -> list[str]:
     """Lower-case words with accents folded (cañon → canon) and apostrophes unified."""
     text = unicodedata.normalize("NFKD", text.replace("’", "'").replace("‘", "'"))
     text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
+    # A transcript may insert spaces between any two characters. Score Han by character.
+    text = HAN.sub(r" \g<0> ", text)
     return [w for w in _TOKEN.findall(text) if w not in _SPOKEN_SYMBOLS]
 
 
@@ -128,14 +132,14 @@ class Checker:
             self.model = load_model(str(path))
         return self.model
 
-    def transcribe(self, audio: np.ndarray, sr: int) -> str:
+    def transcribe(self, audio: np.ndarray, sr: int, *, language: str = "en") -> str:
         from scipy.signal import resample_poly
 
         model = self._load()
         if sr != 16000:
             g = gcd(16000, sr)
             audio = resample_poly(np.asarray(audio, dtype=np.float32), 16000 // g, sr // g).astype(np.float32)
-        result = model.generate(audio, language="en", condition_on_previous_text=False)
+        result = model.generate(audio, language=language, condition_on_previous_text=False)
         segments = getattr(result, "segments", None)
         if not segments:
             return result.text.strip()

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Literal
 
+from ..text_units import reading_units
 from .sentences import split_sentences
 
 log = logging.getLogger("lectern.studio.textmodel")
@@ -38,7 +39,7 @@ class Paragraph:
 
     @property
     def words(self) -> int:
-        return len(self.text.split())
+        return reading_units(self.text)
 
     @cached_property
     def sentence_spans(self) -> list[tuple[int, int]]:

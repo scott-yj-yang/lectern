@@ -1,5 +1,4 @@
-"""Sentence splitting for book prose. Invariant: " ".join(split_sentences(t)) == t for
-whitespace-normalized text, so sentence offsets map straight back to the paragraph."""
+"""Return exact substrings in order, with or without spaces between sentences."""
 
 from __future__ import annotations
 
@@ -10,8 +9,10 @@ ABBREVIATIONS = {
     "capt", "lt", "rev", "hon", "fig", "figs", "vol", "pp", "cf", "ca", "approx", "co", "inc", "ltd", "sq", "ave",
     "blvd", "dept", "est", "gov", "messrs", "mme", "mlle", "viz", "al",
 }
-# A terminator, optional closing quotes/brackets, then a space and a sentence start.
-_BOUNDARY = re.compile(r"([.!?…]+)([\"'’”)\]]*) (?=[\"'‘“(\[]?[A-Z0-9À-Ý])")
+# Chinese stops can touch the next sentence. Consume the closing quotes with the stop.
+_CHINESE = r'(?:[。！？][。！？!?…]*|……+)[”’」』）》】"\x27]*\s*'
+_ENGLISH = r"([.!?…]+)([\"'’”)\]]*) (?=[\"'‘“(\[]?[A-Z0-9À-Ý])"
+_BOUNDARY = re.compile(_CHINESE + "|" + _ENGLISH)
 
 
 def _abbreviation_before(text: str, end: int) -> bool:
@@ -35,8 +36,7 @@ def split_sentences(text: str) -> list[str]:
         terminator = m.group(1)
         if terminator == "." and _abbreviation_before(text, m.start(1) + 1):
             continue
-        end = m.end(2)
-        sentences.append(text[start:end])
-        start = end + 1
+        sentences.append(text[start:m.end()].rstrip())
+        start = m.end()
     sentences.append(text[start:])
     return [s for s in sentences if s]
