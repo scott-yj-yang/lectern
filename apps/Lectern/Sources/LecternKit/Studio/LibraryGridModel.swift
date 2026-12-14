@@ -1,0 +1,223 @@
+import Foundation
+
+// The Library's cover grid: which collection maps to which query, how rows split into the two shelves, what a
+// cover's badges say, how clicks select, and the view settings that are remembered. Pure, so it can be tested;
+// `LibraryGrid`, `LibraryView` and `LibrarySidebar` show it.
+
+/// A sidebar collection: a preset of the Library's filters.
+public enum LibraryCollection: Hashable, Identifiable, Sendable {
+    case all, toRead, reading, finished, inQueue, needsAttention, done, appleBooks, downloaded
+    case tag(String)
+
+    public var id: String {
+        if case .tag(let t) = self { return "tag:\(t)" }
+        return title
+    }
+
+    public var title: String {
+        switch self {
+        case .all: return "All Books"
+        case .toRead: return "To Read"
+        case .reading: return "Reading"
+        case .finished: return "Finished"
+        case .inQueue: return "In the Queue"
+        case .needsAttention: return "Needs Attention"
+        case .done: return "Done"
+        case .appleBooks: return "In Apple Books"
+        case .downloaded: return "Downloaded"
+        case .tag(let t): return t
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .all: return "books.vertical"
+        case .toRead: return "bookmark"
+        case .reading: return "book"
+        case .finished: return "checkmark.circle"
+        case .inQueue: return "list.number"
+        case .needsAttention: return "exclamationmark.triangle"
+        case .done: return "waveform"
+        case .appleBooks: return "apple.logo"
+        case .downloaded: return "arrow.down.circle"
+        case .tag: return "tag"
+        }
+    }
+
+    /// The query this collection shows: `base`'s search and sort, and this collection's filters (any other
+    /// filter in `base` is cleared, so a collection is always one preset).
+    public func query(base: LibraryQuery) -> LibraryQuery {
+        var q = LibraryQuery(search: base.search, sort: base.sort, grouped: base.grouped)
+        switch self {
+        case .all: break
+        case .toRead: q.reading = .toRead
+        case .reading: q.reading = .reading
+        case .finished: q.reading = .finished
+        case .inQueue: q.render = .active
+        case .needsAttention: q.render = .attention
+        case .done: q.render = .done
+        case .appleBooks: q.source = .appleBooks
+        case .downloaded: q.downloaded = true
+        case .tag(let t): q.tags = [t]
+        }
+        return q
+    }
+
+    /// The sidebar's collections: the fixed ones, "Downloaded" when remote, then one per tag.
+    public static func list(tags: [String], remote: Bool) -> [LibraryCollection] {
+        let fixed: [LibraryCollection] = [.all, .toRead, .reading, .finished, .inQueue, .needsAttention, .done, .appleBooks]
+        return fixed + (remote ? [.downloaded] : []) + tags.map { .tag($0) }
+    }
+}
+
+/// The grid's two shelves: Studio books, then Apple Books titles that have not been opened yet.
+public struct LibraryShelves: Equatable {
+    public var studio: [LibraryRow]
+    public var appleBooks: [LibraryRow]
+
+    public init(studio: [LibraryRow], appleBooks: [LibraryRow]) {
+        self.studio = studio
+        self.appleBooks = appleBooks
+    }
+
+    /// A listed item goes to the Apple Books shelf; both shelves keep the rows' order.
+    public static func split(_ rows: [LibraryRow]) -> LibraryShelves {
+        LibraryShelves(studio: rows.filter { !$0.item.isListed }, appleBooks: rows.filter { $0.item.isListed })
+    }
+
+    /// Display order: the Studio shelf, then the Apple Books shelf.
+    public var ordered: [LibraryRow] { studio + appleBooks }
+}
+
+/// What a cover card shows over the cover and says to VoiceOver.
+public struct CoverBadges: Equatable {
+    /// "41%", "#2", "5/17"; nil for not started (and for a listed item).
+    public var render: String?
+    public var renderSymbol: String?
+    /// nil for no status or `.unknown`.
+    public var reading: ReadingStatus?
+    /// "In iCloud", "Protected", ... for a listed item; nil when available or unknown.
+    public var availability: String?
+    public var download: DownloadBadge?
+    public var accessibilityLabel: String
+
+    public static func of(_ row: LibraryRow, download: DownloadBadge?) -> CoverBadges {
+        var text: String?
+        var symbol: String?
+        switch row.status {
+        case .rendering(let progress, let paused)?:
+            text = Format.percent(progress)
+            symbol = paused ? "pause.circle.fill" : "waveform.circle.fill"
+        case .inQueue(let position)?:
+            text = position.map { "#\($0)" } ?? "Queued"
+            symbol = "list.number"
+        case .attention?:
+            text = "Attention"
+            symbol = "exclamationmark.triangle.fill"
+        case .done?:
+            text = "Done"
+            symbol = "checkmark.circle.fill"
+        case .partlyRendered(let rendered, let of)?:
+            text = "\(rendered)/\(of)"
+            symbol = "waveform.circle"
+        case .tuning?:
+            text = "Tuning"
+            symbol = "slider.horizontal.3"
+        case .notStarted?, nil:
+            break
+        }
+        let reading = row.item.status.flatMap { $0 == .unknown ? nil : $0 }
+        let availability = row.item.isListed ? row.item.availability?.note : nil
+
+        var parts = [row.title]
+        if !row.author.isEmpty { parts.append(row.author) }
+        if let status = row.status, status != .notStarted {
+            parts.append(status.title)
+            if let text, !status.title.contains(text) { parts.append(text) }
+        }
+        if let reading { parts.append(reading.title) }
+        if let availability { parts.append(availability) }
+        if let download { parts.append(download.title) }
+        return CoverBadges(render: text, renderSymbol: symbol, reading: reading, availability: availability,
+                           download: download, accessibilityLabel: parts.joined(separator: ", "))
+    }
+}
+
+public struct ClickModifiers: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let command = ClickModifiers(rawValue: 1)
+    public static let shift = ClickModifiers(rawValue: 2)
+}
+
+/// Click selection over the cards in display order.
+public enum LibraryGridSelection {
+    /// A plain click selects only `key`; ⌘ toggles it; ⇧ selects the range from the anchor to `key` in `order`
+    /// (either direction, anchor kept). ⇧ with no anchor, or one that is not in `order`, acts as a plain click.
+    public static func click(_ key: String, modifiers: ClickModifiers, current: Set<String>, anchor: String?,
+                             order: [String]) -> (selection: Set<String>, anchor: String?) {
+        if modifiers.contains(.shift) {
+            if let anchor, let a = order.firstIndex(of: anchor), let b = order.firstIndex(of: key) {
+                return (Set(order[min(a, b)...max(a, b)]), anchor)
+            }
+            return ([key], key)
+        }
+        if modifiers.contains(.command) {
+            var selection = current
+            if !selection.insert(key).inserted { selection.remove(key) }
+            return (selection, key)
+        }
+        return ([key], key)
+    }
+}
+
+public enum LibraryViewMode: String, Sendable {
+    case grid, list
+}
+
+/// What the Library remembers between launches.
+public struct LibraryViewSettings: Equatable {
+    public static let coverWidthRange: ClosedRange<Double> = 110...220
+    public static let defaultCoverWidth = 150.0
+
+    public var mode: LibraryViewMode
+    public var sort: LibrarySort
+    public var coverWidth: Double { didSet { coverWidth = Self.clamped(coverWidth) } }
+    public var appleShelfCollapsed: Bool
+
+    public init(mode: LibraryViewMode = .grid, sort: LibrarySort = .recent, coverWidth: Double = defaultCoverWidth,
+                appleShelfCollapsed: Bool = false) {
+        self.mode = mode
+        self.sort = sort
+        self.coverWidth = Self.clamped(coverWidth)
+        self.appleShelfCollapsed = appleShelfCollapsed
+    }
+
+    private static func clamped(_ width: Double) -> Double {
+        guard width.isFinite else { return defaultCoverWidth }
+        return min(coverWidthRange.upperBound, max(coverWidthRange.lowerBound, width))
+    }
+
+    private enum Key {
+        static let view = "library.view", sort = "library.sort", coverWidth = "library.coverWidth"
+        static let collapsed = "library.appleShelfCollapsed"
+    }
+
+    /// A missing or corrupt value falls back to its default.
+    public static func load(_ defaults: UserDefaults?) -> LibraryViewSettings {
+        guard let defaults else { return LibraryViewSettings() }
+        return LibraryViewSettings(
+            mode: defaults.string(forKey: Key.view).flatMap(LibraryViewMode.init(rawValue:)) ?? .grid,
+            sort: defaults.string(forKey: Key.sort).flatMap(LibrarySort.init(rawValue:)) ?? .recent,
+            coverWidth: (defaults.object(forKey: Key.coverWidth) as? NSNumber)?.doubleValue ?? defaultCoverWidth,
+            appleShelfCollapsed: defaults.bool(forKey: Key.collapsed))
+    }
+
+    public func save(_ defaults: UserDefaults?) {
+        guard let defaults else { return }
+        defaults.set(mode.rawValue, forKey: Key.view)
+        defaults.set(sort.rawValue, forKey: Key.sort)
+        defaults.set(coverWidth, forKey: Key.coverWidth)
+        defaults.set(appleShelfCollapsed, forKey: Key.collapsed)
+    }
+}
