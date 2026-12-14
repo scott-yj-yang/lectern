@@ -1,6 +1,9 @@
 # Paper reading: narrating the main text of an academic paper (design)
 
-**Date:** 2026-12-14. **Status:** draft for the owner's approval.
+**Date:** 2026-12-14.
+
+**Status:** approved by the owner on 2026-12-14, with every builder's call below accepted. **Building waits for the owner's
+go-ahead** ("hold on building it. Wait for my command").
 
 **Backlog entry:** `docs/BACKLOG.md`, "Paper reading". This doc replaces that entry once it's approved.
 
@@ -288,12 +291,14 @@ suit papers; the owner can change it per paper.
   reading order.
 - Equations off. Inline math that is kept goes through the existing speech normalization.
 
-## Open questions for the owner
+## The owner's answers
 
-1. **Which papers to measure on.** Either a few from your Zotero library, used locally and never committed (I'd mark
-   the main text by hand), or about five open-access papers downloaded from arXiv, bioRxiv or PLOS, which needs your
-   OK to download and could be committed with their marks.
-2. **How a paper is recognized.** Automatically, as above, or by an explicit **Import Paper…** choice.
+1. **Which papers to measure on:** papers from the owner's Zotero library.
+   - About five varied PDFs: two-column, one-column, a preprint with line numbers, figure-heavy, math-heavy.
+   - Used only on this Mac. The PDFs, their text and the hand marks are never committed.
+   - `results/PAPER_EXTRACT.md` reports only per-paper numbers, with papers named by an opaque id.
+2. **How a paper is recognized:** automatically, with the rule in section 1, and "Read as a book instead" and the
+   reverse available until anything is rendered.
 
 ## Appendix: research notes on Zotero
 
