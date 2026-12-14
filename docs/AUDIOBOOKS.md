@@ -59,6 +59,8 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
    check the summary and *Render Now* (nothing else queued) or *Add to Queue*. Phases: Extract →
    Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words)
    → Package. Finished chapters can be played immediately; the rest keeps going in the background.
+   Each chapter is packaged in the background while the next one is narrated, and the `.m4b` is
+   rebuilt in the background after each chapter and once more at the end.
 
    **What to render** offers the jobs you come for: *the chapters still to do* (included, never
    rendered, in no render yet — the default), *the chapters that need attention* (the problem states
@@ -228,7 +230,8 @@ found within a minute.
 
 Logs of all this carry counts and ids only, never titles, authors or file names.
 
-Output: `~/Audiobooks/<Author> – <Title>/` with one `.m4a` per chapter and a single `.m4b` with
+Output: `~/Audiobooks/<Author> – <Title>/` with one `.m4a` per chapter (AAC 128 kb/s mono, 44.1 kHz,
+−18 LUFS; Apple's AAC encoder when ffmpeg has it — `results/AAC_QUALITY.md`) and a single `.m4b` with
 chapter markers and the cover (opens in Apple Books; *Export → Open in Books*). The `.m4b` is
 rebuilt after every chapter, so a long book can be listened to while it renders; until every
 chapter is in, its comment tag says *Rendering: N of M chapters*. Each chapter file ends with the
@@ -440,11 +443,17 @@ changed, or null); a record changed strictly later is left alone and the answer 
   with the pauses above, from the narrated paragraphs the render stored: nothing is narrated again
   and the words don't change. Each chapter file is replaced in place (same name, same tags; written to
   a temporary file first), then the `.m4b` at the same path. A *repackage* job does it, one step per
-  chapter: a chapter already laid out this way is skipped, so running it again or resuming it only
-  does what is left; a chapter whose narrated paragraphs are gone is kept as it was (the job says
+  chapter: a chapter already laid out this way and encoded the current way (its package record names
+  the encoding, e.g. `aac_at-128k`) is skipped, so running it again or resuming it only does what is
+  left — and after a change of encoding it re-encodes every chapter from the lossless units; a chapter whose narrated paragraphs are gone is kept as it was (the job says
   which). It runs after any queued renders (and pauses for one that is queued meanwhile); after a
-  restart it waits paused — `lectern studio resume` continues it. About 20 s per 26-minute chapter
-  on a copy of *Ace*'s chapter 10. **Read-along stays exact:** each chapter file packaged since
+  restart it waits paused — `lectern studio resume` continues it. It packages `package_workers`
+  chapters at once (default 6; `[studio]` in `config/local.toml`, read at the first render or
+  repackage after the service starts: `lectern restart` after changing it) at low priority, and each chapter's
+  package record keeps the loudness measured for it, so the next repackage of the same narrated
+  paragraphs skips measuring it. Measured on a copy of a 17-chapter book (10 h 45 min), with a render
+  running: 37 s with 6 workers, 2 min 7 s with one, against 11 min 20 s before 2026-12-09
+  ([results/PACKAGE_SPEED.md](../results/PACKAGE_SPEED.md)). **Read-along stays exact:** each chapter file packaged since
   2026-12-09 has a record of the pause after every paragraph (`jobs/<render>/package/<sid>.json`), and
   the Read page times it with that; a chapter packaged before keeps the timings of its old layout
   until it is repackaged. Reopen a chapter on the Read page after repackaging it.
