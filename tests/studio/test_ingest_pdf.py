@@ -79,3 +79,11 @@ def test_pdf_without_outline_uses_font_size(tmp_path):
 def test_scanned_pdf_rejected(tmp_path):
     with pytest.raises(IngestError, match="no text layer"):
         ingest(make_pdf(tmp_path / "b.pdf", image_only=True))
+
+
+def test_a_pdf_that_will_not_open_says_so_without_its_path_or_name(tmp_path):
+    broken = tmp_path / "Secret Title.pdf"
+    broken.write_bytes(b"%PDF-1.7 not really a pdf")
+    with pytest.raises(IngestError) as caught:
+        ingest(broken)
+    assert str(caught.value) == "Could not open the PDF." and caught.value.__cause__ is not None

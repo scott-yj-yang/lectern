@@ -14,6 +14,7 @@ import hmac
 import logging
 import os
 import secrets
+import shutil
 import time
 from contextlib import asynccontextmanager
 from importlib.metadata import version as pkg_version
@@ -521,6 +522,7 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict, cache: 
     from .studio.store import Store
 
     store = Store(expand_path(settings.studio["data_dir"]))
+    shutil.rmtree(store.path("uploads"), ignore_errors=True)   # uploads left by a service that stopped mid-import
     settings.studio.update(store.read_json("settings.json", default={}) or {})  # choices made in the app
     runtime.batch_holdoff_s = float(settings.studio.get("batch_holdoff_s", 60))
     llm = overrides.get("llm") or LMStudio.from_settings(settings.studio)

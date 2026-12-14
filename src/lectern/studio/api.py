@@ -223,6 +223,10 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                         break
                     now = time.monotonic()
                     if now >= next_status:
+                        try:   # the key may have been rotated since the stream opened: check it again each tick
+                            await authorize(request)
+                        except api_error:
+                            break
                         payload = json.dumps(await asyncio.to_thread(status_payload, caller))
                         next_status = now + 2.0
                         if payload != last_status:

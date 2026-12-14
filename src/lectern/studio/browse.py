@@ -18,6 +18,12 @@ class BrowseError(Exception):
         self.message = message
 
 
+def _unlisted(name: str) -> bool:
+    """Hidden names, and the audiobook `assemble.build_m4b` is still writing (`<name>.tmp.m4b`, renamed into place
+    when done): a download of it would be cut short or change underneath."""
+    return name.startswith(".") or name.casefold().endswith(".tmp.m4b")
+
+
 def _identity(path: Path) -> tuple[int, int] | None:
     try:
         st = os.stat(path)
@@ -30,8 +36,9 @@ class _Guard:
     """The root and the Studio's private places, compared by file identity (device and inode), so a name that
     differs only in case on a case-insensitive volume is the same place. Does disk work: build it off the loop.
 
-    `always` entries (key files, the data folder) are denied wherever the root is. `unless_root_inside` folders
-    (the key folders) are denied unless the root sits inside them: that is the owner's own choice."""
+    `always` entries (key files, the data folder) are denied wherever they sit under the root; a root placed
+    inside one of them is the owner's choice, and only what lies under the root is reachable. `unless_root_inside`
+    folders (the key folders) are denied unless the root sits inside them: that is the owner's own choice too."""
 
     def __init__(self, root: Path, always: tuple[Path, ...], unless_root_inside: tuple[Path, ...]):
         try:
@@ -46,7 +53,7 @@ class _Guard:
     def hidden_or_denied(self, real: Path) -> bool:
         if not real.is_relative_to(self.base):
             return True
-        if any(part.startswith(".") for part in real.relative_to(self.base).parts):
+        if any(_unlisted(part) for part in real.relative_to(self.base).parts):
             return True
         cur = real
         while True:
@@ -60,7 +67,7 @@ class _Guard:
 def _resolve(guard: _Guard, rel: str) -> Path:
     if "\x00" in rel or rel.startswith(("/", "~")) or ".." in PurePosixPath(rel).parts:
         raise BrowseError(400, BAD_PATH)
-    if any(part.startswith(".") for part in PurePosixPath(rel).parts):
+    if any(_unlisted(part) for part in PurePosixPath(rel).parts):
         raise BrowseError(404, NOT_FOUND)
     try:
         target = (guard.base / rel).resolve(strict=True)
@@ -105,7 +112,7 @@ def list_folder(root: Path, rel: str, always: tuple[Path, ...] = (), unless_root
     except OSError:
         raise BrowseError(404, NOT_FOUND) from None
     for child in children:
-        if child.name.startswith("."):
+        if _unlisted(child.name):
             continue
         try:
             real = child.resolve(strict=True)

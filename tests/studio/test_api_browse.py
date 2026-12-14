@@ -1,5 +1,6 @@
 import logging
 import os
+from pathlib import Path
 
 import pytest
 from conftest import lectern_logs, remote_headers
@@ -257,4 +258,18 @@ def test_a_symlink_loop_in_the_configured_folder_is_a_fixed_error(shelf, setting
     settings.studio["output_dir"] = str(loop / "x")
     caplog.set_level(logging.DEBUG)
     r = c.get("/studio/files")
-    assert r.status_code in (404, 500) and "loopy" not in r.text and "loopy" not in lectern_logs(caplog)
+    assert r.status_code == 500 and "loopy" not in r.text and "loopy" not in lectern_logs(caplog)
+
+
+def test_an_audiobook_being_packaged_is_neither_listed_nor_served(shelf):
+    c, name = shelf
+    root = c.get("/studio/settings").json()["output_dir"]
+    (Path(root) / name / "The Yosemite.tmp.m4b").write_bytes(b"c" * 20)     # build_m4b's partial beside the book
+    (Path(root) / name / "Partial.TMP.M4B").write_bytes(b"c" * 20)
+    os.symlink(Path(root) / name / "The Yosemite.tmp.m4b", Path(root) / name / "link.m4b")
+    names = [e["name"] for e in c.get("/studio/files", params={"path": name}).json()["entries"]]
+    assert names == ["01 – Snow.m4a", "inside.m4a", "The Yosemite.m4b"]
+    for rel in ("The Yosemite.tmp.m4b", "the yosemite.TMP.m4b", "Partial.TMP.M4B", "link.m4b"):
+        r = c.get("/studio/files/content", params={"path": f"{name}/{rel}"})
+        assert r.status_code == 404 and r.json()["error"]["message"] == "No such file in the audiobooks folder."
+    assert c.get("/studio/files/content", params={"path": f"{name}/The Yosemite.m4b"}).status_code == 200

@@ -72,6 +72,12 @@ def _is_empty(record: dict) -> bool:
     return record["status"] is None and not record["tags"] and record["last_opened_at"] is None
 
 
+def _clamped(changed_at: float | None, now: float) -> float | None:
+    """No change is later than the Studio's clock: a time in milliseconds, from a clock that runs ahead, or out of
+    range counts as made now. Clamped, not refused: the app drops a refused offline change without a word."""
+    return None if changed_at is None else min(float(changed_at), now)
+
+
 def _is_newer(record: dict, changed_at: float | None) -> bool:
     """The stored record was changed strictly later than a change made at `changed_at` (none: never)."""
     return changed_at is not None and record["updated_at"] is not None and record["updated_at"] > changed_at
@@ -130,6 +136,7 @@ class Library:
             _check_status(status)
         cleaned = clean_tags(tags) if tags is not None else None
         now = time.time() if now is None else now
+        changed_at = _clamped(changed_at, now)
         with self._lock:
             items = self._load()
             rec = items.get(key) or _empty()
@@ -156,6 +163,7 @@ class Library:
         add = clean_tags(list(add_tags))
         remove = {_fold(" ".join(t.split())) for t in remove_tags if isinstance(t, str)}
         now = time.time() if now is None else now
+        changed_at = _clamped(changed_at, now)
         with self._lock:
             items = self._load()
             out = {}

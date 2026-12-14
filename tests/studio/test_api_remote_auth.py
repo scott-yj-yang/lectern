@@ -165,6 +165,21 @@ def test_a_rotated_key_stops_working_at_the_next_request(api, settings):
     assert call(c, STUDIO, remote_headers(new)) == (200, None)
 
 
+def test_an_open_event_stream_ends_once_its_key_is_rotated(api, settings):
+    c, _ = api
+    rotated = []
+
+    def percent():   # asked once per status tick of a remote stream: rotate the key during the first tick
+        if not rotated:
+            rotated.append(write_key(settings.remote_token_file))
+        return 1.0
+    c.app.state.studio.gpu = type("G", (), {"percent": staticmethod(percent)})()
+    with c.stream("GET", "/studio/events?limit=3", headers=remote_headers(REMOTE_KEY)) as r:
+        assert r.status_code == 200
+        statuses = [line for line in r.iter_lines() if line == "event: status"]
+    assert rotated and len(statuses) == 1          # the tick after the rotation refuses the old key and ends it
+
+
 def test_remote_callers_cannot_import_by_path(api):
     c, tmp_path = api
     path = str(make_epub(tmp_path, [("C", ["One. Two."])]))

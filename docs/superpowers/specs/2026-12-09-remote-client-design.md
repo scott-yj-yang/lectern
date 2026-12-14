@@ -68,7 +68,8 @@ and some chapters, turn Wi-Fi off, and still read with sentence/word highlightin
 - `lectern remote-key` creates `~/Library/Application Support/lectern/remote.token` (0600,
   `secrets.token_urlsafe(32)`), prints it once with the Studio's Tailscale address, and
   `--rotate` replaces it (the old key stops working at the next request; the running service
-  re-reads the file when its mtime changes). `lectern remote-key --show` prints it again.
+  re-reads the file when its mtime changes; an open `/studio/events` stream re-checks at each
+  2 s status tick and ends). `lectern remote-key --show` prints it again.
   Config: `[auth] remote_token_file` (default above).
 - A request is **remote** when it carries `Tailscale-User-Login`, **or** `X-Forwarded-For`, **or**
   a `Host` that is not loopback (`127.0.0.1`, `localhost`, `[::1]`, any port). *(Builder check,
@@ -163,6 +164,9 @@ and some chapters, turn Wi-Fi off, and still read with sentence/word highlightin
   accept an optional `changed_at` (epoch seconds); the service keeps `updated_at` per record and
   ignores a change older than it (answers with the current record and `"stale": true`);
   library items include `updated_at`. Without `changed_at` a change applies as today.
+  `changed_at` must be finite (inf/NaN → 400); one later than the Studio's clock (ms, a clock
+  ahead) is clamped to now, never refused, since the app drops a refused offline change; the app
+  also clamps it to its own clock before sending.
   Listening position stays per Mac.
 - Local mode can use Downloads too (harmless), but the menus offer it only when remote.
 

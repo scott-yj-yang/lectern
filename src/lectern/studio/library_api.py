@@ -41,7 +41,9 @@ class PatchBody(BaseModel):
     status: Status | None = None
     tags: list[str] | None = Field(default=None, max_length=100)
     opened: bool = False
-    changed_at: float | None = Field(default=None, ge=0)   # when the change was made (an offline one); last write wins
+    # When the change was made (an offline one); last write wins. Finite only: a stored Infinity would make every
+    # library listing fail. A time later than the Studio's clock is clamped by `Library`, never refused.
+    changed_at: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class BatchBody(BaseModel):
@@ -50,7 +52,7 @@ class BatchBody(BaseModel):
     status: Status | None = None
     add_tags: list[str] = Field(default_factory=list, max_length=100)
     remove_tags: list[str] = Field(default_factory=list, max_length=100)
-    changed_at: float | None = Field(default=None, ge=0)
+    changed_at: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class RenameBody(BaseModel):

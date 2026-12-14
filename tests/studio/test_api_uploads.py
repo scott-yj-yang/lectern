@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -8,6 +9,7 @@ from lectern.studio import uploads
 
 from .conftest import make_epub
 from .test_api_studio import api  # noqa: F401
+from .test_pipelines import FakeChecker, FakeLLM
 
 
 def uploads_dir(tmp_path):
@@ -73,3 +75,26 @@ def test_an_unexpected_import_error_is_422_and_logs_only_its_type(api, caplog, m
     assert (r.status_code, r.json()["error"]["code"]) == (422, "import_failed")
     assert "RuntimeError" in lectern_logs(caplog) and "Secret" not in lectern_logs(caplog)
     assert list(uploads_dir(tmp_path).iterdir()) == []
+
+
+@pytest.mark.parametrize("body", [b"", b"%PDF-1.7 not really a pdf"])
+def test_a_broken_pdf_is_422_without_the_studios_path_or_the_file_name(api, body):
+    c, tmp_path = api
+    r = c.post("/studio/books/upload", content=body, headers={"X-Filename": "Secret Title.pdf"})
+    message = r.json()["error"]["message"]
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "import_failed")
+    assert "/" not in message and "Secret" not in message and "uploads" not in message
+    assert list(uploads_dir(tmp_path).iterdir()) == []
+
+
+def test_an_upload_left_behind_by_a_stopped_service_is_removed_at_startup(settings, tmp_path):
+    from lectern.app import create_app
+
+    settings.studio.update({"data_dir": str(tmp_path / "studio"), "output_dir": str(tmp_path / "Audiobooks")})
+    left = uploads_dir(tmp_path) / "tmpk3x9q2"
+    left.mkdir(parents=True)
+    (left / "Secret Title.epub").write_bytes(b"PK half a book")
+    create_app(settings, studio_overrides={"llm": FakeLLM(), "checker": FakeChecker(), "aligner": None,
+                                           "keep_awake": False, "results_dir": tmp_path / "results",
+                                           "palette_path": Path(__file__).parent / "fixtures" / "cues.toml"})
+    assert not left.exists()

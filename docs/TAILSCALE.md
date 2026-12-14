@@ -39,7 +39,8 @@ The Lectern app on another Mac (your MacBook) can use this Mac's Studio over Tai
 needs a second key, the **remote key**, which is not the Zotero API token.
 * `lectern remote-key` creates the key (shown once, with the Studio's `https://…ts.net` address);
   `lectern remote-key --show` prints it again (no trailing newline when piped, e.g. into `pbcopy`);
-  `lectern remote-key --rotate` replaces it, and the old key stops working at its next request.
+  `lectern remote-key --rotate` replaces it, and the old key stops working at its next request (an open
+  status stream ends within 2 s).
   The key lives in `~/Library/Application Support/lectern/remote.token` (0600). On the other Mac,
   paste the address and the key into Lectern › Settings › Connection › Another Mac.
 * While a remote key exists the service refuses to start with a non-loopback `[server] host`, even

@@ -117,11 +117,6 @@ EPUB's original pages — and click any sentence of a rendered chapter to hear t
 there, with the sentence and word highlighted and the page following the voice. A chapter that
 isn't rendered yet plays too: Drama 3 reads it live, like OpenReader in Zotero (no LLM, no job;
 renders pause while you listen). At a chapter's end it goes on into the next one. Scroll, or turn
-**Use the Studio from another Mac.** Install the same app on a MacBook, choose *Settings › Connection ›
-Another Mac*, enter the Studio's Tailscale address and paste the remote key: browse, read along, tune
-and render there; the books, voices and GPU stay on the Studio. See
-[docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#using-the-studio-from-another-mac).
-
 **Pages** like in Books — two side by side on a wide window, turned with the arrow keys, a swipe or
 a click in the margin, and turned for you as the voice reads. Select a few sentences and *Tune
 This Passage* takes them straight to Tune.
@@ -129,6 +124,11 @@ This Passage* takes them straight to Tune.
 <p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the contents with rendered chapters marked, the chapter text with the sentence and word being read highlighted, and the chapter's player"></p>
 
 <p align="center"><img src="docs/images/read-pages.png" width="860" alt="The Read page in Pages: the chapter as two pages side by side, the sentence and word being read highlighted, page numbers under the pages"></p>
+
+**Use the Studio from another Mac.** Install the same app on a MacBook, choose *Settings › Connection ›
+Another Mac*, enter the Studio's Tailscale address and paste the remote key: browse, read along, tune
+and render there; the books, voices and GPU stay on the Studio. See
+[docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#using-the-studio-from-another-mac).
 
 Under the hood: cue calibration measured on this Mac (which cues Drama 3 actually honors), a
 Whisper check of every paragraph (regenerated once above 12 % word errors), word timings from a

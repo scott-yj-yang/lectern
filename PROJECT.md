@@ -91,11 +91,11 @@ api.py ─ /studio/* routes (local, or remote with the remote key; the endpoints
 `GET status, events (SSE), books, books/{id}, books/{id}/sections/{sid}, books/{id}/sections/{sid}/reading,
 books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/source (the book's source file, for offline), books/{id}/passages, books/{id}/transcripts,
 books/{id}/cover, books/{id}/takes, takes/{id}, takes/{id}/audio, books/{id}/chapters/{sid}/audio,
-queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover, discovered/{id}/download,
+queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover,
 files (Browse on Studio: a folder of the audiobooks folder), files/content (one of its files)` ·
-`POST books (`{path}`: local only), books/upload, books/{id}/reingest, books/{id}/repackage, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/sections/{sid}/live, books/{id}/renders, queue/order, queue/hold,
+`POST books ({path}: local only), books/upload, books/{id}/reingest, books/{id}/repackage, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/sections/{sid}/live, books/{id}/renders, queue/order, queue/hold,
 queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy, library/batch, library/tags/rename, discovery/scan,
-discovered/{id}/import, discovered/unhide` ·
+discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 `PATCH books/{id}/sections, takes/{id}, settings, library/{key}` ·
 `DELETE books/{id}, takes/{id}, library/tags/{name}, discovered/{id}`
 

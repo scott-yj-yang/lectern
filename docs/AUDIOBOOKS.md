@@ -334,8 +334,9 @@ From another Mac:
 - `POST /studio/books/upload`: the raw body is an EPUB or PDF (at most 300 MB) and `X-Filename` its
   percent-encoded name (only its last part is used). Answers the book, like `POST /books`. Refusals:
   400 `invalid_upload` (no name, hidden, control characters, over 255 bytes, other suffix), 413
-  `upload_too_large` (also at once when `Content-Length` is over the limit), 422 `import_failed`. The file
-  is kept in `uploads/` (0700) only while it is imported.
+  `upload_too_large` (also at once when `Content-Length` is over the limit), 422 `import_failed` (its message
+  never names the file or a Studio path). The file is kept in `uploads/` (0700) only while it is imported; one
+  left behind by a service that stopped mid-import is removed when the service starts.
 - `POST /studio/discovered/{id}/download`: asks the Studio's iCloud (`brctl download`) to fetch a listed
   book that is in iCloud. `{"requested": true}`, or `{"requested": false}` when the book is already on
   the Studio, 404 for an unknown entry, 409 `download_refused` when macOS didn't start it.
@@ -344,8 +345,9 @@ From another Mac:
 - `GET /studio/files?path=` and `GET /studio/files/content?path=` (Browse on Studio): list a folder of the audiobooks
   folder (`output_dir`), or serve one of its files (Range-capable). `path` is POSIX and relative (`""` is the root).
   The list is `{"path", "entries": [{name, kind: "folder"|"file", size (null for a folder), mtime}]}`, folders first,
-  then by name; hidden names, symlinks pointing outside the folder (or at a hidden name) and the Studio's own key
-  and data folders are left out and cannot be fetched. 400 for a bad path (absolute, `~`, `..` or NUL), "That's a
+  then by name; hidden names, an audiobook still being packaged (`*.tmp.m4b`, renamed into place when done),
+  symlinks pointing outside the folder (or at a hidden name) and the Studio's own key and data folders are left out
+  and cannot be fetched. 400 for a bad path (absolute, `~`, `..` or NUL), "That's a
   file." on a listing, "That's a folder." and "That isn't a file that can be downloaded." on `content`; 404 for a
   missing, hidden, private or unreadable path or one that resolves outside. From another Mac both need
   `remote_browse` (default off, `[studio] remote_browse`, changeable only on the Studio): otherwise 403
@@ -365,6 +367,9 @@ code}}`; the app maps `code` to its message:
 | 403 `browse_off` | Browse on Studio is switched off on the Studio (`remote_browse`, changeable only there) |
 | 403, no code | this Tailscale login is not in the allowed list |
 | 401, no code | a missing or wrong key (`WWW-Authenticate: Bearer`) |
+
+The SSE stream (`GET /events`) checks the caller again at each status tick (every 2 s) and ends once it would be
+refused, so a rotated remote key also closes a stream opened with the old one.
 
 `GET /status` and the SSE `status` events also say who is calling and how busy the GPU is: `caller`
 (`"local"` or `"remote"`) and `gpu_percent` (0 to 100, from `ioreg`, read at most every 5 s and only
@@ -398,7 +403,9 @@ render_status, updated_at}`. `key` is the book id (`b_…`), or the entry id (`d
 a listed book linked to a book appears once, as the book. Last write wins: `changed_at` (epoch seconds, when
 the change was made, e.g. offline) is compared with the item's `updated_at` (when its status or tags last
 changed, or null); a record changed strictly later is left alone and the answer carries `stale: true`
-(otherwise `false`; without `changed_at` a change always applies, stamped now). `GET/PATCH /settings` also carry
+(otherwise `false`; without `changed_at` a change always applies, stamped now). `changed_at` must be a finite
+number ≥ 0 (otherwise 400); a time later than the Studio's clock (milliseconds by mistake, a Mac whose clock runs
+ahead) counts as made now, so the change still applies. `GET/PATCH /settings` also carry
 `discover_apple_books` (bool), `apple_books_dir` (inside your home folder) and `discover_interval_s`
 (60–86400).
 

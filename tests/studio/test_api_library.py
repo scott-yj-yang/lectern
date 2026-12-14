@@ -261,3 +261,32 @@ def test_library_changes_compare_their_times(lib_api):
     items = c.post("/studio/library/batch", json={"keys": [key], "status": "abandoned", "changed_at": 1500}).json()["items"]
     assert items[0]["stale"] is True and items[0]["status"] == "reading"
     assert next(i for i in c.get("/studio/library").json()["items"] if i["key"] == key)["updated_at"] == now["updated_at"]
+
+
+@pytest.mark.parametrize("raw", ["1e999", "-1e999", "NaN", "Infinity"])
+def test_a_change_time_that_is_not_a_number_is_refused_and_the_library_still_lists(lib_api, raw):
+    c, tmp_path, ab = lib_api
+    key = c.post("/studio/books", json={"path": str(make_epub_folder(tmp_path, [("C", [P1])], name="M.epub"))}).json()["id"]
+    json_ = {"Content-Type": "application/json"}
+    r = c.patch(f"/studio/library/{key}", content=f'{{"status": "reading", "changed_at": {raw}}}', headers=json_)
+    assert r.status_code == 400 and r.json()["error"]["param"] == "changed_at"
+    r = c.post("/studio/library/batch", content=f'{{"keys": ["{key}"], "status": "reading", "changed_at": {raw}}}',
+               headers=json_)
+    assert r.status_code == 400
+    assert c.get("/studio/library").status_code == 200
+
+
+@pytest.mark.parametrize("ahead", [lambda now: now * 1000, lambda now: now + 86400])   # milliseconds; a clock ahead
+def test_a_change_time_later_than_now_still_applies_and_is_stored_as_now(lib_api, ahead):
+    import time
+    c, tmp_path, ab = lib_api
+    key = c.post("/studio/books", json={"path": str(make_epub_folder(tmp_path, [("C", [P1])], name="M.epub"))}).json()["id"]
+    before = time.time()
+    r = c.patch(f"/studio/library/{key}", json={"status": "reading", "changed_at": ahead(before)})
+    assert r.status_code == 200 and r.json()["stale"] is False and r.json()["status"] == "reading"
+    assert before <= r.json()["updated_at"] <= time.time()
+    item = c.post("/studio/library/batch", json={"keys": [key], "add_tags": ["X"], "changed_at": ahead(before)}).json()["items"][0]
+    assert item["tags"] == ["X"] and before <= item["updated_at"] <= time.time()
+    later = c.patch(f"/studio/library/{key}", json={"status": "finished", "changed_at": time.time()}).json()
+    assert later["stale"] is False and later["status"] == "finished"   # a later offline change isn't dropped
+    assert c.get("/studio/library").status_code == 200
