@@ -84,8 +84,7 @@ public struct LibrarySidebar: View {
             }
         }
         .listStyle(.sidebar)
-        // A bar, not an inset: with the collections the list runs under it, and a bar gets the scroll edge effect.
-        .safeAreaBar(edge: .bottom, spacing: 0) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 dropZone
                 SidebarStatus()
