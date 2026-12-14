@@ -167,15 +167,19 @@ public final class AppState {
     public var libraryView = LibraryViewSettings() {
         didSet {
             guard libraryView != oldValue else { return }
-            libraryView.save(libraryDefaults)
+            if coverSizeEditing { libraryViewUnsaved = true } else { libraryView.save(libraryDefaults) }
             if libraryQuery.sort != libraryView.sort { libraryQuery.sort = libraryView.sort }
             if libraryView.mode != oldValue.mode || libraryView.appleShelfCollapsed != oldValue.appleShelfCollapsed {
                 pruneLibrarySelection()
             }
         }
     }
-    /// Where `libraryView` is remembered (nil: in memory only, for previews and the demo).
+    /// Where `libraryView` is remembered (nil: in memory only; only the app passes the standard defaults).
     @ObservationIgnored let libraryDefaults: UserDefaults?
+    /// The cover-size slider is being dragged: `libraryView` is saved when the drag ends (`libraryCoverSizeEditing`).
+    @ObservationIgnored private var coverSizeEditing = false
+    /// A change made during the drag, not saved yet.
+    @ObservationIgnored private var libraryViewUnsaved = false
     /// Every library item (books and listed Apple Books books) with reading status and tags; nil until loaded
     /// (or from a service older than Apple Books discovery).
     public var libraryInfo: LibraryInfo?
@@ -305,8 +309,8 @@ public final class AppState {
     /// only in previews).
     /// `offlineBase`: where a remote client's downloads are stored (nil: no offline library; only the running app
     /// passes `OfflineStore.defaultBase`).
-    /// `defaults`: where the Library's view settings are remembered (UserDefaults unless given; memory only in
-    /// previews).
+    /// `defaults`: where the Library's view settings are remembered (nil: in memory only; only the running app passes
+    /// `.standard`, so no test or preview writes to this Mac's preferences).
     public init(client: APIClient = APIClient(), preview: Bool = false, gpuSource: (any GPUUtilizationSource)? = nil,
                 gpuHistory: [Double] = [], readerMemory: ReaderMemory? = nil,
                 remoteKeyStore: RemoteKeyStore = .standard, offlineBase: URL? = nil, defaults: UserDefaults? = nil) {
@@ -317,9 +321,8 @@ public final class AppState {
         self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : Self.gpuSource(for: client, statusGPU: statusGPU)),
                               history: gpuHistory)
         self.readerMemory = readerMemory ?? ReaderMemory(defaults: preview ? nil : .standard)
-        let libraryDefaults = defaults ?? (preview ? nil : .standard)
-        self.libraryDefaults = libraryDefaults
-        let view = LibraryViewSettings.load(libraryDefaults)
+        self.libraryDefaults = defaults
+        let view = LibraryViewSettings.load(defaults)
         libraryView = view
         libraryQuery = LibraryQuery(sort: view.sort)
         readerContinues = self.readerMemory.continuesToNextChapter
@@ -399,6 +402,8 @@ public final class AppState {
         libraryInfo = nil
         libraryFetchedAt = nil
         librarySelection = []
+        libraryCollection = .all   // its tags (or "Downloaded") may not be the new one's
+        libraryQuery = LibraryCollection.all.query(base: libraryQuery)
         importSteps = [:]
         tagSheet = nil
         queueSheetBookIDs = nil
@@ -796,6 +801,20 @@ public final class AppState {
         return libraryRows(query: query).count
     }
 
+    /// The sidebar's collections: the fixed ones, "Downloaded" when the app is remote, then the owner's tags.
+    public var libraryCollections: [LibraryCollection] {
+        LibraryCollection.list(tags: libraryInfo?.tags ?? [], remote: isRemote)
+    }
+
+    /// The sidebar's counts: what the Library lists for each collection before a search narrows it (the header's
+    /// total); offline, only the stored books.
+    public var libraryCollectionCounts: [LibraryCollection: Int] {
+        var base = libraryQuery
+        base.search = ""
+        return LibraryCollection.counts(of: libraryCollections, rows: libraryRows(query: LibraryQuery()), query: base,
+                                        downloaded: Set(downloadBadges.keys))
+    }
+
     /// Opens the Library on a sidebar collection, keeping the search and the sort. Selected items the collection
     /// hides leave the selection.
     public func selectCollection(_ collection: LibraryCollection) {
@@ -808,6 +827,15 @@ public final class AppState {
     public func showAllLibraryBooks() {
         libraryQuery.search = ""
         selectCollection(.all)
+    }
+
+    /// The cover-size slider's drag began or ended: each width shows as it changes, and the settings are saved once,
+    /// when the drag ends (not at every step).
+    public func libraryCoverSizeEditing(_ editing: Bool) {
+        coverSizeEditing = editing
+        guard !editing, libraryViewUnsaved else { return }
+        libraryViewUnsaved = false
+        libraryView.save(libraryDefaults)
     }
 
     /// Drops selected items the Library no longer shows (another collection or search, the other view, the Apple

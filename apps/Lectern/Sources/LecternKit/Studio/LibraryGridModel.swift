@@ -37,7 +37,7 @@ public enum LibraryCollection: Hashable, Identifiable, Sendable {
         case .finished: return "checkmark.circle"
         case .inQueue: return "list.number"
         case .needsAttention: return "exclamationmark.triangle"
-        case .done: return "waveform"
+        case .done: return "headphones"   // not Rendering's waveform: both show in the sidebar
         case .appleBooks: return "apple.logo"
         case .downloaded: return "arrow.down.circle"
         case .tag: return "tag"
@@ -73,6 +73,25 @@ public enum LibraryCollection: Hashable, Identifiable, Sendable {
     public static func list(tags: [String], remote: Bool) -> [LibraryCollection] {
         let fixed: [LibraryCollection] = [.all, .toRead, .reading, .finished, .inQueue, .needsAttention, .done, .appleBooks]
         return fixed + (remote ? [.downloaded] : []) + tags.map { .tag($0) }
+    }
+
+    /// One of the owner's tags (the sidebar's "Tags" section), not a fixed collection.
+    public var isTag: Bool {
+        if case .tag = self { return true }
+        return false
+    }
+
+    /// How many items each of `collections` holds: the rows its query (`query(base:)`) lets through, so a count is what
+    /// the Library lists for that collection. `rows`: everything the Library has before a filter (offline, only the
+    /// stored books); `downloaded`: the keys of the books stored for offline (the "Downloaded" collection).
+    public static func counts(of collections: [LibraryCollection], rows: [LibraryRow], query base: LibraryQuery,
+                              downloaded: Set<String> = []) -> [LibraryCollection: Int] {
+        var counts: [LibraryCollection: Int] = [:]
+        for collection in collections where counts[collection] == nil {
+            let query = collection.query(base: base)
+            counts[collection] = rows.filter { query.includes($0) && (!query.downloaded || downloaded.contains($0.id)) }.count
+        }
+        return counts
     }
 }
 

@@ -170,6 +170,28 @@ public struct LibraryQuery: Equatable, Sendable {
         !search.trimmingCharacters(in: .whitespaces).isEmpty || reading != .all || !tags.isEmpty || source != .all
             || render != .all || downloaded
     }
+
+    /// Whether `row` passes the search (title or author) and the filters. Not `downloaded`: which books are stored
+    /// is the caller's to say (`LibraryModel.rows`, `LibraryCollection.counts`).
+    public func includes(_ row: LibraryRow) -> Bool {
+        let item = row.item
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty, item.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil,
+           row.author.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil { return false }
+        guard reading.includes(item.status), source.includes(item) else { return false }
+        if !tags.isEmpty {
+            let carried = Set(item.tags.map { $0.lowercased() })
+            for tag in tags.map({ $0.lowercased() }) {
+                if tag == LibraryModel.autoDiscoveredTag.lowercased() ? !item.autoDiscovered : !carried.contains(tag) {
+                    return false
+                }
+            }
+        }
+        if render != .all {
+            guard let status = row.status, render.includes(status) else { return false }
+        }
+        return true
+    }
 }
 
 /// One row of the Library table: a library item, with its book and render status when it is in the Studio.
@@ -216,30 +238,17 @@ public enum LibraryModel {
         let booksByID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let known = Set(items.compactMap { $0.isListed ? nil : ($0.bookId ?? $0.key) })
         let all = items + books.filter { !known.contains($0.id) }.map(LibraryItem.init(book:))
-        let q = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let wanted = query.tags.map { $0.lowercased() }
         let rows = all.compactMap { item -> LibraryRow? in
-            let book = item.isListed ? nil : booksByID[item.bookId ?? item.key]
-            let author = item.author ?? book?.author ?? ""
-            if !q.isEmpty, item.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil,
-               author.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil { return nil }
-            guard query.reading.includes(item.status), query.source.includes(item) else { return nil }
             if let stored, !stored.contains(item.key) { return nil }
-            let tags = Set(item.tags.map { $0.lowercased() })
-            for tag in wanted {
-                if tag == autoDiscoveredTag.lowercased() ? !item.autoDiscovered : !tags.contains(tag) { return nil }
-            }
+            let book = item.isListed ? nil : booksByID[item.bookId ?? item.key]
             var status: LibraryStatus?
             var last = item.firstSeen ?? item.addedAt ?? 0
             if let book {
-                let s = LibraryStatus.of(book, jobs: jobs, queue: queue, hasTakes: !(takes[book.id] ?? []).isEmpty)
-                status = s
+                status = LibraryStatus.of(book, jobs: jobs, queue: queue, hasTakes: !(takes[book.id] ?? []).isEmpty)
                 last = book.updatedAt ?? HomeModel.lastActivity(of: book, takes: takes, jobs: jobs)
             }
-            if query.render != .all {
-                guard let status, query.render.includes(status) else { return nil }
-            }
-            return LibraryRow(item: item, book: book, status: status, lastActivity: last)
+            let row = LibraryRow(item: item, book: book, status: status, lastActivity: last)
+            return query.includes(row) ? row : nil
         }
         return sorted(rows, by: query.sort)
     }

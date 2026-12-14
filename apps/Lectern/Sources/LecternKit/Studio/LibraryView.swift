@@ -11,6 +11,8 @@ import SwiftUI
 public struct LibraryView: View {
     @Environment(AppState.self) private var state
     var importAction: () -> Void
+    /// The table is on screen: it is grouped by status only from then on (`table`).
+    @State private var tableShown = false
 
     public init(importAction: @escaping () -> Void) {
         self.importAction = importAction
@@ -108,7 +110,7 @@ public struct LibraryView: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    /// The covers' width (grid only), small to large.
+    /// The covers' width (grid only), small to large: the covers follow the drag, saved when it ends.
     private var coverSize: some View {
         @Bindable var state = state
         return Slider(value: $state.libraryView.coverWidth, in: LibraryViewSettings.coverWidthRange) {
@@ -117,6 +119,8 @@ public struct LibraryView: View {
             Image(systemName: "book.closed").font(.system(size: 9))
         } maximumValueLabel: {
             Image(systemName: "book.closed").font(.system(size: 14))
+        } onEditingChanged: { editing in
+            state.libraryCoverSizeEditing(editing)
         }
         .labelsHidden()
         .frame(width: 130)
@@ -243,7 +247,9 @@ public struct LibraryView: View {
             }
             .width(min: 100, ideal: 116)
         } rows: {
-            if state.libraryQuery.grouped {
+            // A table made with its sections already in it trips AppKit's "reentrant operation in its NSTableView
+            // delegate" warning; one that gets them once it shows doesn't.
+            if state.libraryQuery.grouped && tableShown {
                 ForEach(LibraryModel.groups(rows), id: \.status) { group in
                     Section("\(LibraryModel.groupTitle(group.status)) (\(group.rows.count))") {
                         ForEach(group.rows) { TableRow($0) }
@@ -254,6 +260,8 @@ public struct LibraryView: View {
             }
         }
         .tableStyle(.inset(alternatesRowBackgrounds: true))
+        .task { tableShown = true }
+        .onDisappear { tableShown = false }
         .contextMenu(forSelectionType: String.self) { ids in
             BookActionsMenu(bookIDs: rows.map(\.id).filter(ids.contains))
         } primaryAction: { ids in

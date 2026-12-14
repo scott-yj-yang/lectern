@@ -1,14 +1,45 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// What the sidebar selects.
+/// What the sidebar selects. `library` is the Library on All Books; `collection` is any other collection.
 enum SidebarItem: Hashable {
     case home, rendering, library
+    case collection(LibraryCollection)
     case book(String)
+
+    /// The row of a collection: All Books is the Library row.
+    static func of(_ collection: LibraryCollection) -> SidebarItem {
+        collection == .all ? .library : .collection(collection)
+    }
 }
 
-/// Home, Rendering (with a live badge), Library, then the books with covers and status badges;
-/// a drop target for EPUB/PDF files, and the service state at the bottom.
+extension AppState {
+    /// The sidebar row for what shows: the page, the Library's collection, or the selected book (which keeps the tab
+    /// you were on). Choosing a row opens it; a collection opens the Library filtered to it.
+    var sidebarSelection: SidebarItem? {
+        get {
+            switch page {
+            case .home: return .home
+            case .rendering: return .rendering
+            case .library: return .of(libraryCollection)
+            case .book: return selectedBookID.map(SidebarItem.book)
+            }
+        }
+        set {
+            switch newValue {
+            case .home?: goHome()
+            case .rendering?: goRendering()
+            case .library?: selectCollection(.all)
+            case .collection(let collection)?: selectCollection(collection)
+            case .book(let id)?: Task { await open(bookID: id) }
+            case nil: break
+            }
+        }
+    }
+}
+
+/// Home and Rendering (with a live badge); the Library's collections and the owner's tags, each with its count; then
+/// the books with covers and status badges; a drop target for EPUB/PDF files, and the service state at the bottom.
 public struct LibrarySidebar: View {
     @Environment(AppState.self) private var state
     var importAction: () -> Void
@@ -19,7 +50,10 @@ public struct LibrarySidebar: View {
     }
 
     public var body: some View {
-        List(selection: selection) {
+        @Bindable var state = state
+        let collections = state.libraryCollections
+        let counts = state.libraryCollectionCounts
+        List(selection: $state.sidebarSelection) {
             Label("Home", systemImage: "house")
                 .tag(SidebarItem.home)
                 .accessibilityHint("Your books, what to continue and recent activity")
@@ -27,10 +61,18 @@ public struct LibrarySidebar: View {
                 .badge(state.renderingBadge.map { Text($0) })
                 .tag(SidebarItem.rendering)
                 .accessibilityHint("What is rendering, the queue, GPU and history")
-            Label("Library", systemImage: "books.vertical")
-                .badge(libraryCount == 0 ? nil : Text("\(libraryCount)"))
-                .tag(SidebarItem.library)
-                .accessibilityHint("Every book in a table: status, chapters, queue and delete")
+            // The Library: All Books is the Library row (Go › Library); the others open it filtered.
+            Section("Library") {
+                ForEach(collections.filter { !$0.isTag }) { collection in
+                    CollectionRow(collection: collection, count: counts[collection] ?? 0).tag(SidebarItem.of(collection))
+                }
+            }
+            let tags = collections.filter(\.isTag)
+            if !tags.isEmpty {
+                Section("Tags") {
+                    ForEach(tags) { CollectionRow(collection: $0, count: counts[$0] ?? 0).tag(SidebarItem.of($0)) }
+                }
+            }
             Section("Books") {
                 // Not Finished or Abandoned ones (unless rendering or queued); books listed from Apple Books and
                 // never opened are on the Library page only.
@@ -42,7 +84,8 @@ public struct LibrarySidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // A bar, not an inset: with the collections the list runs under it, and a bar gets the scroll edge effect.
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 dropZone
                 SidebarStatus()
@@ -58,35 +101,9 @@ public struct LibrarySidebar: View {
         } isTargeted: { dropTargeted = $0 }
     }
 
-    /// Every library item: the Studio's books and those listed from Apple Books.
-    private var libraryCount: Int {
-        state.books.count + (state.libraryInfo?.items.filter(\.isListed).count ?? 0)
-    }
-
     /// Books with a render running or queued: they stay in the sidebar whatever their reading status.
     private var busyBookIDs: Set<String> {
         Set(state.jobs.values.filter { $0.kind == .render && $0.status.isActive }.compactMap(\.bookId))
-    }
-
-    /// The page showing, or the selected book (which keeps the tab you were on).
-    private var selection: Binding<SidebarItem?> {
-        Binding(get: {
-                    switch state.page {
-                    case .home: return .home
-                    case .rendering: return .rendering
-                    case .library: return .library
-                    case .book: return state.selectedBookID.map(SidebarItem.book)
-                    }
-                },
-                set: { item in
-                    switch item {
-                    case .home?: state.goHome()
-                    case .rendering?: state.goRendering()
-                    case .library?: state.goLibrary()
-                    case .book(let id)?: Task { await state.open(bookID: id) }
-                    case nil: break
-                    }
-                })
     }
 
     private var dropZone: some View {
@@ -106,6 +123,23 @@ public struct LibrarySidebar: View {
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(dropTargeted ? Tint.blue.opacity(0.12) : .clear))
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
             .strokeBorder(dropTargeted ? Tint.blue : .secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
+    }
+}
+
+/// A Library collection or a tag: its icon, name and how many items it holds (no count when it holds none).
+private struct CollectionRow: View {
+    var collection: LibraryCollection
+    var count: Int
+
+    var body: some View {
+        Label(collection.title, systemImage: collection.systemImage)
+            .badge(count)
+            .accessibilityHint(hint)
+    }
+
+    private var hint: String {
+        if collection == .all { return "Every book in the Studio and in Apple Books, as covers or a list" }
+        return collection.isTag ? "The books tagged \(collection.title)" : ""
     }
 }
 

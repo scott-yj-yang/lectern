@@ -65,6 +65,53 @@ struct LibraryGridModelTests {
         #expect(LibraryCollection.countText(shown: 0, total: 0) == "0")
     }
 
+    /// A sidebar count is how many rows the Library lists for that collection (`LibraryModel.rows` with the
+    /// collection's query), whatever the base query holds; offline, only the stored books count, in every collection.
+    @Test func collectionCountsMatchFilters() {
+        let info = PreviewData.libraryInfo
+        let jobs = PreviewData.allJobs + [PreviewData.renderJob]
+        let takes = [PreviewData.bookID: PreviewData.takes]
+        let collections = LibraryCollection.list(tags: info.tags, remote: true)
+        let stored: Set = [PreviewData.bookID, PreviewData.thirdBook.id, PreviewData.steepBook.id]
+        func rows(_ query: LibraryQuery, downloaded: Set<String>?) -> [LibraryRow] {
+            LibraryModel.rows(items: info.items, books: PreviewData.books, jobs: jobs, queue: PreviewData.queue,
+                              takes: takes, query: query, downloaded: downloaded)
+        }
+        for base in [LibraryQuery(sort: .title, grouped: true), LibraryQuery(search: "muir"),
+                     LibraryQuery(reading: .finished, tags: ["Short"], render: .done)] {
+            // Online: every item; "Downloaded" holds the stored books.
+            let online = LibraryCollection.counts(of: collections, rows: rows(LibraryQuery(), downloaded: nil), query: base,
+                                                  downloaded: stored)
+            #expect(Set(online.keys) == Set(collections))
+            for collection in collections {
+                let q = collection.query(base: base)
+                #expect(online[collection] == rows(q, downloaded: q.downloaded ? stored : nil).count, "\(collection.title)")
+            }
+            // Offline (the page's rows are the stored books): every collection counts those only.
+            let offline = LibraryCollection.counts(of: collections, rows: rows(LibraryQuery(), downloaded: stored),
+                                                   query: base, downloaded: stored)
+            for collection in collections {
+                #expect(offline[collection] == rows(collection.query(base: base), downloaded: stored).count,
+                        "offline \(collection.title)")
+            }
+        }
+        // The demo library is varied enough that a wrong filter shows in a count.
+        let counts = LibraryCollection.counts(of: collections, rows: rows(LibraryQuery(), downloaded: nil),
+                                              query: LibraryQuery(), downloaded: stored)
+        #expect(counts[.all] == 12 && counts[.toRead] == 3 && counts[.reading] == 1 && counts[.finished] == 2)
+        #expect(counts[.appleBooks] == 4 && counts[.downloaded] == 3 && counts[.tag("Travel")] == 3)
+        #expect(counts[.tag("travel")] == nil)   // only the collections asked for
+        let offline = LibraryCollection.counts(of: collections, rows: rows(LibraryQuery(), downloaded: stored),
+                                               query: LibraryQuery(), downloaded: stored)
+        #expect(offline[.all] == 3 && offline[.appleBooks] == 0 && offline[.tag("Travel")] == 1)
+    }
+
+    @Test func tagCollectionsAreTheTags() {
+        #expect(LibraryCollection.tag("Travel").isTag)
+        let fixed = LibraryCollection.list(tags: [], remote: true)
+        #expect(fixed.filter(\.isTag).isEmpty)
+    }
+
     @Test func collectionQueryReplacesTheBaseFilters() {
         let base = LibraryQuery(reading: .finished, tags: ["x"], source: .imported, render: .done, downloaded: true)
         let q = LibraryCollection.reading.query(base: base)
@@ -330,12 +377,13 @@ struct LibraryPageStateTests {
         #expect(state.libraryQuery == LibraryCollection.toRead.query(base: LibraryQuery()))
         #expect(state.librarySelection == [PreviewData.waldenKey])
 
-        state.librarySelection = [PreviewData.bookID, PreviewData.waldenKey, PreviewData.beagleKey]
+        // Travels in Alaska is rendered (Done); The Yosemite is still rendering.
+        let all: Set = [PreviewData.bookID, PreviewData.thirdBook.id, PreviewData.waldenKey, PreviewData.beagleKey]
+        state.librarySelection = all
         state.selectCollection(.all)
-        #expect(state.librarySelection == [PreviewData.bookID, PreviewData.waldenKey, PreviewData.beagleKey])
-        state.selectCollection(.done)   // books only: every listed title leaves
-        #expect(!state.librarySelection.contains(PreviewData.waldenKey))
-        #expect(!state.librarySelection.contains(PreviewData.beagleKey))
+        #expect(state.librarySelection == all)
+        state.selectCollection(.done)   // books only: every listed title leaves, and the books not done
+        #expect(state.librarySelection == [PreviewData.thirdBook.id])
         state.selectCollection(.appleBooks)
         #expect(state.libraryRows.allSatisfy { $0.item.isListed })
         #expect(!state.libraryRows.contains { $0.id == PreviewData.secondBook.id })   // imported from Apple Books
@@ -422,6 +470,101 @@ struct LibraryPageStateTests {
         let preview = AppState(preview: true)
         preview.libraryView.mode = .list
         #expect(AppState(preview: true).libraryView.mode == .grid)
+    }
+
+    /// The sidebar's collections and their counts: each count is what the Library lists for that collection before a
+    /// search (the header's total), on this Mac, from another Mac ("Downloaded" too) and offline (stored books only).
+    @Test(arguments: ["local", "remote", "offline"])
+    func sidebarCountsMatchThePage(_ mode: String) {
+        let state = switch mode {
+        case "local": PreviewData.appState()
+        case "remote": PreviewData.appState(remote: true)
+        default: PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true)
+        }
+        #expect(state.isOffline == (mode == "offline"))
+        let tags = state.libraryInfo?.tags ?? []
+        #expect(state.libraryCollections == LibraryCollection.list(tags: tags, remote: mode != "local"))
+        let counts = state.libraryCollectionCounts
+        state.libraryQuery.search = "Steep"   // the sidebar counts the collection, not the search
+        #expect(state.libraryCollectionCounts == counts)
+        for collection in state.libraryCollections {
+            state.selectCollection(collection)
+            #expect(counts[collection] == state.libraryCollectionTotal, "\(mode) \(collection.title)")
+        }
+        if mode == "offline" { #expect(counts[.all] == state.downloadBadges.count) }
+    }
+
+    /// The sidebar highlights the collection showing (All Books is the Library row) and opens the one picked; the
+    /// other rows are the pages and the selected book.
+    @Test func sidebarFollowsTheCollection() {
+        let state = PreviewData.appState()
+        state.goHome()
+        #expect(state.sidebarSelection == .home)
+        state.sidebarSelection = .collection(.toRead)
+        #expect(state.page == .library && state.libraryCollection == .toRead)
+        #expect(state.sidebarSelection == .collection(.toRead))
+        state.sidebarSelection = .library
+        #expect(state.page == .library && state.libraryCollection == .all && state.sidebarSelection == .library)
+        state.selectCollection(.tag("Travel"))
+        #expect(state.sidebarSelection == .collection(.tag("Travel")))
+        state.sidebarSelection = .collection(.all)   // the Library row's own collection
+        #expect(state.libraryCollection == .all && state.sidebarSelection == .library)
+        state.selectCollection(.done)
+        state.sidebarSelection = .rendering
+        #expect(state.page == .rendering && state.sidebarSelection == .rendering)
+        state.goLibrary()   // Go › Library: the collection last shown
+        #expect(state.sidebarSelection == .collection(.done))
+        state.page = .book
+        #expect(state.sidebarSelection == .book(PreviewData.bookID))
+        state.sidebarSelection = nil   // nothing chosen: what shows stays
+        #expect(state.page == .book)
+        #expect(SidebarItem.of(.all) == .library && SidebarItem.of(.done) == .collection(.done))
+    }
+
+    /// Another Studio has other books and tags: its Library opens on All Books with nothing selected.
+    @Test func connectingElsewhereOpensAllBooks() {
+        let state = PreviewData.appState()
+        state.selectCollection(.tag("Travel"))
+        state.librarySelection = [PreviewData.thirdBook.id]
+        state.adopt(localClient(StubServer()))
+        #expect(state.libraryCollection == .all)
+        #expect(state.libraryQuery == LibraryCollection.all.query(base: state.libraryQuery))
+        #expect(state.libraryQuery.tags.isEmpty && state.librarySelection.isEmpty)
+    }
+
+    /// Only the app remembers the Library's view (it passes the standard defaults): any other AppState given none keeps
+    /// it in memory, preview or not, so no test can write to ~/Library/Preferences.
+    @Test func memoryOnlyUnlessDefaultsAreGiven() {
+        #expect(AppState(client: localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil)).libraryDefaults == nil)
+        #expect(AppState(preview: true).libraryDefaults == nil)
+        withTestDefaults { defaults in
+            let state = AppState(client: localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil),
+                                 defaults: defaults)
+            #expect(state.libraryDefaults === defaults)
+        }
+    }
+
+    /// Dragging the cover-size slider resizes the covers at each step and saves once, when the drag ends; anything
+    /// else is saved at once.
+    @Test func coverSizeIsSavedWhenTheDragEnds() {
+        withTestDefaults { defaults in
+            let state = AppState(preview: true, defaults: defaults)
+            state.libraryCoverSizeEditing(true)
+            state.libraryView.coverWidth = 170
+            state.libraryView.coverWidth = 190
+            #expect(state.libraryView.coverWidth == 190)
+            #expect(defaults.object(forKey: "library.coverWidth") == nil)
+            state.libraryCoverSizeEditing(false)
+            #expect(LibraryViewSettings.load(defaults).coverWidth == 190)
+
+            state.libraryCoverSizeEditing(true)   // a click that moves nothing writes nothing
+            defaults.removeObject(forKey: "library.coverWidth")
+            state.libraryCoverSizeEditing(false)
+            #expect(defaults.object(forKey: "library.coverWidth") == nil)
+
+            state.libraryView.mode = .list
+            #expect(LibraryViewSettings.load(defaults).mode == .list)
+        }
     }
 
     /// Offline (remote, Studio unreachable) every collection holds only the stored books.
