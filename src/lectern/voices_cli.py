@@ -13,6 +13,7 @@ Logs carry ids, seeds and counts only."""
 from __future__ import annotations
 
 import argparse
+import html
 import io
 import json
 import logging
@@ -275,6 +276,86 @@ def studio_busy(service: Service) -> bool:
     return False
 
 
+# ---- listening and keeping ---------------------------------------------------------------
+
+BAND_TITLES = (("lower", "Lower pitch (often heard as male)"),
+               ("middle", "Middle pitch (often heard as androgynous)"),
+               ("higher", "Higher pitch (often heard as female)"),
+               ("unknown", "Pitch not measured"))
+GROUPS = ("male", "female", "non-binary")
+
+
+def render_page(store: CandidateStore) -> str:
+    """A plain local page: the usable candidates by measured pitch band, each with a player and its measures."""
+    usable = [r for r in store.records.values() if r.get("status") == "candidate"]
+    parts = ["<!DOCTYPE html>", '<html lang="en"><head><meta charset="utf-8"><title>Lectern voice candidates</title>',
+             "<style>body{font:15px/1.45 -apple-system,system-ui,sans-serif;max-width:60rem;margin:2rem auto;"
+             "padding:0 1rem}h2{margin-top:2rem}.c{display:grid;grid-template-columns:6rem 18rem 1fr;gap:.75rem;"
+             "align-items:center;padding:.4rem 0;border-bottom:1px solid #ddd}.m{color:#555;font-size:13px}"
+             "code{font-size:13px}</style></head><body>",
+             "<h1>Voice candidates</h1>",
+             f"<p>{len(usable)} usable takes of the reference passage, grouped by measured pitch. The groups are only a "
+             "guide: listen, then keep a voice with <code>lectern voices add ID --group male|female|non-binary</code> "
+             "and <code>lectern restart</code>.</p>"]
+    for band, title in BAND_TITLES:
+        rows = sorted((r for r in usable if r.get("band", "unknown") == band), key=lambda r: r.get("f0_hz") or 0)
+        if not rows:
+            continue
+        parts.append(f"<h2>{title} · {len(rows)}</h2>")
+        for r in rows:
+            f0 = f"{r['f0_hz']:.0f} Hz" if r.get("f0_hz") else "? Hz"
+            how = "Drama 3 seed" if r["method"] == "drama" else "Qwen description, re-voiced" if r.get("revoice_seed") is not None else "Qwen description"
+            desc = f"<br>{html.escape(r['description'])}" if r.get("description") else ""
+            parts.append(
+                f'<div class="c"><code>{html.escape(r["id"])}</code>'
+                f'<audio controls preload="none" src="{html.escape(r["file"])}"></audio>'
+                f'<div class="m">{f0} · {r.get("wpm", "?")} wpm · {r.get("rms_dbfs", "?")} dBFS · '
+                f'12–16 kHz {r.get("hf_12_16_db", "?")} dB · {how}{desc}</div></div>')
+    parts.append("</body></html>")
+    return "\n".join(parts)
+
+
+def _toml_str(value: str) -> str:
+    return json.dumps(value, ensure_ascii=False)   # a JSON string is a valid TOML basic string
+
+
+def add_voice(store: CandidateStore, cid: str, group: str, label: str | None, *, designed_dir: Path,
+              local_toml: Path, ref_text: str) -> str:
+    """Keep a usable candidate as the Drama 3 voice `drama3-<id>`: its take and transcript copied to `designed_dir`
+    (0600), and a `[voices.…]` block appended to `local_toml` (git-ignored). The owner names the group."""
+    if group not in GROUPS:
+        raise ValueError(f"group must be one of {', '.join(GROUPS)}")
+    rec = store.records.get(cid)
+    if rec is None:
+        raise ValueError(f"no candidate {cid}")
+    if rec.get("status") != "candidate":
+        raise ValueError(f"{cid} isn't usable ({rec.get('status')})")
+    vid = f"drama3-{cid}"
+    existing = tomllib.loads(local_toml.read_text()).get("voices", {}) if local_toml.exists() else {}
+    if vid in existing:
+        raise ValueError(f"{vid} is already added")
+    designed_dir = Path(designed_dir)
+    designed_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(designed_dir, 0o700)
+    wav, txt = designed_dir / f"{cid}.wav", designed_dir / f"{cid}.txt"
+    _write_private(wav, (store.folder / rec["file"]).read_bytes())
+    _write_private(txt, (ref_text.strip() + "\n").encode())
+
+    def where(p: Path) -> str:
+        return str(p.relative_to(PROJECT_ROOT)) if p.is_relative_to(PROJECT_ROOT) else str(p)
+
+    label = label or f"Drama 3 · {cid} ({group}{', designed' if rec['method'] == 'qwen' else ''})"
+    block = (f"\n[voices.{vid}]\nmodel = {_toml_str(DRAMA)}\nlabel = {_toml_str(label)}\n"
+             f"ref_audio = {_toml_str(where(wav))}\nref_text_file = {_toml_str(where(txt))}\n"
+             f"# {rec['method']} {cid}: {rec.get('f0_hz')} Hz, {rec.get('wpm')} wpm; group chosen by ear: {group}\n")
+    head = "" if local_toml.exists() else ("# Voices made on this Mac with `lectern voices add` (git-ignored). "
+                                          "Loaded after voices.toml; `lectern restart` to use them.\n")
+    with open(local_toml, "a") as f:
+        f.write(head + block)
+    log.info("voices: added %s", vid)
+    return vid
+
+
 # ---- the command -------------------------------------------------------------------------
 
 def add_parsers(sp) -> None:
@@ -292,6 +373,11 @@ def add_parsers(sp) -> None:
     i.add_argument("--json", action="store_true")
     ls = sp.add_parser("list", help="the candidates and their measures")
     ls.add_argument("--json", action="store_true")
+    sp.add_parser("page", help="write the listening page (voices/candidates/index.html)")
+    k = sp.add_parser("add", help="keep a candidate as a voice: lectern voices add ID --group male|female|non-binary")
+    k.add_argument("id")
+    k.add_argument("--group", choices=GROUPS, required=True)
+    k.add_argument("--label")
 
 
 def _err(message: str) -> int:
@@ -319,6 +405,22 @@ def run(a, *, settings: Settings | None = None, service: Service | None = None,
         else:
             for rec in rows:
                 print(_line(rec))
+        return 0
+    if cmd == "page":
+        if not store.records:
+            return _err("no candidates yet: `lectern voices design --method drama --count 12` first")
+        store.ensure()
+        page = store.folder / "index.html"
+        _write_private(page, render_page(store).encode())
+        print(page)
+        return 0
+    if cmd == "add":
+        try:
+            vid = add_voice(store, a.id, a.group, a.label, designed_dir=expand_path("voices/designed"),
+                            local_toml=settings.config_dir / "voices.local.toml", ref_text=PASSAGE_FILE.read_text())
+        except ValueError as e:
+            return _err(str(e))
+        print(f"added {vid}: `lectern restart` to use it")
         return 0
     out = (lambda s: None) if getattr(a, "json", False) else print
     text = PASSAGE_FILE.read_text().strip()

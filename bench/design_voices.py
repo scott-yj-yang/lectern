@@ -1,4 +1,7 @@
-"""Create new synthetic Drama 3 reference voices at the codec's full 44.1 kHz.
+"""Superseded by `lectern voices design` (src/lectern/voices_cli.py), which adds Qwen VoiceDesign descriptions,
+pitch measures, a listening page and `lectern voices add`. Kept for the record of how voices 2008/2009/2005 were made.
+
+Create new synthetic Drama 3 reference voices at the codec's full 44.1 kHz.
 
 Each seed yields a no-reference take in which Drama 3 picks the voice itself. A take is kept
 only if Whisper's transcript matches the passage exactly (a reference needs an exact

@@ -16,14 +16,31 @@ Instruction used:
 > scientific book. Even, natural intonation, relaxed breathing, no dramatic emotion.
 
 ## Drama 3 voices 2008, 2009, 2005
-Made with Drama 3 itself (`bench/design_voices.py`): with no reference, Drama 3 picks a voice
-on its own, a different one per random seed. Twelve takes of the narrator passage were
-generated at 44.1 kHz; all twelve transcribed exactly (Whisper WER 0); three were rejected
-(two slower than 120 words/min, one with background sound). You chose 2008 (female, ~215 Hz),
-2009 (male, ~127 Hz) and 2005 (male, ~159 Hz). In separate sentence requests their pitch stays
-within 4–9% of the reference. The other candidates stay in `drama3-candidates/` (git-ignored).
-To make more: `.venv/bin/python bench/design_voices.py --seeds 12 --first-seed 3000`, listen,
-then add a `[voices.…]` block like the existing ones and `lectern restart`.
+Made with Drama 3 itself: with no reference, Drama 3 picks a voice on its own, a different one per random seed.
+Twelve takes of the narrator passage were generated at 44.1 kHz; all twelve transcribed exactly (Whisper WER 0); three
+were rejected (two slower than 120 words/min, one with background sound). You chose 2008 (female, ~215 Hz), 2009
+(male, ~127 Hz) and 2005 (male, ~159 Hz). In separate sentence requests their pitch stays within 4–9% of the
+reference. The other candidates stay in `drama3-candidates/` (git-ignored).
+
+## More voices: `lectern voices`
+Two ways to make a voice, both ending in a 44.1 kHz Drama 3 reference of the narrator passage (`narrator.txt`):
+
+- **Drama 3 seeds:** `lectern voices design --method drama --count 50 --first-seed 3000`. Drama 3 picks a voice per
+  seed.
+- **A description:** `lectern voices design --method qwen --describe "A warm, mid-pitched voice in its thirties, …"`
+  (or `--descriptions FILE` with `descriptions = ["…", "…"]`). Qwen3-TTS VoiceDesign (Apache-2.0, pinned in
+  `config/models.toml`) makes the voice at 24 kHz; Drama 3 then reads the passage in that voice at 44.1 kHz (up to
+  three tries), and that take is the reference (`--no-revoice` keeps the 24 kHz take).
+
+Every take must transcribe exactly (the Studio's Whisper), read at 120–185 words a minute and not clip; its pitch,
+pace, level and 12–16 kHz energy are recorded in `candidates/candidates.json`. The tool refuses while the Studio is
+rendering (pause or wait), and its jobs always let Zotero's requests go first.
+
+Then `lectern voices page` writes `candidates/index.html`: the usable takes grouped by measured pitch (lower, middle,
+higher — only a guide; voice 2005, heard as male, measures about 159 Hz). Keep one with
+`lectern voices add d3012 --group female` (or `male`, `non-binary`; `--label "…"` to name it): its take goes to
+`designed/` and a `[voices.drama3-d3012]` block to `config/voices.local.toml`, which is git-ignored, so new voices stay on
+this Mac. `lectern restart`, and it is in the voice menus. `lectern voices import` brings in the first round's takes.
 
 ## Using your own voice
 The Fish Audio Community License (§IV(b)) forbids imitating an identifiable person without

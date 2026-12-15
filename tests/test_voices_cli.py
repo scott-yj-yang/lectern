@@ -170,3 +170,60 @@ def test_list_json(settings, tmp_path, capsys):
     assert vc.run(_args(voices_cmd="list", json=True), settings=settings, service=FakeService()) == 0
     listed = json.loads(capsys.readouterr().out)
     assert [c["id"] for c in listed["candidates"]] == ["d3000"]
+
+
+def _three_bands(store):
+    for seed, f0 in ((3000, 120), (3001, 170), (3002, 220)):
+        vc.design_drama(FakeService(f0=f0), store, Transcripts(), PASSAGE, [seed])
+    vc.design_drama(FakeService(f0=170), store, Transcripts(WRONG), PASSAGE, [3003])          # rejected
+    vc.design_qwen(FakeService(f0=230), store, Transcripts(), PASSAGE, ["<script>alert(1)</script> a bright voice"],
+                   seeds_per=1)
+
+
+def test_page_groups_by_pitch_band(store):
+    _three_bands(store)
+    page = vc.render_page(store)
+    heads = [page.index(h) for h in ("Lower pitch", "Middle pitch", "Higher pitch")]
+    assert heads == sorted(heads)
+    assert page.index('src="d3000.wav"') < heads[1] < page.index('src="d3001.wav"') < heads[2] < page.index('src="d3002.wav"')
+    assert "d3003" not in page and 'src="q0001.wav"' in page
+    assert "&lt;script&gt;" in page and "<script>alert" not in page
+    assert "guide" in page and "lectern voices add" in page
+
+
+def test_add_copies_and_appends_a_voice(settings, store, tmp_path):
+    from lectern.config import load_settings
+
+    _three_bands(store)
+    local = settings.config_dir / "voices.local.toml"
+    designed = tmp_path / "designed"
+    vid = vc.add_voice(store, "d3002", "female", None, designed_dir=designed, local_toml=local, ref_text=PASSAGE)
+    assert vid == "drama3-d3002"
+    for f in (designed / "d3002.wav", designed / "d3002.txt"):
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    assert stat.S_IMODE(designed.stat().st_mode) == 0o700
+    v = load_settings(settings.config_dir).voices[vid]
+    assert (v.label, v.model, v.ref_audio, v.ref_text) == ("Drama 3 · d3002 (female)", "drama3-bf16",
+                                                            designed / "d3002.wav", PASSAGE)
+    q = vc.add_voice(store, "q0001", "non-binary", None, designed_dir=designed, local_toml=local, ref_text=PASSAGE)
+    assert load_settings(settings.config_dir).voices[q].label == "Drama 3 · q0001 (non-binary, designed)"
+    named = vc.add_voice(store, "d3000", "male", 'Low "Baritone"', designed_dir=designed, local_toml=local,
+                         ref_text=PASSAGE)
+    assert load_settings(settings.config_dir).voices[named].label == 'Low "Baritone"'
+
+
+def test_add_refuses_twice_and_refuses_unusable(settings, store, tmp_path):
+    _three_bands(store)
+    local = settings.config_dir / "voices.local.toml"
+    kw = {"designed_dir": tmp_path / "designed", "local_toml": local, "ref_text": PASSAGE}
+    vc.add_voice(store, "d3001", "non-binary", None, **kw)
+    before = local.read_text()
+    with pytest.raises(ValueError, match="already"):
+        vc.add_voice(store, "d3001", "male", None, **kw)
+    with pytest.raises(ValueError, match="usable"):
+        vc.add_voice(store, "d3003", "male", None, **kw)
+    with pytest.raises(ValueError, match="no candidate"):
+        vc.add_voice(store, "d9999", "male", None, **kw)
+    with pytest.raises(ValueError, match="group"):
+        vc.add_voice(store, "d3000", "baritone", None, **kw)
+    assert local.read_text() == before
