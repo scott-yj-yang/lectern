@@ -280,7 +280,7 @@ struct LibraryGrid: View {
 /// responder chain answered `selectAll:`, `onCommand` included). So while the covers have focus (`active`), a local
 /// monitor, which sees events before the menu does, takes ⌘A when it is for their window and leaves every other key
 /// and window alone.
-@MainActor private final class SelectAllKey {
+@MainActor final class SelectAllKey {
     weak var window: NSWindow?
     var active = false
     var action: () -> Void = {}
@@ -297,14 +297,19 @@ struct LibraryGrid: View {
     }
 
     private func take(windowNumber: Int) -> Bool {
-        guard active, let window, window.windowNumber == windowNumber else { return false }
+        guard let window,
+              LibraryGridSelection.takesSelectAll(coversFocused: active, ownWindow: window.windowNumber == windowNumber,
+                                                  editingText: window.firstResponder is NSText)
+        else { return false }
         action()
         return true
     }
 
+    /// Removes the monitor and lets go of the action: it holds the grid, which holds this helper.
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        action = {}
     }
 }
 
@@ -477,6 +482,12 @@ extension LibraryGridSelection {
     static func isSelectAll(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, event.charactersIgnoringModifiers?.lowercased() == "a" else { return false }
         return event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
+    }
+
+    /// Whether the covers take a ⌘A: only while they have focus, for their own window, and with no text being edited
+    /// there (a text field's editor is first responder: the search field keeps ⌘A for its text).
+    static func takesSelectAll(coversFocused: Bool, ownWindow: Bool, editingText: Bool) -> Bool {
+        coversFocused && ownWindow && !editingText
     }
 
     /// An arrow key as the grid takes it: the move, and whether ⇧ extends the selection. Nil for any other key, and for

@@ -78,7 +78,8 @@ yet, and their tiny covers bury the books the owner is looking for.
   - the arrow keys move the selection between covers as they are laid out: left and right through the display
     order, up and down by one row (the column count is the grid's current one; each shelf starts a row);
   - ⇧ plus an arrow key extends the selection from the anchor, as ⇧-click does;
-  - ⌘A selects every cover shown; Return opens the selected book when exactly one is selected; Escape clears the
+  - ⌘A selects every cover shown (only while the covers have focus and no text is being edited in their window, so
+    the search field keeps ⌘A for its own text); Return opens the selected book when exactly one is selected; Escape clears the
     selection;
   - the row moved to scrolls into view.
 
@@ -101,6 +102,9 @@ Under **Library**, the sidebar lists collections, each with a count. In order:
 7. Done
 8. In Apple Books
 9. Downloaded, shown only when the app is remote
+
+Offline (remote, not reachable), the covers show no render state, so In the Queue, Needs Attention and Done leave the
+sidebar; if one of them was showing, the Library shows All Books.
 
 Then the owner's **tags**, one row each, under a "Tags" heading.
 
@@ -137,13 +141,15 @@ tests use `withTestDefaults`. The selected collection is not remembered: the Lib
 - **Logic in testable types in `LecternKit`**, with Swift Testing tests: collections → query, shelves, badges,
   range selection, settings load and save. The views stay thin.
 - **No service change.** No new `/studio` field.
-- **Offline (remote, not reachable):** the grid shows the stored books only, as the table does today.
+- **Offline (remote, not reachable):** the grid shows the stored books only, as the table does today, and the
+  collections made of render states leave the sidebar (section 3).
 - **Screenshots:** regenerate with `--demo --snapshot`, archive the superseded `studio-library-*` images in
   `results/app/_archive/`, then run `scripts/readme-images.sh`. Window snapshots can't draw the sidebar: collections
   are checked by model tests and a snapshot of the filtered page.
 - **Performance:** a lazy stack of rows (`LazyVStack`, each row as many covers as the grid's columns), with covers
-  loaded as cards appear (today's `loadCover` path). It started as `LazyVGrid`s, one per shelf; an arrow key couldn't
-  scroll to a cover such a nested grid hadn't drawn yet, while the stack's rows can be scrolled to. Hypothesis: 55 items
+  loaded as cards appear (today's `loadCover` path). It started as `LazyVGrid`s, one per shelf. In one snapshot run, an arrow
+  key didn't scroll to a cover such a nested grid hadn't drawn yet, while the stack's rows can be scrolled to.
+  Hypothesis: the nested lazy grids hadn't made the undrawn cover's id known to the scroll view. Not isolated further. Hypothesis: 55 items
   is far below any problem. The demo data gets enough Apple Books titles to fill both shelves; anything slow shows up
   there.
 

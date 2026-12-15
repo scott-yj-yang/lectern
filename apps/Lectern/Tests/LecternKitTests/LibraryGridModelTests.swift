@@ -458,6 +458,30 @@ struct LibraryGridModelTests {
         #expect(!LibraryGridSelection.isSelectAll(try key("a", .command, .keyUp)))
     }
 
+    /// ⌘A goes to the covers only while they have focus, in their own window, with no text being edited there (the
+    /// search field keeps ⌘A for its own text even if the covers' focus flag lags behind).
+    @Test func theCoversTakeSelectAllOnlyWhenNoTextIsBeingEdited() {
+        #expect(LibraryGridSelection.takesSelectAll(coversFocused: true, ownWindow: true, editingText: false))
+        #expect(!LibraryGridSelection.takesSelectAll(coversFocused: true, ownWindow: true, editingText: true))
+        #expect(!LibraryGridSelection.takesSelectAll(coversFocused: false, ownWindow: true, editingText: false))
+        #expect(!LibraryGridSelection.takesSelectAll(coversFocused: true, ownWindow: false, editingText: false))
+    }
+
+    /// Once stopped, the ⌘A helper lets go of its action (which holds the grid), so the two don't keep each other alive.
+    @MainActor @Test func aStoppedSelectAllKeyLetsGoOfItsAction() {
+        final class Held {}
+        weak var held: Held?
+        let key = SelectAllKey()
+        do {
+            let object = Held()
+            held = object
+            key.action = { _ = object }
+        }
+        #expect(held != nil)
+        key.stop()
+        #expect(held == nil)
+    }
+
     /// The shelves the arrows move over: the ones shown, in display order.
     @Test func visibleShelvesAreTheOnesShown() {
         let shelves = LibraryShelves.split([Self.row("a"), Self.row("d1", listed: true), Self.row("b")])
