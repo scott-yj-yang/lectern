@@ -194,6 +194,20 @@ def test_design_voice_with_a_description(client):
     assert client.post("/admin/design-voice", json={**body, "model": "nope"}).status_code == 400
 
 
+def test_a_design_take_that_waits_too_long_says_timeout(client, monkeypatch):
+    """Batch work waits out OpenReader's hold-off; past DESIGN_TIMEOUT_S the caller gets a 504 it can retry (the CLI
+    does, once), not a bare 500."""
+    import time
+
+    import lectern.app as app_mod
+
+    monkeypatch.setattr(app_mod, "DESIGN_TIMEOUT_S", 0.05)
+    quick = FakeEngine.design
+    monkeypatch.setattr(FakeEngine, "design", lambda self, *a, **k: time.sleep(0.3) or quick(self, *a, **k))
+    r = client.post("/admin/design-voice", json={"text": DESIGN_TEXT, "seed": 7})
+    assert r.status_code == 504 and r.json()["error"]["code"] == "timeout"
+
+
 def _candidate_dir(settings, tmp_path):
     folder = tmp_path / "candidates"
     folder.mkdir()

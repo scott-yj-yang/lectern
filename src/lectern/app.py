@@ -518,6 +518,9 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
             audio, sr = await await_job(job, timeout=DESIGN_TIMEOUT_S)
         except QueueFull as exc:
             raise APIError(503, str(exc), type_="server_error")
+        except TimeoutError:   # still waiting behind OpenReader: say so, so `lectern voices` can ask again
+            raise APIError(504, "The take is still waiting for the service; try again.", type_="server_error",
+                           code="timeout")
         audio = audiolib.trim_silence(audio, sr, 60, 250)
         data = await asyncio.to_thread(audiolib.encode, audio, sr, "wav")
         return Response(data, media_type="audio/wav", headers={"X-ATTS-Audio-Seconds": f"{len(audio) / sr:.3f}", "X-ATTS-Sample-Rate": str(sr)})

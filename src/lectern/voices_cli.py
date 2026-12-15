@@ -77,7 +77,7 @@ class HttpService:
                 message = json.loads(raw)["error"]["message"]
             except Exception:
                 message = raw[:200].decode(errors="replace")
-            raise ServiceError(e.code, message) from None
+            raise ServiceError(e.code, message, timed_out=e.code == 504) from None   # 504: the service waited too
         except TimeoutError:
             raise ServiceError(0, "timed out", timed_out=True) from None
         except (urllib.error.URLError, ConnectionError) as e:
@@ -242,13 +242,15 @@ def design_qwen(service: Service, store: CandidateStore, transcribe: Transcribe,
 
 
 def import_old(store: CandidateStore, transcribe: Transcribe, folder: Path, text: str,
-               out: Callable[[str], None] = lambda s: None) -> list[str]:
+               out: Callable[[str], None] = lambda s: None, in_use: Iterable[str] = ()) -> list[str]:
     """The first round's takes (`voices/drama3-candidates/seedNNNN.wav`), measured and recorded as `dNNNN`; the ones
-    that round rejected (`rejected-*`) are left out."""
+    that round rejected (`rejected-*`) are left out, and so are those already kept as voices (`drama3-NNNN` in
+    `in_use`)."""
     store.ensure()
+    in_use = set(in_use)
     made = []
     for f in sorted(Path(folder).glob("seed*.wav")):
-        if not f.stem[4:].isdigit():
+        if not f.stem[4:].isdigit() or f"drama3-{int(f.stem[4:])}" in in_use:
             continue
         cid = f"d{int(f.stem[4:])}"
         if cid in store.records:
@@ -266,12 +268,19 @@ def import_old(store: CandidateStore, transcribe: Transcribe, folder: Path, text
     return made
 
 
+QUEUE_KINDS = ("render", "calibrate")   # what holding the queue stops (studio.jobs.QUEUE_KINDS); takes still run
+
+
 def studio_busy(service: Service) -> bool:
-    """A Studio render or take is running or queued (a held one doesn't count): making voices then would wait behind
-    it, or meet the LLM's phase (invariant 2)."""
+    """A Studio render or take is running or would run: making voices then would wait behind it, or meet the LLM's
+    phase (invariant 2). A held queue's renders don't count: only the one that was running says "held", so the
+    queue's own `held` flag decides for the rest."""
+    held = bool(service.get_json("/studio/queue").get("held"))
     for job in service.get_json("/studio/jobs").get("jobs", []):
         status = job.get("status")
-        if status in BUSY or (status == "queued" and job.get("pause_reason") != "held"):
+        if status in BUSY:
+            return True
+        if status == "queued" and job.get("pause_reason") != "held" and not (held and job.get("kind") in QUEUE_KINDS):
             return True
     return False
 
@@ -316,13 +325,15 @@ def render_page(store: CandidateStore) -> str:
 
 
 def _toml_str(value: str) -> str:
-    return json.dumps(value, ensure_ascii=False)   # a JSON string is a valid TOML basic string
+    # A JSON string is a TOML basic string, except that TOML also forbids a raw DEL.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def add_voice(store: CandidateStore, cid: str, group: str, label: str | None, *, designed_dir: Path,
-              local_toml: Path, ref_text: str) -> str:
+              local_toml: Path, ref_text: str, in_use: Iterable[str] = ()) -> str:
     """Keep a usable candidate as the Drama 3 voice `drama3-<id>`: its take and transcript copied to `designed_dir`
-    (0600), and a `[voices.…]` block appended to `local_toml` (git-ignored). The owner names the group."""
+    (0600), and a `[voices.…]` block added to `local_toml` (git-ignored, 0600). The owner names the group. `in_use`:
+    the voice ids the service already has (voices.toml's too), since an id in both lists stops it at start."""
     if group not in GROUPS:
         raise ValueError(f"group must be one of {', '.join(GROUPS)}")
     rec = store.records.get(cid)
@@ -331,15 +342,13 @@ def add_voice(store: CandidateStore, cid: str, group: str, label: str | None, *,
     if rec.get("status") != "candidate":
         raise ValueError(f"{cid} isn't usable ({rec.get('status')})")
     vid = f"drama3-{cid}"
-    existing = tomllib.loads(local_toml.read_text()).get("voices", {}) if local_toml.exists() else {}
-    if vid in existing:
+    before = local_toml.read_text() if local_toml.exists() else (
+        "# Voices made on this Mac with `lectern voices add` (git-ignored). "
+        "Loaded after voices.toml; `lectern restart` to use them.\n")
+    if vid in tomllib.loads(before).get("voices", {}) or vid in set(in_use):
         raise ValueError(f"{vid} is already added")
     designed_dir = Path(designed_dir)
-    designed_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(designed_dir, 0o700)
     wav, txt = designed_dir / f"{cid}.wav", designed_dir / f"{cid}.txt"
-    _write_private(wav, (store.folder / rec["file"]).read_bytes())
-    _write_private(txt, (ref_text.strip() + "\n").encode())
 
     def where(p: Path) -> str:
         return str(p.relative_to(PROJECT_ROOT)) if p.is_relative_to(PROJECT_ROOT) else str(p)
@@ -348,10 +357,18 @@ def add_voice(store: CandidateStore, cid: str, group: str, label: str | None, *,
     block = (f"\n[voices.{vid}]\nmodel = {_toml_str(DRAMA)}\nlabel = {_toml_str(label)}\n"
              f"ref_audio = {_toml_str(where(wav))}\nref_text_file = {_toml_str(where(txt))}\n"
              f"# {rec['method']} {cid}: {rec.get('f0_hz')} Hz, {rec.get('wpm')} wpm; group chosen by ear: {group}\n")
-    head = "" if local_toml.exists() else ("# Voices made on this Mac with `lectern voices add` (git-ignored). "
-                                          "Loaded after voices.toml; `lectern restart` to use them.\n")
-    with open(local_toml, "a") as f:
-        f.write(head + block)
+    after = before + block
+    try:   # a list the service can't read stops `lectern restart` and every `lectern` command: check it first
+        tomllib.loads(after)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"that label can't be written to the voice list ({e})") from None
+    designed_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(designed_dir, 0o700)
+    _write_private(wav, (store.folder / rec["file"]).read_bytes())
+    _write_private(txt, (ref_text.strip() + "\n").encode())
+    part = local_toml.with_name(local_toml.name + ".part")
+    _write_private(part, after.encode())
+    os.replace(part, local_toml)
     log.info("voices: added %s", vid)
     return vid
 
@@ -417,7 +434,8 @@ def run(a, *, settings: Settings | None = None, service: Service | None = None,
     if cmd == "add":
         try:
             vid = add_voice(store, a.id, a.group, a.label, designed_dir=expand_path("voices/designed"),
-                            local_toml=settings.config_dir / "voices.local.toml", ref_text=PASSAGE_FILE.read_text())
+                            local_toml=settings.config_dir / "voices.local.toml", ref_text=PASSAGE_FILE.read_text(),
+                            in_use=settings.voices)
         except ValueError as e:
             return _err(str(e))
         print(f"added {vid}: `lectern restart` to use it")
@@ -425,7 +443,8 @@ def run(a, *, settings: Settings | None = None, service: Service | None = None,
     out = (lambda s: None) if getattr(a, "json", False) else print
     text = PASSAGE_FILE.read_text().strip()
     if cmd == "import":
-        made = import_old(store, transcribe or make_transcriber(settings), a.folder, text, out=out)
+        made = import_old(store, transcribe or make_transcriber(settings), a.folder, text, out=out,
+                          in_use=settings.voices)
         print(json.dumps({"imported": made}) if a.json else f"{len(made)} imported -> {store.folder}")
         return 0
     if cmd == "design":

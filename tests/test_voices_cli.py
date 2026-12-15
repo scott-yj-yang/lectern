@@ -30,12 +30,14 @@ def wav(f0: float, sr: int, wpm: float = 150) -> bytes:
 class FakeService:
     """Answers design takes as tones (Drama 3: 44.1 kHz, Qwen: 24 kHz) and the Studio's jobs."""
 
-    def __init__(self, jobs=(), fail_on_seed=None, f0=200.0):
+    def __init__(self, jobs=(), fail_on_seed=None, f0=200.0, held=False):
         self.calls: list = []
-        self.jobs, self.fail_on_seed, self.f0 = list(jobs), fail_on_seed, f0
+        self.jobs, self.fail_on_seed, self.f0, self.held = list(jobs), fail_on_seed, f0, held
 
     def get_json(self, path):
         self.calls.append(("GET", path))
+        if path == "/studio/queue":
+            return {"held": self.held, "jobs": [j for j in self.jobs if j.get("kind") in ("render", "calibrate")]}
         return {"jobs": self.jobs}
 
     def post_wav(self, path, body):
@@ -144,6 +146,22 @@ def test_design_refuses_while_the_studio_works(settings, tmp_path, capsys):
     assert vc.run(_args(), settings=settings, service=held, transcribe=Transcripts()) == 0
 
 
+def test_a_held_queue_lets_voices_be_made(settings, tmp_path):
+    """The shapes `GET /studio/jobs` gives after `hold()`: only the render that was running says "held"; the renders
+    behind it stay plain "queued", and `GET /studio/queue` says the queue is held. Takes are never held."""
+    settings.studio["voice_candidates_dir"] = str(tmp_path / "candidates")
+    renders = [{"kind": "render", "status": "queued", "pause_reason": "held"},
+               {"kind": "render", "status": "queued", "pause_reason": None},
+               {"kind": "calibrate", "status": "queued", "pause_reason": None}]
+    service = FakeService(jobs=renders, held=True)
+    assert vc.run(_args(), settings=settings, service=service, transcribe=Transcripts()) == 0
+    assert vc.run(_args(), settings=settings, service=FakeService(jobs=renders[1:]), transcribe=Transcripts()) == 1
+    take = FakeService(jobs=[*renders, {"kind": "take", "status": "queued", "pause_reason": None}], held=True)
+    assert vc.run(_args(), settings=settings, service=take, transcribe=Transcripts()) == 1
+    running = FakeService(jobs=[{"kind": "render", "status": "running", "pause_reason": None}], held=True)
+    assert vc.run(_args(), settings=settings, service=running, transcribe=Transcripts()) == 1
+
+
 def test_an_unreachable_service_says_so(settings, tmp_path, capsys):
     settings.studio["voice_candidates_dir"] = str(tmp_path / "candidates")
 
@@ -154,6 +172,32 @@ def test_an_unreachable_service_says_so(settings, tmp_path, capsys):
     assert "service" in capsys.readouterr().err.lower()
 
 
+def test_a_service_timeout_is_retried_once(monkeypatch):
+    """The service's 504 (it waited DESIGN_TIMEOUT_S) and the socket's own timeout both count as timed out."""
+    import urllib.error
+
+    def gateway_timeout(req, timeout):
+        body = io.BytesIO(json.dumps({"error": {"message": "still waiting", "code": "timeout"}}).encode())
+        raise urllib.error.HTTPError(req.full_url, 504, "Gateway Timeout", {}, body)
+
+    monkeypatch.setattr(vc.urllib.request, "urlopen", gateway_timeout)
+    service = vc.HttpService.__new__(vc.HttpService)
+    service.base, service.token = "http://127.0.0.1:1", None
+    with pytest.raises(vc.ServiceError) as e:
+        service.post_wav("/admin/design-voice", {})
+    assert e.value.timed_out and e.value.status == 504
+
+    class Slow:
+        calls = 0
+
+        def post_wav(self, path, body):
+            Slow.calls += 1
+            if Slow.calls == 1:
+                raise vc.ServiceError(504, "still waiting", timed_out=True)
+            return b"RIFF"
+    assert vc._post(Slow(), "/admin/design-voice", {}) == b"RIFF" and Slow.calls == 2
+
+
 def test_import_old_measures_the_first_rounds_takes(store, tmp_path):
     old = tmp_path / "drama3-candidates"
     old.mkdir()
@@ -162,6 +206,17 @@ def test_import_old_measures_the_first_rounds_takes(store, tmp_path):
     assert vc.import_old(store, Transcripts(), old, PASSAGE) == ["d2000"]
     assert store.records["d2000"]["band"] == "lower" and store.wav("d2000").exists()
     assert vc.import_old(store, Transcripts(), old, PASSAGE) == []          # once only
+
+
+def test_import_leaves_out_the_voices_already_in_use(store, tmp_path):
+    """The first round's folder also holds the takes that became voices (drama3-2005, -2008, -2009): they aren't new."""
+    old = tmp_path / "drama3-candidates"
+    old.mkdir()
+    for seed in (2000, 2005, 2008):
+        (old / f"seed{seed}.wav").write_bytes(wav(130, 44100))
+    in_use = {"drama3-narrator", "drama3-2005", "drama3-2008"}
+    assert vc.import_old(store, Transcripts(), old, PASSAGE, in_use=in_use) == ["d2000"]
+    assert set(store.records) == {"d2000"}
 
 
 def test_list_json(settings, tmp_path, capsys):
@@ -226,4 +281,20 @@ def test_add_refuses_twice_and_refuses_unusable(settings, store, tmp_path):
         vc.add_voice(store, "d9999", "male", None, **kw)
     with pytest.raises(ValueError, match="group"):
         vc.add_voice(store, "d3000", "baritone", None, **kw)
+    with pytest.raises(ValueError, match="already"):   # an id voices.toml has would stop the service at start
+        vc.add_voice(store, "d3000", "male", None, **kw, in_use={"drama3-d3000"})
     assert local.read_text() == before
+
+
+def test_add_always_leaves_a_voice_list_the_service_can_load(settings, store, tmp_path):
+    """A bad voices.local.toml stops `lectern restart` and every `lectern` command: the file is checked before it is
+    written, written whole, and private like local.toml."""
+    from lectern.config import load_settings
+
+    _three_bands(store)
+    local = settings.config_dir / "voices.local.toml"
+    kw = {"designed_dir": tmp_path / "designed", "local_toml": local, "ref_text": PASSAGE}
+    vid = vc.add_voice(store, "d3000", "male", "Odd\x7flabel\u2028here", **kw)   # TOML forbids a raw DEL
+    assert stat.S_IMODE(local.stat().st_mode) == 0o600
+    assert load_settings(settings.config_dir).voices[vid].label == "Odd\x7flabel\u2028here"
+    assert not list(local.parent.glob("*.part"))

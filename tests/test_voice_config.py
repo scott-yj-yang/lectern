@@ -113,10 +113,25 @@ def test_drama_design_refuses_instruct():
 
 def test_drama_clone_reads_in_a_candidates_voice(monkeypatch, tmp_path):
     seeds = _fake_mx(monkeypatch)
-    eng, seen = _drama(), []
-    eng.synthesize = lambda text, voice: seen.append((text, voice)) or np.zeros(441, dtype=np.float32)
+    monkeypatch.setattr(engines_mod, "_read_reference", lambda path, sr: np.frombuffer(path.read_bytes(), np.uint8)
+                        .astype(np.float32))
+    calls: list = []
+
+    class Model:
+        def generate(self, **kw):
+            calls.append(kw)
+            yield SimpleNamespace(audio=np.zeros(441, dtype=np.float32))
+
+    eng = _drama()
+    eng.model, eng.sample_rate = Model(), 44100
     ref = tmp_path / "q0001-src.wav"
+    ref.write_bytes(b"\x01\x01")
     out = eng.clone("Read this.", ref, "The passage it says.", 11)
-    (text, voice), = seen
-    assert seeds == [11] and len(out) == 441 and text == "Read this."
-    assert (voice.ref_audio, voice.ref_text, voice.model) == (ref, "The passage it says.", "drama3-bf16")
+    assert seeds == [11] and len(out) == 441
+    assert calls[0]["text"] == "Read this." and calls[0]["ref_text"] == "The passage it says."
+    assert list(calls[0]["ref_audio"]) == [1, 1]
+    # A stopped `voices design` run reuses the id, so the same file name comes back with another voice in it.
+    ref.write_bytes(b"\x02\x02\x02")
+    eng.clone("Read this.", ref, "The passage it says.", 12)
+    assert list(calls[1]["ref_audio"]) == [2, 2, 2]
+    assert eng._refs == {}   # candidates are never kept in the readers' reference cache
