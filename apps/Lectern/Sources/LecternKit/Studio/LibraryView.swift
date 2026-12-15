@@ -125,6 +125,7 @@ public struct LibraryView: View {
         .labelsHidden()
         .frame(width: 130)
         .help("Cover size")
+        .onDisappear { state.libraryCoverSizeEditing(false) }   // gone mid-drag: the drag is over
     }
 
     /// Nothing in the collection, or nothing it holds matches the search.

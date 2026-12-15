@@ -167,7 +167,16 @@ public final class AppState {
     public var libraryView = LibraryViewSettings() {
         didSet {
             guard libraryView != oldValue else { return }
-            if coverSizeEditing { libraryViewUnsaved = true } else { libraryView.save(libraryDefaults) }
+            var widthOnly = oldValue
+            widthOnly.coverWidth = libraryView.coverWidth
+            // Anything but the width ends a drag whose end never came (the slider went away mid-drag).
+            if coverSizeEditing, libraryView != widthOnly { coverSizeEditing = false }
+            if coverSizeEditing {
+                libraryViewUnsaved = true
+            } else {
+                libraryViewUnsaved = false
+                libraryView.save(libraryDefaults)
+            }
             if libraryQuery.sort != libraryView.sort { libraryQuery.sort = libraryView.sort }
             if libraryView.mode != oldValue.mode || libraryView.appleShelfCollapsed != oldValue.appleShelfCollapsed {
                 pruneLibrarySelection()
@@ -176,7 +185,8 @@ public final class AppState {
     }
     /// Where `libraryView` is remembered (nil: in memory only; only the app passes the standard defaults).
     @ObservationIgnored let libraryDefaults: UserDefaults?
-    /// The cover-size slider is being dragged: `libraryView` is saved when the drag ends (`libraryCoverSizeEditing`).
+    /// The cover-size slider is being dragged: `libraryView` is saved when the drag ends (`libraryCoverSizeEditing`),
+    /// or at the first change that isn't the width.
     @ObservationIgnored private var coverSizeEditing = false
     /// A change made during the drag, not saved yet.
     @ObservationIgnored private var libraryViewUnsaved = false

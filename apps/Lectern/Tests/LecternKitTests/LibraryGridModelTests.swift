@@ -580,6 +580,23 @@ struct LibraryPageStateTests {
         }
     }
 
+    /// A drag whose end never comes (the slider went away mid-drag, after ⇧⌘H or a page change) doesn't hold later
+    /// changes unsaved: any change but the width ends it and saves the width with it.
+    @Test func aDragWithoutAnEndHoldsNothingBack() {
+        withTestDefaults { defaults in
+            let state = AppState(preview: true, defaults: defaults)
+            state.libraryCoverSizeEditing(true)
+            state.libraryView.coverWidth = 190
+            #expect(defaults.object(forKey: "library.coverWidth") == nil)
+            state.libraryView.mode = .list   // no end of the drag came
+            #expect(LibraryViewSettings.load(defaults) == LibraryViewSettings(mode: .list, coverWidth: 190))
+            state.libraryView.coverWidth = 200   // the drag is over: saved at once
+            #expect(LibraryViewSettings.load(defaults).coverWidth == 200)
+            state.libraryQuery.sort = .title
+            #expect(LibraryViewSettings.load(defaults).sort == .title)
+        }
+    }
+
     /// Offline (remote, Studio unreachable) every collection holds only the stored books.
     @Test func offlineCollectionsCountStoredOnly() {
         let state = PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true)
