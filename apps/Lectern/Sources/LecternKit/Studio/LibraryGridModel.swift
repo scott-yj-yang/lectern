@@ -69,9 +69,11 @@ public enum LibraryCollection: Hashable, Identifiable, Sendable {
         shown == total ? "\(total)" : "\(shown) of \(total)"
     }
 
-    /// The sidebar's collections: the fixed ones, "Downloaded" when remote, then one per tag.
-    public static func list(tags: [String], remote: Bool) -> [LibraryCollection] {
-        let fixed: [LibraryCollection] = [.all, .toRead, .reading, .finished, .inQueue, .needsAttention, .done, .appleBooks]
+    /// The sidebar's collections: the fixed ones, "Downloaded" when remote, then one per tag. Offline the render states
+    /// are the Studio's of before (no cover shows one), so "In the Queue", "Needs Attention" and "Done" leave.
+    public static func list(tags: [String], remote: Bool, offline: Bool = false) -> [LibraryCollection] {
+        var fixed: [LibraryCollection] = [.all, .toRead, .reading, .finished, .inQueue, .needsAttention, .done, .appleBooks]
+        if offline { fixed.removeAll { [.inQueue, .needsAttention, .done].contains($0) } }
         return fixed + (remote ? [.downloaded] : []) + tags.map { .tag($0) }
     }
 

@@ -325,9 +325,11 @@ connection to the Studio.
   (another render) or repackaged it (same render, another length). The old copy keeps playing until the new one
   replaces it. Offline nothing shows as stale: the Studio's renders are not known.
 - **Work Offline** (Settings › Downloads, and the panel's ••• menu): the app stops talking to the Studio, pauses
-  downloads and shows only the downloaded books (the Library's **Downloaded** filter does the same while online).
+  downloads and shows only the downloaded books (the Library's **Downloaded** collection does the same while online).
   The app also goes offline by itself when the Studio does not answer. Tune, Render and Rendering say **Needs the
-  Studio**; Read, the original pages and the stored chapters' audio work.
+  Studio**; Read, the original pages and the stored chapters' audio work. The Library's covers show no render state
+  then (it would be the Studio's of before), so *In the Queue*, *Needs Attention* and *Done* leave the sidebar; if
+  one of them was showing, the Library shows *All Books*.
 - **Changes sync on reconnect.** A reading status or tag changed offline is queued and sent when the Studio answers,
   in order, with the time it was made. Last write wins: if the Studio's record was changed later, its record is
   kept and the app shows it.

@@ -26,6 +26,13 @@ struct LibraryGridModelTests {
         #expect(LibraryCollection.tag("Travel").title == "Travel")
     }
 
+    /// Offline the render states are the Studio's of before (no cover shows one): the collections made of them leave.
+    @Test func offlineListsNoRenderStateCollections() {
+        #expect(LibraryCollection.list(tags: ["Travel"], remote: true, offline: true)
+                == [.all, .toRead, .reading, .finished, .appleBooks, .downloaded, .tag("Travel")])
+        #expect(LibraryCollection.list(tags: [], remote: true, offline: false).contains(.needsAttention))
+    }
+
     @Test func collectionQueryKeepsSearchAndSort() {
         let base = LibraryQuery(search: "muir", sort: .title)
         let done = LibraryCollection.done.query(base: base)
@@ -496,7 +503,8 @@ struct LibraryPageStateTests {
         }
         #expect(state.isOffline == (mode == "offline"))
         let tags = state.libraryInfo?.tags ?? []
-        #expect(state.libraryCollections == LibraryCollection.list(tags: tags, remote: mode != "local"))
+        #expect(state.libraryCollections == LibraryCollection.list(tags: tags, remote: mode != "local",
+                                                                   offline: mode == "offline"))
         let counts = state.libraryCollectionCounts
         state.libraryQuery.search = "Steep"   // the sidebar counts the collection, not the search
         #expect(state.libraryCollectionCounts == counts)
@@ -597,18 +605,42 @@ struct LibraryPageStateTests {
         }
     }
 
-    /// Offline (remote, Studio unreachable) every collection holds only the stored books.
+    /// Offline (remote, Studio unreachable) every collection holds only the stored books, and none is made of render
+    /// states (the Studio's of before, which no cover shows).
     @Test func offlineCollectionsCountStoredOnly() {
         let state = PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true)
         #expect(state.isOffline)
         let stored = Set(state.downloadBadges.keys)
         #expect(!stored.isEmpty)
-        for collection in LibraryCollection.list(tags: state.libraryInfo?.tags ?? [], remote: true) {
+        #expect(state.libraryCollections.allSatisfy { ![.inQueue, .needsAttention, .done].contains($0) })
+        #expect(state.libraryCollections.contains(.downloaded) && state.libraryCollections.contains(.toRead))
+        for collection in state.libraryCollections {
             state.selectCollection(collection)
             #expect(Set(state.libraryRows.map(\.id)).isSubset(of: stored), "\(collection.title)")
             #expect(state.libraryCollectionTotal <= stored.count, "\(collection.title)")
         }
         state.selectCollection(.all)
         #expect(Set(state.libraryRows.map(\.id)) == stored)
+    }
+
+    /// Losing the Studio (or Work Offline) while a collection made of render states shows: the Library falls back to All
+    /// Books, on the same page; a collection still listed offline stays.
+    @Test func goingOfflineLeavesARenderStateCollection() throws {
+        let (dropped, _) = try offlineAppState()
+        dropped.selectCollection(.needsAttention)
+        dropped.handle(.connection(.unreachable("x")))
+        #expect(dropped.isOffline && dropped.page == .library)
+        #expect(dropped.libraryCollection == .all && dropped.libraryQuery == LibraryCollection.all.query(base: LibraryQuery()))
+        #expect(dropped.sidebarSelection == .library)
+
+        let (working, _) = try offlineAppState()
+        working.selectCollection(.done)
+        working.setWorkOffline(true)
+        #expect(working.libraryCollection == .all && working.libraryQuery.render == .all)
+
+        let (kept, _) = try offlineAppState()
+        kept.selectCollection(.toRead)
+        kept.handle(.connection(.unreachable("x")))
+        #expect(kept.libraryCollection == .toRead && kept.libraryQuery.reading == .toRead)
     }
 }

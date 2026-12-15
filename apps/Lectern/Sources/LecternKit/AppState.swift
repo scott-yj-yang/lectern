@@ -811,9 +811,10 @@ public final class AppState {
         return libraryRows(query: query).count
     }
 
-    /// The sidebar's collections: the fixed ones, "Downloaded" when the app is remote, then the owner's tags.
+    /// The sidebar's collections: the fixed ones (offline, none made of render states), "Downloaded" when the app is
+    /// remote, then the owner's tags.
     public var libraryCollections: [LibraryCollection] {
-        LibraryCollection.list(tags: libraryInfo?.tags ?? [], remote: isRemote)
+        LibraryCollection.list(tags: libraryInfo?.tags ?? [], remote: isRemote, offline: isOffline)
     }
 
     /// The sidebar's counts: what the Library lists for each collection before a search narrows it (the header's
@@ -828,9 +829,14 @@ public final class AppState {
     /// Opens the Library on a sidebar collection, keeping the search and the sort. Selected items the collection
     /// hides leave the selection.
     public func selectCollection(_ collection: LibraryCollection) {
+        showCollection(collection)
+        goLibrary()
+    }
+
+    /// The collection the Library shows, without opening the page.
+    func showCollection(_ collection: LibraryCollection) {
         libraryCollection = collection
         libraryQuery = collection.query(base: libraryQuery)
-        goLibrary()
     }
 
     /// "Show All Books" (when nothing matches): every item, the search cleared; the sort and grouping stay.
