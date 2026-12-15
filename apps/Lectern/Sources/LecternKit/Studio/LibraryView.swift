@@ -83,10 +83,12 @@ public struct LibraryView: View {
         }
         .task(id: state.books.map(\.id)) { await state.loadAllTakes() }
         .task {
-            // The service rescans Apple Books every few minutes: keep the list current while the page shows.
+            // Keep the list current while the page shows: books added to Apple Books appear at the service's next
+            // rescan, and a listed book coming down from iCloud within seconds (`LibraryInfo.refreshPace`).
             while !Task.isCancelled {
-                await state.refreshLibraryIfStale(maxAge: 60)
-                try? await Task.sleep(for: .seconds(30))
+                let pace = LibraryInfo.refreshPace(state.libraryInfo)
+                await state.refreshLibraryIfStale(maxAge: pace.maxAge)
+                try? await Task.sleep(for: .seconds(LibraryInfo.refreshPace(state.libraryInfo).every))
             }
         }
     }

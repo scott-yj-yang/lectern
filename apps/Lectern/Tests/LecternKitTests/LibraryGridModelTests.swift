@@ -15,6 +15,20 @@ struct LibraryGridModelTests {
         return LibraryRow(item: item, book: nil, status: listed ? nil : status, lastActivity: 0)
     }
 
+    /// While a listed book is in iCloud the Library page asks again every few seconds (the service notices a download
+    /// within seconds); otherwise once a minute, as before.
+    @Test func aBookInICloudMakesTheLibraryRefreshOften() {
+        func info(_ availability: [Availability?]) -> LibraryInfo {
+            LibraryInfo(items: availability.enumerated().map { i, a in Self.row("k\(i)", listed: true, availability: a).item })
+        }
+        #expect(LibraryInfo.refreshPace(nil) == (maxAge: 60, every: 30))
+        #expect(LibraryInfo.refreshPace(info([.available, nil])) == (maxAge: 60, every: 30))
+        #expect(LibraryInfo.refreshPace(info([.available, .inIcloud])) == (maxAge: 5, every: 5))
+        // An imported book whose Apple Books copy went back to iCloud is already here: it doesn't count.
+        let imported = Self.row("b_1", listed: false, availability: .inIcloud).item
+        #expect(LibraryInfo.refreshPace(LibraryInfo(items: [imported])) == (maxAge: 60, every: 30))
+    }
+
     // MARK: Collections
 
     @Test func collectionsInOrder() {
