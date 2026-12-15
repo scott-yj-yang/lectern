@@ -200,22 +200,23 @@ and down by a row), ⇧ plus an arrow extends it, ⌘A selects every cover shown
 Escape clears the selection; the covers scroll to follow. The context menu has *Open*, *Add to Render Queue…*, *Set
 Status*, *Tags*, *Show in Finder*, *Open in Books* and *Delete…* (which also cancels the book's queued
 render; finished audiobooks in `~/Audiobooks` are kept) for that kind of book, and the same menu is on
-Home's cards and the sidebar. Selecting several books shows the action bar at the bottom, where
-**Add to Render Queue** opens one sheet for all of them (each with what to render — its not-yet-rendered
+Home's cards and the sidebar. While a book or several are selected, the action bar at the bottom acts on them;
+its **Add to Render Queue** opens one sheet for all of them (each with what to render — its not-yet-rendered
 chapters or every included chapter — and its style: its starred take or a custom one).
 
 **Collections.** Under *Library* the sidebar lists *All Books*, *To Read*, *Reading*, *Finished*, *In the Queue*
-(rendering or queued), *Needs Attention*, *Done* (every included chapter rendered) and *In Apple Books*, each with its count;
-*Downloaded* is added on another Mac. Under *Tags* there is one row per tag of yours. Choosing one opens the
-Library on it; the page header names it and says how many books it holds (*3 of 12* while a search narrows it).
-The search and the sort stay when you change collection, and a selected book that the new collection hides leaves
-the selection. The sidebar's *All Books* row shows everything, ⇧⌘L returns to the collection you were last on, and the app starts on *All Books*. The sidebar's *Books* section (the books being read or
-rendered) is unchanged.
+(rendering or queued), *Needs Attention*, *Done* (every included chapter rendered) and *In Apple Books*, each
+with its count; *Downloaded* is added on another Mac. Under *Tags* there is one row per tag of yours. Choosing one
+opens the Library on it; the page header names it and says how many books it holds (*3 of 12* while a search
+narrows it). The search and the sort stay when you change collection, and a selected book that the new collection
+hides leaves the selection. The sidebar's *All Books* row shows everything, ⇧⌘L returns to the collection you were
+last on, and the app starts on *All Books*. The sidebar's *Books* section (the books being read or rendered) is
+unchanged.
 
 **Toolbar.** Search by title or author (it covers both shelves), a cover-size slider (grid only), **Sort**
-(*Recently Added*, *Recently Opened*, *Title*, *Author*, *Render Status*), the **Grid / List** switch, Import and
-Export (the window's own menu). The view, the sort, the cover size and whether the Apple Books shelf is collapsed are remembered between
-launches.
+(*Recently Added*, *Recently Opened*, *Title*, *Author*, *Render Status*), the **Grid / List** switch, and the
+window's own **Import** button and **Export** menu. The view, the sort, the cover size and whether the Apple Books
+shelf is collapsed are remembered between launches.
 
 **List** is the table of every book: reading status, tags, render status (*Not started*, *Tuning*, *In queue #n*,
 *Rendering n %*, *Needs attention (n chapters)*, *Partly rendered*, *Done*), chapters rendered of those included,

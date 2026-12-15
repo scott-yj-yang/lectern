@@ -244,8 +244,11 @@ public struct LibraryView: View {
             }
             .width(min: 100, ideal: 116)
         } rows: {
-            // A table made with its sections already in it trips AppKit's "reentrant operation in its NSTableView
-            // delegate" warning; one that gets them once it shows doesn't.
+            // Measured in `--demo --snapshot` runs: AppKit's "reentrant operation in its NSTableView delegate"
+            // warning came 2 times a run (once per grouped list shot) with the sections in the table from the start,
+            // and 0 times in each of 3 runs with them added once the table shows (`tableShown`). Hypothesis, not
+            // tested on its own: the warning comes from a table made with sections in it, not from sections added to
+            // a table that exists.
             if state.libraryQuery.grouped && tableShown {
                 ForEach(LibraryModel.groups(rows), id: \.status) { group in
                     Section("\(LibraryModel.groupTitle(group.status)) (\(group.rows.count))") {
