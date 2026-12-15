@@ -113,6 +113,17 @@ struct LibraryGridModelTests {
         #expect(offline[.all] == 3 && offline[.appleBooks] == 0 && offline[.tag("Travel")] == 1)
     }
 
+    /// The empty page reads well whatever the collection is called ("In Apple Books", "In the Queue"): it doesn't put
+    /// the name in a sentence (the header above names the collection).
+    @Test func emptyPageCopyReadsForEveryCollection() {
+        let queue = LibraryCollection.inQueue.emptyText(search: "")
+        #expect(queue.title == "Nothing in this collection" && queue.detail == nil)
+        #expect(LibraryCollection.appleBooks.emptyText(search: "  ").title == "Nothing in this collection")
+        let miss = LibraryCollection.appleBooks.emptyText(search: " walden ")
+        #expect(miss.title == "No books match" && miss.detail == "Nothing in this collection matches “walden”.")
+        #expect(LibraryCollection.all.emptyText(search: "walden").detail == "No title or author matches “walden”.")
+    }
+
     @Test func tagCollectionsAreTheTags() {
         #expect(LibraryCollection.tag("Travel").isTag)
         let fixed = LibraryCollection.list(tags: [], remote: true)

@@ -69,6 +69,15 @@ public enum LibraryCollection: Hashable, Identifiable, Sendable {
         shown == total ? "\(total)" : "\(shown) of \(total)"
     }
 
+    /// The Library's empty page in this collection: nothing in it, or nothing it holds matches `search`. The header
+    /// above names the collection, so the words don't (a name like "In Apple Books" doesn't fit in a sentence).
+    public func emptyText(search: String) -> (title: String, detail: String?) {
+        let search = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if search.isEmpty { return ("Nothing in this collection", nil) }
+        return ("No books match", self == .all ? "No title or author matches “\(search)”."
+                                               : "Nothing in this collection matches “\(search)”.")
+    }
+
     /// The sidebar's collections: the fixed ones, "Downloaded" when remote, then one per tag. Offline the render states
     /// are the Studio's of before (no cover shows one), so "In the Queue", "Needs Attention" and "Done" leave.
     public static func list(tags: [String], remote: Bool, offline: Bool = false) -> [LibraryCollection] {

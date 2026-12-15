@@ -131,15 +131,11 @@ public struct LibraryView: View {
     /// Nothing in the collection, or nothing it holds matches the search.
     private var noMatch: some View {
         let collection = state.libraryCollection
-        let search = state.libraryQuery.search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = collection.emptyText(search: state.libraryQuery.search)
         return ContentUnavailableView {
-            if search.isEmpty {
-                Label("No books in \(collection.title)", systemImage: collection.systemImage)
-            } else {
-                Label("No books match", systemImage: "magnifyingglass")
-            }
+            Label(text.title, systemImage: text.detail == nil ? collection.systemImage : "magnifyingglass")
         } description: {
-            if !search.isEmpty { Text("Nothing in \(collection.title) matches “\(search)”.") }
+            if let detail = text.detail { Text(detail) }
         } actions: {
             Button("Show All Books") { state.showAllLibraryBooks() }
         }
