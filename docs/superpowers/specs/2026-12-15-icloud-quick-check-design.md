@@ -53,16 +53,20 @@ A book listed as in iCloud that finishes downloading by any route shows as avail
     not removed) is now present under a non-placeholder name and `_parse` would list it as anything but
     `in_icloud`. A placeholder still listed is still in iCloud: it is not read.
   - `Discovery._run` waits for the next full scan in steps of `quick_interval()`. After each step, if discovery is
-    enabled and `downloads_landed` (under the lock, on the stored index), it scans at once. `wake()` and `stop()`
-    still end the wait at once.
+    enabled and `downloads_landed` on the stored index, it scans at once. The index is read without the lock: the
+    file is replaced atomically and the check writes nothing. `wake()` and `stop()` still end the wait at once.
   - `quick_interval()` = `max(0.5, discover_quick_check_s)`, default 5 (`config.py`). It is not exposed in
     `/studio/settings`: no contract change.
   - A failed check is logged by exception type only and never ends discovery.
 - **App (`LecternKit`):**
   - `LibraryInfo.refreshPace` gives the Library page's loop its timing:
-    - `(maxAge: 5, every: 5)` while any item is `.inIcloud`;
+    - `(maxAge: 5, every: 5)` while any listed item (`isListed`) is `.inIcloud`. An imported book whose Apple Books
+      copy went back to iCloud doesn't count: it is already here;
     - else today's `(maxAge: 60, every: 30)`.
-  - `LibraryView` uses it.
+
+    `LibraryView` uses it.
+  - `refreshLibrary` doesn't rewrite the stored offline library (about 25 KB) when the answer equals the last one it
+    saved, and doesn't reassign `libraryInfo` when unchanged. It still marks the copy fresh.
   - Over a remote connection the same applies: a 25 KB fetch every 5 s (measured locally: 24,815 bytes, 15 ms).
 - **Docs:** `docs/AUDIOBOOKS.md` says a book downloaded from iCloud anywhere shows as available within seconds.
 

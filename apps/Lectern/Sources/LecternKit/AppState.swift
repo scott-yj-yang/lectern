@@ -197,6 +197,9 @@ public final class AppState {
     /// When `libraryInfo` was last fetched (the service rescans Apple Books on its own; the Library fetches again
     /// once this is stale).
     public var libraryFetchedAt: Double?
+    /// The last library answer saved for offline by `refreshLibrary`: an answer the same as it isn't written again (the
+    /// Library page asks every few seconds while a listed book is in iCloud).
+    @ObservationIgnored var librarySavedForOffline: LibraryInfo?
     /// Selected library items (their keys: book ids, or `d_…` for listed books).
     public var librarySelection: Set<String> = []
     /// Listed Apple Books books being opened (imported), by item key: "Preparing…", "Downloading from iCloud…".
@@ -412,6 +415,7 @@ public final class AppState {
         queueSupported = true
         libraryInfo = nil
         libraryFetchedAt = nil
+        librarySavedForOffline = nil
         librarySelection = []
         libraryCollection = .all   // its tags (or "Downloaded") may not be the new one's
         libraryQuery = LibraryCollection.all.query(base: libraryQuery)
@@ -773,13 +777,16 @@ public final class AppState {
             return
         }
         if let info = try? await fromService({ try await $0.library() }) {
-            if let offline, !offline.bookIDs().isEmpty {
-                do { try offline.saveLibrary(info) } catch {
+            if let offline, !offline.bookIDs().isEmpty, info != librarySavedForOffline {
+                do {
+                    try offline.saveLibrary(info)
+                    librarySavedForOffline = info
+                } catch {
                     Self.offlineLog.error("the library wasn't saved for offline: \(String(describing: type(of: error)), privacy: .public)")
                 }
             }
             guard !isOffline else { return }       // gone offline meanwhile: the stored library stays
-            libraryInfo = info
+            if info != libraryInfo { libraryInfo = info }   // an unchanged answer redraws nothing
             libraryFetchedAt = Date().timeIntervalSince1970
         }
     }

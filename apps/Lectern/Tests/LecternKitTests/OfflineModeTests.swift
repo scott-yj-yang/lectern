@@ -151,6 +151,29 @@ import Testing
         #expect(s.libraryInfo?.items.map(\.key) == ["b_off1"] && s.libraryItem(bookID: "b_off1")?.status == .reading)
     }
 
+    /// The Library page asks every few seconds while a listed book is in iCloud: an answer the same as the last one
+    /// saved isn't written to the stored library again, a changed one is.
+    @Test func anUnchangedLibraryIsNotSavedAgain() async throws {
+        let server = StubServer()
+        let info = LibraryInfo(items: [LibraryItem(key: "b_off1", title: "Offline"), LibraryItem(key: "b_2", title: "Other")])
+        await server.on("GET /studio/library", json: try jsonText(info))
+        let (s, store) = try offlineAppState(server)
+        await s.refreshLibrary()
+        #expect(store.library() == info)
+        let marker = LibraryInfo(items: [LibraryItem(key: "b_off1", title: "Marker")])
+        try store.saveLibrary(marker)                  // stands in for "not written again"
+        let fetchedAt = try #require(s.libraryFetchedAt)
+        try await Task.sleep(for: .milliseconds(5))
+        await s.refreshLibrary()
+        #expect(store.library() == marker && s.libraryInfo == info)
+        #expect(try #require(s.libraryFetchedAt) > fetchedAt)   // still counts as fresh
+        var changed = info
+        changed.items[1].title = "Renamed"
+        await server.on("GET /studio/library", json: try jsonText(changed))
+        await s.refreshLibrary()
+        #expect(store.library() == changed && s.libraryInfo == changed)
+    }
+
     // MARK: Download state
 
     @Test func storedChaptersAndBadgesAreShownAndAStaleOneOnlineOnly() throws {

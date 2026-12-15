@@ -387,7 +387,8 @@ def empty_index() -> dict:
 
 class Discovery:
     """Keeps `studio/discovery.json` current from a daemon thread of its own (`studio-discovery`): one scan
-    right after start, then every `discover_interval_s`, and whenever `wake()` is called (a settings change).
+    right after start, then every `discover_interval_s`, whenever `wake()` is called (a settings change), and as
+    soon as a book listed as in iCloud has come down (checked every `discover_quick_check_s`).
     It never touches a model or the job worker. One lock covers every read-modify-write of the index and a
     whole scan, so a scan and an import never interleave. Logs carry counts and ids only."""
 

@@ -167,6 +167,7 @@ extension AppState {
             if let i = saved.items.firstIndex(where: { $0.key == item.key }) { saved.items[i] = item }
         }
         saved.tags = Self.tags(of: saved.items)
+        librarySavedForOffline = nil   // the stored copy is no longer the last answer: the next one is written whole
         do { try store.saveLibrary(saved) } catch {
             Self.offlineLog.error("the library wasn't saved for offline: \(String(describing: type(of: error)), privacy: .public)")
         }

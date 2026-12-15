@@ -24,6 +24,9 @@ struct LibraryGridModelTests {
         #expect(LibraryInfo.refreshPace(nil) == (maxAge: 60, every: 30))
         #expect(LibraryInfo.refreshPace(info([.available, nil])) == (maxAge: 60, every: 30))
         #expect(LibraryInfo.refreshPace(info([.available, .inIcloud])) == (maxAge: 5, every: 5))
+        // An imported book whose Apple Books copy went back to iCloud is already here: it doesn't count.
+        let imported = Self.row("b_1", listed: false, availability: .inIcloud).item
+        #expect(LibraryInfo.refreshPace(LibraryInfo(items: [imported])) == (maxAge: 60, every: 30))
     }
 
     // MARK: Collections
