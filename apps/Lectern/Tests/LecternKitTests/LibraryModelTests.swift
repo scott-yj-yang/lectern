@@ -221,7 +221,7 @@ struct LibraryModelTests {
 
     @Test func filterTitlesUseTheFixedCopy() {
         #expect(ReadingFilter.allCases.map(\.title) == ["All", "To read", "Reading", "Finished", "Abandoned", "No status"])
-        #expect(SourceFilter.allCases.map(\.title) == ["All", "Imported", "Apple Books"])
+        #expect(SourceFilter.allCases.map(\.title) == ["All", "Imported", "Apple Books", "Not imported"])
         #expect(LibraryModel.autoDiscoveredTag == "Auto-discovered")
     }
 

@@ -97,9 +97,20 @@ public enum LibraryFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The raw value is a stable key, the one the Library remembers (`library.sort`); `name` is the menu's text.
 public enum LibrarySort: String, CaseIterable, Identifiable, Sendable {
-    case recent = "Recently Added", opened = "Recently Opened", title = "Title", author = "Author", status = "Render Status"
+    case recent, opened, title, author, status
     public var id: String { rawValue }
+
+    public var name: String {
+        switch self {
+        case .recent: return "Recently Added"
+        case .opened: return "Recently Opened"
+        case .title: return "Title"
+        case .author: return "Author"
+        case .status: return "Render Status"
+        }
+    }
 }
 
 /// The Library's reading-status filter.
@@ -121,9 +132,10 @@ public enum ReadingFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Where a library item came from: imported by hand, or found in Apple Books (auto-discovered).
+/// Where a library item came from: imported by hand, or found in Apple Books (auto-discovered); or only the Apple
+/// Books titles not imported yet (listed: the "In Apple Books" collection, the grid's Apple Books shelf).
 public enum SourceFilter: String, CaseIterable, Identifiable, Sendable {
-    case all = "All", imported = "Imported", appleBooks = "Apple Books"
+    case all = "All", imported = "Imported", appleBooks = "Apple Books", listed = "Not imported"
     public var id: String { rawValue }
     public var title: String { rawValue }
 
@@ -132,6 +144,7 @@ public enum SourceFilter: String, CaseIterable, Identifiable, Sendable {
         case .all: return true
         case .imported: return !item.autoDiscovered
         case .appleBooks: return item.autoDiscovered
+        case .listed: return item.isListed
         }
     }
 }
@@ -167,6 +180,28 @@ public struct LibraryQuery: Equatable, Sendable {
     public var isFiltered: Bool {
         !search.trimmingCharacters(in: .whitespaces).isEmpty || reading != .all || !tags.isEmpty || source != .all
             || render != .all || downloaded
+    }
+
+    /// Whether `row` passes the search (title or author) and the filters. Not `downloaded`: which books are stored
+    /// is the caller's to say (`LibraryModel.rows`, `LibraryCollection.counts`).
+    public func includes(_ row: LibraryRow) -> Bool {
+        let item = row.item
+        let q = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty, item.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil,
+           row.author.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil { return false }
+        guard reading.includes(item.status), source.includes(item) else { return false }
+        if !tags.isEmpty {
+            let carried = Set(item.tags.map { $0.lowercased() })
+            for tag in tags.map({ $0.lowercased() }) {
+                if tag == LibraryModel.autoDiscoveredTag.lowercased() ? !item.autoDiscovered : !carried.contains(tag) {
+                    return false
+                }
+            }
+        }
+        if render != .all {
+            guard let status = row.status, render.includes(status) else { return false }
+        }
+        return true
     }
 }
 
@@ -214,30 +249,17 @@ public enum LibraryModel {
         let booksByID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let known = Set(items.compactMap { $0.isListed ? nil : ($0.bookId ?? $0.key) })
         let all = items + books.filter { !known.contains($0.id) }.map(LibraryItem.init(book:))
-        let q = query.search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let wanted = query.tags.map { $0.lowercased() }
         let rows = all.compactMap { item -> LibraryRow? in
-            let book = item.isListed ? nil : booksByID[item.bookId ?? item.key]
-            let author = item.author ?? book?.author ?? ""
-            if !q.isEmpty, item.title.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil,
-               author.range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) == nil { return nil }
-            guard query.reading.includes(item.status), query.source.includes(item) else { return nil }
             if let stored, !stored.contains(item.key) { return nil }
-            let tags = Set(item.tags.map { $0.lowercased() })
-            for tag in wanted {
-                if tag == autoDiscoveredTag.lowercased() ? !item.autoDiscovered : !tags.contains(tag) { return nil }
-            }
+            let book = item.isListed ? nil : booksByID[item.bookId ?? item.key]
             var status: LibraryStatus?
             var last = item.firstSeen ?? item.addedAt ?? 0
             if let book {
-                let s = LibraryStatus.of(book, jobs: jobs, queue: queue, hasTakes: !(takes[book.id] ?? []).isEmpty)
-                status = s
+                status = LibraryStatus.of(book, jobs: jobs, queue: queue, hasTakes: !(takes[book.id] ?? []).isEmpty)
                 last = book.updatedAt ?? HomeModel.lastActivity(of: book, takes: takes, jobs: jobs)
             }
-            if query.render != .all {
-                guard let status, query.render.includes(status) else { return nil }
-            }
-            return LibraryRow(item: item, book: book, status: status, lastActivity: last)
+            let row = LibraryRow(item: item, book: book, status: status, lastActivity: last)
+            return query.includes(row) ? row : nil
         }
         return sorted(rows, by: query.sort)
     }

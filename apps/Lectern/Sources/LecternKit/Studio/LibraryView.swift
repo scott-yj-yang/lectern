@@ -1,14 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// Library: every book in the Studio and every book listed from Apple Books, in a table (cover, title and author,
-/// reading status, tags, render status or availability, chapters rendered, audio, last activity) with search,
-/// filters (reading status, tags, source, render status), sorting, grouping by reading status and multi-select;
-/// actions on the selection (Set Status, Tags, Add to Render Queue, Open, Show in Finder, Open in Books,
-/// Remove/Delete) and Import. Opening a listed book imports it first ("Preparing…").
+/// Library: every book in the Studio and every book listed from Apple Books, in the sidebar collection chosen (All
+/// Books unless one is), as covers on two shelves (`LibraryGrid`) or in a table (cover, title and author, reading
+/// status, tags, render status or availability, chapters rendered, audio, last activity). The toolbar holds the search
+/// (title or author), Grid/List, Sort, the cover size (grid) and Group by Status (list); Import is the window's. While
+/// something is selected, a bar at the bottom acts on it (Add to Render Queue, Open, Set Status, Tags, Show in Finder,
+/// Open in Books, Remove/Delete). Opening a listed book imports it first ("Preparing…"). The state is `AppState`'s
+/// (`libraryQuery`, `libraryCollection`, `libraryView`, `librarySelection`).
 public struct LibraryView: View {
     @Environment(AppState.self) private var state
     var importAction: () -> Void
+    /// The table is on screen: it is grouped by status only from then on (`table`).
+    @State private var tableShown = false
 
     public init(importAction: @escaping () -> Void) {
         self.importAction = importAction
@@ -16,20 +20,13 @@ public struct LibraryView: View {
 
     public var body: some View {
         @Bindable var state = state
-        let items = state.libraryInfo?.items ?? []
-        let jobs = Array(state.jobs.values)
-        // Offline only the stored books show; the "Downloaded" filter keeps those; otherwise nothing is hidden.
-        let stored = Set(state.downloadBadges.keys)
-        let all = LibraryModel.rows(items: items, books: state.books, jobs: jobs, queue: state.liveQueue,
-                                    takes: state.takes, query: LibraryQuery(sort: state.libraryQuery.sort),
-                                    downloaded: state.isOffline ? stored : nil)
-        let rows = LibraryModel.rows(items: items, books: state.books, jobs: jobs, queue: state.liveQueue,
-                                     takes: state.takes, query: state.libraryQuery,
-                                     downloaded: state.isOffline || state.libraryQuery.downloaded ? stored : nil)
+        // Offline only the stored books show (`libraryRows`).
+        let all = state.libraryRows(query: LibraryQuery(sort: state.libraryQuery.sort))
+        let rows = state.libraryRows
+        // The actions reach only what shows (not the cards of a collapsed shelf).
+        let chosen = state.libraryView.shown(rows).filter { state.librarySelection.contains($0.id) }
         VStack(spacing: 0) {
-            header(all: all, shown: rows)
-            filterBar(all: all)
-            actionBar(rows)
+            header(shown: rows.count)
             Divider()
             if all.isEmpty, state.isOffline {
                 ContentUnavailableView("No downloaded books", systemImage: "arrow.down.circle",
@@ -45,18 +42,43 @@ public struct LibraryView: View {
                     Button("Import…", action: importAction)
                 }
             } else if rows.isEmpty {
-                ContentUnavailableView {
-                    Label("No books match", systemImage: "line.3.horizontal.decrease.circle")
-                } description: {
-                    Text(state.libraryQuery.search.isEmpty ? "Nothing matches these filters."
-                                                           : "Nothing matches “\(state.libraryQuery.search)” with these filters.")
-                } actions: {
-                    Button("Show All Books") {
-                        state.libraryQuery = LibraryQuery(sort: state.libraryQuery.sort, grouped: state.libraryQuery.grouped)
-                    }
-                }
+                noMatch
+            } else if state.libraryView.mode == .grid {
+                LibraryGrid(shelves: LibraryShelves.split(rows), settings: $state.libraryView)
             } else {
                 table(rows)
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            // Below the books, so selecting doesn't move a card under the pointer (a double-click's second click).
+            if !chosen.isEmpty { actionBar(chosen) }
+        }
+        .searchable(text: $state.libraryQuery.search, placement: .toolbar, prompt: "Title or author")
+        .toolbar {
+            ToolbarItemGroup {
+                if state.libraryView.mode == .grid {
+                    coverSize
+                } else {
+                    Toggle(isOn: $state.libraryQuery.grouped) {
+                        Label("Group by Status", systemImage: "rectangle.3.group")
+                    }
+                    .help("Group the list by reading status")
+                }
+                Menu {
+                    Picker("Sort By", selection: $state.libraryQuery.sort) {
+                        ForEach(LibrarySort.allCases) { Text($0.name).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label("Sort", systemImage: "arrow.up.arrow.down")
+                }
+                .help("Sort by \(state.libraryQuery.sort.name.lowercased())")
+                Picker("View", selection: $state.libraryView.mode) {
+                    Label("Grid", systemImage: "square.grid.2x2").tag(LibraryViewMode.grid)
+                    Label("List", systemImage: "list.bullet").tag(LibraryViewMode.list)
+                }
+                .pickerStyle(.segmented)
+                .help("Show the books as covers or as a list")
             }
         }
         .task(id: state.books.map(\.id)) { await state.loadAllTakes() }
@@ -69,115 +91,57 @@ public struct LibraryView: View {
         }
     }
 
-    // MARK: Header, filters and actions
+    // MARK: Header, toolbar and actions
 
-    private func header(all: [LibraryRow], shown: [LibraryRow]) -> some View {
-        @Bindable var state = state
-        return HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Library").font(.system(size: 22, weight: .semibold))
-                Text(countLine(all: all, shown: shown)).font(.system(size: 12.5)).foregroundStyle(.secondary)
-            }
-            Spacer()
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Title or author", text: $state.libraryQuery.search)
-                    .textFieldStyle(.plain)
-                    .frame(width: 170)
-                if !state.libraryQuery.search.isEmpty {
-                    Button { state.libraryQuery.search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                        .accessibilityLabel("Clear the search")
-                }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.06)))
-            Picker("Sort", selection: $state.libraryQuery.sort) {
-                ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
-            }
-            .fixedSize()
+    /// What shows: the collection's name and how many ("All Books · 12"; "3 of 12" while a search narrows it).
+    private func header(shown: Int) -> some View {
+        let count = LibraryCollection.countText(shown: shown, total: state.libraryCollectionTotal)
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(state.libraryCollection.title).font(.system(size: 22, weight: .semibold))
+            Text("· \(count)").font(.system(size: 15)).foregroundStyle(.secondary).monospacedDigit()
+            Spacer(minLength: 0)
         }
+        .lineLimit(1)
         .padding(.horizontal, 20)
         .padding(.top, 16)
-        .padding(.bottom, 8)
-    }
-
-    private func filterBar(all: [LibraryRow]) -> some View {
-        @Bindable var state = state
-        return HStack(spacing: 10) {
-            Picker("Reading", selection: $state.libraryQuery.reading) {
-                ForEach(ReadingFilter.allCases) { f in
-                    Text("\(f.title) (\(all.filter { f.includes($0.item.status) }.count))").tag(f)
-                }
-            }
-            .fixedSize()
-            .help("Show only books with this reading status")
-            tagFilter(all: all)
-            Picker("Source", selection: $state.libraryQuery.source) {
-                ForEach(SourceFilter.allCases) { Text($0.title).tag($0) }
-            }
-            .fixedSize()
-            .help("Imported: books you added. Apple Books: books Lectern found there.")
-            if !state.isOffline {
-                Picker("Show", selection: $state.libraryQuery.render) {
-                    ForEach(LibraryFilter.allCases) { f in
-                        Text("\(f.rawValue) (\(all.filter { f == .all || $0.status.map(f.includes) == true }.count))").tag(f)
-                    }
-                }
-                .fixedSize()
-                .help("Show only books in this render state")
-            }
-            if state.isRemote, !state.isOffline {
-                Toggle("Downloaded", isOn: $state.libraryQuery.downloaded)
-                    .toggleStyle(.checkbox)
-                    .help("Show only books stored on this Mac for offline reading")
-            }
-            Spacer()
-            Toggle("Group by Status", isOn: $state.libraryQuery.grouped)
-                .toggleStyle(.checkbox)
-        }
-        .controlSize(.small)
-        .padding(.horizontal, 20)
         .padding(.bottom, 10)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(state.libraryCollection.title), \(count)")
+        .accessibilityAddTraits(.isHeader)
     }
 
-    /// Tags: a menu of checkmarks (Auto-discovered first); a book must carry every tag chosen.
-    private func tagFilter(all: [LibraryRow]) -> some View {
-        let chosen = state.libraryQuery.tags
-        let tags = [LibraryModel.autoDiscoveredTag] + (state.libraryInfo?.tags ?? [])
-        return Menu {
-            ForEach(tags, id: \.self) { tag in
-                Toggle(tag, isOn: Binding(get: { chosen.contains(tag) }, set: { on in
-                    if on { state.libraryQuery.tags.insert(tag) } else { state.libraryQuery.tags.remove(tag) }
-                }))
-            }
-            if !chosen.isEmpty {
-                Divider()
-                Button("Any Tag") { state.libraryQuery.tags = [] }
-            }
-        } label: {
-            Text(chosen.isEmpty ? "Tags: Any" : "Tags: \(chosen.sorted().joined(separator: " + "))")
+    /// The covers' width (grid only), small to large: the covers follow the drag, saved when it ends.
+    private var coverSize: some View {
+        @Bindable var state = state
+        return Slider(value: $state.libraryView.coverWidth, in: LibraryViewSettings.coverWidthRange) {
+            Text("Cover size")
+        } minimumValueLabel: {
+            Image(systemName: "book.closed").font(.system(size: 9))
+        } maximumValueLabel: {
+            Image(systemName: "book.closed").font(.system(size: 14))
+        } onEditingChanged: { editing in
+            state.libraryCoverSizeEditing(editing)
         }
-        .fixedSize()
-        .help("Show only books with every tag chosen")
+        .labelsHidden()
+        .frame(width: 130)
+        .help("Cover size")
+        .onDisappear { state.libraryCoverSizeEditing(false) }   // gone mid-drag: the drag is over
     }
 
-    private func countLine(all: [LibraryRow], shown: [LibraryRow]) -> String {
-        let books = all.filter { !$0.item.isListed }.count
-        var parts = ["\(books) book\(books == 1 ? "" : "s")"]
-        let listed = all.count - books
-        if listed > 0 { parts.append("\(listed) more in Apple Books") }
-        // Offline the render states are the Studio's of before: not shown.
-        let active = state.isOffline ? 0 : all.filter { $0.status.map(LibraryFilter.active.includes) == true }.count
-        if active > 0 { parts.append("\(active) rendering or queued") }
-        let attention = state.isOffline ? 0 : all.filter { $0.status.map(LibraryFilter.attention.includes) == true }.count
-        if attention > 0 { parts.append("\(attention) need\(attention == 1 ? "s" : "") attention") }
-        if shown.count != all.count { parts.append("\(shown.count) shown") }
-        return parts.joined(separator: " · ")
+    /// Nothing in the collection, or nothing it holds matches the search.
+    private var noMatch: some View {
+        let collection = state.libraryCollection
+        let text = collection.emptyText(search: state.libraryQuery.search)
+        return ContentUnavailableView {
+            Label(text.title, systemImage: text.detail == nil ? collection.systemImage : "magnifyingglass")
+        } description: {
+            if let detail = text.detail { Text(detail) }
+        } actions: {
+            Button("Show All Books") { state.showAllLibraryBooks() }
+        }
     }
 
-    private func actionBar(_ rows: [LibraryRow]) -> some View {
-        let chosen = rows.filter { state.librarySelection.contains($0.id) }
+    private func actionBar(_ chosen: [LibraryRow]) -> some View {
         let selected = chosen.compactMap(\.book)
         let listed = chosen.map(\.item).filter(\.isListed)
         let keys = chosen.map(\.id)
@@ -210,23 +174,21 @@ public struct LibraryView: View {
                     .help("Available once the whole book has been rendered")
             }
             Spacer()
-            if !chosen.isEmpty {
-                Text("\(chosen.count) selected").font(.system(size: 11.5)).foregroundStyle(.secondary)
-            }
-            Button(action: importAction) { Label("Import…", systemImage: "plus") }
-                .disabled(!state.studioActionsEnabled)
+            Text("\(chosen.count) selected").font(.system(size: 11.5)).foregroundStyle(.secondary)
             Button(role: .destructive) {
                 if !listed.isEmpty { Task { await state.removeListed(keys: listed.map(\.key)) } }
                 if !selected.isEmpty { state.requestDelete(bookIDs: selected.map(\.id)) }
             } label: {
                 Label(selected.isEmpty && !listed.isEmpty ? "Remove" : "Delete…", systemImage: "trash")
             }
-            .disabled(chosen.isEmpty || !state.studioActionsEnabled)
+            .disabled(!state.studioActionsEnabled)
             .help("Books in the Studio: delete (asks first). Books listed from Apple Books: remove from the Library; Apple Books keeps them.")
         }
         .controlSize(.small)
         .padding(.horizontal, 20)
-        .padding(.bottom, 10)
+        .padding(.vertical, 9)
+        .background(Color(nsColor: .windowBackgroundColor))   // opaque: the covers scroll under it
+        .overlay(alignment: .top) { Divider() }
     }
 
     // MARK: Table
@@ -282,7 +244,12 @@ public struct LibraryView: View {
             }
             .width(min: 100, ideal: 116)
         } rows: {
-            if state.libraryQuery.grouped {
+            // Measured in `--demo --snapshot` runs: AppKit's "reentrant operation in its NSTableView delegate"
+            // warning came 2 times a run (once per grouped list shot) with the sections in the table from the start,
+            // and 0 times in each of 3 runs with them added once the table shows (`tableShown`). Hypothesis, not
+            // tested on its own: the warning comes from a table made with sections in it, not from sections added to
+            // a table that exists.
+            if state.libraryQuery.grouped && tableShown {
                 ForEach(LibraryModel.groups(rows), id: \.status) { group in
                     Section("\(LibraryModel.groupTitle(group.status)) (\(group.rows.count))") {
                         ForEach(group.rows) { TableRow($0) }
@@ -293,6 +260,8 @@ public struct LibraryView: View {
             }
         }
         .tableStyle(.inset(alternatesRowBackgrounds: true))
+        .task { tableShown = true }
+        .onDisappear { tableShown = false }
         .contextMenu(forSelectionType: String.self) { ids in
             BookActionsMenu(bookIDs: rows.map(\.id).filter(ids.contains))
         } primaryAction: { ids in

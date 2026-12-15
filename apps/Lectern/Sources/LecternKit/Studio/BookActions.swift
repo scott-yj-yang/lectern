@@ -173,7 +173,10 @@ struct LibraryStatusChip: View {
         }
     }
 
-    private var color: Color {
+    private var color: Color { Self.color(status) }
+
+    /// The status's color (also the cover grid's render badge).
+    static func color(_ status: LibraryStatus) -> Color {
         switch status {
         case .rendering(_, let paused): return paused ? .secondary : Tint.blue
         case .inQueue: return Tint.blue

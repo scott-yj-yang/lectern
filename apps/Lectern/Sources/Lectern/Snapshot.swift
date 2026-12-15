@@ -55,6 +55,8 @@ enum Snapshot {
             return
         }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // The library shots switch Grid/List: a run on your own data (no --demo) mustn't remember that as your choice.
+        state.keepLibraryViewInMemory()
         try? await Task.sleep(for: .seconds(2.5))  // first status / books
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
             NSApp.appearance = NSAppearance(named: appearance)
@@ -65,7 +67,7 @@ enum Snapshot {
             // (on Home, where the Studio opens).
             let showedHome = state.showsHome
             state.goHome()
-            host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 720),
+            host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 1100),
                  to: dir.appendingPathComponent("sidebar-\(suffix).png"))
             // Settings, with the Apple Books group.
             host(SettingsView(draft: state.prefs).environment(state), to: dir.appendingPathComponent("settings-\(suffix).png"))
@@ -122,22 +124,32 @@ enum Snapshot {
                     await shot("studio-rendering-paused")
                     (state.queue, state.jobs) = saved
                 }
-                window.setContentSize(NSSize(width: 1240, height: 740))
+                // The Library: tall enough that both shelves show ("In the Studio" and "In Apple Books").
+                window.setContentSize(NSSize(width: 1240, height: 1180))
                 state.goLibrary()
-                state.librarySelection = [PreviewData.bookID, PreviewData.secondBook.id]
                 await shot("studio-library")
+                // Three covers selected, one of them from Apple Books.
+                state.librarySelection = [PreviewData.bookID, PreviewData.secondBook.id, PreviewData.waldenKey]
+                await shot("studio-library-selection")
                 state.librarySelection = []
-                // Grouped by reading status, a listed book being opened.
+                // List view: the table, grouped by reading status, a listed book being opened.
+                state.libraryView.mode = .list
+                await shot("studio-library-list")
                 state.libraryQuery.grouped = true
                 state.importSteps[PreviewData.originKey] = .preparing
                 await shot("studio-library-grouped")
                 state.libraryQuery.grouped = false
+                state.libraryView.mode = .grid
                 state.importSteps = [:]
-                // Only Apple Books books tagged "Travel".
+                window.setContentSize(NSSize(width: 1240, height: 740))
                 if demo, appearance == .aqua {
-                    state.libraryQuery = LibraryQuery(tags: ["Travel"], source: .appleBooks)
+                    // The "In Apple Books" collection: one shelf.
+                    state.selectCollection(.appleBooks)
+                    await shot("studio-library-apple-books")
+                    // The "Travel" collection.
+                    state.selectCollection(.tag("Travel"))
                     await shot("studio-library-filtered")
-                    state.libraryQuery = LibraryQuery()
+                    state.selectCollection(.all)
                 }
                 // Add to Render Queue for three books: one with a starred take, two without (custom).
                 let picks = ["The Yosemite", "A Thousand-Mile Walk to the Gulf", "Steep Trails"]
@@ -250,7 +262,7 @@ enum Snapshot {
         let size = CGSize(width: 1240, height: 740)
         let remote = PreviewData.appState(remote: true)
         remote.page = .library
-        host(LibraryView(importAction: {}).environment(remote), size: size,
+        host(LibraryView(importAction: {}).environment(remote), size: CGSize(width: 1240, height: 1180),
              to: dir.appendingPathComponent("studio-library-downloads-light.png"))
         let chapters = PreviewData.appState(tab: .chapters, remote: true)
         host(ChaptersView(book: PreviewData.book).environment(chapters), size: size,

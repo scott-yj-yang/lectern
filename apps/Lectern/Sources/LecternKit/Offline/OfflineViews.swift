@@ -5,19 +5,20 @@ struct DownloadBadgeChip: View {
     var badge: DownloadBadge
 
     var body: some View {
-        Label(badge.title, systemImage: icon)
+        Label(badge.title, systemImage: Self.icon(badge))
             .labelStyle(.titleAndIcon)
             .font(.system(size: 11, weight: .medium))
             .lineLimit(1)
             .padding(.horizontal, 7).padding(.vertical, 2)
-            .foregroundStyle(color)
-            .background(Capsule().fill(color.opacity(0.14)))
+            .foregroundStyle(Self.color(badge))
+            .background(Capsule().fill(Self.color(badge).opacity(0.14)))
             .fixedSize()
             .help(help)
             .accessibilityLabel(badge.title)
     }
 
-    private var icon: String {
+    /// The badge's symbol and color (also the cover grid's download badge).
+    static func icon(_ badge: DownloadBadge) -> String {
         switch badge {
         case .downloaded: return "arrow.down.circle.fill"
         case .partly: return "arrow.down.circle.dotted"
@@ -26,7 +27,7 @@ struct DownloadBadgeChip: View {
         }
     }
 
-    private var color: Color {
+    static func color(_ badge: DownloadBadge) -> Color {
         switch badge {
         case .downloaded: return Tint.green
         case .partly: return Color(hex: 0x40C8E0)

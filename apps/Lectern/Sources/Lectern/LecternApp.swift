@@ -75,9 +75,10 @@ private struct LaunchActions: ViewModifier {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let state: AppState = {
         if CommandLine.arguments.contains("--demo") { return PreviewData.appState(tab: .tune) }
-        // The only place the real offline library is named; AppState uses it for a remote connection only.
+        // The only place the real offline library and the app's own defaults are named; AppState uses the offline
+        // library for a remote connection only, and the defaults to remember the Library's view.
         return AppState(client: ConnectionSettings.load(.standard).client(), remoteKeyStore: .standard,
-                        offlineBase: OfflineStore.defaultBase)
+                        offlineBase: OfflineStore.defaultBase, defaults: .standard)
     }()
 
     /// Only one copy runs: a newer one steps aside (see `SecondLaunch`) before it adds a menu bar item.

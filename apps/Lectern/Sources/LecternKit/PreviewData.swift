@@ -522,13 +522,14 @@ public enum PreviewData {
 
     // MARK: Library: reading status, tags, Apple Books (demo)
 
-    static let waldenKey = "d_3f9a1c2b7e"
+    public static let waldenKey = "d_3f9a1c2b7e"
     static let beagleKey = "d_8b20d4e6f1"
     static let maineKey = "d_c71e5a9034"
     public static let originKey = "d_5d0b7e21ac"
 
     /// The demo library: statuses and tags on the books, two of them from Apple Books (one opened there, one
-    /// imported by hand and also there), and four books listed from Apple Books (one in iCloud, one protected).
+    /// imported by hand and also there), and five books listed from Apple Books (one in iCloud, one protected): enough
+    /// to fill a row of the Library's second shelf. A listed book shows the generated cover (the demo has no images).
     public static let libraryInfo: LibraryInfo = {
         func item(_ book: Book, _ status: ReadingStatus?, _ tags: [String], link: String? = nil, opened: Double? = nil) -> LibraryItem {
             var item = LibraryItem(book: book)
@@ -558,8 +559,9 @@ public enum PreviewData {
             listed(beagleKey, "The Voyage of the Beagle", "Charles Darwin", .inIcloud, nil, ["Travel"], seen: started - 2_000),
             listed(maineKey, "The Maine Woods", "Henry David Thoreau", .protected, nil, [], seen: started - 1_000),
             listed(originKey, "On the Origin of Species", "Charles Darwin", .available, nil, [], seen: started - 500),
+            listed("d_a4417c0be2", "Nature", "Ralph Waldo Emerson", .available, nil, [], seen: started - 400),
         ]
-        return LibraryInfo(scannedAt: started - 120, scanError: nil, discoverEnabled: true, entries: 6, removed: 1,
+        return LibraryInfo(scannedAt: started - 120, scanError: nil, discoverEnabled: true, entries: 7, removed: 1,
                            tags: ["Book club", "Short", "Sierra Nevada", "Travel"], items: items)
     }()
 

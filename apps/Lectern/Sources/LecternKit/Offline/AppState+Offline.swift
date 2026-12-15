@@ -57,6 +57,9 @@ extension AppState {
         studioDataTask = nil
         loadedStudioData = false
         showStoredLibrary(offline)
+        // Offline the sidebar lists fewer collections (none made of render states, the stored tags): the Library shows
+        // All Books instead of one that left.
+        if !libraryCollections.contains(libraryCollection) { showCollection(.all) }
         if workOffline, case .stream? = player.source { player.stop() }
         let streamed = streamingReadingKey
         for key in readings.keys where key != streamed {

@@ -18,7 +18,7 @@ struct HomeView: View {
                 } else {
                     if let book = recentBook { ContinueCard(book: book) }
                     HStack(alignment: .top, spacing: 22) {
-                        LibraryGrid()
+                        HomeLibraryGrid()
                             .frame(maxWidth: .infinity, alignment: .topLeading)
                         VStack(alignment: .leading, spacing: 18) {
                             ImportDropZone(importAction: importAction)
@@ -356,7 +356,7 @@ func wordsLine(_ book: Book) -> String {
 
 // MARK: - Library
 
-private struct LibraryGrid: View {
+private struct HomeLibraryGrid: View {
     @Environment(AppState.self) private var state
 
     var body: some View {

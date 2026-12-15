@@ -72,18 +72,23 @@ struct PanelButtonStyle: ButtonStyle {
 
 /// A book's cover image, or a generated one (green cloth with the title) like the mockups.
 public struct BookCover: View {
+    /// Width over height: the mockups' 34:46; the Library's cover grid uses 2:3.
+    public static let defaultAspect: CGFloat = 34.0 / 46.0
+
     var title: String
     var image: NSImage?
     var width: CGFloat
+    var aspect: CGFloat
 
-    public init(title: String, image: NSImage?, width: CGFloat) {
+    public init(title: String, image: NSImage?, width: CGFloat, aspect: CGFloat = BookCover.defaultAspect) {
         self.title = title
         self.image = image
         self.width = width
+        self.aspect = aspect
     }
 
     public var body: some View {
-        let height = width * 46 / 34
+        let height = width / aspect
         Group {
             if let image {
                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
@@ -97,7 +102,7 @@ public struct BookCover: View {
                             .multilineTextAlignment(.center)
                             .lineLimit(3)
                             .minimumScaleFactor(0.5)
-                            .padding(2)
+                            .padding(width >= 100 ? width * 0.08 : 2)   // a margin on the grid's big covers
                     }
             }
         }
