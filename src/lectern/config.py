@@ -54,6 +54,7 @@ STUDIO_DEFAULTS: dict[str, Any] = {
     "apple_books_dir": "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents",
     "discover_interval_s": 300,     # how often discovery looks at that folder again
     "discover_quick_check_s": 5,    # between those looks, how often the books listed as in iCloud are re-checked
+    "voice_candidates_dir": "voices/candidates",   # `lectern voices`: candidate takes (git-ignored, 0700)
     "package_workers": 6,           # chapters packaged at once (repackaging); clamped to 1-16
 }
 
@@ -191,8 +192,13 @@ def load_settings(config_dir: Path | None = None) -> Settings:
     vraw = _load_toml(cdir / "voices.toml")
     defaults = vraw.get("defaults", {})
     overrides = main.get("voices", {})  # local.toml may override voice fields
+    # voices.local.toml (git-ignored): voices made on this Mac (`lectern voices add`), added after voices.toml
+    local_voices = cdir / "voices.local.toml"
+    added = _load_toml(local_voices).get("voices", {}) if local_voices.exists() else {}
+    if both := sorted(set(added) & set(vraw["voices"])):
+        raise ValueError(f"voices in both voices.toml and voices.local.toml: {', '.join(both)}")
     voices: dict[str, VoiceSpec] = {}
-    for vid, raw in vraw["voices"].items():
+    for vid, raw in {**vraw["voices"], **added}.items():
         raw = _deep_merge(dict(raw), overrides.get(vid, {}))
         if isinstance(raw.get("instruct"), str) and raw["instruct"].startswith("@"):
             raw["instruct"] = defaults[raw["instruct"][1:]]

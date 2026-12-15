@@ -21,7 +21,9 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
    sections are switched off automatically; check the **Chapters** tab and override any row.
 2. **Tune** — pick a passage (*Choose…*, *Surprise me*, or *Tune This Passage* on the Read page;
    see *Choosing a passage* below), then set:
-   * **Voice** — any Drama 3 voice the service offers (the BF16 narrator by default);
+   * **Voice** — any Drama 3 voice the service offers (the BF16 narrator by default). To make more —
+     from Drama 3's own random voices or from a written description — and listen before keeping
+     them, see `lectern voices` in `voices/README.md`;
    * **Expressiveness** — Monotone (0–20) · Natural (21–60) · Slightly lively (61–100). The reading is
      shaped by **timing, not tone**: the LLM may only add pauses (Monotone and up), long pauses (Natural
      and up) and a slower pace for a few phrases (Slightly lively); never tone-of-voice lines, stress,

@@ -29,6 +29,8 @@ of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
 | `cache.py` | bounded on-disk audio cache for OpenReader requests |
 | `config.py` | settings: `config/lectern.toml` + git-ignored `config/local.toml`; `STUDIO_DEFAULTS` |
 | `cli.py` | `lectern …` (service control, models, `studio …`, `menubar`, `migrate`, install helpers); `atts` is the same entry point <!-- lectern-rename: keep --> |
+| `voices_cli.py` | `lectern voices design|import|list|page|add`: new reference voices from Drama 3 seeds or Qwen VoiceDesign descriptions (re-voiced by Drama 3 at 44.1 kHz), checked with the Studio's Whisper, kept in `config/voices.local.toml` |
+| `voicelab.py` | measures of a candidate voice take: median F0 (YIN), 12–16 kHz energy, pace, level, the strict-WER usable rule |
 | `studio_cli.py` | `lectern studio …` batch commands (books, sections, renders, jobs, queue, takes, outputs, transcripts): arguments and printing, `--json` everywhere |
 | `control.py` | the operations behind `lectern studio …` and `lectern mcp`: each takes `cli.api` and returns stable JSON shapes (no book text); `transcripts` writes the only text, to a 0600 file |
 | `mcp_server.py` | `lectern mcp`: stdio MCP server (stdlib JSON-RPC) whose tools are `control.py`'s operations; guide `docs/AGENTS.md` |
@@ -157,8 +159,8 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 
 | Path | What |
 |---|---|
-| `config/` | `lectern.toml` (service + `[studio]`), `models.toml` (pinned revisions), `voices.toml`, `pronunciations.toml`, `cues.toml` (calibrated palette) |
-| `voices/` | synthetic reference voices (personal recordings are git-ignored) |
+| `config/` | `lectern.toml` (service + `[studio]`), `models.toml` (pinned revisions), `voices.toml`, git-ignored `voices.local.toml` (voices made on this Mac), `pronunciations.toml`, `cues.toml` (calibrated palette) |
+| `voices/` | synthetic reference voices (personal recordings are git-ignored); `candidates/` (`lectern voices` takes, `candidates.json`, the listening page) and `designed/` (kept voices) are git-ignored |
 | `launchd/` | LaunchAgent templates; `scripts/install.sh`, `build-app.sh`, `uninstall.sh`, `readme-images.sh`, `fetch-openreader.sh` |
 | `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
 | `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, `package_speed.py`, … |
@@ -181,4 +183,5 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
   it only if it passes (`config/cues.toml`, report in `results/cues/`).
 - **New screen:** view + pure model type in `LecternKit/Studio/`, demo data in `PreviewData`,
   a shot in `Snapshot.swift`, tests for the model type.
-- **New voice:** `bench/design_voices.py` → `voices/` + `config/voices.toml`.
+- **New voice:** `lectern voices design --method drama|qwen …` → `lectern voices page` (listen) →
+  `lectern voices add ID --group …` → `lectern restart` (see `voices/README.md`).

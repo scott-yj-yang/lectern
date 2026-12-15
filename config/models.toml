@@ -27,3 +27,14 @@ pinned = false
 preload = false
 idle_unload_s = 1800
 description = "Fish Audio Drama 3, 8-bit routed experts / BF16 elsewhere (local conversion). Fish Audio Community License."
+
+[models.qwen3-voicedesign]
+engine = "qwen"
+variant = "voicedesign"
+repo = "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16"
+revision = "7d3824abff87e49756bb0f83fb5411de75d160c4"
+est_memory_gb = 6           # provisional: measured after the first design run (plan 2026-12-15-voice-design)
+pinned = false
+preload = false
+idle_unload_s = 300
+description = "Qwen3-TTS 1.7B VoiceDesign (Apache-2.0): makes new voices from a written description, only for `lectern voices design --method qwen`; never reads."

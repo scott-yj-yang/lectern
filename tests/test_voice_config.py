@@ -1,0 +1,137 @@
+"""Voice design plumbing: the git-ignored local voice list, the Qwen VoiceDesign model, and the engines' design and
+clone methods (spec 2026-12-15-voice-design-design.md)."""
+
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+import lectern.engines as engines_mod
+from lectern.config import PROJECT_ROOT, ModelSpec, VoiceSpec, load_settings
+from lectern.engines import Drama3Engine, QwenEngine
+
+KEY = "qwen3-voicedesign"
+
+
+def _local_voice(cfg: Path, tmp_path: Path, vid: str = "drama3-d3001", ref_audio: str = "voices/designed/d3001.wav"):
+    text = tmp_path / f"{vid}.txt"
+    text.write_text("A passage, read in this voice.")
+    (cfg / "voices.local.toml").write_text(
+        f'[voices.{vid}]\nmodel = "drama3-bf16"\nlabel = "Drama 3 · d3001 (female)"\n'
+        f'ref_audio = "{ref_audio}"\nref_text_file = "{text}"\n')
+
+
+def test_a_local_voice_list_adds_voices(settings, tmp_path):
+    _local_voice(settings.config_dir, tmp_path)
+    s = load_settings(settings.config_dir)
+    v = s.voices["drama3-d3001"]
+    assert v.ref_audio == PROJECT_ROOT / "voices/designed/d3001.wav"
+    assert v.ref_text == "A passage, read in this voice." and v.model == "drama3-bf16"
+    assert set(settings.voices) < set(s.voices)
+
+
+def test_a_voice_in_both_lists_is_an_error(settings, tmp_path):
+    _local_voice(settings.config_dir, tmp_path, vid="drama3-2008")
+    with pytest.raises(ValueError, match="drama3-2008"):
+        load_settings(settings.config_dir)
+
+
+def test_no_local_voice_list_is_fine(settings):
+    assert not (settings.config_dir / "voices.local.toml").exists()
+    assert "drama3-narrator" in settings.voices
+
+
+def test_the_test_config_never_carries_a_local_voice_list(settings):
+    tracked = tomllib.loads((PROJECT_ROOT / "config" / "voices.toml").read_text())["voices"]
+    assert set(settings.voices) == set(tracked)
+
+
+def test_the_voicedesign_model_is_registered_and_offers_no_voice(settings):
+    spec = settings.models[KEY]
+    assert (spec.engine, spec.variant) == ("qwen", "voicedesign")
+    raw = tomllib.loads((PROJECT_ROOT / "config" / "models.toml").read_text())["models"][KEY]
+    assert raw["repo"] == "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16"
+    assert raw["revision"] == "7d3824abff87e49756bb0f83fb5411de75d160c4"
+    assert all(v.model != KEY for v in settings.voices.values())
+    assert settings.studio["voice_candidates_dir"]
+
+
+def _qwen(variant: str = "voicedesign") -> QwenEngine:
+    return QwenEngine(ModelSpec(key=KEY, engine="qwen", variant=variant, est_memory_gb=6), Path("/nowhere"))
+
+
+def _fake_mx(monkeypatch) -> list:
+    seeds: list = []
+    monkeypatch.setattr(engines_mod, "mx", SimpleNamespace(random=SimpleNamespace(seed=seeds.append),
+                                                           clear_cache=lambda: None))
+    return seeds
+
+
+def test_qwen_design_passes_instruct_and_seeds(monkeypatch):
+    seeds = _fake_mx(monkeypatch)
+    calls: list = []
+
+    class Model:
+        def generate(self, **kw):
+            calls.append(kw)
+            yield SimpleNamespace(audio=np.ones(2400, dtype=np.float32))
+
+    eng = _qwen()
+    eng.model, eng.sample_rate = Model(), 24000
+    audio = eng.design("A short passage to read.", 7, "A calm, mid-pitched voice")
+    assert seeds == [7] and len(audio) == 2400
+    assert calls == [{"text": "A short passage to read.", "instruct": "A calm, mid-pitched voice", "lang_code": "english"}]
+
+
+def test_qwen_design_needs_instruct(monkeypatch):
+    _fake_mx(monkeypatch)
+    with pytest.raises(ValueError, match="description"):
+        _qwen().design("A short passage to read.", 7)
+    with pytest.raises(ValueError):
+        _qwen("base").design("A short passage to read.", 7, "A calm voice")
+
+
+def test_qwen_voicedesign_never_reads():
+    eng = _qwen()
+    eng.model = object()
+    with pytest.raises(ValueError, match="voicedesign"):
+        eng._generate("Hello there.", VoiceSpec(id="x", model=KEY, label="x"))
+
+
+def _drama() -> Drama3Engine:
+    return Drama3Engine(ModelSpec(key="drama3-bf16", engine="drama3", variant="bf16", est_memory_gb=77), Path("/nowhere"))
+
+
+def test_drama_design_refuses_instruct():
+    with pytest.raises(ValueError, match="description"):
+        _drama().design("A short passage to read.", 3, "A calm voice")
+
+
+def test_drama_clone_reads_in_a_candidates_voice(monkeypatch, tmp_path):
+    seeds = _fake_mx(monkeypatch)
+    monkeypatch.setattr(engines_mod, "_read_reference", lambda path, sr: np.frombuffer(path.read_bytes(), np.uint8)
+                        .astype(np.float32))
+    calls: list = []
+
+    class Model:
+        def generate(self, **kw):
+            calls.append(kw)
+            yield SimpleNamespace(audio=np.zeros(441, dtype=np.float32))
+
+    eng = _drama()
+    eng.model, eng.sample_rate = Model(), 44100
+    ref = tmp_path / "q0001-src.wav"
+    ref.write_bytes(b"\x01\x01")
+    out = eng.clone("Read this.", ref, "The passage it says.", 11)
+    assert seeds == [11] and len(out) == 441
+    assert calls[0]["text"] == "Read this." and calls[0]["ref_text"] == "The passage it says."
+    assert list(calls[0]["ref_audio"]) == [1, 1]
+    # A stopped `voices design` run reuses the id, so the same file name comes back with another voice in it.
+    ref.write_bytes(b"\x02\x02\x02")
+    eng.clone("Read this.", ref, "The passage it says.", 12)
+    assert list(calls[1]["ref_audio"]) == [2, 2, 2]
+    assert eng._refs == {}   # candidates are never kept in the readers' reference cache
