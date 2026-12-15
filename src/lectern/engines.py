@@ -109,6 +109,19 @@ class QwenEngine(Engine):
         return audio
 
 
+    def design(self, text: str, seed: int, instruct: str | None = None) -> np.ndarray:
+        """Speech in a voice written as a description (Qwen3-TTS VoiceDesign), at the model's 24 kHz. Used only to
+        make new reference voices, which Drama 3 then re-voices at 44.1 kHz; never used for reading."""
+        if self.spec.variant != "voicedesign":
+            raise ValueError(f"{self.spec.key} cannot design voices from a description")
+        if not instruct:
+            raise ValueError("a VoiceDesign take needs a description of the voice")
+        mx.random.seed(seed)
+        audio = _concat(self.model.generate(text=text, instruct=instruct, lang_code="english"))
+        mx.clear_cache()
+        return audio
+
+
 class Drama3Engine(Engine):
     def __init__(self, spec: ModelSpec, path: Path):
         super().__init__(spec, path)
@@ -168,14 +181,25 @@ class Drama3Engine(Engine):
                              previous=None, should_stop=lambda: False, max_frames=max_frames,
                              sentence_pause_s=sentence_pause_s, pieces=pieces, **kw)
 
-    def design(self, text: str, seed: int) -> np.ndarray:
+    def design(self, text: str, seed: int, instruct: str | None = None) -> np.ndarray:
         """Speech with no reference: Drama 3 picks a voice itself (a different one per
         seed). Used once to create new synthetic reference voices at the codec's full
-        44.1 kHz bandwidth; never used for reading (the voice would change per sentence)."""
+        44.1 kHz bandwidth; never used for reading (the voice would change per sentence).
+        Drama 3 takes no description of the voice: `instruct` is refused."""
+        if instruct:
+            raise ValueError(f"{self.spec.key} takes no description of the voice: it picks one per seed")
         mx.random.seed(seed)
         audio = _concat(self.model.generate(text=text))
         mx.clear_cache()
         return audio
+
+    def clone(self, text: str, ref_audio: Path, ref_text: str, seed: int) -> np.ndarray:
+        """`text` read in the voice of a candidate take (`ref_audio`, saying `ref_text`), at 44.1 kHz: how a voice
+        designed elsewhere (Qwen VoiceDesign, 24 kHz) gets a full-band reference. Not for reading a book."""
+        voice = VoiceSpec(id="revoice", model=self.spec.key, label="revoice", ref_audio=Path(ref_audio),
+                          ref_text=ref_text)
+        mx.random.seed(seed)
+        return self.synthesize(text, voice)
 
 
 def make_engine(spec: ModelSpec, path: Path) -> Engine:

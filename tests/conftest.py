@@ -49,7 +49,17 @@ class FakeEngine(Engine):
         self.sample_rate = 24000 if self.spec.engine == "qwen" else 44100
         self.model = object()
 
-    def design(self, text, seed):
+    design_calls: list = []
+
+    def design(self, text, seed, instruct=None):
+        FakeEngine.design_calls.append({"model": self.spec.key, "text": text, "seed": seed, "instruct": instruct})
+        return self.synthesize(text, None)
+
+    clone_calls: list = []
+
+    def clone(self, text, ref_audio, ref_text, seed):
+        FakeEngine.clone_calls.append({"model": self.spec.key, "text": text, "ref_audio": ref_audio,
+                                       "ref_text": ref_text, "seed": seed})
         return self.synthesize(text, None)
 
     unit_calls: list = []
@@ -161,7 +171,7 @@ def _no_live_service(monkeypatch):
 @pytest.fixture
 def settings(tmp_path: Path, monkeypatch):
     cfg = tmp_path / "config"
-    shutil.copytree(PROJECT_ROOT / "config", cfg, ignore=shutil.ignore_patterns("local.toml"))
+    shutil.copytree(PROJECT_ROOT / "config", cfg, ignore=shutil.ignore_patterns("local.toml", "voices.local.toml"))
     models = tmp_path / "models"
     lines = []
     for line in (cfg / "models.toml").read_text().splitlines():
@@ -195,6 +205,8 @@ def settings(tmp_path: Path, monkeypatch):
     FakeEngine.calls = []
     FakeEngine.unit_calls = []
     FakeEngine.piece_calls = []
+    FakeEngine.design_calls = []
+    FakeEngine.clone_calls = []
     return load_settings(cfg)
 
 

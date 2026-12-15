@@ -5,6 +5,7 @@ __pycache__/
 # Secrets and private data: never commit
 *.token
 config/local.toml
+config/voices.local.toml
 # Voice references: personal recordings stay private; the synthetic narrator is tracked
 voices/**
 !voices/README.md
