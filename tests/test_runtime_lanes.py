@@ -138,3 +138,17 @@ def test_yield_hook_offered_on_every_model_load(rt):
     rt.add_memory_yield_hook(lambda missing_gb: calls.append(missing_gb) or False)
     assert rt.load("drama3-bf16").future.result(10) == "drama3-bf16"
     assert len(calls) == 1 and calls[0] <= 0   # plenty of memory in the fixture: offered anyway
+
+
+def test_design_jobs_wait_for_interactive_work(rt, tmp_path):
+    """Making voices is batch work: a Zotero request that arrives meanwhile goes first."""
+    order = []
+    blocker, release = _blocker(rt)
+    d = rt.design_voice("drama3-bf16", "A calm reading of a short passage.", 3)
+    v = rt.revoice("drama3-bf16", tmp_path / "q0001-src.wav", "A passage.", "A calm reading of a short passage.", 4)
+    for job, name in ((d, "design"), (v, "revoice")):
+        job.future.add_done_callback(lambda f, name=name: order.append(name))
+    b = rt.submit("B", lambda: order.append("B"))
+    release.set()
+    d.future.result(10), v.future.result(10), b.future.result(10)
+    assert order == ["B", "design", "revoice"]

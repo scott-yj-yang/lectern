@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from conftest import FakeEngine
+from conftest import FakeEngine, remote_headers
 
 OPENREADER_BODY = {"model": "lectern", "voice": "drama3-narrator", "input": "Hippocampal place cells.", "response_format": "mp3"}
 
@@ -175,6 +175,55 @@ def test_design_voice_returns_wav(client):
     r = client.post("/admin/design-voice", json={"text": "A calm reading of a short scientific passage.", "seed": 7})
     assert r.status_code == 200 and r.content[:4] == b"RIFF" and float(r.headers["x-atts-audio-seconds"]) > 0
     assert client.post("/admin/design-voice", json={"text": "too short", "seed": 1}).status_code == 400
+
+
+QWEN = "qwen3-voicedesign"
+DESIGN_TEXT = "A calm reading of a short scientific passage."
+
+
+def test_design_voice_with_a_description(client):
+    body = {"text": DESIGN_TEXT, "seed": 7, "model": QWEN, "instruct": "A warm, mid-pitched voice in its thirties"}
+    r = client.post("/admin/design-voice", json=body)
+    assert r.status_code == 200 and r.content[:4] == b"RIFF" and r.headers["x-atts-sample-rate"] == "24000"
+    assert FakeEngine.design_calls[-1] == {"model": QWEN, "text": DESIGN_TEXT, "seed": 7,
+                                           "instruct": "A warm, mid-pitched voice in its thirties"}
+    assert client.post("/admin/design-voice", json={**body, "instruct": None}).status_code == 400
+    assert client.post("/admin/design-voice", json={**body, "instruct": "x" * 501}).status_code == 400
+    drama = {"text": DESIGN_TEXT, "seed": 7, "instruct": "A calm voice"}            # Drama 3 takes no description
+    assert client.post("/admin/design-voice", json=drama).status_code == 400
+    assert client.post("/admin/design-voice", json={**body, "model": "nope"}).status_code == 400
+
+
+def _candidate_dir(settings, tmp_path):
+    folder = tmp_path / "candidates"
+    folder.mkdir()
+    settings.studio["voice_candidates_dir"] = str(folder)
+    (folder / "q0001-src.wav").write_bytes(b"RIFF")   # the fake engine never reads it
+    return folder
+
+
+REVOICE = {"model": "drama3-bf16", "candidate": "q0001-src.wav", "ref_text": DESIGN_TEXT, "text": DESIGN_TEXT,
+           "seed": 5}
+
+
+def test_revoice_clones_a_candidate(client, settings, tmp_path):
+    folder = _candidate_dir(settings, tmp_path)
+    r = client.post("/admin/revoice", json=REVOICE)
+    assert r.status_code == 200 and r.content[:4] == b"RIFF" and r.headers["x-atts-sample-rate"] == "44100"
+    call = FakeEngine.clone_calls[-1]
+    assert (call["ref_audio"], call["ref_text"], call["seed"]) == (folder / "q0001-src.wav", DESIGN_TEXT, 5)
+    assert client.post("/admin/revoice", json={**REVOICE, "model": QWEN}).status_code == 400   # Drama 3 re-voices
+
+
+def test_revoice_refuses_remote_callers_and_paths(client, settings, tmp_path):
+    _candidate_dir(settings, tmp_path)
+    for path, body in (("/admin/revoice", REVOICE), ("/admin/design-voice", {"text": DESIGN_TEXT, "seed": 1})):
+        r = client.post(path, json=body, headers=remote_headers())
+        assert r.status_code == 403 and r.json()["error"]["code"] == "local_only", path
+    for bad in ("../x.wav", "a/b.wav", "X.WAV", "x.mp3", ".wav", "/etc/x.wav"):
+        assert client.post("/admin/revoice", json={**REVOICE, "candidate": bad}).status_code == 400, bad
+    assert client.post("/admin/revoice", json={**REVOICE, "candidate": "missing.wav"}).status_code == 404
+    assert not FakeEngine.clone_calls
 
 
 def _runtime(client):

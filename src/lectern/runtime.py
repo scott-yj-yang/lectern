@@ -21,6 +21,7 @@ import queue
 import subprocess
 import threading
 import time
+from pathlib import Path
 from collections import Counter
 from concurrent.futures import Future
 from dataclasses import dataclass, field
@@ -34,6 +35,7 @@ from .config import Settings, VoiceSpec
 from .engines import Engine, make_engine
 
 log = logging.getLogger("lectern.runtime")
+DESIGN_PRIORITY = -1   # making voices: batch work, ahead of Studio units (`lectern voices` refuses while the Studio works)
 
 
 class QueueFull(Exception):
@@ -328,14 +330,27 @@ class Runtime:
 
         return self.submit(f"warmup:{voice.id}", run)
 
-    def design_voice(self, key: str, text: str, seed: int) -> Job:
+    def design_voice(self, key: str, text: str, seed: int, instruct: str | None = None) -> Job:
+        """A take in a voice the model picks (Drama 3, by seed) or is told (Qwen VoiceDesign, `instruct`), to make a
+        new reference voice. Batch work: OpenReader requests always go first."""
         def run():
             engine = self.engine(key)
             if not hasattr(engine, "design"):
                 raise ValueError(f"{key} cannot design voices")
-            return engine.design(text, seed), engine.sample_rate
+            return engine.design(text, seed, instruct), engine.sample_rate
 
-        return self.submit(f"design:{key}:{seed}", run)
+        return self.submit(f"design:{key}:{seed}", run, lane="batch", priority=DESIGN_PRIORITY)
+
+    def revoice(self, key: str, ref_audio: Path, ref_text: str, text: str, seed: int) -> Job:
+        """`text` read by Drama 3 in the voice of a candidate take, at 44.1 kHz (a designed voice's full-band
+        reference). Batch work, as `design_voice`."""
+        def run():
+            engine = self.engine(key)
+            if not hasattr(engine, "clone"):
+                raise ValueError(f"{key} cannot re-voice")
+            return engine.clone(text, ref_audio, ref_text, seed), engine.sample_rate
+
+        return self.submit(f"revoice:{key}:{seed}", run, lane="batch", priority=DESIGN_PRIORITY)
 
     def unload(self, key: str | None, reason: str = "requested", *, lane: str = "interactive", priority: int = 0) -> Job:
         def run():

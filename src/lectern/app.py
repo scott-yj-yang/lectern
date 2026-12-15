@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import secrets
 import shutil
 import time
@@ -68,6 +69,21 @@ class DesignRequest(BaseModel):
     text: str = Field(min_length=20, max_length=600)
     seed: int = Field(ge=0, le=2**31 - 1)
     model: str = "drama3-bf16"
+    instruct: str | None = Field(default=None, max_length=500)   # Qwen VoiceDesign: the voice, described
+
+
+class RevoiceRequest(BaseModel):
+    """Drama 3 reads `text` in the voice of a candidate take in the candidates folder (`lectern voices`)."""
+    model_config = ConfigDict(extra="forbid")
+    model: str = "drama3-bf16"
+    candidate: str = Field(min_length=5, max_length=80)
+    ref_text: str = Field(min_length=20, max_length=600)
+    text: str = Field(min_length=20, max_length=600)
+    seed: int = Field(ge=0, le=2**31 - 1)
+
+
+DESIGN_TIMEOUT_S = 1800   # batch work waits out the hold-off after OpenReader requests
+CANDIDATE_NAME = re.compile(r"^[a-z0-9-]+\.wav$")
 
 
 class PolicyRequest(BaseModel):
@@ -481,19 +497,52 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
         mx.reset_peak_memory()
         return {"ok": True}
 
-    @app.post("/admin/design-voice", dependencies=[Depends(authorize)])
-    async def design_voice(body: DesignRequest):
-        """A no-reference take (the model chooses the voice), as a 44.1 kHz WAV, for
-        creating new reference voices. Not cached; not usable for reading."""
-        if body.model not in settings.models or settings.models[body.model].engine != "drama3":
-            raise APIError(400, f"'{body.model}' is not a Drama 3 model", param="model")
+    async def local_only(request: Request) -> None:
+        """Making voices reads and writes files on this Mac (`lectern voices`): never for another Mac. Checked
+        first, before anything looks at the disk."""
+        if is_remote(request.headers):
+            log_refusal(True, 403, "local_only")
+            raise APIError(403, "Only the Studio itself can do this.", type_="permission_error", code="local_only")
+
+    def design_model(key: str, *, instruct: bool) -> None:
+        spec = settings.models.get(key)
+        if spec is None or not (spec.engine == "drama3" or (spec.engine == "qwen" and spec.variant == "voicedesign")):
+            raise APIError(400, f"'{key}' can't design voices: use a Drama 3 or a Qwen VoiceDesign model", param="model")
+        if spec.engine == "drama3" and instruct:
+            raise APIError(400, "Drama 3 takes no description of the voice: it picks one per seed", param="instruct")
+        if spec.engine == "qwen" and not instruct:
+            raise APIError(400, "a Qwen VoiceDesign take needs a description of the voice", param="instruct")
+
+    async def wav_response(job) -> Response:
         try:
-            audio, sr = await await_job(runtime.design_voice(body.model, body.text, body.seed), timeout=600)
+            audio, sr = await await_job(job, timeout=DESIGN_TIMEOUT_S)
         except QueueFull as exc:
             raise APIError(503, str(exc), type_="server_error")
         audio = audiolib.trim_silence(audio, sr, 60, 250)
         data = await asyncio.to_thread(audiolib.encode, audio, sr, "wav")
         return Response(data, media_type="audio/wav", headers={"X-ATTS-Audio-Seconds": f"{len(audio) / sr:.3f}", "X-ATTS-Sample-Rate": str(sr)})
+
+    @app.post("/admin/design-voice", dependencies=[Depends(authorize), Depends(local_only)])
+    async def design_voice(body: DesignRequest):
+        """A take in a voice the model picks (Drama 3, by seed, 44.1 kHz) or is told (Qwen VoiceDesign, `instruct`,
+        24 kHz), as a WAV, for making new reference voices. Not cached; not usable for reading. Batch work."""
+        design_model(body.model, instruct=bool(body.instruct))
+        return await wav_response(runtime.design_voice(body.model, body.text, body.seed, body.instruct))
+
+    @app.post("/admin/revoice", dependencies=[Depends(authorize), Depends(local_only)])
+    async def revoice(body: RevoiceRequest):
+        """`text` read by Drama 3 in the voice of a candidate take, as a 44.1 kHz WAV: a designed voice's full-band
+        reference. The candidate is a file name in the candidates folder, never a path."""
+        spec = settings.models.get(body.model)
+        if spec is None or spec.engine != "drama3":
+            raise APIError(400, f"'{body.model}' is not a Drama 3 model", param="model")
+        if not CANDIDATE_NAME.match(body.candidate):
+            raise APIError(400, "candidate must be a file name like q0001-src.wav", param="candidate")
+        folder = expand_path(str(settings.studio.get("voice_candidates_dir") or "voices/candidates"))
+        path = folder / body.candidate
+        if not path.is_file():
+            raise APIError(404, "no such candidate", param="candidate", code="not_found")
+        return await wav_response(runtime.revoice(body.model, path, body.ref_text, body.text, body.seed))
 
     @app.post("/admin/cache/clear", dependencies=[Depends(authorize)])
     async def cache_clear():
