@@ -865,6 +865,16 @@ public struct LibraryInfo: Codable, Sendable, Equatable {
     }
 }
 
+extension LibraryInfo {
+    /// How often the Library page asks for the library again: every 5 s while a listed book is in iCloud (the service
+    /// notices one coming down within seconds, by any route: Books itself included), else when its copy is a minute
+    /// old, looked at every 30 s.
+    public static func refreshPace(_ info: LibraryInfo?) -> (maxAge: Double, every: Double) {
+        guard let info, info.items.contains(where: { $0.availability == .inIcloud }) else { return (maxAge: 60, every: 30) }
+        return (maxAge: 5, every: 5)
+    }
+}
+
 /// The newest rendered chapter file of a section that still exists (round 2), with how it went
 /// and the style it was read in (render queue round).
 public struct RenderedChapter: Codable, Sendable, Equatable, Hashable {

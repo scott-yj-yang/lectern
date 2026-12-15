@@ -248,7 +248,11 @@ found within a minute.
 - **In iCloud**: a book "Optimize Mac Storage" moved to iCloud (macOS keeps its name and marks it
   evicted, or on older systems leaves a `.icloud` placeholder) is listed without being read, so a scan
   never downloads anything. Opening it asks macOS to download it (*Downloading from iCloud…*), waits
-  for a scan to see it, then imports it.
+  for a scan to see it, then imports it. A book listed as in iCloud that comes down some other way (you
+  open it in Books, say) shows as available within about 10 seconds: between scans the service checks
+  the books listed as in iCloud every 5 seconds (`discover_quick_check_s`; reading only what is already
+  on this Mac) and scans at once when one has come down, and the Library page asks again every 5
+  seconds while it lists a book in iCloud.
 - **Protected** (DRM) books are listed but can't be opened. A book whose files can't be read says so.
 - **No longer in Apple Books**: a book gone from the folder stays listed only if it has a status or
   tags, or was opened; else it drops out.
@@ -592,7 +596,7 @@ contain the book's text, so they go only to the file you name, readable by you a
 | Cue palette / calibration report | `config/cues.toml` / `results/cues/<run>/` |
 | Sample comparisons | `results/audiobook-samples/<run>/index.html` (older runs in `_archive/`) |
 | Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/lectern.toml`) |
-| Apple Books listing | `studio/discovery.json` (0600; `[studio]` `discover_apple_books`, `apple_books_dir`, `discover_interval_s`) |
+| Apple Books listing | `studio/discovery.json` (0600; `[studio]` `discover_apple_books`, `apple_books_dir`, `discover_interval_s`, `discover_quick_check_s`) |
 | Reading status and tags | `studio/library.json` (0600) |
 | Word-timing model | `~/.cache/huggingface/hub/models--mlx-community--Qwen3-ForcedAligner-0.6B-8bit` (`studio.aligner_*`) |
 
