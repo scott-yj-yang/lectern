@@ -28,7 +28,7 @@ import urllib.request
 from pathlib import Path
 
 from .config import LOG_DIR, PROJECT_ROOT, load_settings
-from . import studio_cli
+from . import studio_cli, voices_cli
 
 LABEL = "local.lectern.gateway"
 PLIST = Path.home() / "Library/LaunchAgents" / f"{LABEL}.plist"
@@ -611,6 +611,10 @@ def studio_sample(a) -> int:
     return 0
 
 
+def cmd_voices(a) -> int:
+    return voices_cli.run(a)
+
+
 def cmd_studio(a) -> int:
     if a.studio_cmd in studio_cli.COMMANDS:
         return studio_cli.run(a, api, poll_s=POLL_S)
@@ -730,6 +734,8 @@ def main(argv: list[str] | None = None) -> int:
     x = ss.add_parser("align-takes", help="add word timings to takes made before they existed")
     x.add_argument("--book", help="only this book's takes")
     x.add_argument("--json", action="store_true")
+    sp = sub.add_parser("voices", help="make new narrator voices (Drama 3 seeds or Qwen descriptions), listen, keep them")
+    voices_cli.add_parsers(sp.add_subparsers(dest="voices_cmd", required=True))
     sub.add_parser("mcp", help="MCP server on stdin/stdout: Studio batch control for AI agents (docs/AGENTS.md)")
     a = p.parse_args(argv)
     handler = globals()["cmd_" + a.cmd.replace("-", "_")]
