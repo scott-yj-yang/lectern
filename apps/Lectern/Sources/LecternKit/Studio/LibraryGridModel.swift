@@ -118,9 +118,13 @@ public struct LibraryShelves: Equatable {
     /// Display order: the Studio shelf, then the Apple Books shelf.
     public var ordered: [LibraryRow] { studio + appleBooks }
 
+    /// Whether the Apple Books shelf shows collapsed, given the remembered choice: never while the Studio shelf is empty
+    /// ("In Apple Books", a tag of listed titles, a search), where it would leave a header and nothing else.
+    public func isAppleBooksCollapsed(_ remembered: Bool) -> Bool { remembered && !studio.isEmpty }
+
     /// The cards shown, in display order: a collapsed Apple Books shelf shows none (and so is out of a ⇧-click range).
     public func visible(appleBooksCollapsed: Bool) -> [LibraryRow] {
-        appleBooksCollapsed ? studio : ordered
+        isAppleBooksCollapsed(appleBooksCollapsed) ? studio : ordered
     }
 }
 
@@ -250,7 +254,7 @@ public struct LibraryViewSettings: Equatable {
     }
 
     /// What shows of `rows`: every row in the list; in the grid both shelves in display order, or the Studio shelf
-    /// alone while the Apple Books shelf is collapsed.
+    /// alone while the Apple Books shelf is collapsed (`LibraryShelves.isAppleBooksCollapsed`).
     public func shown(_ rows: [LibraryRow]) -> [LibraryRow] {
         mode == .list ? rows : LibraryShelves.split(rows).visible(appleBooksCollapsed: appleShelfCollapsed)
     }

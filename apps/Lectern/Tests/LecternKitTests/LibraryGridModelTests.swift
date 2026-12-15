@@ -151,6 +151,17 @@ struct LibraryGridModelTests {
         let shelves = LibraryShelves.split([Self.row("a"), Self.row("d1", listed: true), Self.row("b")])
         #expect(shelves.visible(appleBooksCollapsed: false).map(\.id) == ["a", "b", "d1"])
         #expect(shelves.visible(appleBooksCollapsed: true).map(\.id) == ["a", "b"])
+        #expect(shelves.isAppleBooksCollapsed(true) && !shelves.isAppleBooksCollapsed(false))
+    }
+
+    /// With nothing on the Studio shelf ("In Apple Books", a tag of listed titles, a search) the Apple Books shelf
+    /// shows open whatever was remembered: collapsed, the page would be a header and nothing else.
+    @Test func anAppleBooksShelfAloneNeverCollapses() {
+        let shelves = LibraryShelves.split([Self.row("d1", listed: true), Self.row("d2", listed: true)])
+        #expect(!shelves.isAppleBooksCollapsed(true))
+        #expect(shelves.visible(appleBooksCollapsed: true).map(\.id) == ["d1", "d2"])
+        let rows = shelves.ordered
+        #expect(LibraryViewSettings(mode: .grid, appleShelfCollapsed: true).shown(rows).map(\.id) == ["d1", "d2"])
     }
 
     /// What shows: every row in the list; in the grid both shelves in display order, or the Studio shelf alone when
@@ -603,6 +614,20 @@ struct LibraryPageStateTests {
             state.libraryQuery.sort = .title
             #expect(LibraryViewSettings.load(defaults).sort == .title)
         }
+    }
+
+    /// "In Apple Books" with the shelf collapsed shows its covers (the shelf alone never collapses), and a selected
+    /// title stays selected.
+    @Test func inAppleBooksShowsItsShelfEvenCollapsed() {
+        let state = PreviewData.appState()
+        state.libraryView.appleShelfCollapsed = true
+        state.librarySelection = [PreviewData.waldenKey]
+        state.selectCollection(.appleBooks)
+        #expect(state.librarySelection == [PreviewData.waldenKey])
+        #expect(state.libraryView.shown(state.libraryRows).count == state.libraryRows.count)
+        #expect(state.libraryView.appleShelfCollapsed)   // remembered as chosen: All Books shows it collapsed again
+        state.selectCollection(.all)
+        #expect(state.librarySelection.isEmpty)
     }
 
     /// Offline (remote, Studio unreachable) every collection holds only the stored books, and none is made of render

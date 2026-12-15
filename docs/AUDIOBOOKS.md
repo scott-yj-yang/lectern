@@ -185,7 +185,8 @@ two shelves:
 - **In Apple Books**: books listed from Apple Books that you haven't opened in Lectern yet. Click the
   shelf's header to collapse it; Lectern remembers whether it is collapsed.
 
-A shelf with nothing in it isn't shown, so a collection that only holds one kind of book shows one shelf.
+A shelf with nothing in it isn't shown, so a collection that only holds one kind of book shows one shelf. Shown alone
+(*In Apple Books*, or a collection or search with only listed books), the *In Apple Books* shelf is always open.
 
 Each cover has the title (two lines at most) and the author under it. Small badges sit on the cover: the
 render state of a Studio book (*Rendering n %*, *#n* in the queue, *Attention*, *n/m* chapters rendered, *Tuning*,

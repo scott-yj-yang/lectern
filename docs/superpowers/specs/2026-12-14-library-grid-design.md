@@ -51,7 +51,8 @@ yet, and their tiny covers bury the books the owner is looking for.
 - Grid shows the two shelves:
   - **In the Studio:** imported books, sorted by the current sort.
   - **In Apple Books:** listed items not yet imported. The shelf header shows the count and can be collapsed, and
-    the app remembers whether it was.
+    the app remembers whether it was. When it is the only shelf showing, it is always open: collapsed, the page
+    would be a header and nothing else.
   - A shelf with nothing in it isn't shown.
   - When a collection (below) only has items for one shelf, only that shelf shows.
 

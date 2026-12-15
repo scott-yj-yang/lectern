@@ -38,8 +38,15 @@ struct LibraryGrid: View {
                 }
                 if !shelves.appleBooks.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
-                        appleBooksHeader
-                        if !settings.appleShelfCollapsed { grid(shelves.appleBooks, order: order) }
+                        if shelves.studio.isEmpty {
+                            // Alone, the shelf doesn't collapse (it would leave nothing but its header).
+                            shelfHeader(LibraryShelves.appleBooksTitle, count: shelves.appleBooks.count)
+                        } else {
+                            appleBooksHeader
+                        }
+                        if !shelves.isAppleBooksCollapsed(settings.appleShelfCollapsed) {
+                            grid(shelves.appleBooks, order: order)
+                        }
                     }
                 }
             }
@@ -60,6 +67,17 @@ struct LibraryGrid: View {
     private static let headerFont = Font.system(size: 16, weight: .semibold)
 
     // MARK: Shelves
+
+    /// A shelf's name and how many books it holds, without the collapse chevron.
+    private func shelfHeader(_ title: String, count: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Text(title).font(Self.headerFont)
+            Text("\(count)").font(.system(size: 16)).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(count) book\(count == 1 ? "" : "s")")
+        .accessibilityAddTraits(.isHeader)
+    }
 
     private var appleBooksHeader: some View {
         let collapsed = settings.appleShelfCollapsed
