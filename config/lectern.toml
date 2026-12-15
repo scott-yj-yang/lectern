@@ -80,4 +80,5 @@ llm_parallel = 4            # enrichment windows in flight at once
 discover_apple_books = true # list the books in Apple Books' iCloud folder; a listed book is imported when opened
 apple_books_dir = "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"
 discover_interval_s = 300   # seconds between looks at that folder (it is only ever read)
+discover_quick_check_s = 5  # between those looks, seconds between checks of the books listed as in iCloud (a download shows within seconds)
 package_workers = 6       # chapters packaged at once (repackaging); a render packages one chapter while the next is narrated

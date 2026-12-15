@@ -350,6 +350,26 @@ def scan(folder: Path, previous: dict | None, *, books: list[dict], keep: set[st
     return {"scanned_at": now, "scan_error": None, "entries": entries}
 
 
+def downloads_landed(folder: Path, index: dict, read=_read) -> bool:
+    """Whether a book the index lists as in iCloud would now be listed otherwise: it came down, by any route
+    (Books itself, Finder, Lectern). Only the in-iCloud entries are looked at, through the scan's own `_parse`,
+    whose reads are guarded: a file still in iCloud is never read (reading it would download it), and a
+    `.X.icloud` placeholder still in the folder means the book is still in iCloud, so it isn't read either."""
+    waiting = {eid for eid, e in (index.get("entries") or {}).items()
+               if e.get("availability") == "in_icloud" and not e.get("removed")}
+    if not waiting:
+        return False
+    try:
+        listing = _listing(Path(os.path.expanduser(str(folder))))
+    except OSError:
+        return False
+    for name, kind, path in listing:
+        if kind != "placeholder" and entry_id(name) in waiting \
+                and _parse(path, name, kind, read)["availability"] != "in_icloud":
+            return True
+    return False
+
+
 # ---- the runner --------------------------------------------------------------------------
 
 def request_icloud_download(path: Path, run=subprocess.run) -> bool:
@@ -391,6 +411,10 @@ class Discovery:
     def interval(self) -> float:
         return max(5.0, float(self.settings.studio.get("discover_interval_s", 300) or 300))
 
+    def quick_interval(self) -> float:
+        """How often, between full scans, the books listed as in iCloud are checked for having come down."""
+        return max(0.5, float(self.settings.studio.get("discover_quick_check_s", 5) or 5))
+
     # ---- lifecycle ----------------------------------------------------------------------
 
     def start(self) -> None:
@@ -417,8 +441,30 @@ class Discovery:
                     self.scan_now()
             except Exception as exc:   # never let one bad scan end discovery
                 log.warning("discovery scan failed: %s", type(exc).__name__)
-            self._wake.wait(self.interval())
-            self._wake.clear()
+            self._wait_for_next_scan()
+
+    def _wait_for_next_scan(self) -> None:
+        """Until the next full scan is due, unless woken (or stopped) first, or a book listed as in iCloud comes
+        down: those are checked every `quick_interval()`, so a book downloaded in Books shows within seconds."""
+        deadline = time.monotonic() + self.interval()
+        while not self._stop.is_set():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            if self._wake.wait(min(self.quick_interval(), left)):
+                self._wake.clear()
+                return
+            try:
+                if self.enabled() and self.check_downloads():
+                    log.info("discovery: a book listed as in iCloud came down; scanning now")
+                    return
+            except Exception as exc:   # a failed check waits for the next one
+                log.warning("discovery download check failed: %s", type(exc).__name__)
+
+    def check_downloads(self) -> bool:
+        """Whether a book listed as in iCloud has come down (reads the index and the folder, writes nothing; the
+        index file is replaced atomically, so this needs no lock)."""
+        return downloads_landed(self.folder(), self._load())
 
     # ---- scanning -----------------------------------------------------------------------
 

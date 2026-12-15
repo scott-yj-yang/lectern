@@ -9,7 +9,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from lectern.studio.discover import Discovery, entry_id, match_key, real_name, scan
+from lectern.studio.discover import Discovery, downloads_landed, entry_id, match_key, real_name, scan
 from lectern.studio.library import Library
 from lectern.studio.store import Store
 
@@ -200,6 +200,59 @@ def test_an_evicted_book_folder_is_not_read(tmp_path, monkeypatch):
     assert _scan(ab, first)["entries"][entry_id("A.epub")]["availability"] == "available"
 
 
+def test_a_downloaded_book_counts_as_landed(tmp_path, monkeypatch):
+    ab = make_apple_books(tmp_path)
+    (ab / "Paper.pdf").write_bytes(b"%PDF-1.4")
+    opf = make_epub_folder(ab, [("C", ["x."])], name="A.epub", title="A") / "OEBPS" / "content.opf"
+    evicted = {ab / "Paper.pdf", opf}
+    _evict(monkeypatch, evicted)
+    idx = _scan(ab)
+    assert downloads_landed(ab, idx) is False
+    evicted.discard(ab / "Paper.pdf")     # the PDF came down
+    assert downloads_landed(ab, idx) is True
+    evicted.add(ab / "Paper.pdf"); evicted.discard(opf)   # or the book folder did
+    assert downloads_landed(ab, idx) is True
+
+
+def test_a_book_still_in_icloud_does_not_count_as_landed(tmp_path, monkeypatch):
+    ab = make_apple_books(tmp_path)
+    placeholder = make_placeholder(ab, "Cloud.epub")
+    (ab / "Paper.pdf").write_bytes(b"%PDF-1.4")
+    _evict(monkeypatch, {ab / "Paper.pdf"})
+    idx = _scan(ab)
+    reads = []
+    assert downloads_landed(ab, idx, read=lambda p: reads.append(Path(p).resolve()) or Path(p).read_bytes()) is False
+    assert placeholder.resolve() not in reads and (ab / "Paper.pdf").resolve() not in reads
+
+
+def test_a_partly_downloaded_folder_has_not_landed(tmp_path, monkeypatch):
+    ab = make_apple_books(tmp_path)
+    book = make_epub_folder(ab, [("C", ["x."])], name="A.epub", title="A")
+    container, opf = book / "META-INF" / "container.xml", book / "OEBPS" / "content.opf"
+    evicted = {container, opf}
+    _evict(monkeypatch, evicted)
+    idx = _scan(ab)
+    evicted.discard(container)            # the container came down, the OPF hasn't yet
+    assert downloads_landed(ab, idx) is False
+    evicted.clear()
+    assert downloads_landed(ab, idx) is True
+
+
+def test_removed_entries_and_an_unlistable_folder_do_not_count(tmp_path, monkeypatch):
+    ab = make_apple_books(tmp_path)
+    (ab / "Paper.pdf").write_bytes(b"%PDF-1.4")
+    evicted = {ab / "Paper.pdf"}
+    _evict(monkeypatch, evicted)
+    idx = _scan(ab)
+    entry = idx["entries"][entry_id("Paper.pdf")]
+    entry["removed"] = True
+    evicted.clear()
+    assert downloads_landed(ab, idx) is False
+    entry["removed"] = False
+    assert downloads_landed(tmp_path / "nope", idx) is False
+    assert downloads_landed(ab, idx) is True
+
+
 def test_a_cover_outside_the_book_is_ignored(tmp_path):
     ab = make_apple_books(tmp_path)
     book = make_epub_folder(ab, [("C", ["x."])], name="A.epub", cover=True)
@@ -269,6 +322,39 @@ def test_the_thread_scans_after_start_without_blocking_it(tmp_path):
         time.sleep(0.05)
     d.stop()
     assert len(d.index()["entries"]) == 1
+
+
+def test_the_thread_scans_soon_after_a_download_lands(tmp_path, monkeypatch):
+    d, store, ab = _discovery(tmp_path)
+    d.settings.studio["discover_quick_check_s"] = 0.5      # the full rescan stays 300 s away
+    (ab / "Paper.pdf").write_bytes(b"%PDF-1.4")
+    evicted = {ab / "Paper.pdf"}
+    _evict(monkeypatch, evicted)
+    eid = entry_id("Paper.pdf")
+
+    def wait_for(value, seconds):
+        deadline = time.monotonic() + seconds
+        while (got := (d.index().get("entries", {}).get(eid) or {}).get("availability")) != value \
+                and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return got
+
+    d.start()
+    try:
+        assert wait_for("in_icloud", 5) == "in_icloud"
+        evicted.clear()
+        assert wait_for("available", 3) == "available"
+    finally:
+        t0 = time.monotonic()
+        d.stop()
+        assert time.monotonic() - t0 < 1
+
+
+def test_the_quick_check_interval_has_a_default_and_a_floor(tmp_path):
+    d, store, ab = _discovery(tmp_path)
+    assert d.quick_interval() == 5.0
+    d.settings.studio["discover_quick_check_s"] = 0.01
+    assert d.quick_interval() == 0.5
 
 
 def test_links_hiding_and_covers(tmp_path):
