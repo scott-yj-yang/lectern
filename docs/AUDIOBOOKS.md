@@ -193,8 +193,11 @@ render state of a Studio book (*Rendering n %*, *#n* in the queue, *Attention*, 
 *Done*; a book not started has none), your reading status as an icon, and for a listed book *In iCloud* or
 *Protected*. A book with no cover image shows a generated one. From another Mac, a book also shows its
 offline-download badge. Click a cover to select it, ⌘-click to add or remove one, and ⇧-click to select every
-visible cover from the last one you clicked, in the order shown (a collapsed shelf adds nothing). Double-click
-opens a book; a listed one is imported first. The context menu has *Open*, *Add to Render Queue…*, *Set
+visible cover from the last one you clicked, in the order shown (a collapsed shelf adds nothing); a click on the
+space between or below the covers clears the selection. Double-click opens a book; a listed one is imported first.
+From the keyboard, once you've clicked the covers (or the space around them): the arrow keys move the selection (up
+and down by a row), ⇧ plus an arrow extends it, ⌘A selects every cover shown, Return opens the selected book and
+Escape clears the selection; the covers scroll to follow. The context menu has *Open*, *Add to Render Queue…*, *Set
 Status*, *Tags*, *Show in Finder*, *Open in Books* and *Delete…* (which also cancels the book's queued
 render; finished audiobooks in `~/Audiobooks` are kept) for that kind of book, and the same menu is on
 Home's cards and the sidebar. Selecting several books shows the action bar at the bottom, where

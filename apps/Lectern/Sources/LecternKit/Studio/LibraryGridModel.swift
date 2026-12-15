@@ -135,6 +135,18 @@ public struct LibraryShelves: Equatable {
     public func visible(appleBooksCollapsed: Bool) -> [LibraryRow] {
         isAppleBooksCollapsed(appleBooksCollapsed) ? studio : ordered
     }
+
+    /// A shelf's rows on screen: its cards in order, `columns` to a row (below 1 counts as 1), the last row shorter.
+    public static func rows<Card>(_ shelf: [Card], columns: Int) -> [[Card]] {
+        let columns = max(1, columns)
+        return stride(from: 0, to: shelf.count, by: columns).map { Array(shelf[$0..<min($0 + columns, shelf.count)]) }
+    }
+
+    /// The shelves shown, in display order, each with its cards (each starts a row of the grid): a shelf with none, or
+    /// the collapsed Apple Books shelf, is left out.
+    public func visibleShelves(appleBooksCollapsed: Bool) -> [[LibraryRow]] {
+        [studio, isAppleBooksCollapsed(appleBooksCollapsed) ? [] : appleBooks].filter { !$0.isEmpty }
+    }
 }
 
 /// What a cover card shows over the cover and says to VoiceOver.
@@ -238,6 +250,64 @@ public enum LibraryGridSelection {
     public static func menuKeys(clicked key: String, selection: Set<String>, order: [String]) -> [String] {
         selection.contains(key) ? order.filter(selection.contains) : [key]
     }
+
+    // MARK: Keyboard
+
+    /// The card an arrow key moves to from `key`, as the cards are laid out: `shelves` are the cards shown, shelf by
+    /// shelf in display order, each shelf in rows of `columns` from its first card. Left and right step through the
+    /// display order (to the row before or after, and across shelves); up and down keep the column one row up or down
+    /// (into the other shelf too), or take the last card of a shorter row. Nil when no card lies that way, or `key`
+    /// isn't shown. `columns` below 1 counts as 1.
+    public static func neighbor(of key: String, _ move: GridMove, shelves: [[String]], columns: Int) -> String? {
+        let rows = shelves.flatMap { LibraryShelves.rows($0, columns: columns) }
+        guard let r = rows.firstIndex(where: { $0.contains(key) }), let c = rows[r].firstIndex(of: key) else { return nil }
+        switch move {
+        case .left: return c > 0 ? rows[r][c - 1] : (r > 0 ? rows[r - 1].last : nil)
+        case .right: return c + 1 < rows[r].count ? rows[r][c + 1] : (r + 1 < rows.count ? rows[r + 1].first : nil)
+        case .up: return r > 0 ? rows[r - 1][min(c, rows[r - 1].count - 1)] : nil
+        case .down: return r + 1 < rows.count ? rows[r + 1][min(c, rows[r + 1].count - 1)] : nil
+        }
+    }
+
+    /// An arrow key over the cards (`neighbor`), from `cursor` (the card moved to or clicked last) while it is selected,
+    /// else from the selection's last card shown going right or down, its first going left or up; with nothing
+    /// selected, the first card. Plain, it selects the card it moves to, alone (at an edge, the card it starts from);
+    /// with ⇧ (`extending`) it selects from the anchor to that card in display order, like ⇧-click, and keeps the
+    /// anchor (one not shown: the card it starts from). Nil with no cards shown.
+    public static func move(_ move: GridMove, extending: Bool, current: Set<String>, anchor: String?, cursor: String?,
+                            shelves: [[String]], columns: Int) -> (selection: Set<String>, anchor: String?, cursor: String?)? {
+        let order = shelves.flatMap { $0 }
+        guard let first = order.first else { return nil }
+        let selected = order.filter(current.contains)
+        let from: String?
+        if let cursor, current.contains(cursor), order.contains(cursor) {
+            from = cursor
+        } else {
+            from = move == .left || move == .up ? selected.first : selected.last
+        }
+        guard let from else { return ([first], first, first) }
+        let to = neighbor(of: from, move, shelves: shelves, columns: columns) ?? from
+        guard extending else { return ([to], to, to) }
+        let start = anchor.flatMap { order.contains($0) ? $0 : nil } ?? from
+        guard let a = order.firstIndex(of: start), let b = order.firstIndex(of: to) else { return ([to], to, to) }
+        return (Set(order[min(a, b)...max(a, b)]), start, to)
+    }
+
+    /// ⌘A: every card shown, anchored at the first and moving from the last (so ⇧-arrows shrink it from the end).
+    public static func selectAll(_ order: [String]) -> (selection: Set<String>, anchor: String?, cursor: String?) {
+        (Set(order), order.first, order.last)
+    }
+
+    /// The card Return opens: the one card shown that is selected, when exactly one is.
+    public static func single(_ selection: Set<String>, order: [String]) -> String? {
+        let selected = order.filter(selection.contains)
+        return selected.count == 1 ? selected[0] : nil
+    }
+}
+
+/// An arrow key, in the grid.
+public enum GridMove: Sendable {
+    case left, right, up, down
 }
 
 public enum LibraryViewMode: String, Sendable {
@@ -266,6 +336,14 @@ public struct LibraryViewSettings: Equatable {
     /// alone while the Apple Books shelf is collapsed (`LibraryShelves.isAppleBooksCollapsed`).
     public func shown(_ rows: [LibraryRow]) -> [LibraryRow] {
         mode == .list ? rows : LibraryShelves.split(rows).visible(appleBooksCollapsed: appleShelfCollapsed)
+    }
+
+    /// How many covers a row of the grid holds in `width` points with `spacing` between them: as many as fit, at least
+    /// one (the grid is laid out with this count, so the arrow keys' rows are the ones on screen). Nil before the grid
+    /// has a width.
+    public func columns(fitting width: Double, spacing: Double) -> Int? {
+        guard width.isFinite, width > 0 else { return nil }
+        return max(1, Int(((width + spacing) / (coverWidth + spacing)).rounded(.down)))
     }
 
     private static func clamped(_ width: Double) -> Double {

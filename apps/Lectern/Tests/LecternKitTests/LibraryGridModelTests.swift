@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import LecternKit
 
@@ -356,6 +357,139 @@ struct LibraryGridModelTests {
         #expect(ClickModifiers(flags: .shift) == .shift)
         #expect(ClickModifiers(flags: [.command, .shift, .capsLock]) == [.command, .shift])
         #expect(ClickModifiers(flags: [.option, .control]) == [])
+    }
+
+    // MARK: Keyboard
+
+    /// Two shelves of cards, laid out 3 to a row (each shelf starts a row):
+    ///     a b c / d e f / g      (In the Studio)
+    ///     h i j / k l            (In Apple Books)
+    static let shelves = [["a", "b", "c", "d", "e", "f", "g"], ["h", "i", "j", "k", "l"]]
+
+    /// What an arrow key moves to: left and right step through the display order (across rows and shelves); up and down
+    /// keep the column a row away, or take the last card of a shorter row; nothing past the first or last card.
+    @Test func arrowsMoveAsTheCardsAreLaidOut() {
+        func next(_ key: String, _ move: GridMove, columns: Int = 3) -> String? {
+            LibraryGridSelection.neighbor(of: key, move, shelves: Self.shelves, columns: columns)
+        }
+        #expect(next("b", .right) == "c" && next("c", .right) == "d" && next("g", .right) == "h")
+        #expect(next("d", .left) == "c" && next("h", .left) == "g")
+        #expect(next("a", .left) == nil && next("l", .right) == nil)
+        #expect(next("b", .down) == "e" && next("e", .down) == "g" && next("f", .down) == "g")
+        #expect(next("g", .down) == "h" && next("i", .down) == "l" && next("j", .down) == "l")
+        #expect(next("i", .up) == "g" && next("k", .up) == "h" && next("l", .up) == "i" && next("e", .up) == "b")
+        #expect(next("b", .up) == nil && next("k", .down) == nil && next("l", .down) == nil)
+        #expect(next("x", .down) == nil)   // not shown
+        #expect(next("a", .down, columns: 1) == "b" && next("g", .down, columns: 1) == "h")
+        #expect(next("a", .down, columns: 0) == "b")   // not laid out yet: one column
+    }
+
+    /// An arrow selects the card it moves to, alone; ⇧ selects from the anchor to it in display order, like ⇧-click.
+    @Test func arrowKeysSelect() {
+        func move(_ move: GridMove, shift: Bool = false, _ current: Set<String>, anchor: String? = nil,
+                  cursor: String? = nil) -> (selection: Set<String>, anchor: String?, cursor: String?)? {
+            LibraryGridSelection.move(move, extending: shift, current: current, anchor: anchor, cursor: cursor,
+                                      shelves: Self.shelves, columns: 3)
+        }
+        let first = move(.down, [])   // nothing selected: the first card
+        #expect(first?.selection == ["a"] && first?.anchor == "a" && first?.cursor == "a")
+        #expect(move(.left, [])?.selection == ["a"])
+        let down = move(.down, ["b", "x"], anchor: "b", cursor: "b")
+        #expect(down?.selection == ["e"] && down?.anchor == "e" && down?.cursor == "e")
+        #expect(move(.up, ["b", "c"], anchor: "b", cursor: "b")?.selection == ["b"])   // at the edge: stays, alone
+
+        let extended = move(.down, shift: true, ["b"], anchor: "b", cursor: "b")
+        #expect(extended?.selection == ["b", "c", "d", "e"] && extended?.anchor == "b" && extended?.cursor == "e")
+        let back = move(.left, shift: true, ["b", "c", "d", "e"], anchor: "b", cursor: "e")
+        #expect(back?.selection == ["b", "c", "d"] && back?.anchor == "b" && back?.cursor == "d")
+        let before = move(.left, shift: true, ["b"], anchor: "b", cursor: "b")   // past the anchor, the other way
+        #expect(before?.selection == ["a", "b"] && before?.anchor == "b" && before?.cursor == "a")
+        #expect(move(.down, shift: true, ["g"], anchor: "g", cursor: "g")?.selection == ["g", "h"])   // across shelves
+
+        // No cursor (a selection made in the list) or one no longer selected: from the selection's last card going
+        // forward, its first going back.
+        #expect(move(.right, ["b", "e"])?.selection == ["f"])
+        #expect(move(.left, ["b", "e"])?.selection == ["a"])
+        #expect(move(.right, ["e"], anchor: "a", cursor: "a")?.selection == ["f"])
+        // ⇧ with an anchor not shown: from the card it starts at.
+        #expect(move(.right, shift: true, ["c"], anchor: "x", cursor: "c")?.selection == ["c", "d"])
+        // No cards: the key isn't the grid's.
+        #expect(LibraryGridSelection.move(.down, extending: false, current: [], anchor: nil, cursor: nil, shelves: [],
+                                          columns: 3) == nil)
+    }
+
+    /// ⌘A selects every card shown (⇧-arrows then shrink it from the end); Return opens the one selected card.
+    @Test func selectAllAndTheCardReturnOpens() {
+        let order = Self.shelves.flatMap { $0 }
+        let all = LibraryGridSelection.selectAll(order)
+        #expect(all.selection == Set(order) && all.anchor == "a" && all.cursor == "l")
+        let fewer = LibraryGridSelection.move(.left, extending: true, current: all.selection, anchor: all.anchor,
+                                              cursor: all.cursor, shelves: Self.shelves, columns: 3)
+        #expect(fewer?.selection == Set(order.dropLast()))
+        #expect(LibraryGridSelection.selectAll([]).selection.isEmpty)
+
+        #expect(LibraryGridSelection.single(["c"], order: order) == "c")
+        #expect(LibraryGridSelection.single(["c", "hidden"], order: order) == "c")
+        #expect(LibraryGridSelection.single(["c", "d"], order: order) == nil)
+        #expect(LibraryGridSelection.single([], order: order) == nil)
+    }
+
+    /// A shelf's rows on screen: its cards in order, `columns` to a row, the last row shorter.
+    @Test func shelfRowsHoldColumnsCardsEach() {
+        #expect(LibraryShelves.rows(Self.shelves[0], columns: 3) == [["a", "b", "c"], ["d", "e", "f"], ["g"]])
+        #expect(LibraryShelves.rows(["a", "b"], columns: 5) == [["a", "b"]])
+        #expect(LibraryShelves.rows(["a", "b"], columns: 0) == [["a"], ["b"]])
+        #expect(LibraryShelves.rows([String](), columns: 3).isEmpty)
+    }
+
+    /// ⌘A is the grid's (⌘ alone with A, caps lock or not); other A presses and key-ups aren't.
+    @Test func commandAIsSelectAll() throws {
+        func key(_ characters: String, _ flags: NSEvent.ModifierFlags, _ type: NSEvent.EventType = .keyDown) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                                          context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                                          isARepeat: false, keyCode: 0))
+        }
+        #expect(LibraryGridSelection.isSelectAll(try key("a", .command)))
+        #expect(LibraryGridSelection.isSelectAll(try key("A", [.command, .capsLock])))
+        #expect(!LibraryGridSelection.isSelectAll(try key("a", [])))
+        #expect(!LibraryGridSelection.isSelectAll(try key("A", [.command, .shift])))
+        #expect(!LibraryGridSelection.isSelectAll(try key("a", [.command, .option])))
+        #expect(!LibraryGridSelection.isSelectAll(try key("b", .command)))
+        #expect(!LibraryGridSelection.isSelectAll(try key("a", .command, .keyUp)))
+    }
+
+    /// The shelves the arrows move over: the ones shown, in display order.
+    @Test func visibleShelvesAreTheOnesShown() {
+        let shelves = LibraryShelves.split([Self.row("a"), Self.row("d1", listed: true), Self.row("b")])
+        #expect(shelves.visibleShelves(appleBooksCollapsed: false).map { $0.map(\.id) } == [["a", "b"], ["d1"]])
+        #expect(shelves.visibleShelves(appleBooksCollapsed: true).map { $0.map(\.id) } == [["a", "b"]])
+        let listed = LibraryShelves.split([Self.row("d1", listed: true)])
+        #expect(listed.visibleShelves(appleBooksCollapsed: true).map { $0.map(\.id) } == [["d1"]])
+    }
+
+    /// The grid's columns: as many covers as fit with the spacing between them, at least one; none before it's laid out.
+    @Test func columnsFitTheWidth() {
+        let medium = LibraryViewSettings(coverWidth: 150)
+        #expect(medium.columns(fitting: 498, spacing: 24) == 3)   // 3 × 150 + 2 × 24
+        #expect(medium.columns(fitting: 497, spacing: 24) == 2)
+        #expect(medium.columns(fitting: 1160, spacing: 24) == 6)
+        #expect(medium.columns(fitting: 100, spacing: 24) == 1)
+        #expect(medium.columns(fitting: 0, spacing: 24) == nil)
+        #expect(medium.columns(fitting: .nan, spacing: 24) == nil)
+        #expect(LibraryViewSettings(coverWidth: 220).columns(fitting: 1160, spacing: 24) == 4)
+    }
+
+    /// The keys the grid takes: bare arrows, ⇧-arrows (arrow keys also carry the numeric-pad flag); ⌘, ⌥ and ⌃ arrows
+    /// keep their own meanings.
+    @Test func arrowKeysMapToMoves() {
+        func arrow(_ key: KeyEquivalent, _ modifiers: EventModifiers = []) -> String? {
+            LibraryGridSelection.arrow(key, modifiers: modifiers).map { "\($0.move)\($0.extending ? "+" : "")" }
+        }
+        #expect(arrow(.leftArrow) == "left" && arrow(.rightArrow) == "right")
+        #expect(arrow(.upArrow, .numericPad) == "up" && arrow(.downArrow, [.shift, .numericPad]) == "down+")
+        #expect(arrow(.downArrow, .command) == nil && arrow(.leftArrow, .option) == nil)
+        #expect(arrow(.rightArrow, .control) == nil && arrow(.upArrow, [.shift, .command]) == nil)
+        #expect(arrow("a") == nil && arrow(.return) == nil)
     }
 
     // MARK: Settings

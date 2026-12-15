@@ -74,6 +74,17 @@ yet, and their tiny covers bury the books the owner is looking for.
   - **When the app is remote,** the offline-download badge (`downloadBadges`) is shown too.
 - **Selecting:** a click selects, ⌘-click toggles, ⇧-click selects a range in display order. The selection is the
   same `librarySelection` the table uses, so switching views keeps it.
+- **Keyboard,** like List view and Finder's icon view, once a click has put the covers in focus:
+  - the arrow keys move the selection between covers as they are laid out: left and right through the display
+    order, up and down by one row (the column count is the grid's current one; each shelf starts a row);
+  - ⇧ plus an arrow key extends the selection from the anchor, as ⇧-click does;
+  - ⌘A selects every cover shown; Return opens the selected book when exactly one is selected; Escape clears the
+    selection;
+  - the row moved to scrolls into view.
+
+  The moves are `LibraryGridSelection` functions over the visible order and the column count; the view only maps
+  keys to them. (The backlog entry this spec replaced asked for a grid that works from the keyboard; the first
+  version of this spec left it out.)
 - **Opening:** a double-click opens the book; an Apple Books title is imported first, as today.
 - **A right-click menu** has the same actions the table offers for that kind of item.
 - **VoiceOver:** each card reads "title, author, render state, reading status".
@@ -130,7 +141,9 @@ tests use `withTestDefaults`. The selected collection is not remembered: the Lib
 - **Screenshots:** regenerate with `--demo --snapshot`, archive the superseded `studio-library-*` images in
   `results/app/_archive/`, then run `scripts/readme-images.sh`. Window snapshots can't draw the sidebar: collections
   are checked by model tests and a snapshot of the filtered page.
-- **Performance:** `LazyVGrid`, with covers loaded as cards appear (today's `loadCover` path). Hypothesis: 55 items
+- **Performance:** a lazy stack of rows (`LazyVStack`, each row as many covers as the grid's columns), with covers
+  loaded as cards appear (today's `loadCover` path). It started as `LazyVGrid`s, one per shelf; an arrow key couldn't
+  scroll to a cover such a nested grid hadn't drawn yet, while the stack's rows can be scrolled to. Hypothesis: 55 items
   is far below any problem. The demo data gets enough Apple Books titles to fill both shelves; anything slow shows up
   there.
 

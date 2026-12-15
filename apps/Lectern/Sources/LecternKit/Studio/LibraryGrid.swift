@@ -4,19 +4,31 @@ import SwiftUI
 /// The Library as covers, like the Books app: the "In the Studio" shelf, then the "In Apple Books" shelf, whose
 /// header collapses it. A click selects, ⌘-click toggles, ⇧-click selects a range in display order (⌘⇧ adds it);
 /// a double-click opens (a listed book is imported first); a right-click offers the table's actions
-/// (`BookActionsMenu`). The selection is the table's, `AppState.librarySelection`; collapsing the shelf drops its
-/// cards from it (`AppState.libraryView`). The decisions are `LibraryShelves`, `CoverBadges` and
-/// `LibraryGridSelection`.
+/// (`BookActionsMenu`). From the keyboard (once a click has put it in focus): the arrow keys move the selection as the
+/// covers are laid out, ⇧-arrows extend it, ⌘A selects every cover shown, Return opens the selected book and Escape
+/// clears the selection; the row moved to scrolls into view. The selection is the table's,
+/// `AppState.librarySelection`; collapsing the shelf drops its cards from it (`AppState.libraryView`). The decisions
+/// are `LibraryShelves`, `CoverBadges`, `LibraryGridSelection` and `LibraryViewSettings.columns`.
 struct LibraryGrid: View {
     @Environment(AppState.self) private var state
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var shelves: LibraryShelves
     @Binding var settings: LibraryViewSettings
-    /// Where a ⇧-click range starts: the card clicked last without ⇧.
+    /// Where a ⇧-click or ⇧-arrow range starts: the card clicked last without ⇧, or moved to with a plain arrow.
     @State private var anchor: String?
+    /// Where the arrow keys move from: the card clicked or moved to last.
+    @State private var cursor: String?
+    /// The width the shelves get, which sets how many covers a row holds (0 until laid out).
+    @State private var shelvesWidth = 0.0
+    @FocusState private var focused: Bool
+    @State private var selectAllKey = SelectAllKey()
 
     static let columnSpacing: CGFloat = 24
     static let rowSpacing: CGFloat = 26
+    private static let margin: CGFloat = 20
+    private static let headerSpacing: CGFloat = 14
+    private static let shelfSpacing: CGFloat = 30
+    private static let arrowKeys: Set<KeyEquivalent> = [.leftArrow, .rightArrow, .upArrow, .downArrow]
 
     init(shelves: LibraryShelves, settings: Binding<LibraryViewSettings>) {
         self.shelves = shelves
@@ -24,44 +36,114 @@ struct LibraryGrid: View {
     }
 
     var body: some View {
-        // A collapsed shelf shows no cards, so it has no part in a ⇧-click range.
-        let order = shelves.visible(appleBooksCollapsed: settings.appleShelfCollapsed).map(\.id)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                if !shelves.studio.isEmpty {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text(LibraryShelves.studioTitle)
-                            .font(Self.headerFont)
-                            .accessibilityAddTraits(.isHeader)
-                        grid(shelves.studio, order: order)
-                    }
-                }
-                if !shelves.appleBooks.isEmpty {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if shelves.studio.isEmpty {
-                            // Alone, the shelf doesn't collapse (it would leave nothing but its header).
-                            shelfHeader(LibraryShelves.appleBooksTitle, count: shelves.appleBooks.count)
-                        } else {
-                            appleBooksHeader
+        // The cards shown, shelf by shelf: a collapsed shelf shows none, so it has no part in a ⇧-click range or in the
+        // arrow keys' moves.
+        let visible = shelves.visibleShelves(appleBooksCollapsed: settings.appleShelfCollapsed).map { $0.map(\.id) }
+        let order = visible.flatMap { $0 }
+        GeometryReader { page in
+            // The shelves' width once laid out (the page's, less the margins, until then) sets the columns, so the rows
+            // the arrow keys move over are the ones on screen.
+            let width = shelvesWidth > 0 ? shelvesWidth : page.size.width - 2 * Self.margin
+            let columns = settings.columns(fitting: width, spacing: Self.columnSpacing) ?? 1
+            ScrollViewReader { proxy in
+                ScrollView {
+                    shelvesStack(order: order, columns: columns, width: width)
+                        // At least the page's height, so a click below the last row lands on the background too.
+                        .frame(minHeight: max(0, page.size.height - page.safeAreaInsets.top - page.safeAreaInsets.bottom),
+                               alignment: .top)
+                        // A click between or below the covers clears the selection (under the cards: it never takes
+                        // their clicks).
+                        .background {
+                            Color.clear.contentShape(Rectangle())
+                                .onTapGesture {
+                                    clearSelection()
+                                    focused = true
+                                }
                         }
-                        if !shelves.isAppleBooksCollapsed(settings.appleShelfCollapsed) {
-                            grid(shelves.appleBooks, order: order)
-                        }
-                    }
                 }
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-            .padding(.bottom, 28)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            // A click between the covers clears the selection (under the cards: it never takes their clicks).
-            .background {
-                Color.clear.contentShape(Rectangle())
-                    .onTapGesture { state.librarySelection = []; anchor = nil }
+                .focusable(interactions: .edit)   // takes keys, like a table (and a click focuses it: `click`)
+                .focused($focused)
+                .focusEffectDisabled()
+                .onKeyPress(keys: Self.arrowKeys) { press in
+                    arrow(press, shelves: visible, columns: columns, proxy: proxy)
+                }
+                .onKeyPress(.return) { openSelected(order: order) }
+                .onKeyPress(.escape) {
+                    guard !state.librarySelection.isEmpty else { return .ignored }
+                    clearSelection()
+                    return .handled
+                }
+                // Edit › Select All chosen with the pointer, if the menu offers it here (⌘A comes through
+                // `selectAllKey`).
+                .onCommand(#selector(NSStandardKeyBindingResponding.selectAll(_:))) { selectAll(order) }
             }
         }
+        .background(WindowReader { selectAllKey.window = $0 })
+        .onChange(of: focused, initial: true) { selectAllKey.active = focused }
+        .onAppear {
+            // What shows now (not when this appeared): `AppState` has the rows and the view settings.
+            selectAllKey.action = { selectAll(state.libraryView.shown(state.libraryRows).map(\.id)) }
+            selectAllKey.start()
+        }
+        .onDisappear { selectAllKey.stop() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Books")
+    }
+
+    /// The shelves as one lazy stack of headers and rows (`LibraryShelves.rows`), so an arrow key can scroll to a row
+    /// that hasn't been drawn yet; each card sits at the start of its column, as in a grid of `columns` equal columns.
+    private func shelvesStack(order: [String], columns: Int, width: Double) -> some View {
+        let columnWidth = max(0, (width - Double(columns - 1) * Self.columnSpacing) / Double(columns))
+        let collapsed = shelves.isAppleBooksCollapsed(settings.appleShelfCollapsed)
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            if !shelves.studio.isEmpty {
+                Text(LibraryShelves.studioTitle)
+                    .font(Self.headerFont)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.bottom, Self.headerSpacing)
+                rows(shelves.studio, columns: columns, columnWidth: columnWidth, order: order)
+            }
+            if !shelves.appleBooks.isEmpty {
+                Group {
+                    if shelves.studio.isEmpty {
+                        // Alone, the shelf doesn't collapse (it would leave nothing but its header).
+                        shelfHeader(LibraryShelves.appleBooksTitle, count: shelves.appleBooks.count)
+                    } else {
+                        appleBooksHeader
+                    }
+                }
+                .padding(.top, shelves.studio.isEmpty ? 0 : Self.shelfSpacing)
+                .padding(.bottom, collapsed ? 0 : Self.headerSpacing)
+                if !collapsed { rows(shelves.appleBooks, columns: columns, columnWidth: columnWidth, order: order) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: Double.self) { $0.size.width } action: { shelvesWidth = $0 }
+        .padding(.horizontal, Self.margin)
+        .padding(.top, 18)
+        .padding(.bottom, 28)
+    }
+
+    /// One row of a shelf: its id (`rowID`, where an arrow key scrolls to) and its cards.
+    private struct ShelfRow: Identifiable {
+        var id: String
+        var index: Int
+        var cards: [LibraryRow]
+    }
+
+    private static func rowID(_ firstCard: String) -> String { "row:\(firstCard)" }
+
+    private func rows(_ shelf: [LibraryRow], columns: Int, columnWidth: Double, order: [String]) -> some View {
+        let width = CGFloat(settings.coverWidth)
+        let rows = LibraryShelves.rows(shelf, columns: columns).enumerated().map { i, cards in
+            ShelfRow(id: Self.rowID(cards[0].id), index: i, cards: cards)
+        }
+        return ForEach(rows) { row in
+            HStack(alignment: .top, spacing: Self.columnSpacing) {
+                ForEach(row.cards) { card($0, width: width, order: order).frame(width: columnWidth, alignment: .topLeading) }
+            }
+            .padding(.top, row.index == 0 ? 0 : Self.rowSpacing)
+        }
     }
 
     private static let headerFont = Font.system(size: 16, weight: .semibold)
@@ -107,14 +189,6 @@ struct LibraryGrid: View {
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { settings.appleShelfCollapsed = collapse }
     }
 
-    private func grid(_ rows: [LibraryRow], order: [String]) -> some View {
-        let width = CGFloat(settings.coverWidth)
-        let columns = [GridItem(.adaptive(minimum: width), spacing: Self.columnSpacing, alignment: .topLeading)]
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: Self.rowSpacing) {
-            ForEach(rows) { row in card(row, width: width, order: order) }
-        }
-    }
-
     // MARK: Cards
 
     private func card(_ row: LibraryRow, width: CGFloat, order: [String]) -> some View {
@@ -145,6 +219,46 @@ struct LibraryGrid: View {
                                                 current: state.librarySelection, anchor: anchor, order: order)
         state.librarySelection = result.selection
         anchor = result.anchor
+        cursor = key
+        focused = true   // the keys act on the covers from now on
+    }
+
+    private func clearSelection() {
+        state.librarySelection = []
+        anchor = nil
+        cursor = nil
+    }
+
+    /// An arrow key (`LibraryGridSelection.arrow`) moves the selection (`LibraryGridSelection.move`) and scrolls the card
+    /// it moved to into view.
+    private func arrow(_ press: KeyPress, shelves: [[String]], columns: Int, proxy: ScrollViewProxy) -> KeyPress.Result {
+        guard let key = LibraryGridSelection.arrow(press.key, modifiers: press.modifiers),
+              let moved = LibraryGridSelection.move(key.move, extending: key.extending, current: state.librarySelection,
+                                                    anchor: anchor, cursor: cursor, shelves: shelves, columns: columns)
+        else { return .ignored }
+        state.librarySelection = moved.selection
+        anchor = moved.anchor
+        cursor = moved.cursor
+        let rows = shelves.flatMap { LibraryShelves.rows($0, columns: columns) }
+        if let card = moved.cursor, let row = rows.first(where: { $0.contains(card) }) {
+            proxy.scrollTo(Self.rowID(row[0]))   // the least scrolling that shows the whole row
+        }
+        return .handled
+    }
+
+    private func selectAll(_ order: [String]) {
+        let all = LibraryGridSelection.selectAll(order)
+        state.librarySelection = all.selection
+        anchor = all.anchor
+        cursor = all.cursor
+    }
+
+    /// Return opens the selected book, as a double-click does, when exactly one card is selected.
+    private func openSelected(order: [String]) -> KeyPress.Result {
+        guard let key = LibraryGridSelection.single(state.librarySelection, order: order),
+              let row = shelves.ordered.first(where: { $0.id == key }) else { return .ignored }
+        open(row)
+        return .handled
     }
 
     private func open(_ row: LibraryRow) {
@@ -157,6 +271,63 @@ struct LibraryGrid: View {
             await state.loadLibraryCover(row.item)
         } else if let book = row.book, book.hasCover, state.covers[book.id] == nil {
             await state.loadCover(bookID: book.id)
+        }
+    }
+}
+
+/// ⌘A for the covers. AppKit offers ⌘A to Edit › Select All before any view sees the key, and the menu keeps it even
+/// while that item is disabled; in a snapshot run's window, with the covers in focus, it was disabled (nothing in the
+/// responder chain answered `selectAll:`, `onCommand` included). So while the covers have focus (`active`), a local
+/// monitor, which sees events before the menu does, takes ⌘A when it is for their window and leaves every other key
+/// and window alone.
+@MainActor private final class SelectAllKey {
+    weak var window: NSWindow?
+    var active = false
+    var action: () -> Void = {}
+    private var monitor: Any?
+
+    func start() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard LibraryGridSelection.isSelectAll(event) else { return event }
+            let windowNumber = event.windowNumber
+            let taken = MainActor.assumeIsolated { self?.take(windowNumber: windowNumber) ?? false }
+            return taken ? nil : event
+        }
+    }
+
+    private func take(windowNumber: Int) -> Bool {
+        guard active, let window, window.windowNumber == windowNumber else { return false }
+        action()
+        return true
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+}
+
+/// Hands over the window a view is in (nil once it leaves it).
+private struct WindowReader: NSViewRepresentable {
+    var found: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView { ReaderView(found: found) }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class ReaderView: NSView {
+        let found: (NSWindow?) -> Void
+
+        init(found: @escaping (NSWindow?) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            found(window)
         }
     }
 }
@@ -298,5 +469,28 @@ extension ClickModifiers {
         self = []
         if flags.contains(.command) { insert(.command) }
         if flags.contains(.shift) { insert(.shift) }
+    }
+}
+
+extension LibraryGridSelection {
+    /// ⌘A: a key-down of A with ⌘ and no other modifier (caps lock doesn't matter).
+    static func isSelectAll(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.charactersIgnoringModifiers?.lowercased() == "a" else { return false }
+        return event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
+    }
+
+    /// An arrow key as the grid takes it: the move, and whether ⇧ extends the selection. Nil for any other key, and for
+    /// an arrow with ⌘, ⌥ or ⌃ (those keep their own meanings).
+    static func arrow(_ key: KeyEquivalent, modifiers: EventModifiers) -> (move: GridMove, extending: Bool)? {
+        guard modifiers.isDisjoint(with: [.command, .option, .control]) else { return nil }
+        let move: GridMove
+        switch key {
+        case .leftArrow: move = .left
+        case .rightArrow: move = .right
+        case .upArrow: move = .up
+        case .downArrow: move = .down
+        default: return nil
+        }
+        return (move, modifiers.contains(.shift))
     }
 }
