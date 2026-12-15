@@ -163,8 +163,8 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 | `voices/` | synthetic reference voices (personal recordings are git-ignored); `candidates/` (`lectern voices` takes, `candidates.json`, the listening page) and `designed/` (kept voices) are git-ignored |
 | `launchd/` | LaunchAgent templates; `scripts/install.sh`, `build-app.sh`, `uninstall.sh`, `readme-images.sh`, `fetch-openreader.sh` |
 | `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
-| `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, `package_speed.py`, … |
-| `results/` | measured results (BENCHMARKS, PRIORITY, PACKAGE_SPEED, cue calibration, samples, app screenshots in `results/app/`) |
+| `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, `package_speed.py`, `revoice_check.py`, … |
+| `results/` | measured results (BENCHMARKS, PRIORITY, PRIORITY-VOICES, VOICE_DESIGN, PACKAGE_SPEED, cue calibration, samples, app screenshots in `results/app/`) |
 | `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift` | shared Swift test helpers; `withTestDefaults` keeps UserDefaults suites out of `~/Library/Preferences` (use it, never a bare `UserDefaults(suiteName:)`) |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
 | `docs/` | user and design docs (`AGENTS.md`: driving Lectern from an AI agent); `docs/superpowers/specs|plans/` hold each round's design and plan |

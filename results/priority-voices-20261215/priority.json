@@ -1,0 +1,47 @@
+{
+  "started": "2026-12-15 11:44",
+  "voice": "drama3-narrator",
+  "sentences": 25,
+  "batch_holdoff_s": 60.0,
+  "A": {
+    "speed": 1.0,
+    "sentences": 25,
+    "startup_s": 3.7,
+    "stalls": 0,
+    "stall_total_s": 0,
+    "max_stall_s": 0,
+    "wall_s": 180.5,
+    "ideal_listening_s": 176.6,
+    "errors": [],
+    "gen_rtf_mean": 0.6169542006772074,
+    "label": "A baseline",
+    "requests": 25,
+    "latency_p50_s": 5.174941666889936,
+    "latency_p95_s": 6.640068224817514,
+    "latency_max_s": 7.582597542088479
+  },
+  "D": {
+    "speed": 1.0,
+    "sentences": 25,
+    "startup_s": 15.2,
+    "stalls": 0,
+    "stall_total_s": 0,
+    "max_stall_s": 0,
+    "wall_s": 192.8,
+    "ideal_listening_s": 177.3,
+    "errors": [],
+    "gen_rtf_mean": 0.6129883473100435,
+    "label": "D during design",
+    "requests": 26,
+    "latency_p50_s": 5.314468416152522,
+    "latency_p95_s": 8.766130051924847,
+    "latency_max_s": 15.197434916161,
+    "reading_started_s_into_take": 2.0,
+    "design_takes": [
+      200,
+      200,
+      200
+    ],
+    "design_takes_done_s_after_reading": 43.9
+  }
+}
