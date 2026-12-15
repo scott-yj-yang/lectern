@@ -183,8 +183,9 @@ public final class AppState {
             }
         }
     }
-    /// Where `libraryView` is remembered (nil: in memory only; only the app passes the standard defaults).
-    @ObservationIgnored let libraryDefaults: UserDefaults?
+    /// Where `libraryView` is remembered (nil: in memory only; only the app passes the standard defaults, and a snapshot
+    /// run lets go of them: `keepLibraryViewInMemory`).
+    @ObservationIgnored private(set) var libraryDefaults: UserDefaults?
     /// The cover-size slider is being dragged: `libraryView` is saved when the drag ends (`libraryCoverSizeEditing`),
     /// or at the first change that isn't the width.
     @ObservationIgnored private var coverSizeEditing = false
@@ -843,6 +844,12 @@ public final class AppState {
     public func showAllLibraryBooks() {
         libraryQuery.search = ""
         selectCollection(.all)
+    }
+
+    /// From now on the Library's view settings change in memory only: a snapshot run (`--snapshot`) switches the view to
+    /// draw each one, and must not overwrite the one you chose.
+    public func keepLibraryViewInMemory() {
+        libraryDefaults = nil
     }
 
     /// The cover-size slider's drag began or ended: each width shows as it changes, and the settings are saved once,

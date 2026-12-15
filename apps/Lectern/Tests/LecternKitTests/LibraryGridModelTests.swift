@@ -599,6 +599,25 @@ struct LibraryPageStateTests {
         }
     }
 
+    /// A snapshot run draws the list, the grid and the collapsed shelf with the app's own state: those changes stay in
+    /// memory, so the view you chose is still the one remembered.
+    @Test func aSnapshotRunLeavesTheRememberedViewAlone() {
+        withTestDefaults { defaults in
+            let state = AppState(preview: true, defaults: defaults)
+            state.libraryView.mode = .list
+            state.keepLibraryViewInMemory()
+            state.libraryView.mode = .grid
+            state.libraryView.appleShelfCollapsed = true
+            state.libraryQuery.sort = .title
+            state.libraryCoverSizeEditing(true)
+            state.libraryView.coverWidth = 210
+            state.libraryCoverSizeEditing(false)
+            #expect(LibraryViewSettings.load(defaults) == LibraryViewSettings(mode: .list))
+            #expect(state.libraryView == LibraryViewSettings(mode: .grid, sort: .title, coverWidth: 210,
+                                                             appleShelfCollapsed: true))
+        }
+    }
+
     /// A drag whose end never comes (the slider went away mid-drag, after ⇧⌘H or a page change) doesn't hold later
     /// changes unsaved: any change but the width ends it and saves the width with it.
     @Test func aDragWithoutAnEndHoldsNothingBack() {

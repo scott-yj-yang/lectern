@@ -55,6 +55,8 @@ enum Snapshot {
             return
         }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // The library shots switch Grid/List: a run on your own data (no --demo) mustn't remember that as your choice.
+        state.keepLibraryViewInMemory()
         try? await Task.sleep(for: .seconds(2.5))  // first status / books
         for appearance in [NSAppearance.Name.darkAqua, .aqua] {
             NSApp.appearance = NSAppearance(named: appearance)
