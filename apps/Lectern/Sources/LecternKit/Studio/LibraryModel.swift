@@ -97,9 +97,20 @@ public enum LibraryFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The raw value is a stable key, the one the Library remembers (`library.sort`); `name` is the menu's text.
 public enum LibrarySort: String, CaseIterable, Identifiable, Sendable {
-    case recent = "Recently Added", opened = "Recently Opened", title = "Title", author = "Author", status = "Render Status"
+    case recent, opened, title, author, status
     public var id: String { rawValue }
+
+    public var name: String {
+        switch self {
+        case .recent: return "Recently Added"
+        case .opened: return "Recently Opened"
+        case .title: return "Title"
+        case .author: return "Author"
+        case .status: return "Render Status"
+        }
+    }
 }
 
 /// The Library's reading-status filter.

@@ -359,6 +359,19 @@ struct LibraryGridModelTests {
     @Test func settingsClampOnInit() {
         #expect(LibraryViewSettings(coverWidth: 5000).coverWidth == 220)
     }
+
+    /// The sort is remembered by a stable key, not by its menu text: rewording the menu mustn't reset it.
+    @Test func sortIsRememberedByAStableKey() {
+        #expect(LibrarySort.allCases.map(\.rawValue) == ["recent", "opened", "title", "author", "status"])
+        #expect(LibrarySort.allCases.map(\.name) == ["Recently Added", "Recently Opened", "Title", "Author",
+                                                      "Render Status"])
+        withTestDefaults { defaults in
+            LibraryViewSettings(sort: .author).save(defaults)
+            #expect(defaults.string(forKey: "library.sort") == "author")
+            defaults.set("opened", forKey: "library.sort")
+            #expect(LibraryViewSettings.load(defaults).sort == .opened)
+        }
+    }
 }
 
 /// The Library page's state in `AppState`: the collection, what shows, the selection, and the remembered settings.

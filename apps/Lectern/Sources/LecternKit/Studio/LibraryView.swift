@@ -66,13 +66,13 @@ public struct LibraryView: View {
                 }
                 Menu {
                     Picker("Sort By", selection: $state.libraryQuery.sort) {
-                        ForEach(LibrarySort.allCases) { Text($0.rawValue).tag($0) }
+                        ForEach(LibrarySort.allCases) { Text($0.name).tag($0) }
                     }
                     .pickerStyle(.inline)
                 } label: {
                     Label("Sort", systemImage: "arrow.up.arrow.down")
                 }
-                .help("Sort by \(state.libraryQuery.sort.rawValue.lowercased())")
+                .help("Sort by \(state.libraryQuery.sort.name.lowercased())")
                 Picker("View", selection: $state.libraryView.mode) {
                     Label("Grid", systemImage: "square.grid.2x2").tag(LibraryViewMode.grid)
                     Label("List", systemImage: "list.bullet").tag(LibraryViewMode.list)
