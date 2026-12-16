@@ -10,6 +10,14 @@ Three measurements against the running service (OpenReader's real request patter
 
   .venv/bin/python bench/priority_test.py --book b_xxxx --section s07 --out results/priority-YYYYMMDD
 B is the render that also produces the section's audiobook chapter.
+
+`--design` measures instead A and
+
+  D. design       the same reading started while a voice-design take runs on the batch lane (`lectern voices`):
+                  the take in progress finishes first, then the hold-off keeps the next one back
+
+  .venv/bin/python bench/priority_test.py --design --out results/priority-voices-YYYYMMDD
+written to results/PRIORITY-VOICES.md (a full run rewrites PRIORITY.md).
 """
 
 from __future__ import annotations
@@ -71,19 +79,71 @@ async def reading(b: Recorder, label: str) -> dict:
     return out
 
 
+async def design_main(a, b: Recorder, s) -> None:
+    """A, then D: three voice-design takes queued on the batch lane, the reading started once one is running."""
+    holdoff = float(s.studio.get("batch_holdoff_s", 60))
+    report: dict = {"started": time.strftime("%Y-%m-%d %H:%M"), "voice": VOICE,
+                    "sentences": len(CORPUS["reading_sequence"]), "batch_holdoff_s": holdoff}
+    print("warming Drama 3…", flush=True)
+    await b.client.post("/admin/warmup", json={"voice": VOICE})
+    report["A"] = await reading(b, "A baseline")
+    text = (ROOT / "voices" / "narrator.txt").read_text().strip()
+    takes = [asyncio.create_task(b.client.post("/admin/design-voice", json={"text": text, "seed": 990_000 + i},
+                                               timeout=None)) for i in range(3)]
+    t0 = time.time()
+    while (await b.client.get("/admin/status")).json().get("busy_lane") != "batch":
+        if time.time() - t0 > holdoff + 300:
+            raise SystemExit("no design take started")
+        await asyncio.sleep(0.25)
+    take_started = time.time()
+    await asyncio.sleep(2)   # well inside the take: a Drama 3 take of the passage runs for several seconds
+    read_start = time.time()
+    report["D"] = await reading(b, "D during design")
+    read_end = time.time()
+    report["D"]["reading_started_s_into_take"] = round(read_start - take_started, 1)
+    statuses = [r.status_code for r in await asyncio.gather(*takes)]
+    report["D"]["design_takes"] = statuses
+    report["D"]["design_takes_done_s_after_reading"] = round(time.time() - read_end, 1)
+    (a.out / "priority.json").write_text(json.dumps(report, indent=2))
+    A, D = report["A"], report["D"]
+    verdict = (not A["errors"] and not D["errors"] and D["latency_p95_s"] <= A["latency_p95_s"] + 1.5
+               and D["latency_max_s"] < 55 and statuses == [200, 200, 200])
+    md = [f"# Zotero priority while making voices — {report['started']}", "",
+          "OpenReader's request pattern (25 sentences, 5 ahead, 2 at once, real-time playback, cache bypassed), the "
+          "second time started while a voice-design take (`/admin/design-voice`, Drama 3, the narrator passage) ran on "
+          "the batch lane, with two more queued behind it.", "",
+          "| Condition | p50 | p95 | max | stalls | errors |", "|---|---|---|---|---|---|"]
+    for key in ("A", "D"):
+        x = report[key]
+        md.append(f"| {x['label']} | {x['latency_p50_s']:.2f} s | {x['latency_p95_s']:.2f} s | {x['latency_max_s']:.2f} s | "
+                  f"{x['stalls']} ({x['stall_total_s']} s) | {len(x['errors'])} |")
+    md += ["", f"D started {D['reading_started_s_into_take']} s into a running take. Design takes: HTTP {statuses}; the "
+           f"last finished {D['design_takes_done_s_after_reading']} s after the reading (hold-off {holdoff:.0f} s).", "",
+           "A take already running is not interrupted: D's slowest request includes the rest of that take.", "",
+           f"Pass criteria (0 errors, p95 within 1.5 s of baseline, max < 55 s, the takes complete): "
+           f"**{'PASS' if verdict else 'FAIL'}**", "", f"Raw: `{a.out.relative_to(ROOT) / 'priority.json'}`"]
+    (ROOT / "results" / "PRIORITY-VOICES.md").write_text("\n".join(md) + "\n")
+    print("\n".join(md))
+
+
 async def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--book", required=True)
-    ap.add_argument("--section", required=True)
+    ap.add_argument("--book")
+    ap.add_argument("--section")
+    ap.add_argument("--design", action="store_true", help="A and D (a voice-design take running) only")
     ap.add_argument("--expr", type=int, default=35)
     ap.add_argument("--take-section", default=None, help="section for the LLM test take (default: --section)")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--only-c", action="store_true", help="rerun only C, keeping A/B from <out>/priority.json")
     a = ap.parse_args()
+    if not a.design and not (a.book and a.section):
+        ap.error("--book and --section are required (or --design)")
     a.out = a.out.resolve()
     s = load_settings()
     b = Recorder(f"http://{s.server['host']}:{s.server['port']}", s.token_file.read_text().strip(), a.out)
     a.out.mkdir(parents=True, exist_ok=True)
+    if a.design:
+        return await design_main(a, b, s)
     report: dict = {"started": time.strftime("%Y-%m-%d %H:%M"), "voice": VOICE, "sentences": len(CORPUS["reading_sequence"])}
     if a.only_c:
         report.update({k: v for k, v in json.loads((a.out / "priority.json").read_text()).items() if k in ("A", "B", "render")})
