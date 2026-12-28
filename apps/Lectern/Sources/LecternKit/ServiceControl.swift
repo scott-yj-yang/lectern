@@ -33,17 +33,24 @@ public enum ServiceControl {
 
     public static var lecternExecutable: URL { lecternExecutable(infoDictionary: Bundle.main.infoDictionary) }
 
-    /// Whether there is a service on this Mac to start.
-    static var isInstalled: Bool { FileManager.default.isExecutableFile(atPath: lecternExecutable.path) }
+    /// The launch agent that `lectern install` writes; `lectern start` refuses without it (`PLIST` in cli.py).
+    static var launchAgent: URL {
+        URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/LaunchAgents/local.lectern.gateway.plist")
+    }
+
+    /// Whether there is a service on this Mac to start. The command alone doesn't say so: a Mac that uses another Mac's
+    /// service has it too when the app was built there (`lectern menubar --client`).
+    static func isInstalled(command: URL = lecternExecutable, agent: URL = launchAgent) -> Bool {
+        FileManager.default.isExecutableFile(atPath: command.path) && FileManager.default.fileExists(atPath: agent.path)
+    }
 
     public static var logURL: URL {
         URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/lectern/lectern.log")
     }
 
     /// Runs `lectern <command>` and returns its output; throws with the output if it fails.
-    public static func run(_ command: ServiceCommand) async throws -> String {
-        let executable = lecternExecutable
-        guard isInstalled else {
+    public static func run(_ command: ServiceCommand, executable: URL = lecternExecutable) async throws -> String {
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw ServiceControlError(message: "Can't find the lectern command at \(executable.path).")
         }
         return try await Task.detached(priority: .userInitiated) { () throws -> String in

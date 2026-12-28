@@ -10,7 +10,7 @@ struct ConnectionLine: Equatable {
 
 extension AppState {
     /// Whether this Mac has a service to start: on one that only uses the Studio's there is none.
-    var canRunService: Bool { serviceInstalled ?? (isPreview || ServiceControl.isInstalled) }
+    var canRunService: Bool { serviceInstalled ?? (isPreview || ServiceControl.isInstalled()) }
 
     var connectionLine: ConnectionLine {
         if isRemote, workOffline { return ConnectionLine(text: "Working offline", kind: .waiting) }
