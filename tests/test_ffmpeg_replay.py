@@ -160,6 +160,39 @@ def test_an_answer_about_a_file_replaced_meanwhile_is_not_kept(tmp_path, replay)
     assert replay.runs == 2
 
 
+def test_ffprobe_with_the_file_before_its_options_reads_the_file(tmp_path, replay):
+    path, lengths = tmp_path / "u.flac", []
+    for seconds in (0.5, 1.0):
+        write_flac(path, tone(seconds), SR)
+        r = subprocess.run(["ffprobe", "-v", "error", str(path), "-show_streams"], capture_output=True, text=True)
+        lengths += [float(line.split("=")[1]) for line in r.stdout.splitlines() if line.startswith("duration=")]
+    assert lengths == [0.5, 1.0]
+
+
+def test_an_open_file_as_stdin_is_read(tmp_path, replay):
+    path, sizes = tmp_path / "u.flac", []
+    for seconds in (0.5, 1.0):
+        write_flac(path, tone(seconds), SR)
+        with path.open("rb") as audio:
+            r = subprocess.run(["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "s16le", "-"], stdin=audio,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        sizes.append(len(r.stdout))
+    assert sizes == [SR, 2 * SR]
+
+
+@pytest.mark.parametrize("last", [["-nostdin"], ["-loglevel", "error"]])
+@pytest.mark.parametrize("named", ["with its folder", "alone"])
+def test_a_file_written_before_the_last_argument_is_written_every_time(tmp_path, replay, monkeypatch, named, last):
+    monkeypatch.chdir(tmp_path)
+    write_flac(tmp_path / "a.flac", tone(0.5), SR)
+    out = tmp_path / "o.wav"
+    for _ in range(2):
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", str(tmp_path / "a.flac"),
+                            str(out) if named == "with its folder" else out.name, *last], capture_output=True)
+        assert r.returncode == 0 and out.stat().st_size > SR
+        out.unlink()
+
+
 def test_an_encoder_stopped_before_its_audio_ended_writes_nothing(tmp_path, replay):
     out = tmp_path / "t.flac"
     proc = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",

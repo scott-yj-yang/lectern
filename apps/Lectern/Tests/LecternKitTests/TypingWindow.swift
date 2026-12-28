@@ -15,8 +15,10 @@ struct Typing: SuiteTrait, TestTrait, TestScoping {
     }
 
     /// For a part of a test, in place of the trait, when the rest of it waits long for something else: the other tests that
-    /// type wait too while it has its turn. It goes ahead of whole tests, as the rest of this one is still to come.
+    /// type wait too while it has its turn. It goes ahead of whole tests, as the rest of this one is still to come. In a
+    /// test that has its turn already, it is part of that turn.
     nonisolated(nonsending) static func turn<R>(ahead: Bool = true, _ part: nonisolated(nonsending) () async throws -> R) async rethrows -> R {
+        if isMyTurn { return try await part() }
         await Turns.typing.take(ahead: ahead)
         do {
             let result = try await $isMyTurn.withValue(true, operation: part)
@@ -28,11 +30,12 @@ struct Typing: SuiteTrait, TestTrait, TestScoping {
         }
     }
 
-    private actor Turns {
+    /// The line: one has its turn, the others wait.
+    actor Turns {
         static let typing = Turns()
 
         private var isTaken = false
-        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private(set) var waiting: [CheckedContinuation<Void, Never>] = []
 
         func take(ahead: Bool) async {
             if isTaken { await withCheckedContinuation { waiting.insert($0, at: ahead ? 0 : waiting.count) } }

@@ -84,10 +84,9 @@ class Replay:
                     stderr=subprocess.PIPE) as proc:
             out, err = proc.communicate(data)
         names_a_file = any(a.encode() in out + err for a in cmd[1:] if "/" in a)
-        if question and proc.returncode == 0 and not names_a_file:
-            answer = Answer(out, err, target.read_bytes() if target else None)
-            if _question(cmd, data) == question:         # else a file was replaced meanwhile: which one was read?
-                self._remember(question, answer)
+        if (question and proc.returncode == 0 and not names_a_file
+                and _question(cmd, data) == question):   # else a file was replaced meanwhile: which one was read?
+            self._remember(question, Answer(out, err, target.read_bytes() if target else None))
         return proc.returncode, out, err
 
 
@@ -111,7 +110,8 @@ def output_file(cmd: list[str]) -> Path | None:
 
 
 def _question(cmd: list[str], data: bytes | None) -> str | None:
-    """A digest of the command and everything it reads; None when a file it reads can't be read."""
+    """A digest of the command and everything it reads; None when a file it reads can't be read, and when it names a
+    file where none is expected (an ffprobe with options after the file, an output that isn't the last argument)."""
     reads = {i for i in range(1, len(cmd)) if cmd[i - 1] == "-i" and not cmd[i].startswith("pipe:")}
     if Path(cmd[0]).name == "ffprobe" and not cmd[-1].startswith("-"):
         reads.add(len(cmd) - 1)
@@ -125,6 +125,8 @@ def _question(cmd: list[str], data: bytes | None) -> str | None:
                 parts.append(f"file {Path(arg).suffix} {_contents(Path(arg))}")
             elif target and i == len(cmd) - 1:
                 parts.append(f"writes {target.suffix}")
+            elif "/" in arg or os.path.exists(arg):
+                return None
             else:
                 parts.append(f"arg {arg}")
     except OSError:
@@ -191,6 +193,7 @@ class ReplayPopen(_Popen):
     def __init__(self, args, *a, **kw):
         plain = (not a and kw.keys() <= _STREAMS and kw.get("stdout") in (subprocess.PIPE, subprocess.DEVNULL)
                  and kw.get("stderr") not in (None, subprocess.STDOUT)
+                 and kw.get("stdin") in (None, subprocess.DEVNULL, subprocess.PIPE)   # a file's audio isn't seen here
                  and not (_text(kw) and kw.get("stdin") == subprocess.PIPE))
         cmd = ffmpeg_command(args) if current and plain else None
         if cmd is None:

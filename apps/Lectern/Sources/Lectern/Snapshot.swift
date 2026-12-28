@@ -286,10 +286,11 @@ enum Snapshot {
             if options.lists { print(SnapshotOptions.names(of: files).joined(separator: "\n")) }
             let unknown = options.unknown(among: files)
             if !unknown.isEmpty {
-                for other in SnapshotOptions.Appearance.allCases where !options.appearances.contains(other) {
+                // The names this run didn't come by: the other appearance's, and on your own books the demo's of both.
+                for other in SnapshotOptions.Appearance.allCases where !demo || !options.appearances.contains(other) {
                     files += again(SnapshotOptions.listing(other))?() ?? []
                 }
-                fail(SnapshotOptions.message(about: unknown, files: files))
+                fail(SnapshotOptions.message(about: unknown, files: files, onOwnData: demo ? [] : options.appearances))
             }
         }
         NSApp.terminate(nil)
