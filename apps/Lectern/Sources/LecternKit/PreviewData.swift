@@ -630,9 +630,8 @@ public enum PreviewData {
         state.passages[bookID] = passage
         state.comparison.set(takes[2], as: .a)  // Take 4 "Warm, slower"
         state.comparison.set(takes[3], as: .b)  // Take 3
-        state.draft = settings
-        state.renderDraft = settings
-        state.renderFromTake = "t_0004"
+        state.setTuneDraft(settings, bookID: bookID)
+        state.setBookStyle(BookStyle(source: .custom, settings: settings), bookID: bookID)
         state.palette = palette
         state.voices = voices
         state.prefs = prefs

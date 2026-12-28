@@ -104,20 +104,34 @@ private struct RenderStylePanel: View {
 
     var body: some View {
         @Bindable var state = state
+        let choices = RenderPlan.takeChoices(state.takes(for: book.id))
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Style").font(.system(size: 15, weight: .semibold))
-                    Picker("Style", selection: $state.renderStyle) {
-                        ForEach(RenderStyleChoice.allCases) { Text($0.rawValue).tag($0) }
+                    if choices.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("No finished takes yet. Make one in Tune and compare a few, or set the style here.")
+                                .font(.system(size: 12)).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Go to Tune") { state.tab = .tune }.controlSize(.small)
+                        }
+                    } else {
+                        Picker("Style", selection: fromTake(choices)) {
+                            Text("From a take").tag(true)
+                            Text("Custom").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    switch state.renderStyle {
-                    case .fromTake: TakeStyleChooser(book: book)
-                    case .custom:
-                        StyleControls(settings: $state.renderDraft, voices: state.voices, palette: state.palette,
+                    if case .take(let id) = state.bookStyle(book.id).source, let take = choices.first(where: { $0.id == id }) {
+                        TakeStyleChooser(book: book, take: take, choices: choices)
+                    } else {
+                        StyleControls(settings: Binding(get: { state.bookStyle(book.id).settings },
+                                                        set: { state.editBookSettings($0, bookID: book.id) }),
+                                      voices: state.voices, palette: state.palette,
                                       advancedExpanded: $state.renderAdvancedExpanded)
+                            .id(book.id)  // a half-typed direction stays with its book
                     }
                 }
                 .padding(16)
@@ -127,19 +141,34 @@ private struct RenderStylePanel: View {
             RenderSummary(book: book).padding(16)
         }
     }
+
+    private func fromTake(_ choices: [Take]) -> Binding<Bool> {
+        Binding(get: { if case .take = state.bookStyle(book.id).source { true } else { false } },
+                set: { on in
+                    let style = state.bookStyle(book.id)
+                    if on, let take = choices.first {
+                        state.setBookStyle(BookStyle(source: .take(id: take.id), settings: take.settings), bookID: book.id)
+                    } else if !on {
+                        state.setBookStyle(BookStyle(source: .custom, settings: style.settings), bookID: book.id)
+                    }
+                })
+    }
 }
 
 /// A take's settings, read-only, with the take picker (favorites first).
 private struct TakeStyleChooser: View {
     @Environment(AppState.self) private var state
     var book: Book
+    var take: Take
+    var choices: [Take]
     @State private var detailsExpanded = false
 
     var body: some View {
-        let choices = RenderPlan.takeChoices(state.takes(for: book.id))
-        if let take = state.renderTake(bookID: book.id) {
             VStack(alignment: .leading, spacing: 10) {
-                Picker("Take", selection: Binding(get: { take.id }, set: { state.renderFromTake = $0 })) {
+                Picker("Take", selection: Binding(get: { take.id }, set: { id in
+                    guard let chosen = choices.first(where: { $0.id == id }) else { return }
+                    state.setBookStyle(BookStyle(source: .take(id: id), settings: chosen.settings), bookID: book.id)
+                })) {
                     ForEach(choices) { t in
                         Text("\(t.favorite ? "★ " : "")\(t.displayName) · \(t.styleLine) · \(t.passage.title)").tag(t.id)
                     }
@@ -165,20 +194,11 @@ private struct TakeStyleChooser: View {
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.05)))
                 Button("Edit a Copy as Custom") {
-                    state.renderDraft = take.settings
-                    state.renderStyle = .custom
+                    state.setBookStyle(BookStyle(source: .custom, settings: take.settings), bookID: book.id)
                 }
                 .controlSize(.small)
                 .help("Start from this take's settings and change them")
             }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("No finished takes yet. Make one in Tune and compare a few, or choose Custom.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Go to Tune") { state.tab = .tune }.controlSize(.small)
-            }
-        }
     }
 
     private func setting(_ title: String, _ value: String) -> some View {
@@ -203,9 +223,9 @@ private struct RenderSummary: View {
     var book: Book
 
     var body: some View {
-        let settings = state.renderSettings(bookID: book.id)
-        let plan = RenderPlan(book: book, selection: state.renderSelection(for: book), settings: settings ?? .defaults(),
-                              enrich: cuesAllowed(settings))
+        let settings = state.bookStyle(book.id).settings
+        let plan = RenderPlan(book: book, selection: state.renderSelection(for: book), settings: settings,
+                              enrich: settings.usesLLM(palette: state.palette))
         let queue = state.liveQueue
         let placement = QueuePlacement.estimate(queue: queue, words: plan.words, extraS: plan.enrichS,
                                                 now: state.now.timeIntervalSince1970)
@@ -216,7 +236,7 @@ private struct RenderSummary: View {
                 row("Audio", "≈ \(Format.duration(plan.audioS))")
                 row("Time", "≈ \(Format.duration(plan.renderS(secondsPerWord: queue.secondsPerWord)))")
                     .help(plan.enrich ? "LLM ≈ \(Format.duration(plan.enrichS)) + Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))); pauses while you read in Zotero"
-                                      : "Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))) (no cues at this level)")
+                                      : "Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))) (no cues)")
                 row("Output", outputFolder(book: book, prefs: state.prefs))
             }
             .font(.system(size: 12))
@@ -245,8 +265,8 @@ private struct RenderSummary: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(!canStart(plan, settings))
-            .opacity(canStart(plan, settings) ? 1 : 0.45)
+            .disabled(!canStart(plan))
+            .opacity(canStart(plan) ? 1 : 0.45)
             .help(queued ? "Joins the end of the render queue (reorder it on the Rendering page)" : "Sends exactly the selected sections")
             Text(queued ? "Joins the queue; reorder it on the Rendering page." : "Runs in the background. Zotero always goes first.")
                 .font(.system(size: 11))
@@ -255,16 +275,8 @@ private struct RenderSummary: View {
         }
     }
 
-    private func cuesAllowed(_ settings: StyleSettings?) -> Bool {
-        guard let settings else { return false }
-        return state.palette.map { p -> Bool in
-            let a = p.allowed(at: settings.level)
-            return a.line || !a.point.isEmpty || !a.span.isEmpty
-        } ?? (settings.level != .monotone)
-    }
-
-    private func canStart(_ plan: RenderPlan, _ settings: StyleSettings?) -> Bool {
-        !plan.isEmpty && settings != nil && state.serviceUp
+    private func canStart(_ plan: RenderPlan) -> Bool {
+        !plan.isEmpty && state.serviceUp
     }
 
     /// "Render Now" when the queue is empty, "Add to Queue" otherwise.
@@ -565,6 +577,6 @@ private struct EventLog: View {
 #Preview("Render · setup") {
     let state = PreviewData.appState(tab: .render)
     state.setRenderPage(.setup, bookID: PreviewData.bookID)
-    state.renderStyle = .fromTake
+    if let take = PreviewData.takes.first(where: { $0.id == "t_0004" }) { state.useForWholeBook(take) }
     return RenderView(book: PreviewData.book).environment(state).frame(width: 1000, height: 640)
 }

@@ -348,13 +348,12 @@ public struct AddToQueueSheet: View {
     }
 
     @State private var scope: QueueScope = .notRendered
-    /// Per book: a take id, or `custom`.
-    @State private var styles: [String: String] = [:]
+    /// Per book: the style picked for its row (unpicked rows keep the book's own).
+    @State private var picks: [String: QueuePick] = [:]
+    /// The shared custom style, once edited. It starts from no book's.
     @State private var custom: StyleSettings?
     @State private var advancedExpanded = false
     @State private var adding = false
-
-    static let custom = "custom"
 
     public var body: some View {
         let books = bookIDs.compactMap { state.book(id: $0) }
@@ -385,7 +384,7 @@ public struct AddToQueueSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(zip(books, plans)), id: \.0.id) { book, plan in bookRow(book, plan: plan) }
-                    if zip(books, plans).contains(where: { !$1.sections.isEmpty && style(for: $0) == Self.custom }) {
+                    if zip(books, plans).contains(where: { !$1.sections.isEmpty && pick(for: $0) == .custom }) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Custom style").font(.system(size: 12, weight: .semibold))
                             StyleControls(settings: customBinding, voices: state.voices, palette: state.palette,
@@ -403,7 +402,6 @@ public struct AddToQueueSheet: View {
                 .padding(20)
         }
         .frame(width: 640)
-        .onAppear { if custom == nil { custom = state.renderDraft } }
     }
 
     private struct Plan {
@@ -417,17 +415,55 @@ public struct AddToQueueSheet: View {
         return Plan(sections: book.sections.filter { ids.contains($0.id) })
     }
 
-    private func style(for book: Book) -> String {
-        if let chosen = styles[book.id] { return chosen }
-        return LibraryQueuePlan.defaultTake(state.takes(for: book.id))?.id ?? Self.custom
+    private func pick(for book: Book) -> QueuePick {
+        let own = QueuePick.default(for: state.bookStyle(book.id))
+        switch picks[book.id] {
+        case .custom: return .custom
+        case .take(let id) where state.takes(for: book.id).contains(where: { $0.id == id }): return .take(id)
+        default: return own  // unpicked, "the book's own" (which may be a take by now), or a take that is gone
+        }
+    }
+
+    private var customSettings: StyleSettings {
+        custom ?? .defaults(voice: state.prefs?.defaultVoice ?? StyleSettings.defaultVoice)
     }
 
     private var customBinding: Binding<StyleSettings> {
-        Binding(get: { custom ?? state.renderDraft }, set: { custom = $0 })
+        Binding(get: { customSettings }, set: { custom = $0 })
+    }
+
+    private func request(_ book: Book, plan: Plan) -> RenderRequest {
+        pick(for: book).request(bookID: book.id, sections: plan.sections.map(\.id), style: state.bookStyle(book.id),
+                                custom: customSettings)
+    }
+
+    /// The settings the row's render will use.
+    private func settings(_ book: Book, plan: Plan) -> StyleSettings {
+        let r = request(book, plan: plan)
+        return r.settings ?? state.takes(for: book.id).first { $0.id == r.fromTake }?.settings ?? state.bookStyle(book.id).settings
+    }
+
+    /// The takes a row offers: the starred ones, and the book's own when it isn't starred.
+    private func takeChoices(_ book: Book) -> [Take] {
+        let starred = LibraryQueuePlan.starredTakes(state.takes(for: book.id))
+        guard case .take(let id) = state.bookStyle(book.id).source, !starred.contains(where: { $0.id == id }),
+              let own = state.takes(for: book.id).first(where: { $0.id == id }) else { return starred }
+        return [own] + starred
+    }
+
+    /// What the row's "book's own style" item says.
+    private func ownTitle(_ style: BookStyle) -> String {
+        let from = switch style.source {
+        case .lastRender: "Last render"
+        case .standard: "Standard"
+        case .custom, .take: "This book's style"
+        }
+        return "\(from) · \(ChapterStateText.style(style.settings))"
     }
 
     private func bookRow(_ book: Book, plan: Plan) -> some View {
-        let starred = LibraryQueuePlan.starredTakes(state.takes(for: book.id))
+        let takes = takeChoices(book)
+        let own = state.bookStyle(book.id)
         return HStack(alignment: .center, spacing: 12) {
             BookCover(title: book.title, image: state.covers[book.id], width: 30)
             VStack(alignment: .leading, spacing: 2) {
@@ -441,19 +477,21 @@ public struct AddToQueueSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Picker("Style", selection: Binding(get: { style(for: book) }, set: { styles[book.id] = $0 })) {
-                ForEach(starred) { take in
-                    Text("★ \(take.displayName) · \(take.styleLine)").tag(take.id)
+            Picker("Style", selection: Binding(get: { pick(for: book) }, set: { picks[book.id] = $0 })) {
+                if QueuePick.default(for: own) == .book {
+                    Text(ownTitle(own)).tag(QueuePick.book)
                 }
-                if !starred.isEmpty { Divider() }
-                Text("Custom style").tag(Self.custom)
+                ForEach(takes) { take in
+                    Text("\(take.favorite ? "★ " : "")\(take.displayName) · \(take.styleLine)").tag(QueuePick.take(take.id))
+                }
+                Divider()
+                Text("Custom style").tag(QueuePick.custom)
             }
             .labelsHidden()
             .fixedSize()
             .frame(width: 240, alignment: .trailing)
             .disabled(plan.sections.isEmpty)
-            .help(starred.isEmpty ? "No starred takes for this book: star one in Tune, or use the custom style below"
-                                  : "The style of a take you starred (newest first)")
+            .help("The book's own style, a take you starred, or the custom style below")
         }
         .opacity(plan.sections.isEmpty ? 0.6 : 1)
     }
@@ -462,8 +500,11 @@ public struct AddToQueueSheet: View {
         let renders = plans.filter { !$0.sections.isEmpty }
         let words = renders.reduce(0) { $0 + $1.words }
         let audio = renders.reduce(0) { $0 + $1.audioS }
+        // LLM time only for the books whose style has cues.
+        let cueWords = zip(books, plans).filter { !$1.sections.isEmpty && settings($0, plan: $1).usesLLM(palette: state.palette) }
+            .reduce(0) { $0 + $1.1.words }
         let placement = QueuePlacement.estimate(queue: state.liveQueue, words: words,
-                                                extraS: Double(words) / RenderEstimate.enrichWordsPerMinute * 60,
+                                                extraS: Double(cueWords) / RenderEstimate.enrichWordsPerMinute * 60,
                                                 now: state.now.timeIntervalSince1970)
         return VStack(alignment: .leading, spacing: 10) {
             if renders.isEmpty {
@@ -489,11 +530,7 @@ public struct AddToQueueSheet: View {
 
     private func add(books: [Book], plans: [Plan]) {
         let requests: [RenderRequest] = zip(books, plans).compactMap { book, plan in
-            guard !plan.sections.isEmpty else { return nil }
-            let chosen = style(for: book)
-            let ids = plan.sections.map(\.id)
-            if chosen == Self.custom { return RenderRequest(bookID: book.id, sections: ids, settings: custom ?? state.renderDraft, fromTake: nil) }
-            return RenderRequest(bookID: book.id, sections: ids, settings: nil, fromTake: chosen)
+            plan.sections.isEmpty ? nil : request(book, plan: plan)
         }
         adding = true
         Task {

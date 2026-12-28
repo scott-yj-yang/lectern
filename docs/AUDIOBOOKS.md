@@ -64,7 +64,8 @@ Studio's; offline, importing is off.
    Rename a take, star it, delete it, or show only this passage / favourites. To compare, mark two
    takes of the same passage **A** and **B** (the A/B button on each row); ⌘B switches between them
    at the same word (when it does: *The player*, below).
-3. **Render** — pick the sections, pick the style (*From a take*, shown read-only, or *Custom*),
+3. **Render** — pick the sections, pick the style (*From a take*, shown read-only, or *Custom*; each
+   book keeps its own, starting from its last render, else its newest starred take, else the default voice),
    check the summary and *Render Now* (nothing else queued) or *Add to Queue*. Phases: Extract →
    Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words)
    → Package. Finished chapters can be played immediately; the rest keeps going in the background.
@@ -275,7 +276,7 @@ Status*, *Tags*, *Show in Finder*, *Open in Books* and *Delete…* (which also c
 render; finished audiobooks in `~/Audiobooks` are kept) for that kind of book, and the same menu is on
 Home's cards and the sidebar. While a book or several are selected, the action bar at the bottom acts on them;
 its **Add to Render Queue** opens one sheet for all of them (each with what to render — its not-yet-rendered
-chapters or every included chapter — and its style: its starred take or a custom one).
+chapters or every included chapter — and its style: the book's own, a starred take or a custom one).
 
 **Collections.** Under *Library* the sidebar lists *All Books*, *To Read*, *Reading*, *Finished*, *In the Queue*
 (rendering or queued), *Needs Attention*, *Done* (every included chapter rendered) and *In Apple Books*, each
@@ -597,7 +598,8 @@ ahead) counts as made now, so the change still applies. `GET/PATCH /settings` al
 The LLM receives numbered sentences and returns *edits* as JSON (sentence number, cue kind, cue, and
 for pauses/emphasis the exact phrase). Python applies them as offsets over the unchanged book text and
 drops any edit that would not land exactly (unknown sentence, phrase not found once, cue not allowed
-at this expressiveness, overlapping cues, over the density cap). The book's own brackets are read as
+at this expressiveness, overlapping cues, over the density cap). At expressiveness 0, or with every cue type
+turned off, the LLM is not run. The book's own brackets are read as
 text, never as cues. Every paragraph is also checked after narration with Whisper (word error rate);
 a paragraph above 12 % is regenerated once.
 

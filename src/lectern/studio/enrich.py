@@ -112,7 +112,7 @@ def _allowed(settings: dict, palette: Palette) -> tuple[str, dict]:
     level = level_for(settings.get("expressiveness", 35))
     allowed = palette.allowed(level)
     kinds = (settings.get("advanced") or {}).get("allowed_kinds")
-    if kinds:
+    if kinds is not None:  # an empty list means every cue type is off
         allowed = {"point": allowed["point"] if "point" in kinds else [],
                    "span": allowed["span"] if "span" in kinds else [],
                    "line": allowed["line"] and "line" in kinds}

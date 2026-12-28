@@ -19,12 +19,6 @@ public enum InspectorTab: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// Render's style source: a take's settings, or your own.
-public enum RenderStyleChoice: String, CaseIterable, Identifiable, Sendable {
-    case fromTake = "From a take", custom = "Custom"
-    public var id: String { rawValue }
-}
-
 /// What a book's Render tab shows.
 public enum RenderPage: Equatable, Sendable {
     /// The running render's progress while one runs, the setup page otherwise.
@@ -122,16 +116,16 @@ public final class AppState {
     public var choosingPassage = false
     /// What the passage picker searches for (kept while the Studio is open).
     public var pickerSearch = ""
-    public var draft: StyleSettings = .defaults()
+    /// Per book: Tune's next take, once changed (`tuneDraft`).
+    private var tuneDrafts: [String: StyleSettings] = [:]
     public var tuneAdvancedExpanded = false
     public var textMode: TextMode = .cues
     public var palette: Palette?
     public var voices: [Voice] = []
 
     // Render
-    public var renderDraft: StyleSettings = .defaults()
-    public var renderFromTake: String?
-    public var renderStyle: RenderStyleChoice = .custom
+    /// Per book: its style, once changed (`bookStyle`).
+    private var bookStyles: [String: BookStyle] = [:]
     public var renderAdvancedExpanded = false
     /// Per book: the sections chosen on Render (defaults until you change them, and again after
     /// you start a render).
@@ -419,9 +413,8 @@ public final class AppState {
         selectedTakeID = nil
         passages = [:]
         comparison = TakeComparison()
-        draft = .defaults()          // its voice may exist only there; the new service's default voice comes in
-        renderDraft = .defaults()    // with its settings (`loadStudioData` applies it to untouched drafts)
-        renderFromTake = nil
+        tuneDrafts = [:]   // their voices and takes may exist only there
+        bookStyles = [:]
         renderSelections = [:]
         renderPages = [:]
         renderChoosing = []
@@ -618,13 +611,7 @@ public final class AppState {
         guard generation == connectionGeneration else { return false }
         if let p = paletteRead { palette = p }
         if let v = voicesRead { voices = v }
-        if let p = prefsRead {
-            prefs = p
-            if draft.voice != p.defaultVoice && draft == .defaults() {
-                draft.voice = p.defaultVoice
-                renderDraft.voice = p.defaultVoice
-            }
-        }
+        if let p = prefsRead { prefs = p }
         // The list wins over what was kept from before a reconnect (jobs may have finished, been
         // cancelled or re-saved while the app wasn't listening).
         for job in jobsRead ?? [] { jobs[job.id] = job }
@@ -1195,6 +1182,8 @@ public final class AppState {
             books.removeAll { $0.id == id }
             takes[id] = nil
             renderSelections[id] = nil
+            tuneDrafts[id] = nil
+            bookStyles[id] = nil
             readerMemory.forget(bookID: id)
             readerPlaces[id] = nil
             librarySelection.remove(id)
@@ -1316,7 +1305,7 @@ public final class AppState {
     public func generateTake() async {
         guard let bookID = selectedBookID, let passage = passages[bookID] else { return }
         do {
-            let settings = draft
+            let settings = tuneDraft(bookID)
             merge(try await fromService { try await $0.createTake(bookID: bookID, passage: passage, settings: settings) })
         } catch {
             report(error)
@@ -1356,7 +1345,6 @@ public final class AppState {
         }
         takes[take.bookId]?.removeAll { $0.id == take.id }
         comparison.remove(take.id)
-        if renderFromTake == take.id { renderFromTake = nil }
         if pendingPlayback?.item == .take(take.id) { supersedePlayback() }
         if player.takeID == take.id { unloadPlayer() }
         if selectedTakeID == take.id { selectedTakeID = nil }
@@ -1426,18 +1414,51 @@ public final class AppState {
         }
     }
 
-    /// Loads a take's settings into the inspector (for the next take).
+    /// Loads a take's settings into the inspector (for its book's next take).
     public func adoptSettings(of take: Take) {
-        draft = take.settings
+        tuneDrafts[take.bookId] = take.settings
     }
 
-    /// "Render the book with …": Render's style from this take (its settings also prefill Custom).
+    /// "Render the book with …": the book's style is this take.
     public func useForWholeBook(_ take: Take) {
-        renderDraft = take.settings
-        renderFromTake = take.id
-        renderStyle = .fromTake
+        setBookStyle(BookStyle(source: .take(id: take.id), settings: take.settings), bookID: take.bookId)
         setRenderPage(.setup, bookID: take.bookId)
         tab = .render
+    }
+
+    // MARK: - Styles
+
+    /// The book's style: what you chose, else worked out from what is loaded now. A chosen take that is gone counts
+    /// as nothing chosen.
+    public func bookStyle(_ bookID: String) -> BookStyle {
+        if let style = bookStyles[bookID] {
+            if case .take(let id) = style.source, !takes(for: bookID).contains(where: { $0.id == id && $0.isPlayable }) {
+                return initialStyle(bookID)
+            }
+            return style
+        }
+        return initialStyle(bookID)
+    }
+
+    public func setBookStyle(_ style: BookStyle, bookID: String) { bookStyles[bookID] = style }
+
+    /// The custom controls' write: settings that differ become the book's own. Writing back what is shown (a control
+    /// appearing) changes nothing.
+    public func editBookSettings(_ settings: StyleSettings, bookID: String) {
+        guard settings != bookStyle(bookID).settings else { return }
+        setBookStyle(BookStyle(source: .custom, settings: settings), bookID: bookID)
+    }
+
+    /// The style of the book's next take in Tune.
+    public func tuneDraft(_ bookID: String) -> StyleSettings { tuneDrafts[bookID] ?? initialStyle(bookID).settings }
+
+    public func setTuneDraft(_ settings: StyleSettings, bookID: String) {
+        guard settings != tuneDraft(bookID) else { return }
+        tuneDrafts[bookID] = settings
+    }
+
+    private func initialStyle(_ bookID: String) -> BookStyle {
+        .initial(bookID: bookID, jobs: Array(jobs.values), takes: takes(for: bookID), prefs: prefs)
     }
 
     // MARK: - Playback
@@ -1559,32 +1580,13 @@ public final class AppState {
         }
     }
 
-    /// The take Render's "From a take" uses: the one you chose, else the first choice (favorites
-    /// first, then newest).
-    public func renderTake(bookID: String) -> Take? {
-        let choices = RenderPlan.takeChoices(takes(for: bookID))
-        return choices.first { $0.id == renderFromTake } ?? choices.first
-    }
-
-    /// The style a render would use (nil: "From a take" without a take).
-    public func renderSettings(bookID: String) -> StyleSettings? {
-        renderStyle == .fromTake ? renderTake(bookID: bookID)?.settings : renderDraft
-    }
-
-    /// Starts (or queues) a render of the chosen sections, sending them explicitly.
+    /// Starts (or queues) a render of the chosen sections in the book's style, sending them explicitly.
     public func startRender(book: Book) async {
         let sections = renderSelection(for: book).ordered
         guard !sections.isEmpty else { return }
+        let r = bookStyle(book.id).request(bookID: book.id, sections: sections)
         do {
-            let job: JobSummary
-            switch renderStyle {
-            case .fromTake:
-                guard let take = renderTake(bookID: book.id) else { return }
-                job = try await fromService { try await $0.startRender(bookID: book.id, settings: nil, sections: sections, fromTake: take.id) }
-            case .custom:
-                let settings = renderDraft
-                job = try await fromService { try await $0.startRender(bookID: book.id, settings: settings, sections: sections, fromTake: nil) }
-            }
+            let job = try await fromService { try await $0.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake) }
             merge(job)
             renderSelections[book.id] = nil  // the next setup offers what is still not rendered
             renderChoosing.remove(book.id)

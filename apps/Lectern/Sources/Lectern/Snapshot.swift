@@ -203,7 +203,7 @@ enum Snapshot {
                 await shot("studio-render-progress")
                 // The setup page: sections, style from a take, summary.
                 state.setRenderPage(.setup, bookID: bookID)
-                state.renderStyle = .fromTake
+                if let take = state.takes(for: bookID).first(where: { $0.id == "t_0004" }) { state.useForWholeBook(take) }
                 // Something to replace: chapter 3 (paragraphs failed) and chapter 13 (failed).
                 state.changeRenderSelection(for: state.selectedBook ?? PreviewData.book) { $0.add(["s05"]) }
                 await shot("studio-render")
@@ -228,7 +228,7 @@ enum Snapshot {
                 }
                 state.renderSelections[bookID] = nil
                 if demo, appearance == .aqua {
-                    state.renderStyle = .custom
+                    state.setBookStyle(BookStyle(source: .custom, settings: state.bookStyle(bookID).settings), bookID: bookID)
                     state.renderAdvancedExpanded = true
                     await shot("studio-render-custom")
                     state.renderAdvancedExpanded = false

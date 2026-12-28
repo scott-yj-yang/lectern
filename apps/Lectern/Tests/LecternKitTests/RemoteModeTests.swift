@@ -64,13 +64,15 @@ import Testing
 
     @Test func aSwitchForgetsTheOldStudiosVoices() async throws {
         let s = state(remoteClient(StubServer()))
-        s.draft.voice = "studio-only"; s.renderDraft.voice = "studio-only"   // a voice only the Studio has
+        var theirs = StyleSettings.defaults(voice: "studio-only")            // a voice only the Studio has
+        theirs.direction = "for that book"
+        s.setTuneDraft(theirs, bookID: "b_1"); s.editBookSettings(theirs, bookID: "b_1")
         let here = StubServer()
         await here.on("GET /studio/settings", json: #"{"batch_holdoff_s":60,"enrich_holdoff_s":300,"output_dir":"~/A","asr_check":true,"llm_model":"m","default_voice":"here-voice"}"#)
         s.adopt(localClient(here))
-        #expect(s.draft == .defaults() && s.renderDraft == .defaults())
+        #expect(s.tuneDraft("b_1") == .defaults() && s.bookStyle("b_1").settings == .defaults())
         await s.loadStudioData()
-        #expect(s.draft.voice == "here-voice" && s.renderDraft.voice == "here-voice")   // this Mac's default voice
+        #expect(s.tuneDraft("b_1").voice == "here-voice" && s.bookStyle("b_1").settings.voice == "here-voice")   // this Mac's default voice
     }
 
     @Test func aSwitchAlsoForgetsChoicesMadeOnTheOldStudio() throws {

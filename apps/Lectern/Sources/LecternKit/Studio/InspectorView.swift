@@ -25,8 +25,11 @@ public struct InspectorView: View {
             switch state.inspectorTab {
             case .style:
                 ScrollView {
-                    StyleControls(settings: $state.draft, voices: state.voices, palette: state.palette,
+                    StyleControls(settings: Binding(get: { state.tuneDraft(book.id) },
+                                                    set: { state.setTuneDraft($0, bookID: book.id) }),
+                                  voices: state.voices, palette: state.palette,
                                   advancedExpanded: $state.tuneAdvancedExpanded)
+                        .id(book.id)  // a half-typed direction stays with its book
                         .padding(.horizontal, 14)
                         .padding(.bottom, 14)
                 }
@@ -124,12 +127,9 @@ public struct InspectorView: View {
 
     private var estimateText: String {
         guard let passage = state.passages[book.id] else { return "Choose a passage first" }
-        let cues = state.palette.map { p -> Bool in
-            let a = p.allowed(at: state.draft.level)
-            return a.line || !a.point.isEmpty || !a.span.isEmpty
-        } ?? (state.draft.level != .monotone)
+        let cues = state.tuneDraft(book.id).usesLLM(palette: state.palette)
         let e = RenderEstimate(words: passage.words, enrich: cues)
-        return "≈ \(Format.duration(e.renderS.rounded())) · " + (cues ? "LLM adds cues, then Drama 3 reads" : "Drama 3 reads (no cues at this level)")
+        return "≈ \(Format.duration(e.renderS.rounded())) · " + (cues ? "LLM adds cues, then Drama 3 reads" : "Drama 3 reads (no cues)")
     }
 }
 
