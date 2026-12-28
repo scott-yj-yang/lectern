@@ -71,10 +71,7 @@ struct MemoryCard: View {
                 Picker("Unload Drama 3 when idle for", selection: Binding(
                     get: { s.policy.idleUnloadS },
                     set: { seconds in Task { await state.setIdlePolicy(seconds: seconds) } })) {
-                    ForEach(IdleChoice.all) { Text($0.label).tag($0.seconds) }
-                    if !IdleChoice.all.contains(where: { $0.seconds == s.policy.idleUnloadS }) {
-                        Text(Format.duration(Double(s.policy.idleUnloadS))).tag(s.policy.idleUnloadS)
-                    }
+                    ForEach(IdleChoice.choices(current: s.policy.idleUnloadS)) { Text($0.label).tag($0.seconds) }
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)

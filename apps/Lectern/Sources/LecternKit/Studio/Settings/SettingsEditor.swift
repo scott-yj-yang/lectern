@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// A Studio setting, by its name in `/studio/settings`.
 public enum PrefKey: String, CodingKey, CaseIterable, Sendable {
@@ -111,6 +112,14 @@ private extension String {
         }
     }
 
+    /// `shown`, for the window's rows.
+    var form: SettingsForm? { shown.map { SettingsForm(prefs: $0, editor: self, generation: state.connectionGeneration) } }
+
+    /// The same as `change(_:after:)`, for a change that belongs to the connection of that number.
+    fileprivate func change(_ change: PrefChange, after delay: Duration, on generation: Int) {
+        if generation == state.connectionGeneration { self.change(change, after: delay) }
+    }
+
     /// Saves a change once `delay` has passed without another one of the same setting (steppers and sliders: 0.6 s).
     public func change(_ change: PrefChange, after delay: Duration = .zero) {
         startOverIfSwitched()
@@ -174,6 +183,22 @@ private extension String {
     }
 }
 
+/// The settings as the window's rows show and change them. Hand it to a row, which then changes them only on the connection
+/// they were read from: what comes after a switch (a number half typed, taken as its field goes) is dropped.
+@MainActor struct SettingsForm {
+    let prefs: StudioPrefs
+    fileprivate let editor: SettingsEditor
+    fileprivate let generation: Int
+
+    func error(_ key: PrefKey) -> String? { editor.errors[key] }
+
+    /// `delay`: see `SettingsEditor.change(_:after:)`.
+    func binding<Value>(_ path: any KeyPath<StudioPrefs, Value> & Sendable, after delay: Duration = .zero,
+                        _ change: @escaping (Value) -> PrefChange) -> Binding<Value> {
+        Binding { (editor.shown ?? prefs)[keyPath: path] } set: { editor.change(change($0), after: delay, on: generation) }
+    }
+}
+
 extension AppState {
     /// Why a change can't be sent at all: its value is blank, or only the Studio itself may change it.
     func refusal(of change: PrefChange) -> String? {
@@ -195,11 +220,8 @@ extension AppState {
         do {
             takePrefs(try await fromService { try await $0.patchPrefs(change) }, knowing: known)
             savedChanges.append(change)
-        } catch is CancellationError {
-            return nil
         } catch {
-            if case APIClientError.unreachable? = error as? APIClientError { report(error) }   // no alert: the connection is down
-            return message(error)
+            return rowMessage(error)
         }
         if [.discoverAppleBooks, .appleBooksDir].contains(change.key) {
             Task {

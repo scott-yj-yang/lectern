@@ -249,23 +249,6 @@ private func shownPath(_ listing: BrowseListing?) -> String? {
         #expect(names(in: folder).isEmpty && revealed.value.isEmpty)
     }
 
-    @Test func aRemoteSaveLeavesTheBrowseSwitchOut() async throws {
-        var edited = try decodeFixture(StudioPrefs.self, "settings_browse"); edited.batchHoldoffS = 75
-        let patch = { (server: StubServer) async in await server.requests.first { $0.httpMethod == "PATCH" } }
-        let studio = StubServer(); try await studio.on("PATCH /studio/settings", fixture: "settings_browse")
-        let remote = AppState(client: remoteClient(studio), readerMemory: ReaderMemory(defaults: nil))
-        remote.prefs = try decodeFixture(StudioPrefs.self, "settings")
-        await remote.updatePrefs(edited, generation: remote.connectionGeneration)
-        let sent = try #require(bodyJSON(await patch(studio)))
-        #expect(sent["remote_browse"] == nil && sent["batch_holdoff_s"] as? Double == 75)   // changed only on the Studio
-        #expect(remote.prefs?.remoteBrowse == true)                                        // the Studio's answer shows
-        let here = StubServer(); try await here.on("PATCH /studio/settings", fixture: "settings_browse")
-        let local = AppState(client: localClient(here), readerMemory: ReaderMemory(defaults: nil))
-        local.prefs = try decodeFixture(StudioPrefs.self, "settings")
-        await local.updatePrefs(edited)
-        #expect(try #require(bodyJSON(await patch(here)))["remote_browse"] as? Bool == true)
-    }
-
     // MARK: Task 27: the sheet, its menu item and its switch
 
     @Test func theBookMenuOffersBrowseOnlyFromAnotherMacWhoseStudioAllowsIt() {

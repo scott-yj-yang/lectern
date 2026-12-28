@@ -208,9 +208,8 @@ struct APIClientTests {
         _ = try await c.cancel(jobID: "j1")
         #expect(await server.last?.url?.path == "/studio/jobs/j1/cancel")
         #expect(try await c.palette().calibrated)
-        var prefs = try await c.prefs()
-        prefs.asrCheck = false
-        _ = try await c.updatePrefs(prefs)
+        _ = try await c.prefs()
+        _ = try await c.patchPrefs(.asrCheck(false))
         #expect(bodyJSON(await server.last)?["asr_check"] as? Bool == false)
         #expect(try await c.voices().first?.id == "drama3-narrator")
         try await c.setIdlePolicy(seconds: 1800)

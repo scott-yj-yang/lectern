@@ -42,9 +42,10 @@ struct LecternApp: App {
         }
 
         Settings {
-            SettingsView()
-                .environment(delegate.state)
+            SettingsWindow(state: delegate.state)
         }
+        .defaultSize(SettingsWindow.size)
+        .windowResizability(.contentMinSize)
     }
 }
 
@@ -61,6 +62,7 @@ private struct LaunchActions: ViewModifier {
             done = true
             // A Mac with no local service and no saved choice: Settings › Connection first.
             if !LaunchIntent.usesDemoData(arguments: CommandLine.arguments), ConnectionSettings.needsSetup(.standard, localTokenExists: FileManager.default.fileExists(atPath: APIClient.defaultTokenURL.path)) {
+                state.settingsCategory = .connection
                 AppActivation.bringToFront()
                 openSettings()
             }

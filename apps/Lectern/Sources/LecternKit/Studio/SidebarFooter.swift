@@ -140,9 +140,11 @@ private struct ServiceStatusButton: View {
     }
 }
 
-/// What the status button's popover holds: Drama 3, the LLM and Zotero, and the memory.
+/// What the status button's popover holds: Drama 3, the LLM and Zotero, the memory, and the way to the connection.
 package struct ServiceDetails: View {
     @Environment(AppState.self) private var state
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.dismiss) private var dismiss
 
     package init() {}
 
@@ -167,6 +169,16 @@ package struct ServiceDetails: View {
                     Text(line.text)
                 }
             }
+            Button {
+                state.settingsCategory = .connection
+                dismiss()
+                AppActivation.bringToFront()
+                openSettings()
+            } label: {
+                Text("Connection settings…").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SecondaryActionStyle())
+            .padding(.top, 2)
         }
         .font(.system(size: 12.5))
         .frame(width: 220, alignment: .leading)

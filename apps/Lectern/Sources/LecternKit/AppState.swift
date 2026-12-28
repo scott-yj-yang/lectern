@@ -68,8 +68,8 @@ public final class AppState {
     public var remoteKeyStore: RemoteKeyStore {
         client.isRemote ? RemoteKeyStore(url: client.tokenProvider.fileURL) : givenKeyStore
     }
-    /// Bumped every time the app switches to another service (`adopt`): a Settings draft read from the old one can't
-    /// be saved to the new one.
+    /// Bumped every time the app switches to another service (`adopt`): a setting changed on the old one is never saved
+    /// to the new one.
     public private(set) var connectionGeneration = 0
 
     // Service
@@ -133,7 +133,7 @@ public final class AppState {
     enum StyleRead: Hashable { case jobs, takes(String) }
     /// Failed reads a style waits for, and what each said last: shown until one works or the connection comes back.
     var failedReads: [StyleRead: String] = [:]
-    private var prefsFailed = false
+    private(set) var prefsFailed = false
     /// What to read again with each status; unlike the marks, kept until it is read.
     private var takesToRetry: Set<String> = []
     private var jobsToRetry = false
@@ -283,6 +283,8 @@ public final class AppState {
     // Jobs and settings
     public var jobs: [String: JobSummary] = [:]
     public var prefs: StudioPrefs?
+    /// What the Settings window shows: set it, then open the window. Left alone, that is the category used last.
+    public var settingsCategory: SettingsCategory = .voice
     /// The settings saved from here, in the order they were answered (`changePref`, `takePrefs`).
     @ObservationIgnored var savedChanges: [PrefChange] = []
     /// Seconds the service gets to scan the Apple Books folder before the library is read again (tests shorten it).
@@ -1085,7 +1087,7 @@ public final class AppState {
         }
     }
 
-    /// Remove for listed books: hidden from the library (Apple Books keeps them; Settings › Show Again).
+    /// Remove for listed books: hidden from the library (Apple Books keeps them; Settings › Library › Show again).
     public func removeListed(keys: [String]) async {
         for key in keys {
             do { try await fromService { try await $0.removeDiscovered(key) } } catch { report(error) }
@@ -1094,23 +1096,25 @@ public final class AppState {
         await refreshLibrary()
     }
 
-    /// Settings › Apple Books: Show Again.
-    public func showRemovedListed() async {
+    /// Settings › Library: Show again. Returns why it didn't work, for its row.
+    public func showRemovedListed() async -> String? {
         do {
             _ = try await fromService { try await $0.unhideDiscovered() }
             await refreshLibrary()
+            return nil
         } catch {
-            report(error)
+            return rowMessage(error)
         }
     }
 
-    /// Settings › Apple Books: Scan Now.
-    public func scanAppleBooks() async {
+    /// Settings › Library: Scan now. Returns why it didn't work, for its row.
+    public func scanAppleBooks() async -> String? {
         do {
             try await fromService { try await $0.scanAppleBooks() }
             await refreshLibrary()
+            return nil
         } catch {
-            report(error)
+            return rowMessage(error)
         }
     }
 
@@ -1955,30 +1959,12 @@ public final class AppState {
         await withNote("Releasing memory…") { try await $0.unloadModels() }
     }
 
-    public func setIdlePolicy(seconds: Int) async {
+    /// How long Drama 3 stays loaded while idle. `alerts` false: why it was refused is returned, for the row it was
+    /// chosen in, and there is no alert.
+    @discardableResult
+    public func setIdlePolicy(seconds: Int, alerts: Bool = true) async -> String? {
         status?.policy.idleUnloadS = seconds  // optimistic
-        await withNote("Saving idle setting…") { try await $0.setIdlePolicy(seconds: seconds) }
-    }
-
-    /// Saves the Studio settings. `generation`: the connection the edited copy was read from; a copy from another
-    /// connection is not sent (a switch raced the Save). Remotely the Studio's folders and its Browse switch are left
-    /// out (`StudioPrefs.localOnlyKeys`): they are changed only on the Studio, and a stale value would be refused.
-    public func updatePrefs(_ new: StudioPrefs, generation: Int? = nil) async {
-        if let generation, generation != connectionGeneration { return }
-        let omitted = isRemote ? StudioPrefs.localOnlyKeys : []
-        do {
-            let before = prefs
-            prefs = try await fromService { try await $0.updatePrefs(new, omitting: omitted) }
-            if before?.discoverAppleBooks != new.discoverAppleBooks || before?.appleBooksDir != new.appleBooksDir {
-                await refreshLibrary()   // on or off at once; the books found by the scan it started a moment later
-                Task {
-                    try? await Task.sleep(for: .seconds(3))
-                    await refreshLibrary()
-                }
-            }
-        } catch {
-            report(error)
-        }
+        return await withNote("Saving idle setting…", alerts: alerts) { try await $0.setIdlePolicy(seconds: seconds) }
     }
 
     public func runService(_ command: ServiceCommand) async {
@@ -1994,15 +1980,18 @@ public final class AppState {
         await refreshStatus()
     }
 
-    private func withNote(_ note: String, _ action: (APIClient) async throws -> Void) async {
+    @discardableResult
+    private func withNote(_ note: String, alerts: Bool = true, _ action: (APIClient) async throws -> Void) async -> String? {
         actionNote = note
         defer { actionNote = nil }
+        var refusal: String?
         do {
             try await fromService { try await action($0) }
         } catch {
-            report(error)
+            if alerts { report(error) } else { refusal = rowMessage(error) }
         }
         await refreshStatus()
+        return refusal
     }
 
     // MARK: - Errors
@@ -2014,6 +2003,13 @@ public final class AppState {
             return
         }
         alert = message(error)
+    }
+
+    /// What to say in the row that asked, without an alert. That the service doesn't answer is told to the whole app.
+    func rowMessage(_ error: any Error) -> String? {
+        if error is CancellationError || isPreview { return nil }
+        if case APIClientError.unreachable? = error as? APIClientError { report(error) }
+        return message(error)
     }
 
     func message(_ error: any Error) -> String {

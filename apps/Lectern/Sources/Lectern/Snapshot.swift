@@ -135,12 +135,10 @@ enum Snapshot {
             library.page = .library
             host(LibraryView(importAction: {}).environment(library).overlay { DropOverlay() },
                  size: CGSize(width: 1000, height: 560), to: dir.appendingPathComponent("drop-overlay-\(suffix).png"))
-            // Settings, with the Apple Books group.
-            host(SettingsView(draft: state.prefs).environment(state), to: dir.appendingPathComponent("settings-\(suffix).png"))
+            settingsShots(suffix: suffix, to: dir)
             state.showsHome = showedHome
-            // Another Mac: the connection with a saved key and read-only folders, and the panel without service items.
+            // Another Mac: the panel without service items.
             let remote = PreviewData.appState(remote: true)
-            host(SettingsView(draft: remote.prefs, hasSavedKey: remote.remoteKeyStore.read() != nil).environment(remote), to: dir.appendingPathComponent("settings-remote-\(suffix).png"))
             host(PanelView().environment(remote), to: dir.appendingPathComponent("panel-remote-\(suffix).png"))
             browseShots(remote, suffix: suffix, to: dir)
             if appearance == .aqua { offlineLibraryShots(to: dir) }

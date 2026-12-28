@@ -500,15 +500,6 @@ public actor APIClient {
         try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: change)
     }
 
-    /// `omitting`: wire keys left out of the body (the service changes only the keys it is sent).
-    public func updatePrefs(_ prefs: StudioPrefs, omitting keys: [String] = []) async throws -> StudioPrefs {
-        guard !keys.isEmpty else { return try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: prefs) }
-        var body = (try JSONSerialization.jsonObject(with: StudioJSON.encode(prefs)) as? [String: Any]) ?? [:]
-        for key in keys { body.removeValue(forKey: key) }
-        let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
-        return try decode(StudioPrefs.self, try await perform(request("PATCH", "/studio/settings", body: data)), "/studio/settings")
-    }
-
     // MARK: Browse on Studio
 
     /// A folder of the Studio's audiobooks folder (`GET /studio/files`); `path` is relative to it ("" is the top) and
