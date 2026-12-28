@@ -492,14 +492,19 @@ final class PagedTextCanvas: NSView {
                 let tint = cursor?.highlight.sentence == nil ? look.palette.paragraph : look.palette.sentence
                 fill(sentence, color: NSColor(tint), in: container, at: rect.origin, glyphs: glyphs)
             }
-            if let word { fill(word, color: NSColor(look.palette.word), in: container, at: rect.origin, glyphs: glyphs) }
+            if let word {
+                fill(word, color: NSColor(look.palette.word), in: container, at: rect.origin, glyphs: glyphs,
+                     padding: HighlightShape.wordPadding((storage.string as NSString).substring(with: word), usual: 3))
+            }
             layoutManager.drawGlyphs(forGlyphRange: glyphs, at: rect.origin)
         }
     }
 
     /// Rounded tints behind a character range, line by line, on one page: as tall as the type (not
-    /// the line's spacing) and as wide as the words on the line, like the Scroll view's.
-    private func fill(_ range: NSRange, color: NSColor, in container: NSTextContainer, at origin: CGPoint, glyphs pageGlyphs: NSRange) {
+    /// the line's spacing) and as wide as the words on the line plus `padding` each side, like the
+    /// Scroll view's.
+    private func fill(_ range: NSRange, color: NSColor, in container: NSTextContainer, at origin: CGPoint, glyphs pageGlyphs: NSRange,
+                      padding: CGFloat = 3) {
         let glyphs = NSIntersectionRange(layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), pageGlyphs)
         guard glyphs.length > 0 else { return }
         color.setFill()
@@ -513,7 +518,7 @@ final class PagedTextCanvas: NSView {
             let font = storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont ?? NSFont.systemFont(ofSize: 17)
             let baseline = fragment.minY + layoutManager.location(forGlyphAt: line.location).y
             let rect = CGRect(x: box.minX, y: baseline - font.ascender, width: box.width, height: font.ascender - font.descender)
-            NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -3, dy: -2.5), xRadius: 4, yRadius: 4).fill()
+            NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -padding, dy: -2.5), xRadius: 4, yRadius: 4).fill()
         }
     }
 

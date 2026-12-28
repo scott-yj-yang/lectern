@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from lectern.studio.align import map_alignment, sentence_times, word_spans
+from lectern.studio.align import (TIMING_REV, _language_name, map_alignment, needs_timing, sentence_times,
+                                  word_spans)
 
 
 def test_word_spans_keep_punctuation_and_skip_bare_marks():
@@ -65,3 +66,73 @@ def test_collapsed_short_words_get_a_minimal_length():
     text = "a cat sat"
     words = map_alignment(text, [("a", 1.0, 1.0), ("cat", 1.2, 1.5), ("sat", 1.5, 1.5)], duration_s=1.55)
     assert [(w["t0"], w["t1"]) for w in words] == [(1.0, 1.08), (1.2, 1.5), (1.5, 1.55)]
+
+
+def spoken(text, words):
+    return [text[w["start"]:w["end"]] for w in words]
+
+
+def chars(s, step=0.2):
+    """The aligner's items for Chinese: one per character."""
+    return [(c, i * step, (i + 1) * step) for i, c in enumerate(s)]
+
+
+def test_chinese_is_timed_by_character():
+    text = "月亮升起来。他说：“你好！”"
+    words = map_alignment(text, chars("月亮升起来他说你好"))
+    assert spoken(text, words) == list("月亮升起来他说你好")
+    assert words[5] == {"start": 6, "end": 7, "t0": 1.0, "t1": 1.2}
+
+
+def test_repeated_characters_keep_their_order():
+    text = "看看，看。"
+    words = map_alignment(text, chars("看看看"))
+    assert [(w["start"], w["t0"]) for w in words] == [(0, 0.0), (1, 0.2), (3, 0.4)]
+
+
+@pytest.mark.parametrize("items", [["她", "用", "Python", "312", "写", "了", "它"],
+                                   ["她", "用", "Python", "3", "12", "写", "了", "它"]])
+def test_mixed_text_maps_with_either_tokenizer(items):
+    text = "她用 Python 3.12 写了它。"
+    words = map_alignment(text, [(w, i * 0.3, i * 0.3 + 0.2) for i, w in enumerate(items)])
+    assert spoken(text, words)[:3] == ["她", "用", "Python"]
+    assert spoken(text, words)[-3:] == ["写", "了", "它"]
+    assert "".join(spoken(text, words)[3:-3]) == "3.12"
+
+
+def test_latin_glued_to_han_is_a_word_of_its_own():
+    text = "他说hello,world吧"
+    words = map_alignment(text, [("他", 0, .1), ("说", .1, .2), ("helloworld", .2, .8), ("吧", .8, 1)])
+    assert spoken(text, words) == ["他", "说", "hello,world", "吧"]
+
+
+def test_chinese_survives_a_missing_character():
+    text = "月亮升起来。"
+    words = map_alignment(text, [("月", 0, .1), ("亮", .1, .2), ("起", .4, .5), ("来", .5, .6)])
+    assert spoken(text, words) == ["月", "亮", "起", "来"]
+
+
+def test_word_spans_split_han_and_keep_latin_words():
+    text = "用 Python写。"
+    assert [(text[a:b], w) for a, b, w in word_spans(text)] == [("用", "用"), ("Python", "Python"), ("写", "写")]
+
+
+def test_needs_timing():
+    zh, en = "月亮升起来。", "Few visitors ever."
+    assert needs_timing(zh, None) and needs_timing(zh, {"word_times": None})
+    assert needs_timing(zh, {"word_times": []})                                   # the old mapper's empty result
+    assert not needs_timing(zh, {"word_times": [], "timing_rev": TIMING_REV})     # tried by this one: not again
+    assert not needs_timing(zh, {"word_times": [[i, i + 1, i, i + 1] for i in range(5)]})
+    assert needs_timing("她用 Python 写了一个很长的程序。", {"word_times": [[3, 9, 0, 1]]})
+    assert not needs_timing(en, {"word_times": [[0, 3, 0, 1], [4, 12, 1, 2]]})
+    for bare in ("* * *", "……", ""):
+        assert not needs_timing(bare, None)
+
+
+def test_the_language_follows_the_text_when_it_is_han():
+    assert [_language_name(c) for c in ("zh", "zh-CN", "zh_CN", "zho", "chi", "cmn", "ZH-Hant")] == ["Chinese"] * 7
+    assert _language_name("yue") == "Cantonese"
+    assert _language_name("en", "月亮升起来。") == "Chinese"          # a wrong EPUB tag
+    assert _language_name("ja", "月が昇る。私はそれを見た。") == "Japanese"
+    assert _language_name("en-US", "The word 道 means way.") == "English"
+    assert _language_name("und") == "English"

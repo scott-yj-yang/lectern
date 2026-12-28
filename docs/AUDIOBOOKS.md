@@ -129,10 +129,10 @@ toolbar:
   off; only the book's own files load). PDF books have Text only.
 
 In a rendered chapter, click a sentence (a ▶ shows beside the one under the pointer) to play the
-chapter's `.m4a` from there. The sentence being read is highlighted — and the word, once the
-chapter is timed — and the page follows the voice; scroll away and it stops following until you
-click **Back to playing**. It remembers, per book, the chapter and paragraph you were at, the
-view, the layout, the look and the text size.
+chapter's `.m4a` from there. The sentence being read is highlighted — and the word, once the chapter
+is timed (Chinese character by character) — and the page follows the voice; scroll away and it stops
+following until you click **Back to playing**. It remembers, per book, the chapter and paragraph you
+were at, the view, the layout, the look and the text size.
 
 **Scroll or Pages.** The toolbar's second switch lays the Text view out as one long column
 (**Scroll**) or in **Pages** the size of the window, like Books: two side by side when the window is
@@ -517,7 +517,8 @@ ahead) counts as made now, so the change still applies. `GET/PATCH /settings` al
   audio — about 0.5 s per minute of speech. The Studio highlights the word being spoken and plays from
   any word you click. Validation: on three takes, all 22 aligned sentence boundaries fell within
   120 ms of a silence. If alignment fails, the take is still made and highlights by sentence.
-  Takes made before word timings existed: `lectern studio align-takes` (reads their stored audio).
+  Takes made before word timings existed, and Chinese takes made before 27 December 2026:
+  `lectern studio align-takes` (reads their stored audio). Opening a take in Tune does not time it.
 
 ## How the cues are made (and why the text cannot change)
 
@@ -532,8 +533,10 @@ a paragraph above 12 % is regenerated once.
 the Studio's word counts and cue budget. Chinese sentences can touch without a space.
 The LLM receives the original text, including its punctuation. A request that would exceed
 the model context loses its read-only lead-in first, then splits into smaller requests.
-Whisper checks Mandarin by character, ignoring punctuation and spaces. The duration
-estimate still uses the default narration pace, so treat it as approximate.
+Whisper checks Mandarin by character, ignoring punctuation and spaces. Word timing is by
+character too: the Studio highlights Chinese one character at a time (embedded Latin words
+whole). Chinese chapters rendered before this version are timed when first opened.
+The duration estimate still uses the default narration pace, so treat it as approximate.
 
 If an earlier Chinese render paused during enrichment with a context-length error, use
 **Resume** after updating the service. Lectern keeps the selected sections and voice,
@@ -573,7 +576,7 @@ lectern studio repackage BOOK [--wait]          # rebuild its chapter files and 
 lectern studio sample BOOK --section s05 --paras 0:1 --expr 0,35,60,85 [--direction TEXT] [--voice V]
                                               # one take per value + results/audiobook-samples/<run>/index.html
 lectern studio status | calibrate [--wait]
-lectern studio align-takes [--book BOOK]         # word timings for takes made before they existed
+lectern studio align-takes [--book BOOK]         # word timings: takes from before they existed, Chinese takes before 27 Dec 2026
 ```
 
 **Still to do** (`--todo`, and the *to do* count) is the Render page's rule: included, never

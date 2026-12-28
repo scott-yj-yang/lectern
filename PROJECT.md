@@ -125,7 +125,7 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 | `…/Studio/LibraryTagging.swift`, `DiscoveredImporter.swift` | Set Status and Tags menus, tag chips, New Tag / Manage Tags sheets; opening a listed Apple Books book (import, iCloud download and wait) |
 | `…/Studio/Reader*.swift` | the Read page: `ReaderModel` (pure: what plays, what's highlighted, follow, next chapter, remembered place), `ReaderTextView` (timed text), `ReaderOriginalView` + `ReaderPage`/`ReaderPageScript` (EPUB pages in a WKWebView, `lectern-book://`, offline), `ReaderPlayerBar`, `ReaderLive` (AppState: reading a chapter live), `ReaderPaging` (pure: Scroll/Pages, spread geometry, turning, following, the paged text's offsets) + `ReaderPagesView` (Pages: TextKit, one text container per page) |
 | `…/Studio/LiveReading.swift` | live reading, pure: `LivePiece` (the service's answer), `LivePlan` (a chapter's pieces, the prefetch window), `LiveSession` (what to ask for, what is highlighted), `LiveStatus` (the player's words) |
-| `…/Studio/Timing.swift`, `EnrichedTextView.swift`, `CueLayout.swift` | timed text shared by Tune and Read: `TimedText`, `TimedParagraph` + `TimedTextStyle`, `PlaybackCursor`, `TextHitMap`, `TextFollow` |
+| `…/Studio/Timing.swift`, `EnrichedTextView.swift`, `CueLayout.swift`, `HighlightShape.swift` | timed text shared by Tune and Read: `TimedText`, `TimedParagraph` + `TimedTextStyle`, `PlaybackCursor`, `TextHitMap`, `TextFollow`; how far the spoken word's box reaches (`HighlightShape`: less around Han characters) |
 | `…/Studio/ChapterText.swift` | a chapter as the Read page sets it (`ChapterTextColumn`: header, timed paragraphs, sentence selection by click and drag), shared by Read and the passage picker |
 | `…/Studio/PassagePicker.swift`, `PassageSelection.swift`, `BookSearch.swift` | Tune's passage picker (chapters or search on the left, the chapter on the right, Use Passage); whole-sentence selection, selection → `Passage`; search over the whole book in the app |
 | `…/PreviewData.swift`, `PreviewData+Reader.swift` | demo data for `--demo`, previews and snapshots |
@@ -163,8 +163,8 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 | `voices/` | synthetic reference voices (personal recordings are git-ignored); `candidates/` (`lectern voices` takes, `candidates.json`, the listening page) and `designed/` (kept voices) are git-ignored |
 | `launchd/` | LaunchAgent templates; `scripts/install.sh`, `build-app.sh`, `uninstall.sh`, `readme-images.sh`, `fetch-openreader.sh` |
 | `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
-| `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, `package_speed.py`, `revoice_check.py`, … |
-| `results/` | measured results (BENCHMARKS, PRIORITY, PRIORITY-VOICES, VOICE_DESIGN, PACKAGE_SPEED, cue calibration, samples, app screenshots in `results/app/`) |
+| `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, `package_speed.py`, `revoice_check.py`, `chinese_timing.py`, … |
+| `results/` | measured results (BENCHMARKS, PRIORITY, PRIORITY-VOICES, VOICE_DESIGN, PACKAGE_SPEED, CHINESE_TIMING, cue calibration, samples, app screenshots in `results/app/`) |
 | `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift` | shared Swift test helpers; `withTestDefaults` keeps UserDefaults suites out of `~/Library/Preferences` (use it, never a bare `UserDefaults(suiteName:)`) |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
 | `docs/` | user and design docs (`AGENTS.md`: driving Lectern from an AI agent); `docs/superpowers/specs|plans/` hold each round's design and plan |

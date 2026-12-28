@@ -306,6 +306,8 @@ struct SpanMark: TextAttribute {}
 struct TimingMark: TextAttribute {
     var word: Int?
     var sentence: Int?
+    /// How far the word's box reaches past this piece (the renderer can't see its text).
+    var wordPadding: CGFloat
 }
 
 /// Reading-highlight colors: a yellow marker for the spoken word (dark ink on it in both
@@ -374,7 +376,10 @@ struct CueText: View {
             }
             if run[SpanCueKey.self] != nil { piece = piece.customAttribute(SpanMark()) }
             let word = run[WordIndexKey.self], sentence = run[SentenceIndexKey.self]
-            if word != nil || sentence != nil { piece = piece.customAttribute(TimingMark(word: word, sentence: sentence)) }
+            if word != nil || sentence != nil {
+                let padding = HighlightShape.wordPadding(String(attributed[run.range].characters))
+                piece = piece.customAttribute(TimingMark(word: word, sentence: sentence, wordPadding: padding))
+            }
             pieces.append(piece)
         }
         return join(pieces)
@@ -412,7 +417,7 @@ struct CueTextRenderer: TextRenderer, Equatable {
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         var boxes: [TextHitMap.Box] = []
-        var spoken: [CGRect] = []
+        var spoken: [(rect: CGRect, padding: CGFloat)] = []
         var hover: [CGRect] = []
         // The selection, then the sentence (or paragraph) wash: one band per line each. The
         // selection's bands meet between lines, like selected text.
@@ -426,7 +431,7 @@ struct CueTextRenderer: TextRenderer, Equatable {
                 let mark = run[TimingMark.self]
                 boxes.append(TextHitMap.Box(rect: rect, word: mark?.word, sentence: mark?.sentence, line: n))
                 if washed(mark) { band = band.map { $0.union(rect) } ?? rect }
-                if let w = highlight.word, mark?.word == w { spoken.append(rect) }
+                if let w = highlight.word, let mark, mark.word == w { spoken.append((rect, mark.wordPadding)) }
                 if isHovered(mark) { hoverBand = hoverBand.map { $0.union(rect) } ?? rect }
                 if let s = mark?.sentence, selected?.contains(s) == true { selectionBand = selectionBand.map { $0.union(rect) } ?? rect }
             }
@@ -460,8 +465,8 @@ struct CueTextRenderer: TextRenderer, Equatable {
             }
         }
         // The word being spoken.
-        for rect in spoken {
-            ctx.fill(Path(roundedRect: rect.insetBy(dx: -2.5, dy: -1), cornerRadius: 4), with: .color(palette.word))
+        for (rect, padding) in spoken {
+            ctx.fill(Path(roundedRect: rect.insetBy(dx: -padding, dy: -1), cornerRadius: 4), with: .color(palette.word))
         }
         // Glyphs on top; the spoken word in dark ink so it reads on the marker in dark mode too.
         for line in layout {

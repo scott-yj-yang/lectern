@@ -414,6 +414,19 @@ def test_align_endpoint_backfills_word_timings(api, monkeypatch):
     assert len(services.aligner.calls) == 2
 
 
+def test_align_endpoint_answers_when_the_aligner_cannot_load(api):
+    from .test_pipelines import BrokenAligner
+
+    c, tmp_path = api
+    services = c.app.state.studio
+    services.aligner = None
+    _book, take = _make_take(c, tmp_path)
+    services.aligner = BrokenAligner(ImportError("no mlx_audio"))
+    r = c.post(f"/studio/takes/{take['id']}/align")
+    assert r.status_code == 200, r.text
+    assert services.aligner.calls and all(seg["words"] == [] for seg in r.json()["segments"])
+
+
 def test_chapter_audio_serves_the_rendered_file_the_book_reports(api):
     c, tmp_path = api
     book = _import(c, tmp_path)

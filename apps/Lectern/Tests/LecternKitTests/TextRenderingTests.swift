@@ -49,4 +49,83 @@ struct TextRenderingTests {
         #expect(map.boxes.allSatisfy { $0.word == nil && $0.sentence == nil })
         #expect(map.target(at: CGPoint(x: 20, y: 10)) == nil)   // → the paragraph start
     }
+
+    /// Chinese is timed by character: a long paragraph is thousands of pieces.
+    @Test func aLongChineseParagraphBuildsQuickly() {
+        let text = String(repeating: "月亮升起来了他说好。", count: 300)
+        let words = text.unicodeScalars.enumerated().filter { $0.element != "。" }.enumerated().map { k, scalar in
+            TextTiming(start: scalar.offset, end: scalar.offset + 1, t0: Double(k), t1: Double(k + 1))
+        }
+        let sentences = (0..<300).map {
+            TextTiming(start: $0 * 10, end: $0 * 10 + 10, t0: Double($0 * 9), t1: Double($0 * 9 + 9))
+        }
+        let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 2700, text: text, cues: [], words: words,
+                                  sentences: sentences)
+        #expect(text.count == 3000)
+        #expect(words.count == 2700)
+        let elapsed = ContinuousClock().measure {
+            _ = CueText.text(CueLayout.attributed(segment: segment, index: 0, mode: .cues, highlighted: false))
+        }
+        #expect(elapsed < .milliseconds(250))
+    }
+
+    // MARK: The spoken word's box
+
+    @Test func scrollBoxesAHanCharacterTightly() throws {
+        for (text, ranges, padding) in [("月亮升起来", [(0, 1), (1, 2), (2, 3)], 0.5),
+                                        ("a moon rose", [(0, 1), (2, 6), (7, 11)], 2.5)] {
+            let words = ranges.enumerated().map { k, r in TextTiming(start: r.0, end: r.1, t0: Double(k), t1: Double(k + 1)) }
+            let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 3, text: text, cues: [], words: words, sentences: [])
+            let recorder = TextHitRecorder()
+            let view = CueText(attributed: CueLayout.attributed(segment: segment, index: 0, mode: .plain, highlighted: false))
+                .textRenderer(CueTextRenderer(highlight: .word(1, sentence: nil), palette: .light, recorder: recorder))
+                .padding(10)
+                .background(.white)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 4
+            let image = try #require(renderer.cgImage)
+            let box = try #require(recorder.map.boxes.first { $0.word == 1 })
+            let painted = try #require(markerWidth(NSBitmapImageRep(cgImage: image))) / 4
+            #expect(abs(painted - (box.rect.width + 2 * padding)) < 0.8, "\(text): \(painted) for \(box.rect.width)")
+        }
+    }
+
+    @Test func pagesBoxAHanCharacterTightly() throws {
+        for (text, range, padding) in [("月亮升起来", (1, 2), 0.5), ("a moon rose", (2, 6), 3.0)] {
+            let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 3, text: text, cues: [],
+                                      words: [TextTiming(start: range.0, end: range.1, t0: 0, t1: 3)], sentences: [])
+            let look = ReaderLook(theme: .light, size: 20)
+            let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+            canvas.update(PagedTextRepresentable(
+                content: PagedContent(documentID: "d", segments: [segment], titleIndex: nil, label: "", title: "",
+                                      look: look, playable: true),
+                cursor: PlaybackCursor(segments: [segment], time: 1), following: true, startParagraph: nil, startAtEnd: false,
+                events: PagedEvents(tap: { _, _ in }, turned: {}, edge: { _ in }, top: { _ in }, pages: { _ in })))
+            // 4 pixels a point, so half a point of padding shows.
+            let image = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 800, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            image.size = canvas.bounds.size
+            canvas.cacheDisplay(in: canvas.bounds, to: image)
+            let advance = (String(ScalarOffsets.substring(text, range.0, range.1)) as NSString)
+                .size(withAttributes: [.font: PagedTextCanvas.serif(20, bold: false)]).width
+            let painted = try #require(markerWidth(image)) * canvas.bounds.width / CGFloat(image.pixelsWide)
+            #expect(abs(painted - (advance + 2 * padding)) < 0.4, "\(text): \(painted) for \(advance)")
+        }
+    }
+
+    /// How wide (in pixels) the yellow marker of the spoken word is.
+    private func markerWidth(_ image: NSBitmapImageRep) -> CGFloat? {
+        var lo = Int.max, hi = Int.min
+        for x in 0..<image.pixelsWide {
+            for y in 0..<image.pixelsHigh {
+                guard let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      c.redComponent > 0.85, c.greenComponent > 0.7, c.blueComponent < 0.45 else { continue }
+                lo = min(lo, x)
+                hi = max(hi, x)
+                break
+            }
+        }
+        return lo <= hi ? CGFloat(hi - lo + 1) : nil
+    }
 }
