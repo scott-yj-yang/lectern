@@ -657,6 +657,18 @@ public enum PreviewData {
         return state
     }
 
+    /// Render for a book whose takes couldn't be read: its style stays unknown until you choose.
+    @MainActor
+    public static func unreadStyleState() -> AppState {
+        let state = appState(tab: .render)
+        state.selectedBookID = walkBook.id
+        state.takes[walkBook.id] = nil
+        state.jobs = state.jobs.filter { $0.value.bookId != walkBook.id }
+        state.takesFailed = [walkBook.id]
+        state.queue = RenderQueue()
+        return state
+    }
+
     /// What the demo's other Mac has stored: The Yosemite partly (chapter 1 stored, chapter 2 coming in at 40 %, chapter 3
     /// re-rendered on the Studio since), Steep Trails whole, and Travels in Alaska with an update waiting. Set directly:
     /// the demo never reads (or writes) this Mac's Offline folder.

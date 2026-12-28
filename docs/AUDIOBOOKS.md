@@ -69,7 +69,8 @@ Studio's; offline, importing is off.
    takes of the same passage **A** and **B** (the A/B button on each row); ⌘B switches between them
    at the same word (when it does: *The player*, below).
 3. **Render** — pick the sections, pick the style (*From a take*, shown read-only, or *Custom*; each
-   book keeps its own, starting from its last render, else its newest starred take, else the default voice),
+   book keeps its own, starting from its last render, else its newest starred take, else the default voice;
+   if that can't be read, nothing is guessed, and *Use the default style* is yours to press),
    check the summary and *Render Now* (nothing else queued) or *Add to Queue*. Phases: Extract →
    Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words)
    → Package. Finished chapters can be played immediately; the rest keeps going in the background.

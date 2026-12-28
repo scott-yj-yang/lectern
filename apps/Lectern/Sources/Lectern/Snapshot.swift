@@ -207,6 +207,11 @@ enum Snapshot {
                 // Something to replace: chapter 3 (paragraphs failed) and chapter 13 (failed).
                 state.changeRenderSelection(for: state.selectedBook ?? PreviewData.book) { $0.add(["s05"]) }
                 await shot("studio-render")
+                if demo {
+                    let unread = PreviewData.unreadStyleState()
+                    host(RenderView(book: unread.selectedBook ?? PreviewData.book).environment(unread), size: CGSize(width: 1000, height: 700),
+                         to: dir.appendingPathComponent("studio-render-unread-\(suffix).png"))
+                }
                 if let book = state.selectedBook {
                     // The popover behind a chapter's ⓘ (popovers are windows of their own).
                     for id in ["s05", "s15"] {

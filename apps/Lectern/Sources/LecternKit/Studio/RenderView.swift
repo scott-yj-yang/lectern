@@ -4,11 +4,15 @@ import SwiftUI
 /// Render: choose the sections and the style, see what will happen, start; then the long job's
 /// progress (approved mockup, screen 3). While a render runs the tab shows its progress; the
 /// setup page stays one click away (another render queues behind it).
-struct RenderView: View {
+public struct RenderView: View {
     @Environment(AppState.self) private var state
     var book: Book
 
-    var body: some View {
+    public init(book: Book) {
+        self.book = book
+    }
+
+    public var body: some View {
         VStack(spacing: 0) {
             if let job = state.renderProgressJob(bookID: book.id) {
                 RenderProgress(book: book, job: job) { state.setRenderPage(.setup, bookID: book.id) }
@@ -110,11 +114,14 @@ private struct RenderStylePanel: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Style").font(.system(size: 15, weight: .semibold))
                     if choices.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("No finished takes yet. Make one in Tune and compare a few, or set the style here.")
-                                .font(.system(size: 12)).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button("Go to Tune") { state.tab = .tune }.controlSize(.small)
+                        // Unread takes aren't "no takes".
+                        if state.takes[book.id] != nil {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("No finished takes yet. Make one in Tune and compare a few, or set the style here.")
+                                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Button("Go to Tune") { state.tab = .tune }.controlSize(.small)
+                            }
                         }
                     } else {
                         Picker("Style", selection: fromTake(choices)) {
@@ -271,11 +278,16 @@ private struct RenderSummary: View {
             .disabled(!canStart(plan))
             .opacity(canStart(plan) ? 1 : 0.45)
             .help(queued ? "Joins the end of the render queue (reorder it on the Rendering page)" : "Sends exactly the selected sections")
-            Text(!state.styleIsKnown(book.id) ? "Reading this book's style…"
-                 : queued ? "Joins the queue; reorder it on the Rendering page." : "Runs in the background. Zotero always goes first.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if !state.styleIsKnown(book.id) {
+                    UnknownStyleLine(bookID: book.id)
+                } else {
+                    Text(queued ? "Joins the queue; reorder it on the Rendering page." : "Runs in the background. Zotero always goes first.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
         }
     }
 
@@ -583,4 +595,24 @@ private struct EventLog: View {
     state.setRenderPage(.setup, bookID: PreviewData.bookID)
     if let take = PreviewData.takes.first(where: { $0.id == "t_0004" }) { state.useForWholeBook(take) }
     return RenderView(book: PreviewData.book).environment(state).frame(width: 1000, height: 640)
+}
+
+/// What stands where a book's style isn't known yet: reading, or a failed read and the way past it.
+struct UnknownStyleLine: View {
+    @Environment(AppState.self) private var state
+    var bookID: String
+
+    var body: some View {
+        if state.styleReadFailed(bookID) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Couldn't read this book's last style.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Use the default style") { state.useDefaultStyle(bookID) }
+                    .controlSize(.small)
+                    .disabled(state.prefs == nil)
+            }
+        } else {
+            Text("Reading this book's style…")
+        }
+    }
 }

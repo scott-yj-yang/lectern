@@ -96,39 +96,165 @@ struct BookStyleLoadingTests {
         let server = await server()
         await server.on("GET /studio/jobs", status: 500, json: #"{"detail":"boom"}"#)
         let state = app(server)
-        #expect(await state.loadStudioData() == false)
+        #expect(await state.loadStudioData())   // the library; the jobs are read again on their own
         #expect(!state.jobsLoaded && !state.styleIsKnown("b_1") && state.alert != nil)
         await tryToStart(state)
         #expect(await posts(server).isEmpty)
-        // The usual retry: the next status reads everything again.
+        // The usual retry.
         await server.on("GET /studio/jobs", json: Self.renderJobs)
         state.handle(.event(.status(PreviewData.status)))
         await state.studioDataTask?.value
         #expect(state.jobsLoaded && state.styleIsKnown("b_1") && state.loadedStudioData)
     }
 
-    /// Takes that can't be read are tried again, and after three tries the book goes by what there is.
-    @Test func takesThatNeverComeDoNotLockTheBook() async throws {
+    private static let settings = #"{"batch_holdoff_s":60,"enrich_holdoff_s":300,"output_dir":"~/A","asr_check":true,"llm_model":"m","default_voice":"here-voice"}"#
+    private static let failure = #"{"detail":"boom"}"#
+
+    /// One status, and what it set off.
+    private func status(_ state: AppState) async {
+        state.handle(.event(.status(PreviewData.status)))
+        await state.studioDataTask?.value
+        await state.takesRetryTask?.value
+    }
+
+    @Test func aServiceThatWasAwayNeverMakesTheStyleStandard() async throws {
         let server = await server()
         await server.on("GET /studio/jobs", json: #"{"jobs":[]}"#)
-        await server.on("GET /studio/books/b_1/takes", status: 500, json: #"{"detail":"boom"}"#)
+        await server.on("GET /studio/books/b_1/takes", status: 500, json: Self.failure)   // not read yet
+        let state = app(server)
+        await state.refreshBooks()
+        await server.failAll(URLError(.cannotConnectToHost))
+        for _ in 0..<3 { await state.loadTakes(bookID: "b_1") }
+        await server.recover()
+        state.handle(.connection(.polling))
+        state.status = PreviewData.status
+        await state.loadStudioData()   // the jobs; the takes are not read yet
+        #expect(state.jobsLoaded && !state.styleIsKnown("b_1") && !state.tuneDraftIsKnown("b_1"))
+        await tryToStart(state)
+        #expect(await posts(server).isEmpty)
+    }
+
+    @Test func takesThatNeverComeStayUnknownUntilYouChoose() async throws {
+        let server = await server()
+        await server.on("GET /studio/jobs", json: #"{"jobs":[]}"#)
+        await server.on("GET /studio/books/b_1/takes", status: 500, json: Self.failure)
+        let state = app(server)
+        #expect(!state.styleReadFailed("b_1"))
+        await status(state)
+        await state.takesRetryTask?.value
+        #expect(state.styleReadFailed("b_1") && state.alert != nil)
+        state.alert = nil
+        for _ in 0..<5 { await status(state) }
+        #expect(await server.calls("GET /studio/books/b_1/takes") == 6)   // still tried with each status
+        #expect(state.alert == nil)                                          // but said once
+        #expect(!state.styleIsKnown("b_1") && !state.tuneDraftIsKnown("b_1") && state.styleReadFailed("b_1"))
+        state.useDefaultStyle("b_1")
+        #expect(state.styleIsKnown("b_1") && state.tuneDraftIsKnown("b_1"))
+        #expect(state.bookStyle("b_1").source == .standard && state.bookStyle("b_1").settings.voice == "here-voice")
+        #expect(state.tuneDraft("b_1").voice == "here-voice")
+        // The takes come after all: the choice stays yours.
+        await server.on("GET /studio/books/b_1/takes", json: Self.starredTake)
+        await status(state)
+        #expect(!state.styleReadFailed("b_1") && state.bookStyle("b_1").source == .standard)
+        await tryToStart(state)
+        #expect(await posts(server) == ["/studio/books/b_1/renders", "/studio/books/b_1/takes"])
+    }
+
+    /// Without the settings the default voice isn't known, so neither is the default style.
+    @Test func theDefaultStyleWaitsForTheSettings() async throws {
+        let server = await server()
+        await server.on("GET /studio/jobs", json: #"{"jobs":[]}"#)
+        await server.on("GET /studio/books/b_1/takes", json: #"{"takes":[]}"#)
+        await server.on("GET /studio/settings", status: 500, json: Self.failure)
+        let state = app(server)
+        await status(state)
+        await state.loadTakes(bookID: "b_1")
+        #expect(state.jobsLoaded && !state.styleIsKnown("b_1") && !state.tuneDraftIsKnown("b_1"))
+        #expect(state.styleReadFailed("b_1"))
+        state.useDefaultStyle("b_1")
+        #expect(!state.styleIsKnown("b_1") && !state.tuneDraftIsKnown("b_1"))
+        await server.on("GET /studio/settings", json: Self.settings)
+        await status(state)
+        #expect(state.styleIsKnown("b_1") && state.bookStyle("b_1").settings.voice == "here-voice")
+        #expect(await server.calls("GET /studio/books") == 1)
+    }
+
+    @Test func aFailedMarkIsDroppedWhenTheConnectionComesBack() async throws {
+        let server = await server()
+        await server.on("GET /studio/jobs", status: 500, json: Self.failure)
+        await server.on("GET /studio/books/b_1/takes", status: 500, json: Self.failure)
+        let state = app(server)
+        await state.refreshBooks()
+        await state.loadTakes(bookID: "b_1")
+        #expect(state.styleReadFailed("b_1"))
+        await server.on("GET /studio/books/b_1/takes", json: Self.starredTake)
+        state.handle(.connection(.unreachable("gone")))
+        state.handle(.connection(.polling))
+        #expect(!state.styleReadFailed("b_1"))
+        await status(state)   // still read again, the mark gone or not
+        #expect(state.takes["b_1"]?.count == 1)
+    }
+
+    @Test func aFailedJobsReadRetriesTheJobsAlone() async throws {
+        let server = await server()
+        await server.on("GET /studio/jobs", status: 500, json: Self.failure)
+        let state = app(server)
+        for _ in 0..<5 { await status(state) }
+        #expect(await server.calls("GET /studio/jobs") == 5)
+        #expect(await server.calls("GET /studio/books") == 1)
+        #expect(await server.calls("GET /studio/library") == 1)
+        #expect(!state.styleIsKnown("b_1") && state.styleReadFailed("b_1"))
+        await server.on("GET /studio/jobs", json: Self.renderJobs)
+        await status(state)
+        #expect(state.styleIsKnown("b_1") && !state.styleReadFailed("b_1"))
+        await status(state)
+        #expect(await server.calls("GET /studio/jobs") == 6)
+    }
+
+    @Test func aJobsReadThatFailsAfterAReconnectIsRetried() async throws {
+        let server = await server()
+        await server.on("GET /studio/jobs", json: #"{"jobs":[]}"#)
+        let state = app(server)
+        await status(state)
+        state.handle(.connection(.unreachable("gone")))
+        await server.on("GET /studio/jobs", status: 500, json: Self.failure)
+        await status(state)
+        await server.on("GET /studio/jobs", json: Self.renderJobs)   // rendered while we were away
+        await status(state)
+        #expect(state.jobs["j_1"] != nil)
+    }
+
+    /// The last event of a deleted book's render can arrive after the delete's answer.
+    @Test func aDeletedBooksJobsStayGone() async throws {
+        let server = await server()
+        await server.on("DELETE /studio/books/b_1", json: #"{"deleted":"b_1"}"#)
         let state = app(server)
         _ = await state.loadStudioData()
-        state.loadedStudioData = true   // as the status path records it: no whole reload below
-        #expect(state.jobsLoaded && !state.styleIsKnown("b_1"))
-        for expected in [2, 3] {
-            state.handle(.event(.status(PreviewData.status)))
-            await state.takesRetryTask?.value
-            #expect(await server.calls("GET /studio/books/b_1/takes") == expected)
-        }
-        #expect(state.styleIsKnown("b_1") && state.bookStyle("b_1").source == .standard)
-        state.handle(.event(.status(PreviewData.status)))
-        await state.takesRetryTask?.value
-        #expect(await server.calls("GET /studio/books/b_1/takes") == 3)
-        // They come after all: the starred take counts again.
-        await server.on("GET /studio/books/b_1/takes", json: Self.starredTake)
-        await state.loadTakes(bookID: "b_1")
-        #expect(state.bookStyle("b_1").source == .take(id: "t_1"))
+        let job = try #require(state.jobs["j_1"])
+        await state.deleteBook("b_1")
+        state.merge(job)
+        #expect(state.jobs["j_1"] == nil)
+        _ = await state.loadStudioData()   // a list read before the delete
+        #expect(state.jobs["j_1"] == nil)
+    }
+
+    /// Tune's middle button is off while a click on it would be ignored.
+    @Test func tunesGenerateButtonWaitsForTheStyle() async throws {
+        let state = AppState(preview: true)
+        let book = PreviewData.book
+        state.books = [book]
+        state.selectedBookID = book.id
+        state.status = PreviewData.status
+        state.connection = .live
+        state.prefs = PreviewData.prefs
+        state.jobsLoaded = true
+        state.takes[book.id] = []
+        state.passages[book.id] = Self.passage
+        let tree = AccessibilityTree(TuneView(book: book).environment(state), width: 1100, height: 700)
+        let button = try #require(await tree.find("Generate Take \(state.nextTakeNumber)"))
+        #expect(AccessibilityTree.isEnabled(button))
+        state.jobsLoaded = false
+        #expect(await eventually { !AccessibilityTree.isEnabled(button) })
     }
 
     /// What needs no loading: a style you set, and a render's settings (whatever the takes).
@@ -144,6 +270,8 @@ struct BookStyleLoadingTests {
         state.jobsLoaded = true
         #expect(state.styleIsKnown("r") && !state.styleIsKnown("none"))
         state.takes["none"] = []
+        #expect(!state.styleIsKnown("none"))
+        state.prefs = PreviewData.prefs
         #expect(state.styleIsKnown("none"))
         state.adopt(APIClient(baseURL: URL(string: "http://127.0.0.1:9")!))
         #expect(!state.jobsLoaded && !state.styleIsKnown("b") && !state.styleIsKnown("r"))

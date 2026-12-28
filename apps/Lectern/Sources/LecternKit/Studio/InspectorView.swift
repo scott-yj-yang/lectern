@@ -115,8 +115,11 @@ public struct InspectorView: View {
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
                     .multilineTextAlignment(.center)
             } else {
-                Text(estimateText).font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                Group {
+                    if state.tuneDraftIsKnown(book.id) { Text(estimateText) } else { UnknownStyleLine(bookID: book.id) }
+                }
+                .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
             }
         }
     }
@@ -132,7 +135,6 @@ public struct InspectorView: View {
 
     private var estimateText: String {
         guard let passage = state.passages[book.id] else { return "Choose a passage first" }
-        guard state.tuneDraftIsKnown(book.id) else { return "Reading this book's style…" }
         let cues = state.tuneDraft(book.id).usesLLM(palette: state.palette)
         let e = RenderEstimate(words: passage.words, enrich: cues)
         return "≈ \(Format.duration(e.renderS.rounded())) · " + (cues ? "LLM adds cues, then Drama 3 reads" : "Drama 3 reads (no cues)")

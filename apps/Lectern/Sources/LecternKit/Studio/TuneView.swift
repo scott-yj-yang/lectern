@@ -91,7 +91,7 @@ struct TuneView: View {
             } actions: {
                 if job == nil {
                     Button("Generate Take \(state.nextTakeNumber)") { Task { await state.generateTake() } }
-                        .disabled(state.passages[book.id] == nil || !state.serviceUp)
+                        .disabled(state.passages[book.id] == nil || !state.serviceUp || !state.tuneDraftIsKnown(book.id))
                     if others > 0 {
                         Button("Show All Takes") {
                             state.inspectorTab = .takes

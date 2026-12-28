@@ -242,6 +242,7 @@ struct BookStyleTests {
         let book = PreviewData.book
         state.books = [book]
         state.jobsLoaded = true
+        state.prefs = PreviewData.prefs
         state.takes[book.id] = []
         state.changeRenderSelection(for: book) { $0.selectNone(); $0.click("s05", .plain) }
         prepare(state, book)

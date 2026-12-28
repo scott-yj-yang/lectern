@@ -450,21 +450,27 @@ public struct AddToQueueSheet: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Picker("Style", selection: Binding(get: { pick(entry) }, set: { picks[book.id] = $0 })) {
-                if row.offersOwn {
-                    Text(row.ownTitle).tag(QueuePick.book)
+            if !plan.sections.isEmpty && !row.isKnown && state.styleReadFailed(book.id) {
+                UnknownStyleLine(bookID: book.id)
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .frame(width: 240, alignment: .trailing)
+            } else {
+                Picker("Style", selection: Binding(get: { pick(entry) }, set: { picks[book.id] = $0 })) {
+                    if row.offersOwn {
+                        Text(row.ownTitle).tag(QueuePick.book)
+                    }
+                    ForEach(row.takeChoices) { take in
+                        Text("\(take.favorite ? "★ " : "")\(take.displayName) · \(take.styleLine)").tag(QueuePick.take(take.id))
+                    }
+                    Divider()
+                    Text("Custom style").tag(QueuePick.custom)
                 }
-                ForEach(row.takeChoices) { take in
-                    Text("\(take.favorite ? "★ " : "")\(take.displayName) · \(take.styleLine)").tag(QueuePick.take(take.id))
-                }
-                Divider()
-                Text("Custom style").tag(QueuePick.custom)
+                .labelsHidden()
+                .fixedSize()
+                .frame(width: 240, alignment: .trailing)
+                .disabled(plan.sections.isEmpty || !row.isKnown)
+                .help("The book's own style, a take you starred, or the custom style below")
             }
-            .labelsHidden()
-            .fixedSize()
-            .frame(width: 240, alignment: .trailing)
-            .disabled(plan.sections.isEmpty || !row.isKnown)
-            .help("The book's own style, a take you starred, or the custom style below")
         }
         .opacity(plan.sections.isEmpty ? 0.6 : 1)
     }
@@ -488,7 +494,9 @@ public struct AddToQueueSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(renders.count) render\(renders.count == 1 ? "" : "s") · \(renders.reduce(0) { $0 + $1.sections.count }) chapters · \(Format.count(words)) words · ≈ \(Format.duration(audio)) of audio")
                         .font(.system(size: 12, weight: .medium))
-                    Text(waiting ? "Reading the books' styles…" : placement.text(now: state.now))
+                    Text(!waiting ? placement.text(now: state.now)
+                         : chosen.contains { !$0.row.isKnown && state.styleReadFailed($0.row.bookID) }
+                         ? "Couldn't read every book's last style." : "Reading the books' styles…")
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
             }
