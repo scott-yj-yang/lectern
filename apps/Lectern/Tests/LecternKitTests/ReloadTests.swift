@@ -11,13 +11,15 @@ struct ReloadTests {
     private static let item = AudioPlayer.Item.chapter(bookID: "b_1", sectionID: "s01")
     private static let old = PlaybackRoutingTests.reading(jobID: "j_1", starts: [0, 100, 200])
     private static let new = PlaybackRoutingTests.reading(jobID: "j_2", starts: [0, 150, 300])
+    private let server = StubServer()
     /// How often the Studio was asked for the reading.
     private let asked = Locked(0)
 
     /// The chapter playing, with s02 after it. Its stream's own request for the reading waits for `check`, the reload's for
-    /// `gate`, and the one for s02 for `next`.
-    private func streaming(_ check: RequestGate, _ gate: RequestGate, next: RequestGate? = nil) async throws -> AppState {
-        let server = StubServer(), asked = self.asked
+    /// `gate`, the fourth for `fourth`, and the one for s02 for `next`.
+    private func streaming(_ check: RequestGate, _ gate: RequestGate, next: RequestGate? = nil,
+                           fourth: RequestGate? = nil) async throws -> AppState {
+        let (server, asked) = (server, asked)
         await server.on("GET \(Self.route)", ranged: LongSilence.audio, contentType: "audio/mp4")
         await server.on("GET \(Self.readingPath)", json: try PlaybackRoutingTests.json(Self.new))
         await server.on("GET /studio/books/b_1/sections/s02/reading",
@@ -29,6 +31,7 @@ struct ReloadTests {
                                                        switch asked.withLock({ $0 += 1; return $0 }) {
                                                        case 1: await check.hold()
                                                        case 2: await gate.hold()
+                                                       case 4: await fourth?.hold()
                                                        default: break
                                                        }
                                                    } else if request.url?.path.hasSuffix("/s02/reading") == true { await next?.hold() }
@@ -42,9 +45,10 @@ struct ReloadTests {
     }
 
     /// The same, seen to have changed: `gate` holds the new reading.
-    private func reloading(_ gate: RequestGate, next: RequestGate? = nil, paused: Bool = false) async throws -> AppState {
+    private func reloading(_ gate: RequestGate, next: RequestGate? = nil, fourth: RequestGate? = nil,
+                           paused: Bool = false) async throws -> AppState {
         let check = RequestGate()
-        let state = try await streaming(check, gate, next: next)
+        let state = try await streaming(check, gate, next: next, fourth: fourth)
         if paused { state.player.pause() }
         await check.open()
         try #require(await eventually { await gate.held == 1 })
@@ -85,7 +89,10 @@ struct ReloadTests {
         defer { state.stopPlayback() }
         state.player.seek(to: 120)
         await state.togglePlayback()
-        if late { state.player.player.pause() }
+        if late {
+            state.player.player.pause()
+            state.player.playedAt += .seconds(60)   // "just after Play" lasts a second, and a busy test run may take longer
+        }
         try await Task.sleep(for: .milliseconds(50))
         #expect(asked.value == 2)   // one reload is enough
         await gate.open()
@@ -168,7 +175,7 @@ struct ReloadTests {
         let gate = RequestGate()
         let state = try await reloading(gate)
         defer { state.stopPlayback() }
-        try #require(await eventually { state.player.currentTime > 0.5 })   // well past its start
+        try #require(await eventually { state.player.currentTime > 1.1 })   // well past its start
         state.player.player.pause()
         await gate.open()
         #expect(await reloaded(state))
@@ -234,6 +241,21 @@ struct ReloadTests {
         #expect(state.player.item == live && state.player.isPlaying)
     }
 
+    /// Its render is gone by the time it is to play: the player says so rather than emptying without a word.
+    @Test(arguments: ["not rendered", "its files are missing"])
+    func calledOffAndNoLongerRenderedItSaysSo(_ answer: String) async throws {
+        let state = try await calledOff()
+        defer { state.stopPlayback() }
+        if answer == "not rendered" {
+            await server.on("GET \(Self.readingPath)", json: #"{"section_id": "s01", "rendered": false, "segments": []}"#)
+        } else {
+            await server.on("GET \(Self.readingPath)", status: 409, json: #"{"error": {"message": "Its paragraphs are missing."}}"#)
+        }
+        await state.togglePlayback()
+        #expect(await eventually(within: 5) { state.player.item == nil && state.alert != nil })
+        #expect(state.alert == (answer == "not rendered" ? "This chapter's audio is no longer on the Studio." : "Its paragraphs are missing."))
+    }
+
     /// Its new reading can't be had when it is to play: the player says so rather than staying silent.
     @Test func calledOffAndPlayedOfflineItSaysSo() async throws {
         let state = try await calledOff()
@@ -253,6 +275,21 @@ struct ReloadTests {
         try #require(await answered(state))
         #expect(state.player.item == Self.item && state.player.isPlaying)
         #expect((200..<300).contains(state.player.currentTime))
+    }
+
+    /// Rendered twice while one reading was on its way: where you are is found in the text that plays, not in the first one's.
+    @Test func ofTwoRendersMeanwhileTheOnePlayingCounts() async throws {
+        let gate = RequestGate(), fourth = RequestGate()
+        let state = try await reloading(gate, fourth: fourth)
+        defer { state.stopPlayback() }
+        let between = PlaybackRoutingTests.reading(jobID: "j_1b", starts: [0, 50, 100])
+        await state.playReader(ReaderDocument(bookID: "b_1", reading: between), at: 60)   // its second sentence
+        try #require(await eventually { await fourth.held == 1 })                         // changed as well, its reload asks
+        await gate.open()
+        try #require(await answered(state))
+        await fourth.open()
+        #expect(await reloaded(state))
+        #expect((150..<300).contains(state.player.currentTime))
     }
 
     @Test func stoppedMeanwhileNothingComes() async throws {
