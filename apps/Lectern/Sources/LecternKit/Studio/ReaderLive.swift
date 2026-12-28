@@ -25,7 +25,7 @@ extension AppState {
         guard document.isLive, let item = document.item else { return }
         let plan = LivePlan(segments: document.segments)
         guard let index = plan.index(of: ref) ?? plan.firstIndex(atOrAfter: ref.segment) else { return }
-        if isOffline, let other = pendingPlayback?.item ?? player.item, other != item {
+        if isOffline, [pendingPlayback?.item, player.item].contains(where: { $0 != nil && $0 != item }) {
             alert = Self.notDownloaded   // it can't be read now: what plays goes on
             return
         }
@@ -33,19 +33,19 @@ extension AppState {
         if follow { readerFollow.follow() }
         startedPlaying(item, marksReading: marksReading)
         if marksReading { Task { await markPlaybackStarted(bookID: document.bookID) } }   // no status / To read -> Reading
-        readerEnded = nil
         let sentence = plan.pieces[index].contains(ref) ? ref.sentence : nil
-        if var session = live, session.documentID == document.id {
+        if var session = live, session.document == document {
             for dropped in session.jump(to: index, sentence: sentence) { cancelLiveRequest(dropped) }
             live = session
         } else {
             stopLive()
-            var session = LiveSession(bookID: document.bookID, sectionID: document.sectionID, documentID: document.id, plan: plan,
-                                      current: index, startSentence: sentence, voice: readerPlace(bookID: document.bookID).liveVoice)
+            var session = LiveSession(document: document, current: index, startSentence: sentence,
+                                      voice: readerPlace(bookID: document.bookID).liveVoice)
             if let ahead = liveAhead.removeValue(forKey: "\(document.id)#\(index)") { session.ready[index] = ahead }
             live = session
         }
-        let title = book(id: document.bookID)?.sections.first { $0.id == document.sectionID }?.shortTitle ?? document.sectionID
+        let title = book(id: document.bookID)?.sections.first { $0.id == document.sectionID }?.shortTitle
+            ?? (player.item == item ? player.title : document.sectionID)
         if isOffline {   // Drama 3 is on the Studio: nothing is asked for
             player.beginLive(item: item, title: title)
             live?.failure = Self.needsStudio
@@ -65,17 +65,18 @@ extension AppState {
     /// or take, else the Studio's default).
     public func liveVoice(bookID: String) -> String? { readerPlace(bookID: bookID).liveVoice }
 
-    /// Reads live with another voice from now on; the sentence playing starts again in it.
+    /// Reads live with another voice from now on; the sentence playing starts again in it, unless the next chapter is
+    /// already on its way.
     public func setLiveVoice(_ voice: String?, bookID: String) async {
         changeReaderPlace(bookID: bookID) { $0.liveVoice = voice }
-        guard let session = live, session.bookID == bookID, readerPlayingItem()?.isLive == true,
-              let document = readerDocument(bookID: bookID, sectionID: session.sectionID), document.id == session.documentID
+        liveAhead = [:]   // read in the other voice
+        guard pendingPlayback == nil, let session = live, session.bookID == bookID, readerPlayingItem()?.isLive == true
         else { return }
         let position = player.livePosition()
         let cursor = position.flatMap { session.cursor(piece: $0.piece, time: $0.time) } ?? session.waitingCursor
         stopLive()
         let ref = cursor?.sentence ?? SentenceRef(segment: 0, sentence: 0)
-        await playLive(document, from: ref, follow: readerFollow.isFollowing, marksReading: playingMarksReading)
+        await playLive(session.document, from: ref, follow: readerFollow.isFollowing, marksReading: playingMarksReading)
     }
 
     /// Ends live reading: its requests are cancelled (one already on the GPU still finishes and is
@@ -89,12 +90,11 @@ extension AppState {
 
     /// The sentence before (-1) or after (+1) the one being read live (the player's ⏪ / ⏩).
     public func skipLiveSentence(_ offset: Int) async {
-        guard let session = live, let document = readerDocument(bookID: session.bookID, sectionID: session.sectionID),
-              document.id == session.documentID else { return }
+        guard let session = live else { return }
         let position = player.livePosition()
         guard let now = (position.flatMap { session.cursor(piece: $0.piece, time: $0.time) } ?? session.waitingCursor)?.sentence
         else { return }
-        let counts = document.segments.map(\.sentences.count)
+        let counts = session.document.segments.map(\.sentences.count)
         var target = now
         if offset > 0 {
             if target.sentence + 1 < counts[target.segment] {
@@ -109,7 +109,7 @@ extension AppState {
                 target = SentenceRef(segment: previous, sentence: counts[previous] - 1)
             } else { return }
         }
-        await playLive(document, from: target, follow: readerFollow.isFollowing, marksReading: playingMarksReading)
+        await playLive(session.document, from: target, follow: readerFollow.isFollowing, marksReading: playingMarksReading)
     }
 
     /// What the page highlights for a document: the time in its file, or the sentence read live.
@@ -117,7 +117,7 @@ extension AppState {
         guard document.isLive else {
             return TimedText(id: document.id, segments: document.segments, audio: document.item).cursor(in: player)
         }
-        guard let session = live, session.documentID == document.id, let item = document.item, player.item == item else { return nil }
+        guard let session = live, session.document.id == document.id, let item = document.item, player.item == item else { return nil }
         if let position = player.livePosition() { return session.cursor(piece: position.piece, time: position.time) }
         return session.waitingCursor
     }
@@ -175,7 +175,8 @@ extension AppState {
     }
 
     /// Queues the pieces that are here, in order, after what the player has (the first one from
-    /// the sentence you clicked). A piece with no audio (nothing to say) is passed over.
+    /// the sentence you clicked). A piece with no audio (nothing to say) is passed over; when that is the last one, the
+    /// chapter is done once the voice comes to it (paused before it: once you press play).
     func enqueueLive() {
         guard var session = live, let item = player.item, item == .live(bookID: session.bookID, sectionID: session.sectionID) else { return }
         var next = player.queuedPieces.last.map { $0 + 1 } ?? session.current
@@ -184,8 +185,13 @@ extension AppState {
                 let first = player.queuedPieces.isEmpty && next == session.current
                 player.appendPiece(next, file: file, startAt: first ? session.startTime(piece: next, sentence: session.startSentence) : 0)
                 if first { session.startSentence = nil }
-            } else if player.queuedPieces.isEmpty, next == session.current, !session.isLast(next) {
-                session.current = next + 1   // nothing to say here: on to the next
+            } else if player.queuedPieces.isEmpty, next == session.current {   // nothing to say here: on to the next
+                if session.isLast(next) {
+                    live = session
+                    if player.isPlaying { liveChapterEnded(item) }
+                    return
+                }
+                session.current = next + 1
             }
             next += 1
         }
@@ -196,17 +202,18 @@ extension AppState {
     /// comes); after the chapter's last piece the chapter is done.
     func livePieceEnded(_ item: AudioPlayer.Item, piece: Int) {
         guard var session = live, item == .live(bookID: session.bookID, sectionID: session.sectionID) else { return }
-        if session.isLast(piece) {
-            player.pause()
-            playbackFinished(item)
-            return
-        }
+        if session.isLast(piece) { return liveChapterEnded(item) }
         session.current = piece + 1
         session.startSentence = nil
         live = session
         enqueueLive()
         pumpLive()
         if session.plan.pieces.count - session.current <= 2 { Task { await readNextChapterAhead(after: session) } }
+    }
+
+    private func liveChapterEnded(_ item: AudioPlayer.Item) {
+        player.pause()
+        playbackFinished(item)
     }
 
     /// Near the end of a chapter read live, the next chapter's first piece is asked for (when it
@@ -218,7 +225,7 @@ extension AppState {
         guard let document = readerDocument(bookID: book.id, sectionID: next.id), document.isLive,
               let first = LivePlan(segments: document.segments).pieces.first else { return }
         let key = "\(document.id)#0"
-        guard liveAhead[key] == nil, live?.documentID != document.id else { return }
+        guard liveAhead[key] == nil, live?.document.id != document.id else { return }
         do {
             let piece = try await fromService {
                 try await $0.live(bookID: book.id, sectionID: next.id, paragraphID: first.paragraphID,
@@ -262,9 +269,9 @@ extension AppState {
 
     /// Previews and snapshots: the piece is "read" at once, with demo timings (~2.6 words a second).
     private func previewLive(item: AudioPlayer.Item, title: String) {
-        guard var session = live, let document = readerDocument(bookID: session.bookID, sectionID: session.sectionID) else { return }
+        guard var session = live else { return }
         let piece = session.plan.pieces[session.current]
-        let segment = document.segments[piece.segment]
+        let segment = session.document.segments[piece.segment]
         var t = 0.02
         var sentences: [TextTiming] = []
         for s in segment.sentences[piece.start..<piece.end] {

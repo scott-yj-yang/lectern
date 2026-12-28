@@ -148,8 +148,10 @@ Selecting sentences for *Tune This Passage* is done in Scroll; the Original view
 audio, or read live when it isn't rendered (sections left out of the audiobook, like front matter
 and tables, are passed over). The page goes along: it opens the new chapter and follows the voice,
 even if you had scrolled within the chapter that ended (if you were reading another chapter it stays
-there; *Back to Playing* takes you to the voice). Near a chapter's end the player shows *Next: …*;
-the end of every chapter has a *Next* button; **⌘]** / **⌘[** open the next / previous chapter.
+there; *Back to Playing* takes you to the voice). While the next chapter loads, the player shows it
+as loading: **▶** then stops there, and pressed again it plays the chapter that ended from its
+start. Near a chapter's end the player shows *Next: …*; the end of every chapter has a *Next*
+button; **⌘]** / **⌘[** open the next / previous chapter.
 To stop at the end of each chapter instead, turn off **⋯ › Continue to Next Chapter** (then *Next: …*
 shows over the page when the chapter ends).
 
@@ -172,7 +174,8 @@ cues, no LLM and no job, with the usual sentence and paragraph pauses. The sente
 highlighted and the page follows it. It reads with the book's voice (its last render or take, else
 the default voice; the player's voice menu picks another), a few sentences at a time, asking for the
 next ones while one plays, so it goes on without gaps; the player's two buttons beside play step by
-sentence. Live reading is Zotero-like work: it goes before renders, which pause while you listen
+sentence. If the chapter's render finishes while you listen, live reading goes on to the chapter's end
+as before. Live reading is Zotero-like work: it goes before renders, which pause while you listen
 (*Rendering pauses while you listen.*) and pick up 60 s after you stop. If Drama 3 isn't loaded (or
 a render's LLM is), the first sentence takes a moment more (*Loading the voice…*). What was read is
 kept in the audio cache (`~/Library/Caches/lectern/audio/`, shared with OpenReader), so reading it
@@ -184,7 +187,8 @@ One player stays under every page of the Studio while something plays or loads. 
 is there before that too, and offers the chapter shown, from the paragraph you are reading. It tells
 what is *playing*, whatever page you are on: the cover, the chapter or take, and the book (*Next: …*
 near a chapter's end). Click the cover or the title to go to it: the Read page at the voice, or Tune
-with the take. While something else plays, the Read page's toolbar has **Play this chapter**.
+with the take (off while its book isn't listed: the Studio can't be reached and the book isn't
+downloaded). While something else plays, the Read page's toolbar has **Play this chapter**.
 
 * **Previous / next chapter** move through the book that is playing and pass over left-out sections;
   a chapter that isn't rendered is read live. Previous starts the chapter again when you are more
@@ -201,7 +205,8 @@ with the take. While something else plays, the Read page's toolbar has **Play th
 * **✕** stops and closes the player (on the Read page it goes back to offering that chapter).
 
 A chapter started from a chapter list (Render, Rendering, the menu bar panel) goes on into the next
-one as on the Read page, and leaves the book's reading status as it is. The panel in the menu bar
+one as on the Read page, and leaves the book's reading status as it is. The Read page stays at the
+chapter it showed; *Back to Playing* there takes you to the voice. The panel in the menu bar
 has a row for what is playing or loading, with play / pause and next chapter; its title opens the
 Studio there.
 

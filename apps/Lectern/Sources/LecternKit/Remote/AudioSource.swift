@@ -28,25 +28,15 @@ public enum AudioSourcing {
 }
 
 extension AppState {
-    /// Loads a take or chapter into the player from `source`: a file as it is, a route downloaded first, or a stream.
-    /// `waveform`: the scrubber's envelope (files only). A stream calls `onChanged` (on the main actor, once) when the
-    /// Studio replaces its file mid-stream (without one, playback stops and an alert says why), and asks `confirm` once
-    /// it knows the file's length whether the file is still the one expected (`StreamingAudio.asset`).
-    public func play(_ source: AudioSource, item: AudioPlayer.Item, title: String, startAt: Double = 0,
-                     autoplay: Bool = true, waveform: Bool = false,
-                     onChanged: (@MainActor @Sendable () -> Void)? = nil,
-                     confirm: (@MainActor @Sendable () async -> Bool)? = nil) async throws {
-        let request = newPlaybackRequest()
-        defer { finishPlayback(request) }
-        try await load(source, item: item, title: title, startAt: startAt, autoplay: autoplay, waveform: waveform,
-                       onChanged: onChanged, confirm: confirm, request: request)
-    }
-
-    /// `play(_:)` as part of `request`. False when a later click or a stop took over while the file came: nothing loaded.
+    /// Loads a take or chapter into the player from `source`, as part of `request`: a file as it is, a route downloaded
+    /// first, or a stream. `waveform`: the scrubber's envelope (files only). A stream calls `onChanged` (on the main
+    /// actor, once) when the Studio replaces its file mid-stream (without one, playback stops and an alert says why), and
+    /// asks `confirm` once it knows the file's length whether the file is still the one expected
+    /// (`StreamingAudio.asset`). False when a later click or a stop took over while the file came: nothing loaded.
     @discardableResult
     func load(_ source: AudioSource, item: AudioPlayer.Item, title: String, startAt: Double = 0, autoplay: Bool = true,
               waveform: Bool = false, onChanged: (@MainActor @Sendable () -> Void)? = nil,
-              confirm: (@MainActor @Sendable () async -> Bool)? = nil, marksReading: Bool = true,
+              confirm: (@MainActor @Sendable () async -> Bool)? = nil, marksReading: Bool,
               request: Int) async throws -> Bool {
         /// The request's audio is about to replace what the player holds (false: it is no longer wanted).
         func takeOver() -> Bool {

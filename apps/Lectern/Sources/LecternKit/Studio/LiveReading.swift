@@ -159,11 +159,10 @@ public struct LiveAudio: Equatable, Sendable {
 /// A chapter being read live: its plan, the piece playing (or waited for), what has come back and
 /// what is on its way.
 public struct LiveSession: Equatable, Sendable {
-    public var bookID: String
-    public var sectionID: String
-    /// The `ReaderDocument` whose segments the plan indexes.
-    public var documentID: String
-    public var plan: LivePlan
+    /// The chapter as it was when the reading began, whose segments the plan indexes. The Read page may show another by
+    /// now: the chapter's render, once that is done.
+    public let document: ReaderDocument
+    public let plan: LivePlan
     /// The voice asked for (nil: the book's voice, which the service chooses).
     public var requestedVoice: String?
     /// The voice the service read with (from its first answer).
@@ -179,16 +178,16 @@ public struct LiveSession: Equatable, Sendable {
     /// Requests sent for the session's pieces (each piece at most once while it is wanted).
     public static let maxInFlight = 2
 
-    public init(bookID: String, sectionID: String, documentID: String, plan: LivePlan, current: Int,
-                startSentence: Int? = nil, voice: String? = nil) {
-        self.bookID = bookID
-        self.sectionID = sectionID
-        self.documentID = documentID
-        self.plan = plan
+    public init(document: ReaderDocument, current: Int, startSentence: Int? = nil, voice: String? = nil) {
+        self.document = document
+        plan = LivePlan(segments: document.segments)
         self.current = current
         self.startSentence = startSentence
         self.requestedVoice = voice
     }
+
+    public var bookID: String { document.bookID }
+    public var sectionID: String { document.sectionID }
 
     /// The piece to play hasn't come back yet.
     public var isWaiting: Bool { ready[current] == nil }

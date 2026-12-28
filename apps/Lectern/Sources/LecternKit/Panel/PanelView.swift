@@ -70,7 +70,8 @@ struct NowPlayingRow: View {
                     }
                 }
                 .buttonStyle(TitleActionStyle(minHeight: 36))
-                .help("Go to what's playing")
+                .disabled(!state.canReturnToPlaying)
+                .help(state.canReturnToPlaying ? "Go to what's playing" : "")
                 PlaybackPlayButton(now: now, look: Self.look)
                 Button("Next chapter", systemImage: "forward.end.fill") { Task { await state.playNeighbor(1) } }
                     .buttonStyle(IconActionStyle(size: 32))

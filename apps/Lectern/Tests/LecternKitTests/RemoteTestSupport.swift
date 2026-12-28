@@ -139,6 +139,14 @@ actor RequestGate {
     }
 }
 
+extension AppState {
+    /// The player holds `source`, paused at its start, however the app would have chosen it.
+    func hold(_ source: AudioSource, item: AudioPlayer.Item) async throws {
+        let request = newPlaybackRequest()
+        try await load(source, item: item, title: "Ch. 1", autoplay: false, marksReading: false, request: request)
+    }
+}
+
 // MARK: - Offline store helpers
 
 /// A book `id` with sections s01, s02 and s03; those in `rendered` (section id → render job id) carry a rendered chapter.

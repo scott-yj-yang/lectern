@@ -50,6 +50,10 @@ final class AccessibilityTree {
     /// Its tooltip, which VoiceOver reads as a hint.
     static func help(_ element: NSObject) -> String? { text(element, "accessibilityHelp") }
 
+    static func isEnabled(_ element: NSObject) -> Bool {
+        element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) && element.value(forKey: "accessibilityEnabled") as? Bool == true
+    }
+
     private static func text(_ element: NSObject, _ name: String) -> String? {
         let selector = NSSelectorFromString(name)
         guard element.responds(to: selector), let value = element.perform(selector)?.takeUnretainedValue() else { return nil }

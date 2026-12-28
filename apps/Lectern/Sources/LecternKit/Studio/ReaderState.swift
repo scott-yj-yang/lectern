@@ -211,7 +211,6 @@ extension AppState {
     func startReader(_ document: ReaderDocument, at seconds: Double, follow: Bool = true, autoplay: Bool = true,
                      marksReading: Bool, title fallback: String? = nil, request: Int) async {
         guard request == playbackRequest, let item = document.item, let audio = document.audio else { return }
-        readerEnded = nil
         if follow { readerFollow.follow() }
         if marksReading { Task { await markPlaybackStarted(bookID: document.bookID) } }   // no status / To read -> Reading
         let downloaded = storedChapterAudio(bookID: document.bookID, sectionID: document.sectionID, for: audio)
@@ -351,23 +350,18 @@ extension AppState {
 
     /// Goes on into the next chapter with text: its rendered file, else read live. The page goes
     /// with it when it showed the chapter that ended (and follows the voice again); with going on
-    /// turned off (or nothing next) playback stops and the page offers the next chapter.
+    /// turned off (or nothing next) playback stops and the page offers the next chapter. Until the next one is here the
+    /// one that ended stays loaded: Play drops what is coming, and then starts it again.
     public func continueReading(after item: AudioPlayer.Item) async {
         // Not over a later click: something else loading, or loaded.
         guard item == readerItem, player.item == item, pendingPlayback == nil,
               let (bookID, sectionID) = item.chapter, let book = book(id: bookID) else { return }
-        let request = playbackRequest
-        let pageShowsEnded = readerSection(of: book)?.id == sectionID
+        readerEnded = Self.readingKey(bookID, sectionID)
         let next = chapterToGoOnTo(after: sectionID, in: book)
-        guard case .next(let nextID, let movePage) = ReaderAdvance.decide(continues: readerContinues, next: next,
-                                                                          pageShowsEnded: pageShowsEnded) else {
-            readerEnded = Self.readingKey(bookID, sectionID)
-            return
-        }
-        if await !playFromStart(nextID, bookID: bookID, movePage: movePage, marksReading: playingMarksReading,
-                                request: request) {
-            readerEnded = Self.readingKey(bookID, sectionID)
-        }
+        guard let next, case .next(_, let movePage) = ReaderAdvance.decide(continues: readerContinues, next: next,
+                                                                           pageShowsEnded: readerSection(of: book)?.id == sectionID)
+        else { return }
+        await playFromStart(next, bookID: bookID, movePage: movePage, marksReading: playingMarksReading, request: playbackRequest)
     }
 
     /// The chapter a chapter's end, the next button and the "Next: …" hints go on to (offline: stored ones only).
@@ -382,48 +376,59 @@ extension AppState {
             ?? (isOffline ? nil : ReaderNavigation.neighbor(of: sectionID, in: book, offset: 1))
     }
 
+    /// The chapter that "Next: …" offers over the page of `section`: playback stopped at its end, and nothing is coming.
+    func nextOffered(over section: BookSection, in book: Book) -> BookSection? {
+        guard readerEnded == Self.readingKey(book.id, section.id), readerPlayingItem()?.chapter?.sectionID == section.id,
+              !player.isPlaying, pendingPlayback == nil else { return nil }
+        return chapterToOffer(after: section.id, in: book)
+    }
+
+    /// Whether "Back to Playing" shows over the page of `section`: the voice reads another chapter of the book, or
+    /// somewhere you scrolled away from.
+    func offersBackToPlaying(over section: BookSection, in book: Book) -> Bool {
+        guard player.isPlaying, let (bookID, sectionID) = readerPlayingItem()?.chapter else { return false }
+        return !readerFollow.isFollowing || (bookID == book.id && sectionID != section.id)
+    }
+
     /// A click on that "Next: …": the page goes there and it plays from its start.
     func playOffered(_ sectionID: String, bookID: String) async {
         guard let section = book(id: bookID)?.sections.first(where: { $0.id == sectionID }) else { return }
-        let request = newPlaybackRequest()
-        defer { finishPlayback(request) }
-        awaitPlayback(section.rendered == nil ? .live(bookID: bookID, sectionID: sectionID)
-                          : .chapter(bookID: bookID, sectionID: sectionID),
-                      title: section.shortTitle, bookID: bookID, marksReading: true, request: request)
-        _ = await playFromStart(sectionID, bookID: bookID, movePage: true, marksReading: true, request: request)
+        await playFromStart(section, bookID: bookID, movePage: true, marksReading: true, request: newPlaybackRequest())
     }
 
     /// Loads a chapter and plays it from its start as part of `request`: its rendered reading (its file alone when the
-    /// narrated paragraphs are gone), or, when it isn't rendered, read live. `movePage`: the Read page goes with it and
-    /// follows the voice. False when there is nothing there to play (true also when a later click took over).
-    func playFromStart(_ sectionID: String, bookID: String, movePage: Bool, marksReading: Bool, request: Int) async -> Bool {
+    /// narrated paragraphs are gone), or, when it isn't rendered, read live. The player shows it as loading until it is
+    /// here. `movePage`: the Read page goes with it and follows the voice.
+    func playFromStart(_ section: BookSection, bookID: String, movePage: Bool, marksReading: Bool, request: Int) async {
+        let sectionID = section.id
+        defer { finishPlayback(request) }
+        awaitPlayback(section.rendered == nil ? .live(bookID: bookID, sectionID: sectionID)
+                          : .chapter(bookID: bookID, sectionID: sectionID),
+                      title: section.shortTitle, bookID: bookID, marksReading: marksReading, request: request)
         if movePage {
             changeReaderPlace(bookID: bookID) { $0.sectionID = sectionID }
             readerFollow.follow()
         }
         await loadReading(bookID: bookID, sectionID: sectionID, quiet: true)
-        guard request == playbackRequest else { return true }
-        let section = book(id: bookID)?.sections.first { $0.id == sectionID }
+        guard request == playbackRequest else { return }
         if reading(bookID: bookID, sectionID: sectionID)?.isPlayable != true {
-            if let section, section.rendered != nil {   // only a chapter that isn't rendered is read live
-                let request = newPlaybackRequest()   // as `playReader`: live reading ends here
-                defer { finishPlayback(request) }
-                await playChapterFile(bookID: bookID, sectionID: sectionID, title: section.shortTitle, follow: movePage,
+            // Only a chapter that isn't rendered (as the book says now) is read live.
+            if let now = book(id: bookID)?.sections.first(where: { $0.id == sectionID }), now.rendered != nil {
+                await playChapterFile(bookID: bookID, sectionID: sectionID, title: now.shortTitle, follow: movePage,
                                       marksReading: marksReading, request: request)
                 if movePage { await loadSection(bookID: bookID, sectionID: sectionID) }   // the page's text
-                return true
+                return
             }
             await loadSection(bookID: bookID, sectionID: sectionID)
-            guard request == playbackRequest else { return true }
+            guard request == playbackRequest else { return }
         }
-        guard let document = readerDocument(bookID: bookID, sectionID: sectionID), document.isPlayable else { return false }
+        guard let document = readerDocument(bookID: bookID, sectionID: sectionID), document.isPlayable else { return }
         if movePage, let first = document.segments.first { rememberReaderParagraph(first.paragraphId, bookID: bookID) }
         if document.isLive {
             await playLive(document, from: SentenceRef(segment: 0, sentence: 0), follow: movePage, marksReading: marksReading)
         } else {
-            await playReader(document, at: 0, follow: movePage, marksReading: marksReading)
+            await startReader(document, at: 0, follow: movePage, marksReading: marksReading, request: request)
         }
-        return true
     }
 
     /// Turns going on into the next chapter on or off (remembered).

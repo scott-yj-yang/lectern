@@ -245,7 +245,8 @@ public final class AppState {
     @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio)?
     /// At a chapter's end, go on into the next one (the reader's ⋯ menu; saved in `readerMemory`).
     public internal(set) var readerContinues = true
-    /// The chapter ("book/section") whose playback ended without going on: "Next: …" shows over it.
+    /// The chapter ("book/section") that played to its end, until another one starts or it plays again: Play starts it
+    /// again, and "Next: …" shows over its page unless the next one is coming (`nextOffered`).
     public internal(set) var readerEnded: String?
     /// The Read page shows the book's contents beside the text (its toolbar's first button).
     public var readerShowsContents = true
@@ -1185,8 +1186,7 @@ public final class AppState {
             try await fromService { try await $0.deleteBook(id: id) }
             // Its audio goes, loading or loaded (before its takes go: they say whose a take is).
             let loaded = player.item?.chapter?.bookID == id || takes(for: id).contains { $0.id == player.takeID }
-            // Also a chapter's end on its way into the next one (nothing pending): it must not start.
-            if pendingPlayback?.bookID == id || (loaded && pendingPlayback == nil) { supersedePlayback() }
+            if pendingPlayback?.bookID == id { supersedePlayback() }
             if loaded { unloadPlayer() }
             books.removeAll { $0.id == id }
             takes[id] = nil
@@ -1459,14 +1459,10 @@ public final class AppState {
                 }
             }
             try await load(source, item: .take(take.id), title: take.displayName, startAt: seconds, autoplay: autoplay,
-                           waveform: true, request: request)
+                           waveform: true, marksReading: true, request: request)
         } catch {
             if request == playbackRequest { report(error) }
         }
-    }
-
-    public func playChapter(bookID: String, chapter: ChapterProgress) async {
-        await playChapter(bookID: bookID, sectionID: chapter.sectionId, title: chapter.title)
     }
 
     /// Plays a rendered chapter from a list (Chapters, Render, Home) the way the Read page plays it, so it goes on into
@@ -1505,7 +1501,6 @@ public final class AppState {
             guard let online = AudioSourcing.chapter(localFile: nil, route: route, remote: isRemote) else { return }
             source = online
         }
-        readerEnded = nil
         if follow { readerFollow.follow() }
         if marksReading { Task { await markPlaybackStarted(bookID: bookID) } }
         if isPreview {

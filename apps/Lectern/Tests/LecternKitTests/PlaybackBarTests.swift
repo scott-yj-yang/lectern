@@ -250,6 +250,22 @@ struct PlaybackBarTests {
         #expect(AccessibilityTree.help(near)?.contains("Continue to Next Chapter") == true)
     }
 
+    /// Without its book listed (the connection lost, the book not stored) there is nowhere to go: the title says what
+    /// plays and is off, here and in the menu bar panel.
+    @Test(arguments: ["bar", "panel"])
+    func theTitleOfWhatHasNoBookLeftIsOff(place: String) async throws {
+        let state = PreviewData.appState(status: PreviewData.idleStatus)
+        await state.playChapter(bookID: Self.bookID, sectionID: "s05", title: "3")
+        let now = try #require(state.nowPlaying)
+        let tree = place == "bar" ? AccessibilityTree(PlaybackBar().environment(state))
+            : AccessibilityTree(NowPlayingRow(now: now) {}.environment(state))
+        let title = try #require(await tree.find("Ch. 3 · Snow-Storms, The Yosemite"))
+        #expect(AccessibilityTree.isEnabled(title))
+        state.books = []
+        #expect(await eventually { !AccessibilityTree.isEnabled(title) })
+        #expect(AccessibilityTree.help(title) != "Go to what's playing")
+    }
+
     @Test func readLiveTheNextChapterIsNamedDuringTheLastPiece() {
         var session = Self.session
         #expect(!PlaybackBarModel.namesNext(continues: true, isNearEnd: true, live: session))   // the piece's end, not the chapter's
@@ -260,9 +276,7 @@ struct PlaybackBarTests {
 
     // MARK: Live
 
-    private static var session: LiveSession {
-        LiveSession(bookID: bookID, sectionID: "s09", documentID: live.id, plan: LivePlan(segments: live.segments), current: 0)
-    }
+    private static var session: LiveSession { LiveSession(document: live, current: 0) }
 
     private static var idle: StudioStatus { PreviewData.idleStatus }
 

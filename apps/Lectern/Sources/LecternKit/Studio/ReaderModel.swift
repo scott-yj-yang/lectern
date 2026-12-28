@@ -379,7 +379,4 @@ public struct ReaderFollow: Equatable, Sendable {
     public mutating func userScrolled() { isFollowing = false }
 
     public mutating func follow() { isFollowing = true }
-
-    /// "Back to playing" shows while the voice reads somewhere you scrolled away from.
-    public func showsBackToPlaying(playing: Bool) -> Bool { !isFollowing && playing }
 }

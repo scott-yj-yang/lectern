@@ -145,10 +145,13 @@ extension AppState {
     /// goes on to.
     var playingMarksReading: Bool { pendingPlayback?.marksReading ?? readerMarksReading }
 
-    /// The chapter now loaded, which goes on into the next one at its end.
+    /// The chapter now loaded, which goes on into the next one at its end. Only now is the one before it gone, with what
+    /// was left of its live reading: until something else starts, Play goes back to it.
     func startedPlaying(_ item: AudioPlayer.Item, marksReading: Bool) {
+        if !item.isLive { stopLive() }
         readerItem = item
         readerMarksReading = marksReading
+        readerEnded = nil
     }
 
     /// `request` is over, whether it loaded or failed (nothing when a later one took its place).
@@ -230,16 +233,16 @@ extension AppState {
         supersedePlayback()
         if !player.isPlaying { readerEnded = nil }   // played again after its end: the page's "Next: …" goes
         player.togglePlay()
+        if player.isPlaying, player.isStarved { enqueueLive() }   // paused before a last piece with nothing to say: the end
     }
 
     /// Asks again for the live piece that failed; false when the live chapter loaded has none.
     func retryLivePiece() async -> Bool {
         guard let session = live, session.failure != nil,
               player.item == .live(bookID: session.bookID, sectionID: session.sectionID),
-              let document = readerDocument(bookID: session.bookID, sectionID: session.sectionID), document.id == session.documentID,
               session.plan.pieces.indices.contains(session.current) else { return false }
         let piece = session.plan.pieces[session.current]
-        await playLive(document, from: SentenceRef(segment: piece.segment, sentence: session.startSentence ?? piece.start),
+        await playLive(session.document, from: SentenceRef(segment: piece.segment, sentence: session.startSentence ?? piece.start),
                        marksReading: playingMarksReading)
         return true
     }
@@ -273,19 +276,15 @@ extension AppState {
         }
         let movePage = readerSection(of: book)?.id == sectionID   // the page goes along when it showed the chapter left
         let marksReading = playingMarksReading                   // read before the request drops what is pending
-        let request = newPlaybackRequest()
-        defer { finishPlayback(request) }
-        awaitPlayback(target.rendered == nil ? .live(bookID: bookID, sectionID: target.id) : .chapter(bookID: bookID, sectionID: target.id),
-                      title: target.shortTitle, bookID: bookID, marksReading: marksReading, request: request)
-        _ = await playFromStart(target.id, bookID: bookID, movePage: movePage, marksReading: marksReading, request: request)
+        await playFromStart(target, bookID: bookID, movePage: movePage, marksReading: marksReading, request: newPlaybackRequest())
     }
 
     /// The loaded chapter from its start (one still loading starts there anyway).
     private func restartChapter() async {
         guard pendingPlayback == nil, let item = player.item, let (bookID, sectionID) = item.chapter else { return }
-        readerEnded = nil
         if !item.isLive {
             supersedePlayback()
+            readerEnded = nil
             player.seek(to: 0)
         } else if let document = readerDocument(bookID: bookID, sectionID: sectionID) {
             if document.isLive {
@@ -297,11 +296,18 @@ extension AppState {
         }
     }
 
+    /// Whether what plays has a page to go to: its book is listed, and a take still is too.
+    var canReturnToPlaying: Bool {
+        guard let now = nowPlaying, book(id: now.bookID) != nil else { return false }
+        if case .take(let id) = now.kind { return take(id: id) != nil }
+        return true
+    }
+
     /// Goes to what is playing: the Read page at the voice, or Tune with the take.
     public func returnToPlaying() async {
+        guard canReturnToPlaying else { return }
         switch pendingPlayback?.item ?? player.item {
         case .chapter(let bookID, let sectionID)?, .live(let bookID, let sectionID)?:
-            guard book(id: bookID) != nil else { return }
             changeReaderPlace(bookID: bookID) { $0.sectionID = sectionID }
             readerFollow.follow()
             await open(bookID: bookID, tab: .read)

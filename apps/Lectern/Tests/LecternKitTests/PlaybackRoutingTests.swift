@@ -185,14 +185,14 @@ import Testing
         #expect(await confirm())                                // the player doesn't hold the stream
         #expect(await server.calls(reading) == 0)
 
-        try await state.play(source, item: item, title: "Ch. 1", autoplay: false)
+        try await state.hold(source, item: item)
         #expect(await confirm() == false)                       // its stream: asked, and the render changed
         #expect(await server.calls(reading) == 1)
 
         let here = StubServer()
         await here.on("GET \(route)", ranged: try m4a(seconds: 1, amplitude: 0), contentType: "audio/mp4")
         state.adopt(localClient(here))
-        try await state.play(source, item: item, title: "Ch. 1", autoplay: false)   // the same route, another service
+        try await state.hold(source, item: item)   // the same route, another service
         #expect(await confirm())
         #expect(await here.calls(reading) == 0)
         #expect(await server.calls(reading) == 1)

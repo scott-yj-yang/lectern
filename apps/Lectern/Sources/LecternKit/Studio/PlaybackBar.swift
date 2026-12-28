@@ -158,8 +158,8 @@ private struct PlaybackTitle: View {
     }
 }
 
-/// The title of what is playing: a click goes to it. Near the end "Next: …" is its subtitle (or stands in the title's
-/// place, when the subtitle doesn't fit).
+/// The title of what is playing: a click goes to it (off when its book is no longer listed). Near the end "Next: …" is
+/// its subtitle (or stands in the title's place, when the subtitle doesn't fit).
 private struct PlayingTitle: View {
     @Environment(AppState.self) private var state
     var now: NowPlaying
@@ -175,8 +175,9 @@ private struct PlayingTitle: View {
                           look: look, parts: parts)
         }
         .buttonStyle(TitleActionStyle(minHeight: 54))
+        .disabled(!state.canReturnToPlaying)
         .help(next.map { "Go to what's playing. At the end of this chapter the voice goes on into \($0.displayTitle) (Read page, ⋯ › Continue to Next Chapter)" }
-              ?? "Go to what's playing")
+              ?? (state.canReturnToPlaying ? "Go to what's playing" : ""))
     }
 }
 
@@ -191,6 +192,7 @@ struct TitleActionStyle: ButtonStyle {
         var minHeight: CGFloat
         var configuration: ButtonStyleConfiguration
         @State private var hovering = false
+        @Environment(\.isEnabled) private var isEnabled
         @Environment(\.controlPose) private var pose
 
         var body: some View {
@@ -198,7 +200,7 @@ struct TitleActionStyle: ButtonStyle {
             configuration.label
                 .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
                 .background {
-                    shape.fill(.primary.opacity(configuration.isPressed || pose.pressed ? 0.14 : hovering || pose.hovered ? 0.07 : 0))
+                    shape.fill(.primary.opacity(configuration.isPressed || pose.pressed ? 0.14 : isEnabled && (hovering || pose.hovered) ? 0.07 : 0))
                 }
                 .contentShape([.interaction, .focusEffect], shape)
                 .overlay { if pose.focused { FocusRing(shape: shape) } }

@@ -31,8 +31,10 @@ struct ReaderView: View {
                     }
                     // Over Pages, above the page numbers.
                     let inset: CGFloat = showsPages(place) ? PageGeometry.bottom : 16
-                    backToPlaying(look: look, inset: inset)
-                    if let section { chapterEnded(section: section, look: look, inset: inset) }
+                    if let section {
+                        backToPlaying(section: section, look: look, inset: inset)
+                        chapterEnded(section: section, look: look, inset: inset)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -67,9 +69,7 @@ struct ReaderView: View {
 
     /// Playback stopped at this chapter's end (going on is off): the next chapter, one click away.
     @ViewBuilder private func chapterEnded(section: BookSection, look: ReaderLook, inset: CGFloat) -> some View {
-        if state.readerEnded == AppState.readingKey(book.id, section.id), state.readerPlayingItem()?.chapter?.sectionID == section.id,
-           !state.player.isPlaying,
-           let next = state.chapterToOffer(after: section.id, in: book) {
+        if let next = state.nextOffered(over: section, in: book) {
             Button {
                 Task { await state.playOffered(next.id, bookID: book.id) }
             } label: {
@@ -87,10 +87,9 @@ struct ReaderView: View {
         }
     }
 
-    /// Shown while the voice reads somewhere you scrolled away from.
-    @ViewBuilder private func backToPlaying(look: ReaderLook, inset: CGFloat) -> some View {
-        let playing = state.readerPlayingItem()
-        if state.readerFollow.showsBackToPlaying(playing: playing != nil && state.player.isPlaying) {
+    /// The voice reads another chapter, or somewhere you scrolled away from.
+    @ViewBuilder private func backToPlaying(section: BookSection, look: ReaderLook, inset: CGFloat) -> some View {
+        if state.offersBackToPlaying(over: section, in: book) {
             Button { Task { await state.returnToPlaying() } } label: {
                 Label("Back to Playing", systemImage: "speaker.wave.2.fill")
                     .font(.system(size: 12, weight: .medium))

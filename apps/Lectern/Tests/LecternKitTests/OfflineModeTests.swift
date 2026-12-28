@@ -355,7 +355,7 @@ extension OfflineModeTests {
         let (s, store) = try offlineAppState(server)
         s.connection = .live
         s.readings["b_off1/s01"] = offlineReading("s01", jobID: "j_2")         // the Studio's newer render, streamed
-        try await s.play(.stream(path: route), item: .chapter(bookID: "b_off1", sectionID: "s01"), title: "s01", autoplay: false)
+        try await s.hold(.stream(path: route), item: .chapter(bookID: "b_off1", sectionID: "s01"))
         s.handle(.connection(.unreachable("x")))
         s.playbackFailed(.chapter(bookID: "b_off1", sectionID: "s01"), error: APIClientError.unreachable("lost"))
         let doc = try #require(s.readerDocument(bookID: "b_off1", sectionID: "s01"))

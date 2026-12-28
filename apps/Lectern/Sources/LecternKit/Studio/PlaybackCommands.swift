@@ -96,7 +96,7 @@ enum PlaybackCommand: CaseIterable {
         case .slower: state.hasSomethingToPlay && state.player.rate(steps: -1) != nil
         case .faster: state.hasSomethingToPlay && state.player.rate(steps: 1) != nil
         case .switchAB: state.canSwitchAB
-        case .showPlaying: state.nowPlaying.flatMap { state.book(id: $0.bookID) } != nil
+        case .showPlaying: state.canReturnToPlaying
         case .stop: state.nowPlaying != nil
         }
     }
