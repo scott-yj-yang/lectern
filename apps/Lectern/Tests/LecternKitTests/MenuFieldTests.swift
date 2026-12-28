@@ -81,6 +81,20 @@ private func item(_ value: String, _ title: String? = nil, detail: String? = nil
         #expect(list(letters, selection: "a").showsSearch)
     }
 
+    /// Whatever its items become while it is open: the keyboard is in the search field, or in the list.
+    @Test func theSearchFieldStaysAsTheListOpened() {
+        let letters = "abcdefghi".map { item(String($0)) }
+        var long = MenuFieldList(items: letters, selection: "a")
+        long.search("b")
+        long.update(items: Array(letters.prefix(8)), selection: "a")
+        #expect(long.showsSearch)
+        #expect(long.query == "b")
+        #expect(long.sections.flatMap(\.items).map(\.value) == ["b"])
+        var short = MenuFieldList(items: Array(letters.prefix(3)), selection: "a")
+        short.update(items: letters, selection: "a")
+        #expect(!short.showsSearch)
+    }
+
     // MARK: ↑ ↓
 
     @Test func movesOverEnabledRowsAndStopsAtTheEnds() {
@@ -208,16 +222,36 @@ private func item(_ value: String, _ title: String? = nil, detail: String? = nil
 
     @Test func thePointerHighlightsOnlyWhatCanBeChosen() {
         var list = list(["a", "b", "c"], disabled: ["c"], selection: "a")
+        list.point(at: "b", pointer: CGPoint(x: 5, y: 39))
         list.point(at: "b", pointer: CGPoint(x: 5, y: 40))
         #expect(list.highlighted == "b")
         list.point(at: "c", pointer: CGPoint(x: 5, y: 70))
         #expect(list.highlighted == "b")
     }
 
+    /// The list opened under a pointer that lies still: ⏎ must not choose what happens to be there.
+    @Test func aPointerThatOnlyRestsWhereItOpensIsNotPointing() {
+        let still = CGPoint(x: 5, y: 40)
+        var opened = list(["a", "b", "c"], selection: "a")
+        opened.point(at: "b", pointer: still)
+        #expect(opened.highlighted == "a")
+        opened.point(at: "b", pointer: still)
+        #expect(opened.highlighted == "a")
+        opened.point(at: "b", pointer: CGPoint(x: 6, y: 40))
+        #expect(opened.highlighted == "b")
+        var moved = list(["a", "b", "c"], selection: "a")
+        moved.move(1)
+        moved.move(1)
+        moved.point(at: "a", pointer: still)
+        #expect(moved.highlighted == "c")
+        #expect(moved.followsKeys)
+    }
+
     /// An arrow key scrolls the list under a pointer that lies still: the row that lands there is not pointed at.
     @Test func theListMovingUnderThePointerIsNotPointing() {
         let still = CGPoint(x: 5, y: 40)
         var list = list(["a", "b", "c", "d"], selection: "a")
+        list.point(at: "b", pointer: CGPoint(x: 5, y: 39))
         list.point(at: "b", pointer: still)
         #expect(!list.followsKeys)
         list.move(1)
@@ -234,10 +268,21 @@ private func item(_ value: String, _ title: String? = nil, detail: String? = nil
     @Test func newItemsKeepTheHighlightWhileItIsThere() {
         var list = list(["a", "b", "c"], selection: "a")
         list.move(1)
-        list.update(items: [item("a"), item("b", "B"), item("d")])
+        list.update(items: [item("a"), item("b", "B"), item("d")], selection: "a")
         #expect(list.highlighted == "b")
-        list.update(items: [item("a"), item("d")])
+        list.update(items: [item("a"), item("d")], selection: "a")
         #expect(list.highlighted == "a")
+    }
+
+    @Test func aValueThatChangesWhileItIsOpenIsTheCurrentOne() {
+        let items = ["a", "b", "c"].map { item($0) }
+        var list = MenuFieldList(items: items, selection: "a")
+        list.update(items: items, selection: "c")
+        #expect(list.selection == "c")
+        #expect(list.highlighted == "a")   // the highlight is the reader's to move
+        list.search("b")
+        list.search("")
+        #expect(list.highlighted == "c")
     }
 }
 
@@ -337,6 +382,42 @@ private func item(_ value: String, _ title: String? = nil, detail: String? = nil
 @MainActor private final class Choices {
     var chosen: [String] = []
     var closed = 0
+    var said: [String] = []
+}
+
+/// The value and the items, which can change while the list is open.
+@MainActor @Observable private final class Source {
+    var items: [MenuFieldItem<String>]
+    var selection: String
+
+    init(_ items: [MenuFieldItem<String>], selection: String) {
+        self.items = items
+        self.selection = selection
+    }
+}
+
+private struct OpenList: View {
+    var source: Source
+    var choices: Choices
+
+    var body: some View {
+        MenuFieldPopover("Voice", list: MenuFieldList(items: source.items, selection: source.selection), items: source.items,
+                         selection: source.selection, width: 200, choose: { choices.chosen.append($0) },
+                         close: { choices.closed += 1 }, announce: { choices.said.append($0) }) { _ in EmptyView() }
+    }
+}
+
+/// Hears of the keys nothing in the window took.
+private final class Beyond: NSResponder {
+    var keys = 0
+
+    override func keyDown(with event: NSEvent) { keys += 1 }
+}
+
+private struct Focusable: View {
+    @FocusState private var isFocused: Bool
+
+    var body: some View { Color.clear.focusable().focused($isFocused).onAppear { isFocused = true } }
 }
 
 /// The open list, without the popover round it (which needs a window on the screen).
@@ -344,11 +425,10 @@ private func item(_ value: String, _ title: String? = nil, detail: String? = nil
     private let choices = Choices()
 
     private func open(_ titles: [String], disabled: Set<String> = [], selection: String) -> TypingWindow {
-        let items = titles.map { item($0, enabled: !disabled.contains($0)) }
-        return TypingWindow(MenuFieldPopover("Voice", list: MenuFieldList(items: items, selection: selection), items: items, width: 200,
-                                             choose: { [choices] in choices.chosen.append($0) },
-                                             close: { [choices] in choices.closed += 1 }) { _ in EmptyView() })
+        open(Source(titles.map { item($0, enabled: !disabled.contains($0)) }, selection: selection))
     }
+
+    private func open(_ source: Source) -> TypingWindow { TypingWindow(OpenList(source: source, choices: choices)) }
 
     /// Something in the window took the focus by itself.
     private func focuses(_ window: TypingWindow) async -> Bool {
@@ -390,6 +470,103 @@ private func item(_ value: String, _ title: String? = nil, detail: String? = nil
         #expect(choices.closed == 1)
     }
 
+    /// Voices arrive or go while the list is open: the keys still work, in the list as in the search field.
+    @Test(arguments: [(3, 12), (12, 3), (9, 8)])
+    func theKeysStayWhileItsItemsChange(_ before: Int, _ after: Int) async {
+        let voices = (1...12).map { item("Voice \($0)") }
+        let source = Source(Array(voices.prefix(before)), selection: "Voice 1")
+        let window = open(source)
+        #expect(await focuses(window))
+        if before > MenuFieldModel.searchAbove { #expect(await window.edit()) }
+        window.press(.down)
+        source.items = Array(voices.prefix(after))
+        window.settle()
+        window.press(.down, .enter)
+        #expect(choices.chosen == ["Voice 3"])
+        window.type("voice 2")
+        window.press(.enter)
+        #expect(choices.chosen.last == "Voice 2")
+    }
+
+    @Test func aSearchStaysWhenItsItemsBecomeFew() async {
+        let source = Source((1...9).map { item("Voice \($0)") }, selection: "Voice 1")
+        let window = open(source)
+        #expect(await focuses(window))
+        #expect(await window.edit())
+        window.type("voice")
+        source.items.removeLast()
+        window.settle()
+        window.type(" 4")
+        window.press(.enter)
+        #expect(choices.chosen == ["Voice 4"])
+        #expect(window.editor?.string == "voice 4")
+    }
+
+    /// ⏎ opens the list and chooses in it: held, it must not go on doing both in turn. ↓ goes on moving.
+    @Test func aHeldKeyChoosesOrClosesOnce() async {
+        let window = open(["Ash", "Birch", "Cedar", "Elm"], selection: "Ash")
+        #expect(await focuses(window))
+        window.hold(.down, repeats: 1)
+        window.hold(.enter, repeats: 3)
+        #expect(choices.chosen == ["Cedar"])
+        window.hold(.space, repeats: 3)
+        #expect(choices.chosen == ["Cedar", "Cedar"])
+        window.hold(.escape, repeats: 3)
+        #expect(choices.closed == 1)
+    }
+
+    /// The field's own keys, which open it. (Not through the field: its popover would show on the screen.)
+    @Test func aKeyThatIsHeldGoesDownOnce() async {
+        var downs: [KeyEquivalent] = []
+        let window = TypingWindow(Focusable().onKeyDown([.return, .downArrow]) {
+            downs.append($0)
+            return .handled
+        })
+        let beyond = Beyond()
+        window.window.nextResponder = beyond
+        defer { window.window.nextResponder = nil }
+        #expect(await focuses(window))
+        window.hold(.enter, repeats: 3)
+        #expect(downs == [.return])
+        window.hold(.down, repeats: 3)
+        #expect(downs == [.return, .downArrow])
+        #expect(beyond.keys == 0)   // a key nobody takes makes the Mac beep
+    }
+
+    /// VoiceOver hears where the keys took the highlight: ⏎ chooses nothing that wasn't spoken.
+    @Test func whatTheKeysHighlightIsSpoken() async {
+        let source = Source([item("a", "Ash", detail: "High"), item("b", "Birch"), item("c", "Cedar", detail: "Low")], selection: "a")
+        let window = open(source)
+        #expect(await focuses(window))
+        window.press(.down)
+        #expect(choices.said == ["Birch"])
+        window.type("c")
+        #expect(choices.said == ["Birch", "Cedar, Low"])
+    }
+
+    @Test func whatASearchHighlightsIsSpoken() async {
+        let trees = ["Ash", "Beech", "Birch", "Cedar", "Douglas fir", "Elm", "Fir", "Hazel", "Juniper", "Larch"]
+        let window = open(trees, selection: "Elm")
+        #expect(await focuses(window))
+        #expect(await window.edit())
+        #expect(choices.said.isEmpty)
+        window.type("fi")
+        #expect(choices.said == ["Douglas fir"])   // once, not at every letter
+        window.type("x")
+        #expect(choices.said == ["Douglas fir"])
+        window.press(.down)
+        #expect(choices.said == ["Douglas fir"])
+    }
+
+    @Test func theTickFollowsTheValue() async throws {
+        let source = Source([item("a", "Ash"), item("b", "Birch")], selection: "a")
+        let tree = AccessibilityTree(OpenList(source: source, choices: choices))
+        #expect(AccessibilityTree.isSelected(try #require(await tree.find("Ash"))))
+        source.selection = "b"
+        #expect(await eventually(within: 5) { tree.element("Birch").map(AccessibilityTree.isSelected) == true })
+        #expect(!AccessibilityTree.isSelected(try #require(tree.element("Ash"))))
+    }
+
     /// Pinyin in the search field: the arrow keys, ⏎ and esc choose among its characters, not in the list.
     @Test func anInputMethodKeepsItsKeys() async throws {
         let window = open((1...9).map { "声音\($0)" }, selection: "声音1")
@@ -406,8 +583,7 @@ private func item(_ value: String, _ title: String? = nil, detail: String? = nil
 
     @Test func voiceOverHearsTheRowsAndWhichOneIsChosen() async throws {
         let items = [item("a", "Ash", detail: "High", section: "Trees"), item("b", "Birch", section: "Trees", enabled: false)]
-        let tree = AccessibilityTree(MenuFieldPopover("Voice", list: MenuFieldList(items: items, selection: "a"), items: items, width: 200,
-                                                      choose: { _ in }, close: {}) { _ in EmptyView() })
+        let tree = AccessibilityTree(OpenList(source: Source(items, selection: "a"), choices: choices))
         let ash = try #require(await tree.find("Ash"))
         #expect(AccessibilityTree.value(ash) == "High")
         #expect(AccessibilityTree.isSelected(ash))
@@ -421,7 +597,8 @@ private func item(_ value: String, _ title: String? = nil, detail: String? = nil
     @Test func theAccessoryIsNotPartOfTheRow() async throws {
         let items = [item("a", "Ash"), item("b", "Birch", enabled: false)]
         var played: [String] = []
-        let tree = AccessibilityTree(MenuFieldPopover("Voice", list: MenuFieldList(items: items, selection: "a"), items: items, width: 200,
+        let tree = AccessibilityTree(MenuFieldPopover("Voice", list: MenuFieldList(items: items, selection: "a"), items: items,
+                                                      selection: "a", width: 200,
                                                       choose: { [choices] in choices.chosen.append($0) },
                                                       close: { [choices] in choices.closed += 1 }) { item in
             Button("Play \(item.title)") { played.append(item.value) }

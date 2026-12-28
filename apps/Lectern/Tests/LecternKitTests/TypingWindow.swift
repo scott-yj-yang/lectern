@@ -30,6 +30,11 @@ final class TypingWindow {
         for key in keys { send(key.characters, code: key.rawValue) }
     }
 
+    /// The key goes down, repeats while it is held, and comes up.
+    func hold(_ key: Key, repeats: Int) {
+        send(key.characters, code: key.rawValue, repeats: repeats)
+    }
+
     func type(_ text: String) {
         for character in text { send(String(character), code: 0) }
     }
@@ -52,11 +57,12 @@ final class TypingWindow {
         settle()
     }
 
-    private func send(_ characters: String, code: UInt16) {
-        for type in [NSEvent.EventType.keyDown, .keyUp] {
+    private func send(_ characters: String, code: UInt16, repeats: Int = 0) {
+        let downs = (0...repeats).map { (NSEvent.EventType.keyDown, $0 > 0) }
+        for (type, isRepeat) in downs + [(.keyUp, false)] {
             window.sendEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                               windowNumber: window.windowNumber, context: nil, characters: characters,
-                                              charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
+                                              charactersIgnoringModifiers: characters, isARepeat: isRepeat, keyCode: code)!)
         }
         settle()
     }

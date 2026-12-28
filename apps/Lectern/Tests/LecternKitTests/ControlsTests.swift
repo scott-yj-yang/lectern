@@ -192,6 +192,10 @@ private func items(_ values: [Int], disabled: Set<Int> = []) -> [ChoiceItem<Int>
         let tree = AccessibilityTree(Switches(model: model))
         #expect(await tree.find("About Read chapter titles") != nil)
         #expect(tree.count == 3)
+        // A row that is off still says what it is about.
+        let off = AccessibilityTree(Switches(model: model).disabled(true))
+        #expect(AccessibilityTree.isEnabled(try #require(await off.find("About Read chapter titles"))))
+        #expect(!AccessibilityTree.isEnabled(try #require(off.element("Read chapter titles"))))
         let plain = AccessibilityTree(InfoButton(text: "Drama 3 stays in memory."))
         #expect(await plain.find("More information") != nil)
     }

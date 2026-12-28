@@ -59,7 +59,9 @@ import Testing
 
     @Test(arguments: [StepFormat.seconds, .minutes, .points, .plain])
     func nonsenseIsNil(_ format: StepFormat) {
-        for text in ["", "  ", "abc", "s", "min", "1.2.3", "1,000.5", "5 apples", "s 5", "1 s 2 s", "nan", "inf", "1e3", "0x10", "--1", "٣"] {
+        let tooLarge = String(repeating: "9", count: 400)   // for a Double
+        for text in ["", "  ", "abc", "s", "min", "1.2.3", "1,000.5", "5 apples", "s 5", "1 s 2 s", "nan", "inf", "1e3", "0x10", "--1", "٣",
+                     tooLarge, "-" + tooLarge] {
             #expect(format.parse(text) == nil, "\(text)")
         }
     }
@@ -178,6 +180,92 @@ import Testing
         #expect(!afterHold)   // letting go after a hold adds nothing
         let next = hold.release()
         #expect(next)
+    }
+}
+
+/// A value whose binding holds a copy of it, as one built in a view's `body` from a record does.
+@MainActor @Observable private final class Copied {
+    var pause = 0.75
+    var writes: [Double] = []
+}
+
+@Suite @MainActor struct StepsWhileHeldTests {
+    private struct Held: View {
+        var model: Copied
+        @State private var hold = HoldRepeat()
+
+        var body: some View {
+            let now = model.pause
+            Color.clear.modifier(StepsWhileHeld(isPressed: .constant(true), hold: $hold) {
+                model.pause = now + 0.25
+                model.writes.append(now + 0.25)
+            })
+        }
+    }
+
+    /// Each step starts from the value as it is by then, not from the one the button was pressed at.
+    @Test func everyStepStartsFromTheLastOne() async {
+        let model = Copied()
+        let window = TypingWindow(Held(model: model))
+        #expect(await eventually { model.writes.count >= 4 })
+        #expect(model.writes.prefix(4) == [1, 1.25, 1.5, 1.75])
+        window.window.contentView = nil
+    }
+}
+
+@MainActor @Observable private final class Shelf {
+    var book = "A"
+    var pauses = ["A": 0.75, "B": 0.75]
+}
+
+/// A field that goes on to another book while something is half typed.
+@Suite @MainActor struct StepFieldSwitchTests {
+    private struct Page: View {
+        var shelf: Shelf
+        var hasID: Bool
+
+        var body: some View {
+            let field = StepField("Pause", value: Binding { shelf.pauses[shelf.book]! } set: { shelf.pauses[shelf.book] = $0 },
+                                  in: 0.2...3, step: 0.25, format: .seconds)
+            if hasID { field.id(shelf.book) } else { field }
+        }
+    }
+
+    private let shelf = Shelf()
+
+    /// Whether the other book's value is the same or not.
+    @Test(arguments: [0.75, 1.5])
+    func withAnIDNothingGoesAlong(_ other: Double) async {
+        shelf.pauses["B"] = other
+        let window = TypingWindow(Page(shelf: shelf, hasID: true))
+        #expect(await window.edit())
+        window.type("2")
+        shelf.book = "B"
+        window.settle()
+        window.leave()
+        #expect(shelf.pauses == ["A": 0.75, "B": other])
+    }
+
+    @Test func withoutAnIDAnotherValueDropsIt() async {
+        shelf.pauses["B"] = 1.5
+        let window = TypingWindow(Page(shelf: shelf, hasID: false))
+        #expect(await window.edit())
+        window.type("2")
+        shelf.book = "B"
+        window.settle()
+        window.leave()
+        #expect(shelf.pauses == ["A": 0.75, "B": 1.5])
+    }
+
+    @Test(arguments: [true, false])
+    func whatWasTypedStaysWithItsBookWhenTheFocusLeavesFirst(_ hasID: Bool) async {
+        let window = TypingWindow(Page(shelf: shelf, hasID: hasID))
+        #expect(await window.edit())
+        window.type("2")
+        window.leave()
+        shelf.book = "B"
+        window.settle()
+        #expect(shelf.pauses == ["A": 2, "B": 0.75])
     }
 }
 

@@ -767,11 +767,13 @@ private struct FieldsGallery: View {
         change(&list)
         return Group {
             if accessory {
-                MenuFieldPopover("Voice", list: list, items: items, width: 220, choose: { _ in }, close: {}) { _ in
+                MenuFieldPopover("Voice", list: list, items: items, selection: selection, width: 220, choose: { _ in }, close: {}) { _ in
                     Button("Play sample", systemImage: "play.fill") {}.buttonStyle(IconActionStyle(size: 28))
                 }
             } else {
-                MenuFieldPopover("Voice", list: list, items: items, width: 220, choose: { _ in }, close: {}) { _ in EmptyView() }
+                MenuFieldPopover("Voice", list: list, items: items, selection: selection, width: 220, choose: { _ in }, close: {}) { _ in
+                    EmptyView()
+                }
             }
         }
         .popoverLook()

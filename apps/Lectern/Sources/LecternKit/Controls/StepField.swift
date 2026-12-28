@@ -32,7 +32,7 @@ public enum StepFormat: Sendable, Equatable {
     public func parse(_ text: String) -> Double? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacing(",", with: ".")
         guard let typed = text.wholeMatch(of: /([+\-−]?)(.*)/) else { return nil }
-        guard let size = amount(String(typed.output.2)) else { return nil }
+        guard let size = amount(String(typed.output.2)), size.isFinite else { return nil }
         return typed.output.1.isEmpty || typed.output.1 == "+" ? size : -size
     }
 
@@ -132,8 +132,8 @@ struct HoldRepeat {
     }
 }
 
-/// Give it an `.id` where the same field goes on to show another thing's value (another book's): what is half typed must
-/// not go along.
+/// Give it an `.id` where the same field goes on to show another thing's value (another book's). What is half typed is
+/// dropped then; without one it would go along whenever both values are the same.
 public struct StepField: View {
     private static let height: CGFloat = 32
 
@@ -171,7 +171,6 @@ public struct StepField: View {
         .fixedSize()
         .onChange(of: isEditing) { if !isEditing { commit() } }
         .onChange(of: value) { draft = nil }
-        .onDisappear { commit() }
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(format.text(value))
@@ -243,7 +242,6 @@ private struct StepButton: View {
 
     @State private var hold = HoldRepeat()
     @State private var isPressed = false
-    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlPose) private var pose
 
     var body: some View {
@@ -251,22 +249,7 @@ private struct StepButton: View {
             .buttonStyle(StepStyle(height: height, isPressed: $isPressed))
             .environment(\.controlPose, isPosed ? ControlPose(hovered: pose.hovered, pressed: pose.pressed) : ControlPose())
             .focusable(false)   // the value is one stop for the keyboard; ↑ ↓ step in it
-            .task(id: isPressed) {
-                guard isPressed else { return }
-                hold.begin()
-                var repeats = 0
-                while (try? await Task.sleep(for: HoldRepeat.delay(after: repeats))) != nil {
-                    step()
-                    hold.repeated()
-                    repeats += 1
-                }
-            }
-            .onChange(of: isEnabled) {
-                guard !isEnabled else { return }
-                // Held to the end of the range: letting go is no click of a button that is off.
-                isPressed = false
-                hold.begin()
-            }
+            .modifier(StepsWhileHeld(isPressed: $isPressed, hold: $hold, step: step))
     }
 
     private struct StepStyle: ButtonStyle {
@@ -283,5 +266,38 @@ private struct StepButton: View {
             }
             .onChange(of: configuration.isPressed) { isPressed = configuration.isPressed }
         }
+    }
+}
+
+/// Steps again and again while a button is down.
+struct StepsWhileHeld: ViewModifier {
+    @Binding var isPressed: Bool
+    @Binding var hold: HoldRepeat
+    var step: () -> Void
+
+    /// The steps so far. Each is taken in an update of its own, by the `step` of that moment: the one from when the button
+    /// went down may only know the value as it was then.
+    @State private var steps = 0
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: isPressed) {
+                guard isPressed else { return }
+                hold.begin()
+                var repeats = 0
+                while (try? await Task.sleep(for: HoldRepeat.delay(after: repeats))) != nil {
+                    steps += 1
+                    hold.repeated()
+                    repeats += 1
+                }
+            }
+            .onChange(of: steps) { step() }
+            .onChange(of: isEnabled) {
+                guard !isEnabled else { return }
+                // Held to the end of the range: letting go is no click of a button that is off.
+                isPressed = false
+                hold.begin()
+            }
     }
 }

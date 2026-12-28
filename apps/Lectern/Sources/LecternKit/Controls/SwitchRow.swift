@@ -25,7 +25,8 @@ public struct SwitchRow: View {
             VStack(alignment: .leading, spacing: info == nil ? 2 : -3) {
                 HStack(spacing: 2) {
                     words(Text(title).font(.system(size: 13)))
-                    if let info { InfoButton(text: info, about: title) }
+                    // Also in a row that is off, when one wants to know why.
+                    if let info { InfoButton(text: info, about: title).environment(\.isEnabled, true) }
                 }
                 if let detail { words(Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary)) }
             }

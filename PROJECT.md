@@ -120,7 +120,8 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 | `…/Panel/` | menu bar panel: what is playing, cards, and the menu bar icon (`MenuBarIcon` draws a template image) |
 | `…/Controls/` | the Studio's own controls; every state is in the `controls-*` snapshots. `ActionStyles`: the button styles `PrimaryActionStyle`, `SecondaryActionStyle`, `IconActionStyle`, `PlayActionStyle` |
 | `…/Controls/ChoiceBar.swift`, `ChoiceCard.swift`, `TogglePill.swift`, `SwitchRow.swift`, `InfoButton.swift` | a segmented choice (← →; `ChoiceStep` is the pure part), large options with a line of detail (`choiceCards(_:)` goes round a group), a pill per on/off option, a row that switches, the ⓘ |
-| `…/Controls/MenuField.swift` | the pop-up button: a field and its list with sections, ticks and search. Pure: `MenuFieldModel` (sections, matches), `MenuFieldList` (the highlight, keys, typing), `MenuFieldMetrics` |
+| `…/Controls/MenuField.swift`, `MenuFieldModel.swift` | the pop-up button: a field and its list with sections, ticks and search. Pure, in the second file: `MenuFieldModel` (sections, matches), `MenuFieldList` (the highlight, keys, typing), `MenuFieldMetrics` |
+| `…/Controls/PopoverPress.swift` | a click on the button of an open popover closes it (`MenuField`, `InfoButton`) |
 | `…/Controls/StepField.swift` | − value +, typed or stepped. Pure: `StepFormat` (text and units), `StepScale` (steps, range), `HoldRepeat` (a held button) |
 | `…/Studio/` | Home, Rendering (queue + status), Library, Chapters, Tune (enriched text, timing), takes library, Render (chapter picker, plan), settings, commands |
 | `…/Studio/RenderingView.swift`, `QueueModel.swift` | the Rendering page: now rendering, System (GPU, memory, models), Up Next (reorder, hold), History; queue order, start/finish times, speed |
