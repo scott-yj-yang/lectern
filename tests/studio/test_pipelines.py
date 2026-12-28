@@ -692,6 +692,32 @@ def test_align_take_lets_runtime_control_errors_through(studio):
         services.align_take(take_id)
 
 
+def test_a_paragraph_without_letters_or_digits_is_not_sent_to_the_aligner(studio):
+    services, manager, tmp_path = studio
+    services.aligner = FakeAligner()
+    book = book_with(tmp_path, services.store)
+    book.sections[0].paragraphs[0].text = "* * *"
+    services.store.save_book(book)
+    take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 2}, PLAIN)
+    job = wait_done(manager, job.id)
+    assert job.status == "done", job.message
+    assert services.aligner.calls == [book.sections[0].paragraphs[1].text]
+
+
+def test_a_failed_align_while_narrating_logs_no_text(studio, caplog):
+    services, manager, tmp_path = studio
+    services.aligner = BrokenAligner(ImportError(f"cannot time {ZH_TAKE}"))
+    book = book_with(tmp_path, services.store)
+    book.sections[0].paragraphs[0].text = ZH_TAKE
+    services.store.save_book(book)
+    with caplog.at_level(logging.WARNING):
+        _take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 1}, PLAIN)
+        job = wait_done(manager, job.id)
+    assert job.status == "done", job.message
+    ours = [r.getMessage() for r in caplog.records if r.name.startswith("lectern.studio")]
+    assert any("ImportError" in m and "s01.p001#0" in m for m in ours) and not any("月亮" in m for m in ours)
+
+
 # ---- renders package in the background (2026-12-09-fast-packaging-design.md) --------------------
 
 def _hold_packaging(monkeypatch, name_prefix, *, fail_once=None):

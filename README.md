@@ -228,7 +228,7 @@ lectern studio render BOOK… --todo   render what is still to do, in several bo
 lectern studio jobs | job | queue    what's running and queued, with ETAs; reorder or hold the queue
 lectern studio wait | pause | resume | cancel    one job, several, a book's, or --all
 lectern studio outputs | takes | transcripts     where the audiobooks are; export takes and transcripts
-lectern studio align-takes           word timings for takes made before they existed
+lectern studio align-takes           word timings: takes from before they existed, Chinese takes before 27 Dec 2026
 lectern mcp                          the same, as an MCP server for AI agents
 lectern logs [-f] | doctor | contract-test | token [--show | --rotate]
 ```

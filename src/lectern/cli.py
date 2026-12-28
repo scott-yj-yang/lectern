@@ -632,9 +632,16 @@ def cmd_mcp(a) -> int:
 
 
 def takes_missing_words(takes: list[dict]) -> list[dict]:
-    """Finished takes with a segment that has no word timings (made before they existed)."""
-    return [t for t in takes if t.get("status") == "done" and t.get("segments")
-            and any(not seg.get("words") for seg in t["segments"])]
+    """Finished takes with a segment that needs word timings (made before they existed, or Chinese
+    the old mapper left empty), by the service's own rule. The answer doesn't say which mapper timed
+    a segment, so one under half timed by the current one is listed again (the service skips it)."""
+    from .studio.align import needs_timing
+
+    def untimed(seg: dict) -> bool:
+        words = [[w["start"], w["end"]] for w in seg.get("words") or []]
+        return needs_timing(seg.get("text") or "", {"word_times": words})
+
+    return [t for t in takes if t.get("status") == "done" and any(map(untimed, t.get("segments") or []))]
 
 
 def studio_align_takes(a) -> int:
@@ -656,12 +663,14 @@ def studio_align_takes(a) -> int:
         code, out = api("POST", f"/studio/takes/{take['id']}/align", {}, timeout=900)
         ok = code == 200
         words = sum(len(seg.get("words") or []) for seg in out.get("segments", [])) if ok else 0
-        if ok:
+        # The service answers even when the aligner couldn't run; a take with nothing timed has failed.
+        error = _err(out) if not ok else None if words else "no words could be timed (see `lectern logs`)"
+        if error is None:
             result["aligned"].append({"take_id": take["id"], "words": words})
         else:
-            result["failed"].append({"take_id": take["id"], "error": _err(out)})
+            result["failed"].append({"take_id": take["id"], "error": error})
         say(f"[{n}/{len(todo)}] {take['id']} {take['passage'].get('title', '')}: "
-            + (f"{words} words timed ({time.monotonic() - t0:.1f} s)" if ok else f"failed: {_err(out)}"))
+            + (f"{words} words timed ({time.monotonic() - t0:.1f} s)" if error is None else f"failed: {error}"))
     if a.json:
         studio_cli.emit(result)
     return 1 if result["failed"] else 0
@@ -731,7 +740,8 @@ def main(argv: list[str] | None = None) -> int:
     x.add_argument("--voice")
     x.add_argument("--direction")
     x.add_argument("--json", action="store_true")
-    x = ss.add_parser("align-takes", help="add word timings to takes made before they existed")
+    x = ss.add_parser("align-takes", help="add word timings to takes made before they existed, "
+                                          "and Chinese takes made before 27 December 2026")
     x.add_argument("--book", help="only this book's takes")
     x.add_argument("--json", action="store_true")
     sp = sub.add_parser("voices", help="make new narrator voices (Drama 3 seeds or Qwen descriptions), listen, keep them")

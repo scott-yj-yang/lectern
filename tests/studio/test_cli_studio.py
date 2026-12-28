@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from lectern import cli
 
 TEXT = "Few Yosemite visitors ever see snow avalanches. The descent took only about a minute."
@@ -65,14 +67,50 @@ def test_parse_paras():
     assert cli._parse_paras("3") == (3, 4)
 
 
+def _seg(text: str, *words: str) -> dict:
+    """A take segment as the service answers it, with `words` of `text` timed."""
+    return {"text": text, "words": [{"start": text.index(w), "end": text.index(w) + len(w), "t0": 0.0, "t1": 0.2}
+                                    for w in words]}
+
+
 def test_align_takes_picks_finished_takes_without_words():
     from lectern.cli import takes_missing_words
 
-    takes = [{"id": "a", "status": "done", "segments": [{"words": []}]},
-             {"id": "b", "status": "done", "segments": [{"words": [{"start": 0}]}]},
+    timed = _seg("Hello there.", "Hello", "there.")
+    takes = [{"id": "a", "status": "done", "segments": [_seg("Hello there.")]},
+             {"id": "b", "status": "done", "segments": [timed]},
              {"id": "c", "status": "running", "segments": []},
-             {"id": "d", "status": "done", "segments": [{"words": [{"start": 0}]}, {}]}]
+             {"id": "d", "status": "done", "segments": [timed, {"text": "More."}]}]
     assert [t["id"] for t in takes_missing_words(takes)] == ["a", "d"]
+
+
+def test_align_takes_decides_by_the_services_own_rule():
+    from lectern.cli import takes_missing_words
+
+    takes = [{"id": "sparse", "status": "done", "segments": [_seg("月亮升起来他说 Python", "Python"),
+                                                             _seg("她写了一页 Python", "Python")]},
+             {"id": "ornament", "status": "done", "segments": [_seg("Hello.", "Hello."), _seg("* * *"), _seg("……")]},
+             {"id": "half", "status": "done", "segments": [_seg("one two", "one")]}]
+    assert [t["id"] for t in takes_missing_words(takes)] == ["sparse"]
+
+
+@pytest.mark.parametrize("timed, code", [(False, 1), (True, 0)])
+def test_align_takes_fails_a_take_nothing_was_timed_in(monkeypatch, capsys, timed, code):
+    import json
+
+    take = {"id": "t_1", "status": "done", "passage": {"title": "Ch. 1"}, "segments": [_seg("Hello there.")]}
+    answer = {**take, "segments": [_seg("Hello there.", "Hello") if timed else _seg("Hello there.")]}
+
+    def api(method, path, body=None, timeout=30):
+        if path == "/studio/books":
+            return 200, {"books": [{"id": "b_x"}]}
+        return 200, {"takes": [take]} if method == "GET" else answer
+
+    monkeypatch.setattr(cli, "api", api)
+    assert cli.main(["studio", "align-takes", "--json"]) == code
+    out = json.loads(capsys.readouterr().out)
+    assert [t["take_id"] for t in out["aligned"]] == (["t_1"] if timed else [])
+    assert [t["take_id"] for t in out["failed"]] == ([] if timed else ["t_1"])
 
 
 def test_reingest_command(monkeypatch, capsys):

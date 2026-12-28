@@ -957,7 +957,7 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
         log.warning("unit %s attempt %d failed checks: %s", unit.key, attempts, problem or f"WER {wer}")
     _score, trimmed, sr, result, wer, problem, ok, gen_s, lead_s, heard, errors = best
     word_times = None
-    if align and services.aligner is not None and unit.plain_text.strip():
+    if align and services.aligner is not None and needs_timing(unit.plain_text, None):
         pcm = trimmed
         try:
             words = runtime.submit(f"studio:align:{unit.key}", lambda: services.aligner.align(pcm, sr, unit.plain_text, language),
@@ -966,7 +966,7 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
         except CancelledError:
             raise
         except Exception as exc:  # word timings are a nicety: the unit stands without them
-            log.warning("unit %s: no word timings (%s)", unit.key, exc)
+            log.warning("unit %s: no word timings (%s)", unit.key, type(exc).__name__)
     stem = unit.file_stem
     write_flac(units_dir / f"{stem}.flac", trimmed, sr)
     if result.last is not None:
