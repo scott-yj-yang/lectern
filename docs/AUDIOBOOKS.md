@@ -131,7 +131,7 @@ renders go first, between two paragraphs. The **Rendering** page (sidebar, with 
   Drag a row (or use the arrows, *Run Next*, *Remove*) to reorder; the running render always
   finishes first. Pause one render (*Paused by you*: it is skipped and has no times until you
   resume it) or the whole queue with **Pause Queue** — the paragraph being read finishes, then
-  nothing new starts until *Resume Queue*. The queue and its pause survive restarts. When you
+  nothing new starts until *Resume Queue*; takes and new voices are still made. The queue and its pause survive restarts. When you
   paused every render, the first one shows at the top with its **Resume** button and the page's
   button becomes **Resume All** (each render goes back in line where it was and picks up at the
   paragraph where it stopped).
@@ -311,7 +311,7 @@ pitch and pace:
 * One that said a word wrong, was too slow or too fast, or was clipped can't be kept. It is under *3 weren't usable*, with the
   reason.
 * **Cancel** stops the job; the voices made so far stay.
-* If making them breaks off, the page says how many were made. **Resume** makes the rest, **Dismiss** leaves it.
+* If making them breaks off, the page says how many were made. **Resume** makes the rest, **Dismiss** leaves it for good.
 
 New voices from before the last batch, and those made with `lectern voices`, stand under your voices as *New voices made
 earlier*, by language and pitch. **Discard all…** takes them off the list together; their recordings stay on the Studio.
@@ -748,7 +748,8 @@ the Studio's word counts and cue budget. Chinese sentences can touch without a s
 The LLM receives the original text, including its punctuation. A request that would exceed
 the model context loses its read-only lead-in first, then splits into smaller requests.
 Symbols are read in Chinese in a paragraph that is at least half Chinese (`±3` as 正负3, `37°C` as 37摄氏度, `10–20` as
-10到20). Greek letters, units, abbreviations and exponents are given to the voice as they are written.
+10到20, 长×宽 as 长乘以宽). The hyphen of `-10～5` is read as a minus before a unit such as 度 or after a word such as 夜里,
+not in names like 歼-20～30. Greek letters, units, abbreviations and exponents are given to the voice as they are written.
 Whisper checks Mandarin by character, ignoring punctuation and spaces. Word timing is by
 character too: the Studio highlights Chinese one character at a time (embedded Latin words
 whole). Chinese chapters rendered before this version are timed when first opened.

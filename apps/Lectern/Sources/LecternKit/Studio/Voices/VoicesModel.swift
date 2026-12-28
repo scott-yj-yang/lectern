@@ -9,7 +9,7 @@ public struct VoicesPageState: Equatable, Sendable {
     package var ticks = VoiceTicks()
     /// What is typed in Find a voice; gone with the page.
     package var query = ""
-    /// Jobs that broke off and that you are done with.
+    /// Jobs that broke off and that you are done with (`DismissedJobs`).
     var dismissedJobs: Set<String> = []
     public var sheet: VoiceSheet?
 

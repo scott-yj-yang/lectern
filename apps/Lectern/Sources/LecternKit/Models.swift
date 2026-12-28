@@ -526,9 +526,9 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
-    /// Paused or waiting because Zotero/OpenReader is being used.
+    /// Paused or waiting because Zotero/OpenReader is being used. With a message it was a voice's sample, not Zotero.
     public var isHeldForZotero: Bool {
-        (status == .paused || status == .waiting) && pauseReason == .zotero
+        (status == .paused || status == .waiting) && pauseReason == .zotero && message == nil
     }
 
     /// The last chapter whose audio is finished (for "Play ch. N").

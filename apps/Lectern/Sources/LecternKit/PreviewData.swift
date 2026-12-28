@@ -226,7 +226,7 @@ public enum PreviewData {
         var job = renderJob
         job.status = .paused
         job.pauseReason = .zotero
-        job.message = "Waiting for 60 s without Zotero requests"
+        job.message = nil   // the service sends one only for a voice's sample
         return job
     }()
 

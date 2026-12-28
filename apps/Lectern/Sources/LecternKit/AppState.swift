@@ -218,7 +218,7 @@ public final class AppState {
         }
     }
     /// Where `libraryView` is remembered (nil: in memory only; only the app passes the standard defaults, and a snapshot
-    /// run lets go of them: `keepLibraryViewInMemory`).
+    /// run lets go of them: `keepLibraryViewInMemory`), and `DismissedJobs`.
     @ObservationIgnored private(set) var libraryDefaults: UserDefaults?
     /// The cover-size slider is being dragged: `libraryView` is saved when the drag ends (`libraryCoverSizeEditing`),
     /// or at the first change that isn't the width.
@@ -378,8 +378,8 @@ public final class AppState {
     /// only in previews).
     /// `offlineBase`: where a remote client's downloads are stored (nil: no offline library; only the running app
     /// passes `OfflineStore.defaultBase`).
-    /// `defaults`: where the Library's view settings are remembered (nil: in memory only; only the running app passes
-    /// `.standard`, so no test or preview writes to this Mac's preferences).
+    /// `defaults`: where the Library's view settings and dismissed jobs are remembered (nil: in memory only; only the
+    /// running app passes `.standard`, so no test or preview writes to this Mac's preferences).
     public init(client: APIClient = APIClient(), preview: Bool = false, gpuSource: (any GPUUtilizationSource)? = nil,
                 gpuHistory: [Double] = [], readerMemory: ReaderMemory? = nil,
                 remoteKeyStore: RemoteKeyStore = .standard, offlineBase: URL? = nil, defaults: UserDefaults? = nil) {
@@ -391,6 +391,7 @@ public final class AppState {
                               history: gpuHistory)
         self.readerMemory = readerMemory ?? ReaderMemory(defaults: preview ? nil : .standard)
         self.libraryDefaults = defaults
+        voicesPage.dismissedJobs = DismissedJobs.load(defaults, at: client.baseURL)
         let view = LibraryViewSettings.load(defaults)
         libraryView = view
         libraryQuery = LibraryQuery(sort: view.sort)
@@ -447,6 +448,7 @@ public final class AppState {
         voiceLibrary = nil
         voiceLibraryProblem = nil
         voicesPage = VoicesPageState()
+        voicesPage.dismissedJobs = DismissedJobs.load(libraryDefaults, at: client.baseURL)
         choosingLiveVoice = nil
         voiceRefreshTask?.cancel()
         voiceRefreshTask = nil
@@ -753,6 +755,7 @@ public final class AppState {
             // The list wins over what was kept from before a reconnect (jobs may have finished, been
             // cancelled or re-saved while the app wasn't listening).
             for job in list where !deletedJobs.contains(job.id) { jobs[job.id] = job }
+            keepDismissals(for: list)
             jobsLoaded = true
             failedReads[.jobs] = nil
             jobsToRetry = false
@@ -1307,6 +1310,7 @@ public final class AppState {
     /// A sheet or a question is open over the Studio's pages: what ends on its own meanwhile leaves the page behind it as it is.
     private var showsSheet: Bool {
         styleEdit != nil || queueSheetBookIDs != nil || tagSheet != nil || browsing != nil || deletingBookIDs != nil
+            || voicesPage.sheet != nil
     }
 
     /// Imports a book and shows it, unless a sheet is open.

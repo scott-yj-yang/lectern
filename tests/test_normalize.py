@@ -106,8 +106,16 @@ def test_plain_text_unchanged():
     ("气温−5～−3°C，夜里-10～-5度，从2～-1度", "气温负5到负3摄氏度，夜里负10到负5度，从2到负1度"),
     ("温度降到-5度，最低为-10度", "温度降到负5度，最低为负10度"),
     ("极限是−∞，也就是-∞", "极限是负无穷大，也就是负无穷大"),
-    # × is a times sign beside a number, a letter or a bracket, else it is as written: a cross, or a name left out
-    ("长×宽×高，某×先生，答错画×", "长×宽×高，某×先生，答错画×"),
+    # after a word the hyphen of a range is a minus only when the range is of something that can be below zero
+    ("歼-20～30架，见图-3～5，第-1～3层，周一-3～5点", "歼-20到30架，见图-3到5，第-1到3层，周一-3到5点"),
+    ("误差-5%～3%，电位-70～30 mV，水温-2～4℃，湖面-3.5～0.5度", "误差负5%到3%，电位负70到30 mV，水温负2到4摄氏度，湖面负3.5到0.5度"),
+    ("冷库-5°C～3，下午-3～5点", "冷库负5摄氏度到3，下午-3到5点"),
+    ("夜里-10～5，白天0～8，山顶-20～3，昨晚 -4～2", "夜里负10到5，白天0到8，山顶负20到3，昨晚 负4到2"),
+    # × is a times sign beside a number, a letter or a bracket, and between measures or Chinese numerals, else it is as
+    # written: a cross, or a name left out
+    ("长×宽×高，某×先生，答错画×", "长乘以宽乘以高，某×先生，答错画×"),
+    ("面积等于长 × 宽，两×三，速度×时间，底×高÷二", "面积等于长 乘以 宽，两乘以三，速度乘以时间，底乘以高除以二"),
+    ("他住在十×路，张×三，高×先生", "他住在十×路，张×三，高×先生"),
     ("面积是3×高，体积是(甲)×2，写作a×b", "面积是3乘以高，体积是(甲)乘以2，写作a乘以b"),
 ])
 def test_chinese_text_gets_chinese_readings(src, expected):

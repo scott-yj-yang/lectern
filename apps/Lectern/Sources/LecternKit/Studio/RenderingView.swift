@@ -203,7 +203,7 @@ private struct NowRenderingCard: View {
         case .extract?: return "Reading the book"
         case .enrich?: return "Adding delivery cues (LLM)"
         case .package?: return "Packaging chapter files and the .m4b"
-        default: return job.status == .queued ? "Starts when the render before it finishes" : (job.phase?.title ?? "")
+        default: return job.status == .queued ? QueueText.starts(job, after: state.currentJob, held: held) : (job.phase?.title ?? "")
         }
     }
 
@@ -227,8 +227,8 @@ private struct NowRenderingCard: View {
     }
 
     private func stateIcon(_ job: JobSummary) -> String {
+        if job.isHeldForZotero { return "book.pages" }
         switch (job.status, job.pauseReason) {
-        case (_, .zotero?): return "book.pages"
         case (.failed, _): return "exclamationmark.triangle.fill"
         case (_, .llmUnavailable?), (_, .memory?): return "exclamationmark.triangle.fill"
         case (.waiting, _): return "hourglass"

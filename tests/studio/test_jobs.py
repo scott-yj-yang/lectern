@@ -601,8 +601,9 @@ def test_a_render_steps_aside_for_voices_and_says_so(tmp_path):
         render = m.submit("render", "b_1", {"settings": {}})
         assert wait_for(lambda: len(log) >= 2)
         voices = m.submit("voices", None, {})
-        assert wait_for(lambda: m.job(render.id).status == "paused")
-        assert (m.job(render.id).pause_reason, m.job(render.id).events[-1]["text"]) == ("take", "Paused while new voices are made")
+        assert wait_for(lambda: m.job(voices.id).status == "running")
+        assert (m.job(render.id).status, m.job(render.id).pause_reason) == ("paused", "take")
+        assert m.job(render.id).events[-1]["text"] == "Paused while new voices are made"
         assert m.active().id == voices.id
         gate.set()
         assert wait_for(lambda: m.job(render.id).status == "done")
@@ -641,6 +642,74 @@ def test_a_held_queue_doesnt_hold_voices(tmp_path):
             m.reorder([other.id])                                        # not in the render queue
     finally:
         m.stop()
+
+
+def test_pausing_the_queue_while_voices_are_made_stops_the_render_that_waits_for_them(tmp_path):
+    """Else it would say that voices are being made long after they were."""
+    gate = threading.Event()
+    m = manager(tmp_path, {"render": FakePipeline(n=20, delay=0.01), "voices": FakePipeline(n=1, block=gate, name="v")})
+    try:
+        render = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(render.id).status == "running")
+        voices = m.submit("voices", None, {})
+        assert wait_for(lambda: m.job(voices.id).status == "running")
+        assert m.job(render.id).message == "Paused while new voices are made"
+        live = m.subscribe()
+        m.hold()
+        assert m.job(voices.id).status == "running"
+        assert "held" in [e["pause_reason"] for e in list(live.queue) if e["id"] == render.id]
+        gate.set()
+        assert wait_for(lambda: m.job(voices.id).status == "done")
+        job = m.job(render.id)
+        assert (job.status, job.pause_reason, job.message) == ("queued", "held", None)
+        m.release()
+        assert wait_for(lambda: m.job(render.id).status == "done")
+    finally:
+        gate.set()
+        m.stop()
+
+
+def test_a_render_that_stepped_aside_says_what_goes_first_now(tmp_path):
+    """First a sample in Tune, then the voices asked for meanwhile, then a render put before it."""
+    take, voices, other = threading.Event(), threading.Event(), threading.Event()
+    m = manager(tmp_path, {"render": FakePipeline(n=20, delay=0.01), "take": FakePipeline(n=1, block=take, name="t"),
+                           "voices": FakePipeline(n=1, block=voices, name="v")})
+    render = m.submit("render", "b_1", {"settings": {}})
+
+    def says():
+        job = m.job(render.id)
+        return job.status, job.pause_reason, job.message
+    try:
+        assert wait_for(lambda: m.job(render.id).status == "running")
+        m.submit("take", "b_1", {})
+        assert wait_for(lambda: says() == ("paused", "take", None))          # the app's own words are for a sample
+        m.submit("voices", None, {})
+        live = m.subscribe()
+        take.set()
+        assert wait_for(lambda: says() == ("paused", "take", "Paused while new voices are made"))
+        assert wait_for(lambda: any(e["id"] == render.id and e["message"] for e in list(live.queue)))
+        m.pipelines["render"] = FakePipeline(n=1, block=other)
+        first = m.submit("render", "b_2", {"settings": {}})
+        m.reorder([first.id])
+        voices.set()
+        assert wait_for(lambda: m.job(first.id).status == "running")
+        assert says() == ("queued", None, None)
+        other.set()
+        assert wait_for(lambda: m.job(render.id).status == "done")
+    finally:
+        for event in (take, voices, other):
+            event.set()
+        m.stop()
+
+
+def test_after_a_crash_a_job_no_longer_says_what_it_waited_for(tmp_path):
+    store = Store(tmp_path / "studio")
+    waited = JobRecord(id="j_1", kind="render", book_id="b_1", payload={}, status="waiting", pause_reason="zotero",
+                       message="Paused for a voice's sample; goes on after a quiet minute")
+    store.write_json("jobs/j_1/state.json", waited.to_state())
+    settings = type("S", (), {"studio": {}})()
+    job = JobManager(store, FakeRuntime(), settings, FakeLLM(), {}, keep_awake=False).job("j_1")
+    assert (job.status, job.pause_reason, job.message) == ("queued", None, None)
 
 
 def test_a_job_can_say_what_it_counts_before_it_starts(tmp_path):

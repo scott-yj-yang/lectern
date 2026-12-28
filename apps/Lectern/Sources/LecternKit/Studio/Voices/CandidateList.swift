@@ -163,7 +163,7 @@ private struct FailedVoicesRow: View {
             Button("Resume") { Task { await state.resume(job) } }
                 .buttonStyle(SecondaryActionStyle())
                 .accessibilityLabel("Resume making voices")
-            Button("Dismiss") { state.voicesPage.dismissedJobs.insert(job.id) }
+            Button("Dismiss") { state.dismiss(job) }
                 .buttonStyle(SecondaryActionStyle())
         }
         .styleCardSurface()

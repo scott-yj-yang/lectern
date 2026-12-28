@@ -64,6 +64,22 @@ struct VoicesModelTests {
         #expect(try words("null") == "Waiting for a quiet minute in Zotero")
     }
 
+    @Test func whatTheNextRenderWaitsFor() {
+        let next = PreviewData.sierraJob
+        func words(_ kind: JobKind, _ status: JobStatus = .running, held: Bool = false) -> String {
+            var now = PreviewData.voicesJob
+            (now.kind, now.status, now.pauseReason) = (kind, status, status == .paused ? .user : nil)
+            return QueueText.starts(next, after: now, held: held)
+        }
+        #expect(words(.voices) == "Starts once the new voices are made")
+        #expect(words(.take) == "Starts after the sample take")
+        #expect(words(.align) == "Starts once a chapter is timed for the reader")
+        #expect(words(.render) == "Starts when the render before it finishes")
+        #expect(words(.voices, .paused) == "Starts in a moment")   // by you: it goes first only once you resume it
+        #expect(words(.voices, held: true) == "Not started yet")
+        #expect(QueueText.starts(next, after: next, held: false) == "Starts in a moment")
+    }
+
     @Test func whyAVoiceStays() {
         #expect(VoiceText.reasonsToStay(Self.voice()).isEmpty)
         #expect(VoiceText.removal.contains("Zotero"))   // it stops reading with a voice that is gone, and nothing here knows which it has
@@ -559,6 +575,92 @@ struct VoicesPageTests {
         state.jobs[next.id] = nil
         try press(await tree.find("Dismiss"))
         #expect(await eventually { tree.element("Resume making voices") == nil })
+    }
+
+    /// The Rendering page: a render that comes after them says so, and new voices are no render, with no settings of one.
+    @Test func theQueueWhileVoicesAreMade() async {
+        let state = PreviewData.appState(), making = PreviewData.voicesJob
+        var render = PreviewData.renderJob
+        (render.status, render.pauseReason, render.message) = (.paused, .take, "Paused while new voices are made")
+        state.jobs[making.id] = making
+        state.jobs[render.id] = render
+        state.status?.job = making
+        #expect(StyleStripModel.parts(making, voiceName: { $0 }, compact: false).isEmpty)
+        #expect(!RenderQueue.derived(from: Array(state.jobs.values)).jobs.contains { $0.id == making.id })
+        #expect(RenderHistory.entries([making]).isEmpty)
+        let tree = AccessibilityTree(RenderingView().environment(state), width: 1000, height: 1400)
+        #expect(await eventually { tree.says("Paused while new voices are made") })
+        #expect(!tree.says("New voices") && !tree.says("Voice 4 of 9"))
+        // One that hasn't begun has no render before it either.
+        (render.status, render.pauseReason, render.message, render.current) = (.queued, nil, nil, nil)
+        render.phase = nil
+        state.jobs[render.id] = render
+        #expect(await eventually { tree.says("Starts once the new voices are made") })
+    }
+
+    /// Dismiss is for good, also once the app is opened again or has been at another Studio.
+    @Test func aDismissedJobStaysDismissed() {
+        var broken = PreviewData.voicesJob
+        broken.status = .failed
+        withTestDefaults { defaults in
+            @MainActor func open(_ address: String = "http://127.0.0.1:8000") -> AppState {
+                let state = AppState(client: Self.client(address), gpuSource: FixedGPUSource(values: []),
+                                     readerMemory: ReaderMemory(defaults: nil), defaults: defaults)
+                state.jobs[broken.id] = broken
+                return state
+            }
+            let state = open()
+            #expect(state.failedVoicesJob == broken)
+            state.dismiss(broken)
+            #expect(state.failedVoicesJob == nil)
+            let again = open()
+            #expect(again.failedVoicesJob == nil)
+            // Another Studio has jobs of its own; back at this one nothing has changed.
+            again.adopt(Self.client("http://127.0.0.1:8001"))
+            again.jobs[broken.id] = broken
+            #expect(again.failedVoicesJob == broken)
+            again.keepDismissals(for: [broken])
+            again.adopt(Self.client("http://127.0.0.1:8000"))
+            again.jobs[broken.id] = broken
+            #expect(again.failedVoicesJob == nil)
+            // Resumed (from another Mac, say) it is no longer over. When it breaks off again, it says so.
+            var resumed = broken
+            resumed.status = .running
+            again.merge(resumed)
+            again.merge(broken)
+            #expect(again.failedVoicesJob == broken && open().failedVoicesJob == broken)
+            // One the Studio no longer lists isn't kept in mind.
+            again.dismiss(broken)
+            again.keepDismissals(for: [])
+            #expect(open().failedVoicesJob == broken)
+        }
+    }
+
+    /// The jobs read at the start say which ones are still there.
+    @Test func theJobsReadAtTheStartKeepOrDropADismissal() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/jobs", json: #"{"jobs":[{"id":"j_1","kind":"voices","status":"failed","created_at":1}]}"#)
+        let state = AppState(client: localClient(server), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
+        state.voicesPage.dismissedJobs = ["j_0", "j_1"]
+        await state.loadStudioData()
+        #expect(state.voicesPage.dismissedJobs == ["j_1"] && state.jobs["j_1"] != nil && state.failedVoicesJob == nil)
+    }
+
+    private static func client(_ address: String) -> APIClient {
+        APIClient(baseURL: URL(string: address)!, tokenURL: URL(fileURLWithPath: "/nonexistent"), transport: { _ in throw URLError(.cannotConnectToHost) })
+    }
+
+    /// What is typed in New voices… would be gone with the page: an import that ends doesn't open its book over it.
+    @Test func anImportLeavesTheSheetOpen() async {
+        let server = StubServer()
+        await server.on("POST /studio/books", json: #"{"id":"b_new","title":"New","author":"","sections":[]}"#)
+        let state = AppState(client: localClient(server), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
+        state.goVoices(making: .chinese)
+        await state.importBook(at: URL(fileURLWithPath: "/tmp/new.epub"))
+        #expect(state.book(id: "b_new") != nil && state.page == .voices && state.voicesPage.sheet == .new(.chinese))
+        state.voicesPage.sheet = nil
+        await state.importBook(at: URL(fileURLWithPath: "/tmp/new.epub"))
+        #expect(state.page == .book && state.selectedBookID == "b_new")
     }
 
     /// The menu bar panel shows whatever job runs: new voices are no book, and have no chapter to play.

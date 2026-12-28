@@ -37,7 +37,7 @@ from .checks import compare, speech_failed, word_error_rate
 from .cues import Cue, Palette, escape_book_text, load_palette, normalize_protected, render_tts_text
 from .enrich import Enricher, cue_density, make_windows
 from .packaging import PackagePool
-from .jobs import TERMINAL, WAITS_FOR, JobContext, JobRecord, Step, StepInterrupted
+from .jobs import TERMINAL, JobContext, JobRecord, Step, StepInterrupted
 from .synth import Turn
 from .textmodel import WORDS_PER_MINUTE, Paragraph, Section
 from .textmodel import sentence_spans as _sentence_spans
@@ -676,13 +676,11 @@ class StudioServices:
         state = {"job_id": job.id, "progress": float(ch.get("progress", 0.0)), "position": position}
         if job.status in ("running", "waiting"):
             if ch.get("status") == "running":
-                msg = "Waiting while you read in Zotero" if job.status == "waiting" else None
+                msg = (job.message or "Waiting while you read in Zotero") if job.status == "waiting" else None
                 return {**state, "state": "rendering", "message": msg}
             return {**state, "state": "queued", "message": "Up next in this render"}
         if job.status == "paused":
-            first = self.manager.active()
-            reasons = {"user": "Paused", "held": "Queue paused",
-                       "take": WAITS_FOR.get(first.kind if first is not None else "", "Paused while a sample is made")}
+            reasons = {"user": "Paused", "held": "Queue paused", "take": job.message or "Paused while a sample is made"}
             return {**state, "state": "paused", "message": reasons.get(job.pause_reason or "", job.message or "Paused")}
         held = job.pause_reason == "held" or self.manager.held
         return {**state, "state": "queued", "message": "Queue paused" if held else None}

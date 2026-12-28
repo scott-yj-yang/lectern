@@ -271,6 +271,18 @@ public enum QueueText {
         return parts.joined(separator: " · ")
     }
 
+    /// Under the render that is next, and hasn't begun: what it comes after. `now`: the job the Studio is at.
+    static func starts(_ job: JobSummary, after now: JobSummary?, held: Bool) -> String {
+        if held { return "Not started yet" }
+        guard let now, now.id != job.id, now.isUnderWay else { return "Starts in a moment" }
+        switch now.kind {
+        case .voices: return "Starts once the new voices are made"
+        case .take: return "Starts after the sample take"
+        case .align: return "Starts once a chapter is timed for the reader"
+        default: return "Starts when the render before it finishes"
+        }
+    }
+
     /// The Rendering page's subtitle: "3 renders · queue finishes ≈ Tue 9:40 PM".
     public static func summary(_ queue: RenderQueue?, now: Date = Date(), calendar: Calendar = .current,
                                locale: Locale = .current) -> String {

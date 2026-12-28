@@ -196,7 +196,7 @@ class JobManager:
             job = JobRecord.from_state(state)
             if job.status in ("running", "waiting"):
                 if job.kind in RESUMABLE_KINDS:
-                    job.status, job.pause_reason = "queued", None
+                    job.status, job.pause_reason, job.message = "queued", None, None   # `message`: what it waited for
                     job.events.append({"at": time.time(), "text": "Resumed after a restart"})
                 else:
                     job.status, job.pause_reason, job.message = "paused", "user", "Interrupted by a restart"
@@ -299,11 +299,17 @@ class JobManager:
         return self.queue_order()
 
     def hold(self) -> None:
-        """Pause the queue: the running render stops after its current paragraph; takes still run."""
+        """Pause the queue: the running render stops after its current paragraph; takes still run. One that stepped aside
+        for another job is stopped already, and no longer waits for that."""
         with self._cv:
             self._held = True
             self.store.write_json("queue.json", {"held": True})
+            stopped = [j for j in self._stepped_aside() if j.kind in QUEUE_KINDS]
+            for job in stopped:
+                job.status, job.pause_reason, job.message = "queued", "held", None
+                self._write(job)
             self._cv.notify_all()
+        self._publish(*stopped)
 
     def release(self) -> None:
         with self._cv:
@@ -409,6 +415,20 @@ class JobManager:
         return [j for j in self._jobs.values() if not j.cancel_requested and not j.user_paused
                 and not (self._held and j.kind in QUEUE_KINDS)
                 and (j.status == "queued" or (j.status == "paused" and j.pause_reason == "take"))]
+
+    def _stepped_aside(self) -> list[JobRecord]:
+        return [j for j in self._jobs.values() if j.status == "paused" and j.pause_reason == "take"]
+
+    def _tell_who_waits(self, first: JobRecord) -> None:
+        """The jobs that stepped aside say for which job: after a sample, new voices may go before them too. Behind another
+        render they wait their turn."""
+        now = ("queued", None, None) if first.kind in QUEUE_KINDS else ("paused", "take", WAITS_FOR.get(first.kind))
+        with self._cv:
+            changed = [j for j in self._stepped_aside() if j is not first and (j.status, j.pause_reason, j.message) != now]
+            for job in changed:
+                job.status, job.pause_reason, job.message = now
+                self._write(job)
+        self._publish(*changed)
 
     def _pick(self) -> JobRecord | None:
         runnable = self._runnable()
@@ -567,6 +587,7 @@ class JobManager:
                 self._active = job.id
             self._set_awake(True)
             try:
+                self._tell_who_waits(job)
                 self._run_job(job)
             finally:
                 with self._cv:

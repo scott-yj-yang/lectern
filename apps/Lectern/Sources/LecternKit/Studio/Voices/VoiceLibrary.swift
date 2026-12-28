@@ -370,6 +370,7 @@ extension AppState {
 
     /// A job that makes voices moved on. Each voice it counts is stored, so it is listed at once.
     func voicesJobChanged(_ job: JobSummary, from previous: JobSummary?) {
+        if job.status != .failed { undismiss([job.id]) }
         if job.status == .failed, previous?.status.isActive == true {
             alert = "Making voices stopped with an error\(VoiceText.made(job)). You can resume it on the Voices page."
         }

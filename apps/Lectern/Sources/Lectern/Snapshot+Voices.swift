@@ -28,6 +28,17 @@ extension Snapshot {
         await sheetShot(of: window, to: dir.appendingPathComponent("voices-new-\(suffix).png"))
         state.voicesPage.sheet = nil
         await sheetCloses(on: window)
+        // Rendering meanwhile: the render has stepped aside.
+        let (jobs, status) = (state.jobs, state.status)
+        state.status?.job = PreviewData.voicesJob
+        for job in jobs.values where job.kind == .render && job.status == .running {
+            state.jobs[job.id]?.status = .paused
+            state.jobs[job.id]?.pauseReason = .take
+            state.jobs[job.id]?.message = "Paused while new voices are made"
+        }
+        state.goRendering()
+        await shot("voices-rendering", 1.2)
+        (state.jobs, state.status) = (jobs, status)
         state.jobs[PreviewData.voicesJob.id] = nil
         state.voicesPage = VoicesPageState()
         state.page = page
@@ -67,6 +78,7 @@ extension Snapshot {
         making.jobs = [PreviewData.voicesJob.id: PreviewData.voicesJob]
         making.status?.job = PreviewData.voicesJob
         host(PanelView().environment(making), to: dir.appendingPathComponent("voices-panel-\(suffix).png"))
+        host(ServiceDetails().environment(making), to: dir.appendingPathComponent("voices-service-\(suffix).png"))
         // A search with a batch under way: what it finds comes first.
         many.jobs[PreviewData.voicesJob.id] = PreviewData.voicesJob
         many.voicesPage.query = "Linden"
