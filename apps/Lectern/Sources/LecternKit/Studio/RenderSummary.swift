@@ -66,6 +66,15 @@ extension RenderSentence {
     }
 }
 
+extension RenderSentence {
+    /// The Studio was lost while `books` were being added: "1 of 3 books was added. Add the rest once the Studio answers."
+    static func cutShort(added: Int, of books: Int, remote: Bool) -> String {
+        let back = remote ? "once the Studio answers" : "once the service is running"
+        guard added > 0 else { return "\(books == 1 ? "The book wasn't" : "None of the \(books) books was") added. Try again \(back)." }
+        return "\(added) of \(books) books \(added == 1 ? "was" : "were") added. Add the rest \(back)."
+    }
+}
+
 /// What the button does, and says.
 public enum RenderAction: Equatable, Sendable {
     /// The style's voice is gone: opens the style editor.

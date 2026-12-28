@@ -263,7 +263,7 @@ public final class AppState {
     @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio, document: ReaderDocument)? { didSet { staleRender = nil } }
     /// The chapter loaded, once the Studio was seen to have another render of it: a stream then has no more than its buffer,
     /// and a file is the old one. Its reload is on its way, or comes when it is to play again (`reloadToPlay`): it was
-    /// called off, or nothing played.
+    /// called off, nobody answered, or nothing played.
     @ObservationIgnored var staleRender: (document: ReaderDocument, isReloading: Bool)?
     /// At a chapter's end, go on into the next one (the reader's ⋯ menu; saved in `readerMemory`).
     public internal(set) var readerContinues = true
@@ -1831,24 +1831,27 @@ public final class AppState {
     }
 
     /// Queues one render per request (Add to Render Queue), each with its sections spelled out; none of them on another
-    /// Studio connected meanwhile. Returns how many were queued.
+    /// Studio connected meanwhile, and nothing more once the Studio is out of reach: each would wait for an answer in turn.
+    /// Returns the books queued, and whether the Studio was lost with others still to add.
     @discardableResult
-    public func queueRenders(_ requests: [RenderRequest]) async -> Int {
+    public func queueRenders(_ requests: [RenderRequest]) async -> (queued: [String], isCutShort: Bool) {
         let generation = connectionGeneration
-        var queued = 0
-        for r in requests where generation == connectionGeneration && !r.sections.isEmpty {
+        let wanted = requests.filter { !$0.sections.isEmpty }
+        var queued: [String] = []
+        for r in wanted where generation == connectionGeneration {
             do {
                 merge(try await fromService { try await $0.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake) })
                 renderSelections[r.bookID] = nil
                 renderChoosing.remove(r.bookID)
-                queued += 1
+                queued.append(r.bookID)
                 await reloadBook(id: r.bookID)
             } catch {
                 report(error)
             }
+            if case .unreachable = connection { return (queued, queued.count < wanted.count) }
         }
         await refreshQueue()
-        return queued
+        return (queued, false)
     }
 
     // MARK: - Queue
