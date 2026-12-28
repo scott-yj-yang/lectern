@@ -349,14 +349,17 @@ struct DecodingTests {
         #expect(abs(job.progress - 2.0 / 12) < 0.001 && job.status == .running && job.etaS == nil && job.settings == nil)
     }
 
-    @Test func theMandarinDefaultVoiceIsEmptyWhenTheServiceHasNone() throws {
-        #expect(try decodeFixture(StudioPrefs.self, "settings").defaultVoiceChinese == "")
+    /// The settings fixture is a service's from before it.
+    @Test func theMandarinDefaultVoiceIsNilWhereTheServiceDoesNotKnowIt() throws {
+        #expect(try decodeFixture(StudioPrefs.self, "settings").defaultVoiceChinese == nil)
         var fields = try #require(JSONSerialization.jsonObject(with: fixture("settings")) as? [String: Any])
         fields["default_voice_chinese"] = "drama3-zh-d3000"
         let prefs = try StudioJSON.decode(StudioPrefs.self, from: JSONSerialization.data(withJSONObject: fields))
         #expect(prefs.defaultVoiceChinese == "drama3-zh-d3000" && prefs.defaultVoice == "drama3-narrator")
-        fields["default_voice_chinese"] = NSNull()
-        #expect(try StudioJSON.decode(StudioPrefs.self, from: JSONSerialization.data(withJSONObject: fields)).defaultVoiceChinese == "")
+        for (value, read) in [("" as Any, String?.some("")), (NSNull(), nil)] {   // none chosen
+            fields["default_voice_chinese"] = value
+            #expect(try StudioJSON.decode(StudioPrefs.self, from: JSONSerialization.data(withJSONObject: fields)).defaultVoiceChinese == read)
+        }
     }
 
     @Test func styleSettingsEncodeSnakeCaseWithExplicitNull() throws {

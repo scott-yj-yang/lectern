@@ -322,8 +322,10 @@ struct VoicesModelTests {
         }
         #expect(voice(.chinese, prefs) == "drama3-linden")
         #expect(voice(.english, prefs) == prefs.defaultVoice)
-        prefs.defaultVoiceChinese = ""   // none chosen, or a service from before it
-        #expect(voice(.chinese, prefs) == prefs.defaultVoice)
+        for none in ["", nil] {   // none chosen, or a service from before it
+            prefs.defaultVoiceChinese = none
+            #expect(voice(.chinese, prefs) == prefs.defaultVoice)
+        }
         #expect(voice(.chinese, nil) == StyleSettings.defaultVoice)
     }
 }

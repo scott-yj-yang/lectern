@@ -292,6 +292,7 @@ The pitch is measured from the voice's recording and says nothing else about it:
   chapter stays paused), *Use as the default for English* or *Mandarin*, *Rename…* and *Remove…*. A default reads the books
   in its language that have no voice yet. Lectern tells the language from a book's text, not from its tag; every text
   that isn't Chinese counts as English here, and without a default for Mandarin, Chinese books get the English one.
+  *Settings › Voice and quality* has the same two, and there a default for Mandarin can be taken back.
 * **Remove…** works for voices added on this Mac, not for those that come with Lectern. It is off while the voice is a
   default, or while a render or take that isn't finished, or a failed render, uses it; the menu says which. The recording is
   set aside, not deleted. If Zotero reads with the voice, choose another one there first: with a voice that is gone it stops
@@ -831,7 +832,7 @@ row goes back to its old value and says why.
 
 | Category | Rows |
 |---|---|
-| **Voice and quality** | *Default voice* (reads a book until you choose another for it), *Check every paragraph with Whisper* (redoes a paragraph once if words are missing or wrong), *LLM for cues* (its LM Studio key) |
+| **Voice and quality** | *Default voice* (reads a book until you choose another for it), *Default voice for Mandarin* (the same for a book in Chinese; *Same as the default voice* when it has none of its own), *Check every paragraph with Whisper* (redoes a paragraph once if words are missing or wrong), *LLM for cues* (its LM Studio key) |
 | **Library** | *Audiobooks folder*, *Let other Macs browse this folder* ([Browse on Studio](#browse-on-studio)); for [Apple Books](#books-from-apple-books): *Find books in Apple Books*, *Folder*, *Last scan*, *Removed books* |
 | **Performance** | *Wait before narrating* and *Wait before loading the LLM* ([how long Zotero must be quiet](#zotero-always-goes-first)), *Unload Drama 3 when idle* (also in the menu bar panel) |
 | **Connection** | *This Mac* (*Service address*) or *Another Mac* (*Studio address*, *Remote key*), and the *Status*. Nothing changes until you press *Connect* ([the Studio from another Mac](#using-the-studio-from-another-mac)) |
@@ -852,7 +853,7 @@ them offers it: they lead to *Connection settings…*, to use another Mac's.
 | Sample comparisons | `results/audiobook-samples/<run>/index.html` (older runs in `_archive/`) |
 | Voices you kept; new ones to keep or discard | `voices/designed/` and `config/voices.local.toml`; `voices/candidates/` (in Lectern's own folder, git-ignored) |
 | Names given to voices; samples and measured pitch | `studio/voices/names.json`; `studio/voices/samples/` |
-| Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/lectern.toml`) |
+| Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/lectern.toml`); when Drama 3 is unloaded, in `config/local.toml` |
 | Apple Books listing | `studio/discovery.json` (0600; `[studio]` `discover_apple_books`, `apple_books_dir`, `discover_interval_s`, `discover_quick_check_s`) |
 | Reading status and tags | `studio/library.json` (0600) |
 | Word-timing model | `~/.cache/huggingface/hub/models--mlx-community--Qwen3-ForcedAligner-0.6B-8bit` (`studio.aligner_*`) |

@@ -362,10 +362,10 @@ extension AppState {
     private func followLibrary(_ library: VoiceLibrary) async {
         if !voices.isEmpty, library.voices.map({ [$0.id, $0.name] }) != voices.map({ [$0.id, $0.name] }) { await loadVoiceMenus() }
         let defaults = library.defaults
-        guard let before = prefs, [(VoiceLanguage.english, defaults.english), (.chinese, defaults.chinese)].contains(where: { language, voice in
-            !voice.isEmpty && voice != before.defaultVoice(for: language)
+        guard let prefs, [(VoiceLanguage.english, defaults.english), (.chinese, defaults.chinese)].contains(where: { language, voice in
+            !voice.isEmpty && voice != prefs.defaultVoice(for: language)
         }) else { return }
-        if let fresh = try? await fromService({ try await $0.prefs() }), prefs == before { prefs = fresh }   // not over what was saved here since
+        await refreshPrefs()
     }
 
     /// A job that makes voices moved on. Each voice it counts is stored, so it is listed at once.
@@ -573,9 +573,13 @@ extension AppState {
         await changeVoices(gone: voice.id) { try await $0.removeVoice(id: voice.id) } != nil
     }
 
-    /// The voice of books in this language that have none of their own.
+    /// The voice of books in this language that have none of their own: the same setting as in Settings › Voice and quality.
     public func setDefaultVoice(_ voice: StudioVoice, language: VoiceLanguage) async {
-        await changeVoices(apply: { prefs = $0 }) { try await $0.setDefaultVoice(id: voice.id, language: language) }
+        let change = language == .chinese ? PrefChange.defaultVoiceChinese(voice.id) : .defaultVoice(voice.id), known = savedChanges.count
+        await changeVoices(apply: {
+            takePrefs($0, knowing: known)
+            savedChanges.append(change)
+        }) { try await $0.patchPrefs(change) }
     }
 
     /// Starts making new voices; they come in as candidates. False when the Studio refused (an alert says why).

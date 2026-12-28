@@ -278,6 +278,6 @@ extension VoiceLibrary {
 extension StudioPrefs {
     /// The voice of a book that has none of its own.
     func defaultVoice(for language: VoiceLanguage) -> String {
-        language == .chinese ? defaultVoiceChinese.nilIfEmpty ?? defaultVoice : defaultVoice
+        language == .chinese ? defaultVoiceChinese?.nilIfEmpty ?? defaultVoice : defaultVoice
     }
 }

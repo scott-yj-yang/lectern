@@ -547,12 +547,6 @@ public actor APIClient {
         try await send(JobSummary.self, "POST", "/studio/voices/make", json: new)
     }
 
-    /// Changes one language's default voice and no other setting.
-    public func setDefaultVoice(id: String, language: VoiceLanguage) async throws -> StudioPrefs {
-        try await send(StudioPrefs.self, "PATCH", "/studio/settings",
-                       json: [language == .chinese ? "default_voice_chinese" : "default_voice": id])
-    }
-
     // MARK: Browse on Studio
 
     /// A folder of the Studio's audiobooks folder (`GET /studio/files`); `path` is relative to it ("" is the top) and

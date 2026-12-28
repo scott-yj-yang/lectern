@@ -374,7 +374,8 @@ public enum PreviewData {
     ]
 
     public static let prefs = StudioPrefs(batchHoldoffS: 60, enrichHoldoffS: 300, outputDir: "~/Audiobooks",
-                                          asrCheck: true, llmModel: "qwen3.8-27b-mlx", defaultVoice: "drama3-narrator")
+                                          asrCheck: true, llmModel: "qwen3.8-27b-mlx", defaultVoice: "drama3-narrator",
+                                          defaultVoiceChinese: "drama3-chinese-linden")
 
     // MARK: - Passages and takes
 

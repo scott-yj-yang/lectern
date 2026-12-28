@@ -6,6 +6,7 @@ import SwiftUI
 public enum PrefKey: String, CodingKey, CaseIterable, Sendable {
     case batchHoldoffS = "batch_holdoff_s", enrichHoldoffS = "enrich_holdoff_s", outputDir = "output_dir",
          asrCheck = "asr_check", llmModel = "llm_model", defaultVoice = "default_voice",
+         defaultVoiceChinese = "default_voice_chinese",
          discoverAppleBooks = "discover_apple_books", appleBooksDir = "apple_books_dir",
          discoverIntervalS = "discover_interval_s", remoteBrowse = "remote_browse"
 }
@@ -13,7 +14,8 @@ public enum PrefKey: String, CodingKey, CaseIterable, Sendable {
 /// One setting with its new value. Encoded, it is the body of the request that saves it: this key and no other.
 public enum PrefChange: Equatable, Sendable, Encodable {
     case batchHoldoffS(Double), enrichHoldoffS(Double), outputDir(String), asrCheck(Bool), llmModel(String),
-         defaultVoice(String), discoverAppleBooks(Bool), appleBooksDir(String), discoverIntervalS(Double), remoteBrowse(Bool)
+         defaultVoice(String), defaultVoiceChinese(String), discoverAppleBooks(Bool), appleBooksDir(String),
+         discoverIntervalS(Double), remoteBrowse(Bool)
 
     public var key: PrefKey {
         switch self {
@@ -23,6 +25,7 @@ public enum PrefChange: Equatable, Sendable, Encodable {
         case .asrCheck: .asrCheck
         case .llmModel: .llmModel
         case .defaultVoice: .defaultVoice
+        case .defaultVoiceChinese: .defaultVoiceChinese
         case .discoverAppleBooks: .discoverAppleBooks
         case .appleBooksDir: .appleBooksDir
         case .discoverIntervalS: .discoverIntervalS
@@ -48,6 +51,7 @@ public enum PrefChange: Equatable, Sendable, Encodable {
         case .asrCheck(let value): prefs.asrCheck = value
         case .llmModel(let value): prefs.llmModel = value
         case .defaultVoice(let value): prefs.defaultVoice = value
+        case .defaultVoiceChinese(let value): prefs.defaultVoiceChinese = value
         case .discoverAppleBooks(let value): prefs.discoverAppleBooks = value
         case .appleBooksDir(let value): prefs.appleBooksDir = value
         case .discoverIntervalS(let value): prefs.discoverIntervalS = value
@@ -61,7 +65,7 @@ public enum PrefChange: Equatable, Sendable, Encodable {
         switch self {
         case .batchHoldoffS(let value), .enrichHoldoffS(let value), .discoverIntervalS(let value):
             try body.encode(value, forKey: key)
-        case .outputDir(let value), .llmModel(let value), .defaultVoice(let value), .appleBooksDir(let value):
+        case .outputDir(let value), .llmModel(let value), .defaultVoice(let value), .defaultVoiceChinese(let value), .appleBooksDir(let value):
             try body.encode(value, forKey: key)
         case .asrCheck(let value), .discoverAppleBooks(let value), .remoteBrowse(let value):
             try body.encode(value, forKey: key)
@@ -84,6 +88,8 @@ private extension String {
     /// Sent, not answered yet: one per setting, so the service always ends on the last value.
     private var sending: [PrefKey: PrefChange] = [:]
     private var refused: [PrefKey: String] = [:]
+    /// How many settings had been saved from here (`AppState.savedChanges`) when each was refused.
+    @ObservationIgnored private var refusedAfter: [PrefKey: Int] = [:]
     /// The last change asked for, per setting: an answer to an earlier one says nothing about it.
     @ObservationIgnored private var asked: [PrefKey: PrefChange] = [:]
     @ObservationIgnored private var delays: [PrefKey: Task<Void, Never>] = [:]
@@ -98,12 +104,14 @@ private extension String {
 
     private var isCurrent: Bool { generation == state.connectionGeneration }
 
-    /// Why a setting's last change wasn't saved: shown in its row until a change of it is, or until the service turns out
-    /// to hold its value (it was saved, and only the answer got lost).
+    /// Why a setting's last change wasn't saved: shown in its row until a change of it is, here or on the Voices page, or
+    /// until the service turns out to hold its value (it was saved, and only the answer got lost).
     public var errors: [PrefKey: String] {
         guard isCurrent else { return [:] }
         guard let saved = state.prefs else { return refused }
-        return refused.filter { asked[$0.key]?.applied(to: saved) != saved }
+        return refused.filter { key, _ in
+            asked[key]?.applied(to: saved) != saved && !state.savedChanges.dropFirst(refusedAfter[key] ?? 0).contains { $0.key == key }
+        }
     }
 
     /// The settings on their way to the service.
@@ -135,7 +143,7 @@ private extension String {
         if let refusal = state.refusal(of: change) {
             stopDelay(key)
             waiting[key] = nil
-            refused[key] = refusal
+            refuse(key, refusal)
             return
         }
         if let shown, change.applied(to: shown) == shown {   // ⏎, then the field loses focus; or back to the old value
@@ -168,9 +176,16 @@ private extension String {
             guard generation == self.generation else { return }   // started over on another connection
             requests[key] = nil
             sending[key] = nil
-            if asked[key] == change { refused[key] = refusal }
+            // An answer to an earlier change leaves the message about the last one, and is none of the saves that end it.
+            refuse(key, asked[key] == change ? refusal : refused[key])
             if delays[key] == nil { send(key) }                    // a newer value that waited for this answer
         }
+    }
+
+    /// `why`: nil when it was saved.
+    private func refuse(_ key: PrefKey, _ why: String?) {
+        refused[key] = why
+        refusedAfter[key] = state.savedChanges.count
     }
 
     private func stopDelay(_ key: PrefKey) {
@@ -216,6 +231,12 @@ private extension String {
                         _ change: @escaping (Value) -> PrefChange) -> Binding<Value> {
         Binding { (editor.shown ?? prefs)[keyPath: path] } set: { editor.change(change($0), after: delay, on: generation) }
     }
+
+    /// For a setting some Studios don't have; `value` stands in while it is gone, as its row goes.
+    func binding<Value>(_ path: any KeyPath<StudioPrefs, Value?> & Sendable, or value: Value,
+                        _ change: @escaping (Value) -> PrefChange) -> Binding<Value> {
+        Binding { (editor.shown ?? prefs)[keyPath: path] ?? value } set: { editor.change(change($0), after: .zero, on: generation) }
+    }
 }
 
 extension AppState {
@@ -241,6 +262,9 @@ extension AppState {
             savedChanges.append(change)
         } catch {
             return rowMessage(error)
+        }
+        if [.defaultVoice, .defaultVoiceChinese].contains(change.key) {
+            Task { await loadVoiceLibrary() }   // the Voices page says whose default each voice is
         }
         if [.discoverAppleBooks, .appleBooksDir].contains(change.key) {
             Task {

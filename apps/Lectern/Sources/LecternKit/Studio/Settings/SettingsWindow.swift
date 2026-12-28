@@ -60,8 +60,9 @@ public struct SettingsWindow: View {
         .navigationTitle("Settings")
         .task {
             async let settings: Void = state.refreshPrefs()
+            async let voices: Void = state.loadVoiceLibrary()
             await state.refreshLibrary()
-            await settings
+            _ = await (settings, voices)
         }
         // The choice itself, not only what shows: back on another Mac the window stays in Connection.
         .onChange(of: state.isRemote, initial: true) { state.settingsCategory = category }

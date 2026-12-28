@@ -1680,8 +1680,9 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
     public var asrCheck: Bool
     public var llmModel: String
     public var defaultVoice: String
-    /// The voice of Chinese books ("": the service has none, and they get `defaultVoice`).
-    public var defaultVoiceChinese: String
+    /// The voice of Chinese books ("": none was chosen, and they get `defaultVoice`; nil: a service from before it, which
+    /// has one default for every language and refuses this one).
+    public var defaultVoiceChinese: String?
     /// List the books in Apple Books' iCloud folder (read only; a listed book is imported when opened).
     public var discoverAppleBooks: Bool
     public var appleBooksDir: String
@@ -1692,7 +1693,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
     public init(batchHoldoffS: Double, enrichHoldoffS: Double, outputDir: String, asrCheck: Bool,
                 llmModel: String, defaultVoice: String, discoverAppleBooks: Bool = true,
                 appleBooksDir: String = StudioPrefs.defaultAppleBooksDir, discoverIntervalS: Double = 300,
-                remoteBrowse: Bool = false, defaultVoiceChinese: String = "") {
+                remoteBrowse: Bool = false, defaultVoiceChinese: String? = nil) {
         self.batchHoldoffS = batchHoldoffS
         self.enrichHoldoffS = enrichHoldoffS
         self.outputDir = outputDir
@@ -1720,8 +1721,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         discoverIntervalS = ((try? c.decodeIfPresent(Double.self, forKey: .discoverIntervalS)) ?? nil) ?? 300
         // a service from before Browse on Studio has no switch: off
         remoteBrowse = ((try? c.decodeIfPresent(Bool.self, forKey: .remoteBrowse)) ?? nil) ?? false
-        // a service from before the Voices page has one default for every language
-        defaultVoiceChinese = ((try? c.decodeIfPresent(String.self, forKey: .defaultVoiceChinese)) ?? nil) ?? ""
+        defaultVoiceChinese = (try? c.decodeIfPresent(String.self, forKey: .defaultVoiceChinese)) ?? nil
     }
 }
 

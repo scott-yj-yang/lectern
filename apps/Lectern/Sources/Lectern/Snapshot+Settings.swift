@@ -2,8 +2,9 @@ import LecternKit
 import SwiftUI
 
 extension Snapshot {
-    /// The Settings window: every category on this Mac, those another Mac sees otherwise, a change that was refused, and a
-    /// service that doesn't answer, there and in the rest of the app.
+    /// The Settings window: every category on this Mac, the default voice for Mandarin when there is none and its open list,
+    /// the categories another Mac sees otherwise, a change that was refused, and a service that doesn't answer, there and in
+    /// the rest of the app.
     static func settingsShots(suffix: String, to dir: URL) {
         func shot(_ name: String, _ state: AppState, _ category: SettingsCategory, editor: SettingsEditor? = nil,
                   focused: Bool = true) {
@@ -13,6 +14,10 @@ extension Snapshot {
         }
         let here = PreviewData.appState()
         for category in SettingsCategory.shown(remote: false) { shot(category.rawValue, here, category) }
+        let same = PreviewData.appState()   // no default voice for Mandarin of its own
+        same.prefs?.defaultVoiceChinese = ""
+        shot("voice-same", same, .voice, focused: false)
+        host(MandarinVoiceList(state: here), to: dir.appendingPathComponent("settings-voice-menu-\(suffix).png"))
         let remote = PreviewData.appState(remote: true)
         for category in [SettingsCategory.library, .connection, .downloads] { shot("remote-\(category.rawValue)", remote, category) }
 
@@ -49,5 +54,16 @@ extension Snapshot {
         host(HomeView(importAction: {}).environment(state), size: size, to: dir.appendingPathComponent("studio-home-\(name)-\(suffix).png"))
         host(ServiceDownPage().frame(maxWidth: .infinity, maxHeight: .infinity).environment(state), size: size,
              to: dir.appendingPathComponent("studio-no-book-\(name)-\(suffix).png"))
+    }
+}
+
+/// The open list of the default voice for Mandarin.
+private struct MandarinVoiceList: View {
+    var state: AppState
+
+    var body: some View {
+        let chosen = PreviewData.prefs.defaultVoiceChinese ?? "", items = VoiceQualitySettings.mandarinVoices(state, current: chosen)
+        MenuFieldPopover("Default voice for Mandarin", list: MenuFieldList(items: items, selection: chosen), items: items, selection: chosen,
+                         width: 230, choose: { _ in }, close: {}) { _ in EmptyView() }
     }
 }
