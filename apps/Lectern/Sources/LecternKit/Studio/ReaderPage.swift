@@ -141,14 +141,13 @@ public struct ReaderPageHighlight: Equatable, Sendable {
 }
 
 /// The look on the EPUB's page: its background and ink, a reading measure (page numbers in its margin), the font you
-/// picked, the highlight and hover colours and the ▶; the book's own fonts (until you pick one) and layout stay.
+/// picked, the highlight in its style, the hover colour and the ▶; the book's own fonts (until you pick one) and layout stay.
 enum ReaderPageStyle {
     /// `isChinese`: the chapter is in Chinese, so a Chinese font alone is a choice for its text too.
     static func css(_ look: ReaderLook, isChinese: Bool) -> String {
         func hex(_ color: UInt32) -> String { String(format: "#%06x", color) }
         let colors = look.colors, dark = look.theme.isDark
         let (page, ink, link, marker) = (hex(colors.page), hex(colors.ink), hex(colors.link), hex(colors.accent))
-        let sentence = look.theme == .sepia ? "rgba(226,169,59,0.3)" : dark ? "rgba(255,204,0,0.2)" : "rgba(255,204,0,0.26)"
         let hover = dark ? "rgba(255,255,255,0.09)" : ink + "14"
         // White keeps the book's colours; the others give the text the theme's ink.
         let recolor = look.theme == .white ? "" : """
@@ -171,15 +170,39 @@ enum ReaderPageStyle {
                 font-size: 11px !important; font-style: normal !important; opacity: 0.55; }
             \(recolor)
             \(refont)
-            .lectern-now { background-color: \(sentence) !important; border-radius: 3px;
+            .lectern-hover { background-color: \(hover) !important; border-radius: 3px;
                            -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-            .lectern-hover:not(.lectern-now) { background-color: \(hover) !important; border-radius: 3px;
-                           -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+            \(highlight(look))
             .lectern-playable .lectern-s, .lectern-playable .lectern-p { cursor: pointer; }
             #lectern-play { position: absolute; display: none; width: 20px; height: 20px; border-radius: 10px;
                             background: \(marker) !important; cursor: pointer; z-index: 2147483647; }
             #lectern-play::after { content: ""; position: absolute; left: 7.5px; top: 5.5px; border-left: 7px solid #fff;
                                    border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; }
+            """
+    }
+
+    /// The sentence being read, in the look's style. A frame is a shadow and a line isn't a border: neither moves a word.
+    private static func highlight(_ look: ReaderLook) -> String {
+        let read = look.highlight.look(word: nil, sentence: 0, inPlayingParagraph: true, highlight: .sentence(0), playing: false)
+        let line = String(format: "#%06x", look.tint.line(on: look.theme))
+        let wash = read.wash ? "background-color: \(look.tint.shades(on: look.theme).original.css) !important;" : ""
+        let shape = switch read.shape {
+        case .outline: "box-shadow: 0 0 0 1.5px \(line) !important;"
+        case .underline: "text-decoration: underline 2px \(line) !important; text-underline-offset: 0.25em !important; text-decoration-skip-ink: none !important;"
+        case .fill, nil: ""
+        }
+        var css = """
+            .lectern-now { \(wash) \(shape) border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+            """
+        if read.ink == .tint { css += "\n.lectern-now, .lectern-now * { color: \(line) !important; }" }
+        guard look.highlight == .spotlight else { return css }
+        // While it plays: the rest dimmed, the sentence (and the one you point at) in full ink.
+        let ink = String(format: "#%06x", look.colors.ink), dimmed = Shade(hex: look.colors.ink, opacity: look.colors.dimmed).css
+        return css + """
+
+            body.lectern-spotlight, body.lectern-spotlight *:not(.lectern-now, .lectern-now *, .lectern-hover, .lectern-hover *) { color: \(dimmed) !important; }
+            body.lectern-spotlight .lectern-now, body.lectern-spotlight .lectern-hover { color: \(ink) !important; }
+            body.lectern-spotlight .lectern-now:not(.lectern-hover) { background-color: transparent !important; }
             """
     }
 

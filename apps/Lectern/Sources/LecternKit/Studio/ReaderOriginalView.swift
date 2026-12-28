@@ -20,6 +20,7 @@ struct ReaderOriginalView: View {
             BookPageView(
                 bookID: book.id, sectionID: section.id, sync: ReaderPageSync(document: document),
                 highlight: ReaderPageHighlight(cursor: cursor, document: document), following: state.readerFollow.isFollowing,
+                spotlight: look.highlight == .spotlight && playing,
                 css: css, zoom: look.size / ReaderTextSize.standard,
                 background: NSColor(look.background),
                 startParagraph: ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id),
@@ -124,6 +125,8 @@ struct BookPageView: NSViewRepresentable {
     var sync: ReaderPageSync
     var highlight: ReaderPageHighlight?
     var following: Bool
+    /// Dims everything but the highlight.
+    var spotlight = false
     var css: String
     var zoom: Double
     var background: NSColor
@@ -168,7 +171,7 @@ struct BookPageView: NSViewRepresentable {
         weak var web: BookWebView?
         private var page: URL?
         private var ready = false
-        private var sent: (sync: ReaderPageSync?, highlight: ReaderPageHighlight?, following: Bool?, css: String?) = (nil, nil, nil, nil)
+        private var sent: (sync: ReaderPageSync?, highlight: ReaderPageHighlight?, following: Bool?, spotlight: Bool?, css: String?) = (nil, nil, nil, nil, nil)
         private let world = WKContentWorld.world(name: ReaderPageScript.worldName)
 
         init(_ view: BookPageView) {
@@ -196,7 +199,7 @@ struct BookPageView: NSViewRepresentable {
             page = url
             ready = false
             web.isLoadingPage = true
-            sent = (nil, nil, nil, nil)
+            sent = (nil, nil, nil, nil, nil)
             Task {
                 // Nothing but the page's own scheme may load (images, fonts, stylesheets included).
                 guard let rules = await OfflineRules.shared.list() else {
@@ -227,13 +230,14 @@ struct BookPageView: NSViewRepresentable {
                     calls.append(("lectern.scrollToParagraph(pid)", ["pid": start]))
                 }
             }
-            if sent.highlight != view.highlight || sent.following != view.following {
+            if sent.highlight != view.highlight || sent.following != view.following || sent.spotlight != view.spotlight {
                 let jump = sent.following == false && view.following   // "Back to playing"
                 sent.highlight = view.highlight
                 sent.following = view.following
+                sent.spotlight = view.spotlight
                 let args: [String: Any] = ["pid": view.highlight?.pid ?? NSNull(), "s": view.highlight?.sentence.map { $0 as Any } ?? NSNull(),
-                                           "follow": view.following || jump]
-                calls.append(("lectern.highlight(pid, s, follow)", args))
+                                           "follow": view.following || jump, "spotlight": view.spotlight]
+                calls.append(("lectern.highlight(pid, s, follow, spotlight)", args))
             }
             for (body, args) in calls {
                 web.callAsyncJavaScript(body, arguments: args, in: nil, in: world) { _ in }

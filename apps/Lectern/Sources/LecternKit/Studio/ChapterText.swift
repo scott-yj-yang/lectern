@@ -20,6 +20,8 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
     var look: ReaderLook
     /// What is playing here (nil: nothing).
     var cursor: PlaybackCursor?
+    /// The voice reads it now (it isn't paused).
+    var playing: Bool
     var click: TimedParagraph.Click
     var selection: SentenceRange?
     var recorders: TextHitRecorders
@@ -32,7 +34,7 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
     var footer: Footer
 
     init(sourceID: String, section: BookSection, segments: [TakeSegment], titleIndex: Int? = nil, look: ReaderLook,
-         cursor: PlaybackCursor? = nil, click: TimedParagraph.Click, selection: SentenceRange?, recorders: TextHitRecorders,
+         cursor: PlaybackCursor? = nil, playing: Bool = false, click: TimedParagraph.Click, selection: SentenceRange?, recorders: TextHitRecorders,
          layout: ChapterTextLayout, titlePlayable: Bool = false, tap: @escaping (Int, TextTarget?) -> Void,
          drag: @escaping (SentenceRef, SentenceRef) -> Void, playTitle: @escaping () -> Void = {},
          @ViewBuilder notes: () -> Notes, @ViewBuilder footer: () -> Footer) {
@@ -42,6 +44,7 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
         self.titleIndex = titleIndex
         self.look = look
         self.cursor = cursor
+        self.playing = playing
         self.click = click
         self.selection = selection
         self.recorders = recorders
@@ -56,15 +59,16 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
 
     var body: some View {
         let style = look.textStyle   // one for all paragraphs: its fonts are looked up each time
+        let playing = playing && cursor != nil, titlePlays = titleIndex != nil && cursor?.segment == titleIndex
         LazyVStack(alignment: .leading, spacing: look.paragraphSpacing) {
             ReaderChapterHeader(section: section, look: look, playable: titlePlayable,
-                                playing: titleIndex != nil && cursor?.segment == titleIndex, play: playTitle)
+                                playing: titlePlays, voice: look.heading(isRead: titlePlays, playing: playing), play: playTitle)
                 .id(titleIndex ?? -1)
             notes
             ForEach(bodyIndices, id: \.self) { i in
                 let segment = segments[i]
                 TimedParagraph(sourceID: sourceID, index: i, segment: segment, mode: .plain, style: style,
-                               highlight: cursor?.highlight(forSegment: i) ?? .none, recorder: recorders[i], click: click,
+                               highlight: cursor?.highlight(forSegment: i) ?? .none, playing: playing, recorder: recorders[i], click: click,
                                selected: selection?.sentences(inSegment: i, count: segment.sentences.count)) { target in
                     tap(i, target)
                 }
@@ -179,39 +183,45 @@ final class ChapterTextLayout {
 }
 
 /// "CHAPTER 3" over "Snow-Storms". When the narrator read the title, it plays from it on a click
-/// and is tinted while it is read.
+/// and shows that it is read as the highlight style says (`voice`).
 struct ReaderChapterHeader: View {
     var section: BookSection
     var look: ReaderLook
     var playable: Bool
     var playing: Bool
+    var voice: PieceLook
     var play: () -> Void
     @State private var hovered = false
 
     var body: some View {
-        let label = section.label.trimmingCharacters(in: .whitespaces)
+        let label = section.label.trimmingCharacters(in: .whitespaces), palette = look.palette
+        let isDimmed = voice.ink == .dimmed && !(hovered && playable), dimmed = look.ink.opacity(palette.dimmed)
         VStack(spacing: 10) {
             if !label.isEmpty, label != section.title {
                 Text(label.uppercased())
                     .font(look.labelFont)
                     .tracking(2)
-                    .foregroundStyle(look.secondaryInk)
+                    .foregroundStyle(isDimmed ? dimmed : look.secondaryInk)
             }
             Text(section.title)
                 .spacedForHan(section.title)
                 .font(look.titleFont)
-                .foregroundStyle(look.ink)
+                .foregroundStyle(isDimmed ? dimmed : voice.ink == .tint ? palette.tint : look.ink)
                 .multilineTextAlignment(.center)
+                .overlay(alignment: .bottom) {
+                    if voice.shape == .underline { Rectangle().fill(palette.tint).frame(height: 2).offset(y: 2) }
+                }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(playing ? look.palette.sentence : (hovered && playable ? look.palette.hover : .clear)))
+            .fill(voice.wash ? palette.sentence : (hovered && playable ? palette.hover : .clear))
+            .strokeBorder(voice.shape == .outline ? palette.tint : .clear, lineWidth: 1.5))
         .overlay(alignment: .leading) {
             if hovered && playable && !playing {
                 Image(systemName: "play.circle.fill")
                     .font(.system(size: 18))
-                    .foregroundStyle(look.palette.marker)
+                    .foregroundStyle(palette.marker)
                     .offset(x: -26)
             }
         }

@@ -73,6 +73,7 @@ struct TextRenderingTests {
 
     @Test func scrollBoxesAHanCharacterTightly() throws {
         for (text, ranges, padding) in [("月亮升起来", [(0, 1), (1, 2), (2, 3)], 0.5),
+                                        ("用Python写", [(0, 1), (1, 7), (7, 8)], 0.5),
                                         ("a moon rose", [(0, 1), (2, 6), (7, 11)], 2.5)] {
             let words = ranges.enumerated().map { k, r in TextTiming(start: r.0, end: r.1, t0: Double(k), t1: Double(k + 1)) }
             let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 3, text: text, cues: [], words: words, sentences: [])
@@ -91,7 +92,7 @@ struct TextRenderingTests {
     }
 
     @Test func pagesBoxAHanCharacterTightly() throws {
-        for (text, range, padding) in [("月亮升起来", (1, 2), 0.5), ("a moon rose", (2, 6), 3.0)] {
+        for (text, range, padding) in [("月亮升起来", (1, 2), 0.5), ("用Python写", (1, 7), 0.5), ("a moon rose", (2, 6), 3.0)] {
             let look = ReaderLook(theme: .white, size: 20)
             let advance = (String(ScalarOffsets.substring(text, range.0, range.1)) as NSString)
                 .size(withAttributes: [.font: look.nsFont(20, bold: false)]).width
@@ -100,8 +101,26 @@ struct TextRenderingTests {
         }
     }
 
+    /// The wash of what is read so far ends at the character, not behind the next one.
+    @Test func whatIsReadSoFarEndsAtTheCharacter() throws {
+        let look = ReaderLook(theme: .white, size: 20, highlight: .readSoFar), text = "月亮升起来"
+        let advance = ("月亮" as NSString).size(withAttributes: [.font: look.nsFont(20, bold: false)]).width
+        #expect(abs(try markerWidthInPages(text, word: (0, 2), look: look, yellow: 0.08) - (advance + 3.5)) < 0.6, "Pages")
+
+        let words = (0..<5).map { TextTiming(start: $0, end: $0 + 1, t0: Double($0), t1: Double($0 + 1)) }
+        let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 5, text: text, cues: [], words: words, sentences: [])
+        let scroll = CueText(attributed: CueLayout.attributed(segment: segment, index: 0, mode: .plain, highlighted: false, fonts: look.fonts))
+            .textRenderer(CueTextRenderer(highlight: .word(1, sentence: nil), style: .readSoFar, palette: look.palette))
+            .padding(10)
+            .background(.white)
+        let renderer = ImageRenderer(content: scroll)
+        renderer.scale = 4
+        let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
+        #expect(abs(try #require(markerWidth(image, yellow: 0.08)) / 4 - (advance + 3.5)) < 0.8, "Scroll")
+    }
+
     /// How wide (in points) Pages draws the marker of a word of the text.
-    private func markerWidthInPages(_ text: String, word: (Int, Int), look: ReaderLook) throws -> CGFloat {
+    private func markerWidthInPages(_ text: String, word: (Int, Int), look: ReaderLook, yellow: CGFloat = 0.4) throws -> CGFloat {
         let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 3, text: text, cues: [],
                                   words: [TextTiming(start: word.0, end: word.1, t0: 0, t1: 3)], sentences: [])
         let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
@@ -116,7 +135,7 @@ struct TextRenderingTests {
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         image.size = canvas.bounds.size
         canvas.cacheDisplay(in: canvas.bounds, to: image)
-        return try #require(markerWidth(image)) * canvas.bounds.width / CGFloat(image.pixelsWide)
+        return try #require(markerWidth(image, yellow: yellow)) * canvas.bounds.width / CGFloat(image.pixelsWide)
     }
 
     /// A Chinese comma or full stop takes one character's room beside every Latin face (macOS gives it one and a half
@@ -136,18 +155,18 @@ struct TextRenderingTests {
         try #require(boxes.count == 3)
         #expect(abs(boxes[1].minX - boxes[0].minX - 34) < 1 && abs(boxes[2].minX - boxes[1].minX - 34) < 1, "Scroll")
 
-        // "亮，湖" and 3 points each side.
-        #expect(abs(try markerWidthInPages(text, word: (0, 3), look: look) - 57) < 1, "Pages")
+        // "亮，湖", 3 points before it and half a point on the full stop's side.
+        #expect(abs(try markerWidthInPages(text, word: (0, 3), look: look) - 54.5) < 1, "Pages")
         #expect(Han.kern(for: "a moon, a lake.") == nil)   // other text keeps the font's own spacing
     }
 
-    /// How wide (in pixels) the yellow marker of the spoken word is.
-    private func markerWidth(_ image: NSBitmapImageRep) -> CGFloat? {
+    /// How wide (in pixels) the yellow marker of the spoken word is, or a wash, which is less `yellow`.
+    private func markerWidth(_ image: NSBitmapImageRep, yellow: CGFloat = 0.4) -> CGFloat? {
         var lo = Int.max, hi = Int.min
         for x in 0..<image.pixelsWide {
             for y in 0..<image.pixelsHigh {
                 guard let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-                      c.redComponent > 0.85, c.greenComponent > 0.7, c.blueComponent < 0.45 else { continue }
+                      c.redComponent > 0.85, c.greenComponent > 0.7, c.redComponent - c.blueComponent > yellow else { continue }
                 lo = min(lo, x)
                 hi = max(hi, x)
                 break

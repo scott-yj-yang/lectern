@@ -43,13 +43,17 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
     public var chineseFont: ChineseFont
     public var spacing: ReaderSpacing
     public var width: ReaderWidth
+    public var highlight: HighlightStyle
+    public var tint: HighlightTint
 
     public init(sectionID: String? = nil, view: ReaderViewMode = .text, theme: ReaderTheme? = nil,
                 textSize: Double = ReaderTextSize.standard, liveVoice: String? = nil, layout: ReaderLayout = .scroll,
                 font: ReaderFont? = nil,
                 chineseFont: ChineseFont = .automatic,
                 spacing: ReaderSpacing = .normal,
-                width: ReaderWidth = .normal) {
+                width: ReaderWidth = .normal,
+                highlight: HighlightStyle = .marker,
+                tint: HighlightTint = .yellow) {
         self.sectionID = sectionID
         self.view = view
         self.theme = theme
@@ -60,6 +64,8 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
         self.chineseFont = chineseFont
         self.spacing = spacing
         self.width = width
+        self.highlight = highlight
+        self.tint = tint
     }
 
     public init(from decoder: any Decoder) throws {
@@ -74,6 +80,8 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
         chineseFont = ((try? c.decodeIfPresent(ChineseFont.self, forKey: .chineseFont)) ?? nil) ?? .automatic
         spacing = ((try? c.decodeIfPresent(ReaderSpacing.self, forKey: .spacing)) ?? nil) ?? .normal
         width = ((try? c.decodeIfPresent(ReaderWidth.self, forKey: .width)) ?? nil) ?? .normal
+        highlight = ((try? c.decodeIfPresent(HighlightStyle.self, forKey: .highlight)) ?? nil) ?? .marker
+        tint = ((try? c.decodeIfPresent(HighlightTint.self, forKey: .tint)) ?? nil) ?? .yellow
     }
 
     /// How the page looks, without the chapter and the voice, which are one book's.

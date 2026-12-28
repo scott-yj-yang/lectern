@@ -132,11 +132,13 @@ enum ReaderPageScript {
         if (top < h * 0.12 || bottom > h * 0.82) window.scrollTo({ top: Math.max(0, window.scrollY + top - h * 0.3), behavior: "smooth" });
       }
 
-      function highlight(pid, s, follow) {
+      // spotlight: the page's style dims the rest of it, as long as the sentence read is on it.
+      function highlight(pid, s, follow, spotlight) {
         following = follow;
         for (const e of now) e.classList.remove("lectern-now");
         now = pid ? pieces(pid, s) : [];
         for (const e of now) e.classList.add("lectern-now");
+        document.body.classList.toggle("lectern-spotlight", !!spotlight && now.length > 0);
         if (follow && now.length) keepInView(now);
       }
 

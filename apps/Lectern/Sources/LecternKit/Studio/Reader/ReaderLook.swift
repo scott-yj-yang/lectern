@@ -10,15 +10,20 @@ struct ReaderLook: Equatable {
     var chineseFont: ChineseFont
     var spacing: ReaderSpacing
     var width: ReaderWidth
+    var highlight: HighlightStyle
+    var tint: HighlightTint
 
     init(theme: ReaderTheme, size: Double = ReaderTextSize.standard, font: ReaderFont? = nil, chineseFont: ChineseFont = .automatic,
-         spacing: ReaderSpacing = .normal, width: ReaderWidth = .normal) {
+         spacing: ReaderSpacing = .normal, width: ReaderWidth = .normal, highlight: HighlightStyle = .marker,
+         tint: HighlightTint = .yellow) {
         self.theme = theme
         self.size = size
         self.font = font
         self.chineseFont = chineseFont
         self.spacing = spacing
         self.width = width
+        self.highlight = highlight
+        self.tint = tint
     }
 
     /// A book's look: its theme (else the app's, light or dark), its text size, no larger than `largest`, and its fonts
@@ -28,10 +33,10 @@ struct ReaderLook: Equatable {
         self.init(theme: place.theme ?? .matching(dark: appScheme == .dark), size: min(place.textSize, largest),
                   font: place.font.flatMap { fonts.contains($0) ? $0 : nil },
                   chineseFont: chineseFonts.contains(place.chineseFont) ? place.chineseFont : .automatic,
-                  spacing: place.spacing, width: place.width)
+                  spacing: place.spacing, width: place.width, highlight: place.highlight, tint: place.tint)
     }
 
-    /// What decides where the text's lines are. Two looks with the same one differ only in colour.
+    /// What decides where the text's lines are. Two looks with the same one are only drawn differently.
     struct LayoutKey: Equatable {
         var font: ReaderFont?
         var chineseFont: ChineseFont
@@ -55,29 +60,20 @@ struct ReaderLook: Equatable {
     /// Symbols; text that is a link takes `link`.
     var accent: Color { Color(hex: colors.accent) }
 
-    var palette: HighlightPalette { Self.palettes[theme] ?? .for(colorScheme) }
+    /// A paragraph is drawn again when its palette has another name.
+    var palette: HighlightPalette {
+        let shades = tint.shades(on: theme)
+        let hover = theme.isDark ? Color(hex: 0xFFFFFF, opacity: 0.08) : Color(hex: colors.ink, opacity: theme == .sepia ? 0.08 : 0.06)
+        return HighlightPalette(
+            name: "reader-\(theme.rawValue)-\(tint.rawValue)", isDark: theme.isDark, word: shades.word.color,
+            sentence: shades.sentence.color, paragraph: shades.paragraph.color, hover: hover, marker: accent,
+            selection: theme == .sepia ? Color(hex: 0x9A6A2E, opacity: 0.2) : nil, tint: Color(hex: tint.line(on: theme)),
+            dimmed: colors.dimmed)
+    }
 
-    /// One instance a theme: a paragraph is drawn again when its palette is another one.
-    private static let palettes = Dictionary(uniqueKeysWithValues: ReaderTheme.allCases.map { ($0, palette($0)) })
-
-    private static func palette(_ theme: ReaderTheme) -> HighlightPalette {
-        let name = "reader-" + theme.rawValue.lowercased()
-        let accent = Color(hex: theme.colors.accent)
-        switch theme {
-        case .white, .paper:
-            return HighlightPalette(
-                name: name, isDark: false, word: Color(hex: 0xFFD426, opacity: 0.9), sentence: Color(hex: 0xFFCC00, opacity: 0.2),
-                paragraph: Color(hex: 0xFFCC00, opacity: 0.13), hover: Color(hex: theme.colors.ink, opacity: 0.06), marker: accent)
-        case .sepia:
-            return HighlightPalette(
-                name: name, isDark: false, word: Color(hex: 0xF0BE48, opacity: 0.9), sentence: Color(hex: 0xE2A93B, opacity: 0.22),
-                paragraph: Color(hex: 0xE2A93B, opacity: 0.15), hover: Color(hex: theme.colors.ink, opacity: 0.08), marker: accent,
-                selection: Color(hex: 0x9A6A2E, opacity: 0.2))
-        case .grey, .night, .black:
-            return HighlightPalette(
-                name: name, isDark: true, word: Color(hex: 0xFFD60A), sentence: Color(hex: 0xFFCC00, opacity: 0.15),
-                paragraph: Color(hex: 0xFFCC00, opacity: 0.1), hover: Color(hex: 0xFFFFFF, opacity: 0.08), marker: accent)
-        }
+    /// How the heading shows that it is read (`isRead`), or that something else is: its words aren't timed as it shows them.
+    func heading(isRead: Bool, playing: Bool) -> PieceLook {
+        highlight.look(word: nil, sentence: nil, inPlayingParagraph: isRead, highlight: .paragraph, playing: playing)
     }
 
     // MARK: Type
@@ -110,7 +106,7 @@ struct ReaderLook: Equatable {
     var paragraphSpacing: CGFloat { (body * 0.8).rounded() }
 
     var textStyle: TimedTextStyle {
-        TimedTextStyle(fonts: fonts, lineSpacing: lineSpacing, palette: palette, granularity: .sentence, gutter: Self.gutter,
+        TimedTextStyle(fonts: fonts, lineSpacing: lineSpacing, palette: palette, highlight: highlight, granularity: .sentence, gutter: Self.gutter,
                        accessibilityHint: "Plays the chapter from this sentence")
     }
 

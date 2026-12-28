@@ -1,11 +1,34 @@
 import CoreGraphics
 
-/// The shape of the box drawn behind the spoken word.
+/// The shapes drawn at the spoken word, or at the sentence when words aren't timed.
 enum HighlightShape {
-    /// How far the box reaches past each side of the word. Han characters are timed one by one and
-    /// set solid, so their box stays off the neighbours. Other words get the view's `usual` reach.
-    static func wordPadding(_ text: some StringProtocol, usual: CGFloat = 2.5) -> CGFloat {
-        !text.isEmpty && text.allSatisfy(\.isHan) ? 0.5 : usual
+    /// How far the shape reaches past a side of the word. Han characters are timed one by one and set solid, so their box
+    /// stays off the neighbours, and so does another word's beside one (`beside`: the character on that side). Other words
+    /// get the view's `usual` reach.
+    static func wordPadding(_ text: some StringProtocol, beside neighbour: Character? = nil, usual: CGFloat = 2.5) -> CGFloat {
+        neighbour?.isSetSolid == true || !text.isEmpty && text.allSatisfy(\.isHan) ? 0.5 : usual
+    }
+
+    /// A shape to fill: a box, a frame of 1.5 points or, under the descenders, a line of 2. `type`: the text's place on a
+    /// line, y downward, from its ascenders to its descenders; `before`, `after`: how far a box or frame reaches past it, and
+    /// `fillReach` how far a box does above and below.
+    static func path(_ shape: PieceLook.Shape, around type: CGRect, before: CGFloat, after: CGFloat, fillReach: CGFloat = 1) -> CGPath {
+        func box(_ reach: CGFloat) -> CGRect {
+            CGRect(x: type.minX - before, y: type.minY - reach, width: type.width + before + after, height: type.height + 2 * reach)
+        }
+        func rounded(_ rect: CGRect, _ corner: CGFloat) -> CGPath {
+            let corner = min(corner, rect.width / 2, rect.height / 2)   // CGPath takes no larger one
+            return CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil)
+        }
+        switch shape {
+        case .fill:
+            return rounded(box(fillReach), 4)
+        case .outline:
+            return rounded(box(1).insetBy(dx: 0.75, dy: 0.75), 3.25)
+                .copy(strokingWithWidth: 1.5, lineCap: .butt, lineJoin: .miter, miterLimit: 10)
+        case .underline:
+            return CGPath(rect: CGRect(x: type.minX, y: type.maxY + 0.5, width: type.width, height: 2), transform: nil)
+        }
     }
 }
 
@@ -15,6 +38,14 @@ extension Character {
         switch unicodeScalars.first?.value ?? 0 {
         case 0x3007, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FA1F, 0x30000...0x3347F: true
         default: false
+        }
+    }
+
+    /// Set with no room around it: a Chinese character, or the kana and punctuation as wide as one.
+    var isSetSolid: Bool {
+        switch unicodeScalars.first?.value ?? 0 {
+        case 0x3001...0x30FF, 0xFF01...0xFF60: true
+        default: isHan
         }
     }
 }

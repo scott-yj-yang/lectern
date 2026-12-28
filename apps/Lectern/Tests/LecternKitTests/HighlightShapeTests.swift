@@ -22,6 +22,16 @@ struct HighlightShapeTests {
         #expect(HighlightShape.wordPadding("かな") == 2.5)
     }
 
+    /// "用Python写": the letters touch the characters beside them.
+    @Test func aWordBesideChineseStaysOffIt() {
+        #expect(HighlightShape.wordPadding("Python", beside: "写") == 0.5)
+        #expect(HighlightShape.wordPadding("Python", beside: "，") == 0.5)
+        #expect(HighlightShape.wordPadding("Python", beside: "」") == 0.5)
+        #expect(HighlightShape.wordPadding("Python", beside: " ") == 2.5)
+        #expect(HighlightShape.wordPadding("Python", beside: "\u{3000}") == 2.5)   // a space as wide as a character
+        #expect(HighlightShape.wordPadding("Python", beside: ".") == 2.5)
+    }
+
     @Test func aViewKeepsItsOwnUsualBox() {
         #expect(HighlightShape.wordPadding("moon", usual: 3) == 3)
         #expect(HighlightShape.wordPadding("月", usual: 3) == 0.5)

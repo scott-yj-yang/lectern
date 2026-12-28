@@ -100,6 +100,32 @@ struct ReaderPageTests {
         #expect(ReaderPageStyle.css(ReaderLook(theme: .white, width: .wide), isChinese: false).contains("max-width: 840px"))
     }
 
+    /// The style on the sentence read, in the picked colour: the Original page knows no words.
+    @Test func theOriginalPageShowsTheHighlightStyle() {
+        func rule(_ style: HighlightStyle, _ selector: String = ".lectern-now", theme: ReaderTheme = .white, tint: HighlightTint = .blue) -> String {
+            let css = ReaderPageStyle.css(ReaderLook(theme: theme, highlight: style, tint: tint), isChinese: false)
+            return css.components(separatedBy: "}").filter { block in
+                block.components(separatedBy: "{")[0].split(separator: "\n").last?.trimmingCharacters(in: .whitespaces) == selector
+            }.joined()
+        }
+        let deep = String(format: "#%06x", HighlightTint.blue.deep), bright = String(format: "#%06x", HighlightTint.blue.bright)
+        for style in [HighlightStyle.marker, .readSoFar, .sentence, .spotlight] { #expect(rule(style).contains("background-color: rgba(")) }
+        #expect(rule(.box).contains("box-shadow: 0 0 0 1.5px \(deep)") && rule(.box, theme: .night).contains(bright))
+        #expect(rule(.underline).contains("underline 2px \(deep)"))
+        #expect(rule(.colour, ".lectern-now, .lectern-now *").contains("color: \(deep) !important"))
+        for style in [HighlightStyle.box, .underline, .colour, .off] { #expect(!rule(style).contains("background-color")) }
+        for style in HighlightStyle.allCases {
+            let css = ReaderPageStyle.css(ReaderLook(theme: .white, highlight: style), isChinese: false)
+            #expect(css.contains("body.lectern-spotlight") == (style == .spotlight))
+            #expect(css.contains(".lectern-hover { background-color"))
+            #expect(!css.contains("border: "), "a border would move the words")
+        }
+        // The yellow marker is the wash the page had.
+        #expect(rule(.marker, tint: .yellow).contains("rgba(255,204,0,0.26)"))
+        #expect(rule(.marker, theme: .sepia, tint: .yellow).contains("rgba(226,169,59,0.3)"))
+        #expect(rule(.marker, theme: .night, tint: .yellow).contains("rgba(255,204,0,0.2)"))
+    }
+
     /// The book's own fonts stay until you pick one; a Chinese font says nothing about an English chapter.
     @Test func theOriginalPageKeepsItsFontsUntilYouPickOne() {
         func family(_ font: ReaderFont?, _ chinese: ChineseFont = .automatic, isChinese: Bool = false) -> String? {
@@ -237,6 +263,13 @@ struct ReaderPageTests {
         #expect(js(#"sentence(0).some((s) => s.classList.contains("lectern-now"))"#) == "false")
         context.evaluateScript(#"lectern.highlight("s05.p002", 0, false)"#)
         #expect(js(#"q.classList.contains("lectern-now") && !sentence(1).some((s) => s.classList.contains("lectern-now"))"#) == "true")
+        // Spotlight: the page is dimmed only while a sentence on it is read.
+        context.evaluateScript(#"lectern.highlight("s05.p001", 1, true, true)"#)
+        #expect(js(#"document.body.classList.contains("lectern-spotlight")"#) == "true")
+        context.evaluateScript(#"lectern.highlight("s05.p009", 0, true, true)"#)
+        #expect(js(#"document.body.classList.contains("lectern-spotlight")"#) == "false")
+        context.evaluateScript(#"lectern.highlight("s05.p001", 1, true, true); lectern.highlight("s05.p001", 1, true, false)"#)
+        #expect(js(#"document.body.classList.contains("lectern-spotlight")"#) == "false")
         context.evaluateScript(#"lectern.setStyle(".lectern-now { color: red; }")"#)
         #expect(js(#"document.getElementById("lectern-style").textContent"#) == ".lectern-now { color: red; }")
         #expect(errors.isEmpty, "\(errors)")

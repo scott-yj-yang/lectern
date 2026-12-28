@@ -34,20 +34,21 @@ public enum ReaderTheme: String, CaseIterable, Identifiable, Codable, Sendable {
 }
 
 /// A theme's colours (0xRRGGBB), for the app and for the Original page's CSS. Text (ink, secondary, link) has 4.5:1 or
-/// more on the page and on the chrome, symbols (accent) 3:1 (`ReaderAppearanceTests`).
+/// more on the page and on the chrome, symbols (accent) 3:1 (`ReaderAppearanceTests`). `dimmed`: as little of the ink as
+/// still has 4.5:1 on the page, for the text outside a spotlight.
 struct ReaderColors: Equatable {
-    var page: UInt32, chrome: UInt32, ink: UInt32, secondary: UInt32, link: UInt32, accent: UInt32
+    var page: UInt32, chrome: UInt32, ink: UInt32, secondary: UInt32, link: UInt32, accent: UInt32, dimmed: Double
 }
 
 extension ReaderTheme {
     var colors: ReaderColors {
         switch self {
-        case .white: ReaderColors(page: 0xFFFFFF, chrome: 0xF7F6F3, ink: 0x1D1D1F, secondary: 0x6E6E73, link: 0x0A6BD6, accent: 0x0A84FF)
-        case .paper: ReaderColors(page: 0xFAF8F3, chrome: 0xF1EEE6, ink: 0x2A2723, secondary: 0x6B655B, link: 0x8A5A1C, accent: 0xA86A1E)
-        case .sepia: ReaderColors(page: 0xF5EAD3, chrome: 0xECDFC5, ink: 0x4A3826, secondary: 0x756044, link: 0x85561A, accent: 0xA86A1E)
-        case .grey: ReaderColors(page: 0x3A3A3C, chrome: 0x444447, ink: 0xE6E6E8, secondary: 0xB4B4B9, link: 0x8CC4FF, accent: 0x8CC4FF)
-        case .night: ReaderColors(page: 0x1C1C1E, chrome: 0x242426, ink: 0xD8D8DA, secondary: 0x98989D, link: 0x6CB4FF, accent: 0x0A84FF)
-        case .black: ReaderColors(page: 0x000000, chrome: 0x101012, ink: 0xCFCFD2, secondary: 0x8E8E93, link: 0x6CB4FF, accent: 0x0A84FF)
+        case .white: ReaderColors(page: 0xFFFFFF, chrome: 0xF7F6F3, ink: 0x1D1D1F, secondary: 0x6E6E73, link: 0x0A6BD6, accent: 0x0A84FF, dimmed: 0.61)
+        case .paper: ReaderColors(page: 0xFAF8F3, chrome: 0xF1EEE6, ink: 0x2A2723, secondary: 0x6B655B, link: 0x8A5A1C, accent: 0xA86A1E, dimmed: 0.65)
+        case .sepia: ReaderColors(page: 0xF5EAD3, chrome: 0xECDFC5, ink: 0x4A3826, secondary: 0x756044, link: 0x85561A, accent: 0xA86A1E, dimmed: 0.74)
+        case .grey: ReaderColors(page: 0x3A3A3C, chrome: 0x444447, ink: 0xE6E6E8, secondary: 0xB4B4B9, link: 0x8CC4FF, accent: 0x8CC4FF, dimmed: 0.61)
+        case .night: ReaderColors(page: 0x1C1C1E, chrome: 0x242426, ink: 0xD8D8DA, secondary: 0x98989D, link: 0x6CB4FF, accent: 0x0A84FF, dimmed: 0.55)
+        case .black: ReaderColors(page: 0x000000, chrome: 0x101012, ink: 0xCFCFD2, secondary: 0x8E8E93, link: 0x6CB4FF, accent: 0x0A84FF, dimmed: 0.57)
         }
     }
 }

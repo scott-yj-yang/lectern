@@ -24,6 +24,7 @@ struct ReaderPagesView: View {
                 content: PagedContent(documentID: document.id, segments: document.segments, titleIndex: document.titleIndex,
                                       label: section.label, title: section.title, look: look, playable: document.isPlayable),
                 cursor: state.readerCursor(for: document),
+                playing: state.isReadAloud(document),
                 following: state.readerFollow.isFollowing,
                 startParagraph: ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id),
                                                                   sectionID: section.id),
@@ -141,6 +142,8 @@ struct PagedEvents {
 struct PagedTextRepresentable: NSViewRepresentable {
     var content: PagedContent
     var cursor: PlaybackCursor?
+    /// The voice reads the chapter now (it isn't paused).
+    var playing = false
     var following: Bool
     var startParagraph: String?
     var startAtEnd: Bool
@@ -168,6 +171,10 @@ final class PagedTextCanvas: NSView {
     private var turner = PageTurner(pageCount: 0, columns: 1)
     private var events: PagedEvents?
     private var cursor: PlaybackCursor?
+    private var playing = false
+    /// What shows where the voice is, and the parts of the text its inks were put on.
+    private var voice = PagedHighlight()
+    private var inked: [NSRange] = []
     private var following = true
     private var hover: NSRange?
     private var opened = false
@@ -197,10 +204,11 @@ final class PagedTextCanvas: NSView {
         let wasFollowing = following
         following = view.following
         var laidOut = false
+        let moved = cursor != view.cursor || playing != view.playing
+        (cursor, playing) = (view.cursor, view.playing)
         if let content, content != view.content, content.hasSameLayout(as: view.content) {
             self.content = view.content
-            paint()
-            needsDisplay = true
+            showVoice(repaint: true)
         } else if content != view.content {
             let keep = content?.documentID == view.content.documentID ? firstShownCharacter() : nil
             content = view.content
@@ -212,8 +220,8 @@ final class PagedTextCanvas: NSView {
             relayout(keeping: keep)
             laidOut = true
         }
-        if cursor != view.cursor || following != wasFollowing || laidOut {
-            cursor = view.cursor
+        if moved || following != wasFollowing || laidOut {
+            showVoice()
             if following { followCursor() }
             needsDisplay = true
         }
@@ -240,6 +248,7 @@ final class PagedTextCanvas: NSView {
         guard let content else { return }
         let map = PagedTextMap(segments: content.segments, titleIndex: content.titleIndex, label: content.label, title: content.title)
         self.map = map
+        hover = nil   // a place in the text before
         let look = content.look
         let attributed = NSMutableAttributedString(string: map.text)
         let body = look.nsFont(look.body, bold: false)
@@ -277,16 +286,41 @@ final class PagedTextCanvas: NSView {
             if part == .label { attributed.replaceCharacters(in: range, with: (map.text as NSString).substring(with: range).uppercased()) }
         }
         storage.setAttributedString(attributed)
-        paint()
+        showVoice(repaint: true)
     }
 
-    /// The theme's inks: temporary attributes, which the pages are drawn with and not laid out for.
-    private func paint() {
-        guard let map, let colors = content?.look.colors else { return }
-        for (part, range) in map.parts {
-            layoutManager.addTemporaryAttribute(.foregroundColor, value: Self.color(part == .label ? colors.secondary : colors.ink),
-                                                forCharacterRange: range)
+    /// Finds what the highlight draws where the voice is, and gives the text its inks: temporary attributes, which the
+    /// pages are drawn with and not laid out for. `repaint`: all of the text, for another look or another text.
+    private func showVoice(repaint: Bool = false) {
+        guard let content, let map else { return }
+        let before = voice.ink
+        voice = cursor.map { PagedHighlight(content.look.highlight, at: $0, playing: playing, in: content.segments, map: map) } ?? PagedHighlight()
+        if repaint || voice.ink != before {
+            paint(NSRange(location: 0, length: storage.length))
+        } else {
+            inked.forEach(paint)
         }
+        inked = []
+        if let part = voice.inked { ink(part.range, part.look) }
+        if voice.ink == .dimmed, let hover { ink(hover, .normal) }   // what you point at is for reading too
+        needsDisplay = true
+    }
+
+    /// The ink of what isn't read, on the lines in a range.
+    private func paint(_ range: NSRange) {
+        guard let map, let look = content?.look else { return }
+        for (part, line) in map.parts {
+            let range = NSIntersectionRange(line, range)
+            guard range.length > 0 else { continue }
+            let color = part == .label && voice.ink == .normal ? Self.color(look.colors.secondary) : Self.color(voice.ink, look)
+            layoutManager.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: range)
+        }
+    }
+
+    private func ink(_ range: NSRange, _ ink: PieceLook.Ink) {
+        guard let look = content?.look else { return }
+        layoutManager.addTemporaryAttribute(.foregroundColor, value: Self.color(ink, look), forCharacterRange: range)
+        inked.append(range)
     }
 
     /// Lays the text out in pages for the current size; keeps `keeping` (a character) in view.
@@ -466,7 +500,7 @@ final class PagedTextCanvas: NSView {
         let range = ref.flatMap { map?.sentenceRange(segment: $0.segment, sentence: $0.sentence) }
         if range != hover {
             hover = range
-            needsDisplay = true
+            showVoice()
         }
         if ref != nil { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() }
     }
@@ -474,7 +508,7 @@ final class PagedTextCanvas: NSView {
     override func mouseExited(with event: NSEvent) {
         if hover != nil {
             hover = nil
-            needsDisplay = true
+            showVoice()
         }
         NSCursor.arrow.set()
     }
@@ -501,55 +535,75 @@ final class PagedTextCanvas: NSView {
         guard let content else { return }
         Self.color(content.look.colors.page).setFill()
         bounds.fill()
-        let look = content.look
-        let sentence = sentenceRange(cursor)
-        let word = cursor.flatMap { c in c.highlight.word.flatMap { map?.wordRange(segment: c.segment, word: $0) } }
+        let palette = content.look.palette
         for (slot, page) in turner.pages.enumerated() where geometry.pageRects.indices.contains(slot) && containers.indices.contains(page) {
             let rect = geometry.pageRects[slot]
             let container = containers[page]
             let glyphs = layoutManager.glyphRange(for: container)
-            if let hover, hover != sentence { fill(hover, color: NSColor(look.palette.hover), in: container, at: rect.origin, glyphs: glyphs) }
-            if let sentence {
-                let tint = cursor?.highlight.sentence == nil ? look.palette.paragraph : look.palette.sentence
-                fill(sentence, color: NSColor(tint), in: container, at: rect.origin, glyphs: glyphs)
+            if let hover, hover != voice.wash { fill(hover, color: palette.hover, in: container, at: rect.origin, glyphs: glyphs) }
+            if let wash = voice.wash {
+                let endsAtWord = content.look.highlight == .readSoFar && cursor?.highlight.word != nil
+                fill(wash, color: cursor?.highlight.sentence == nil ? palette.paragraph : palette.sentence, in: container, at: rect.origin,
+                     glyphs: glyphs, after: endsAtWord ? padding(wash).after : 3)
             }
-            if let word {
-                fill(word, color: NSColor(look.palette.word), in: container, at: rect.origin, glyphs: glyphs,
-                     padding: HighlightShape.wordPadding((storage.string as NSString).substring(with: word), usual: 3))
+            if let shape = voice.shape {
+                let padding = padding(shape.range)
+                fill(shape.range, as: shape.look, color: shape.look == .fill ? palette.word : palette.tint, in: container, at: rect.origin,
+                     glyphs: glyphs, before: padding.before, after: padding.after)
             }
             layoutManager.drawGlyphs(forGlyphRange: glyphs, at: rect.origin)
         }
     }
 
-    /// Rounded tints behind a character range, line by line, on one page: as tall as the type (not
-    /// the line's spacing) and as wide as the words on the line plus `padding` each side, like the
+    /// How far a shape around a range reaches past it, on each side.
+    private func padding(_ range: NSRange) -> (before: CGFloat, after: CGFloat) {
+        let text = (storage.string as NSString).substring(with: range)
+        return (HighlightShape.wordPadding(text, beside: character(range.location - 1), usual: 3),
+                HighlightShape.wordPadding(text, beside: character(NSMaxRange(range)), usual: 3))
+    }
+
+    /// A shape behind a character range, line by line, on one page: as tall as the type (not
+    /// the line's spacing) and as wide as the words on the line plus `before` and `after`, like the
     /// Scroll view's.
-    private func fill(_ range: NSRange, color: NSColor, in container: NSTextContainer, at origin: CGPoint, glyphs pageGlyphs: NSRange,
-                      padding: CGFloat = 3) {
+    private func fill(_ range: NSRange, as shape: PieceLook.Shape = .fill, color: Color, in container: NSTextContainer, at origin: CGPoint,
+                      glyphs pageGlyphs: NSRange, before: CGFloat = 3, after: CGFloat = 3) {
         let glyphs = NSIntersectionRange(layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), pageGlyphs)
         guard glyphs.length > 0 else { return }
-        color.setFill()
+        NSColor(color).setFill()
         layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { [self] fragment, _, _, lineGlyphs, _ in
             var line = NSIntersectionRange(lineGlyphs, glyphs)
             // Not the space or line break a line ends with.
-            while line.length > 1, let c = character(atGlyph: NSMaxRange(line) - 1), c.isWhitespace { line.length -= 1 }
+            while line.length > 1, let c = character(layoutManager.characterIndexForGlyph(at: NSMaxRange(line) - 1)), c.isWhitespace {
+                line.length -= 1
+            }
             guard line.length > 0 else { return }
             let box = layoutManager.boundingRect(forGlyphRange: line, in: container)
             let index = layoutManager.characterIndexForGlyph(at: line.location)
             let font = storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont ?? NSFont.systemFont(ofSize: 17)
             let baseline = fragment.minY + layoutManager.location(forGlyphAt: line.location).y
             let rect = CGRect(x: box.minX, y: baseline - font.ascender, width: box.width, height: font.ascender - font.descender)
-            NSBezierPath(roundedRect: rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -padding, dy: -2.5), xRadius: 4, yRadius: 4).fill()
+            NSBezierPath(cgPath: HighlightShape.path(shape, around: rect.offsetBy(dx: origin.x, dy: origin.y), before: before, after: after,
+                                                     fillReach: 2.5)).fill()
         }
     }
 
-    private func character(atGlyph glyph: Int) -> Character? {
-        let index = layoutManager.characterIndexForGlyph(at: glyph)
-        guard index < storage.length else { return nil }
-        return (storage.string as NSString).substring(with: NSRange(location: index, length: 1)).first
+    /// The character at a place in the text (nil: past its ends).
+    private func character(_ location: Int) -> Character? {
+        guard location >= 0, location < storage.length else { return nil }
+        let text = storage.string as NSString
+        return text.substring(with: text.rangeOfComposedCharacterSequence(at: location)).first
     }
 
     // MARK: Look
+
+    private static func color(_ ink: PieceLook.Ink, _ look: ReaderLook) -> NSColor {
+        switch ink {
+        case .normal: color(look.colors.ink)
+        case .onMarker: NSColor(look.palette.wordInk)
+        case .tint: NSColor(look.palette.tint)
+        case .dimmed: color(look.colors.ink).withAlphaComponent(look.colors.dimmed)
+        }
+    }
 
     static func color(_ hex: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,

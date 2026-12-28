@@ -4,7 +4,7 @@ import SwiftUI
 /// The Read page's Text view: the chapter as Lectern extracted it (the words the narrator read),
 /// in a calm reading column (`ChapterTextColumn`, shared with the passage picker). Built on Tune's
 /// timed text (`TimedParagraph`, `PlaybackCursor`, `TextFollow`): the sentence being read (and its
-/// word, when timed) is highlighted, a click on a sentence plays the chapter from it (a ▶ beside
+/// word, when timed) is highlighted in the style you chose, a click on a sentence plays the chapter from it (a ▶ beside
 /// the hovered one), and the page follows the voice until you scroll yourself.
 ///
 /// Dragging across the text (or ⇧-clicking) selects whole sentences; Tune This Passage (toolbar,
@@ -37,7 +37,7 @@ struct ReaderTextView: View {
                     let cursor = state.readerCursor(for: document)
                     ChapterTextColumn(sourceID: document.id, section: section, segments: document.segments,
                                       titleIndex: document.titleIndex, look: look, cursor: cursor,
-                                      click: document.isPlayable ? .play : .select, selection: selection?.range,
+                                      playing: state.isReadAloud(document), click: document.isPlayable ? .play : .select, selection: selection?.range,
                                       recorders: recorders, layout: layout, titlePlayable: document.titleIndex != nil,
                                       tap: { i, target in click(segment: i, target: target) },
                                       drag: { from, to in state.changeReaderSelection(document) { $0.drag(from: from, to: to) } },
