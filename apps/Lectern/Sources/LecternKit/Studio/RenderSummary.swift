@@ -21,10 +21,11 @@ public enum RenderSentence {
 
     /// Of a render that waits in the queue: "Queued, #2. Starts about 8:15 PM." `entry`: its place there, once that is read.
     static func waiting(_ entry: QueuedJob?, held: Bool, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
-        if held { return "Queue paused. \(entry?.job.startedAt == nil ? "Starts" : "Goes on") when you resume it." }
+        let starts = entry?.job.startedAt == nil ? "Starts" : "Goes on"
+        if held { return "Queue paused. \(starts) when you resume it." }
         guard let entry else { return "Queued." }
-        let start = entry.estStartAt.map { "Starts about \(moment($0, now: now, calendar: calendar, locale: locale))." }
-            ?? (entry.position > 1 ? "Starts after the render before it." : "Starts next.")
+        let start = entry.estStartAt.map { "\(starts) about \(moment($0, now: now, calendar: calendar, locale: locale))." }
+            ?? (entry.position > 1 ? "\(starts) after the render before it." : "\(starts) next.")
         return "Queued, #\(entry.position). \(start)"
     }
 

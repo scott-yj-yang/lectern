@@ -194,6 +194,7 @@ class JobManager:
             if not state:
                 continue
             job = JobRecord.from_state(state)
+            self._settle(job)   # asked to stop just before the crash
             if job.status in ("running", "waiting"):
                 if job.kind in RESUMABLE_KINDS:
                     job.status, job.pause_reason, job.message = "queued", None, None   # `message`: what it waited for
@@ -299,14 +300,14 @@ class JobManager:
         return self.queue_order()
 
     def hold(self) -> None:
-        """Pause the queue: the running render stops after its current paragraph; takes still run. One that stepped aside
-        for another job is stopped already, and no longer waits for that."""
+        """Pause the queue: the running render stops after its current paragraph; takes and new voices are still made. One
+        that stepped aside for another job is stopped already, and no longer waits for that."""
         with self._cv:
             self._held = True
             self.store.write_json("queue.json", {"held": True})
             stopped = [j for j in self._stepped_aside() if j.kind in QUEUE_KINDS]
             for job in stopped:
-                job.status, job.pause_reason, job.message = "queued", "held", None
+                self._settle(job)
                 self._write(job)
             self._cv.notify_all()
         self._publish(*stopped)
@@ -327,8 +328,8 @@ class JobManager:
         with self._cv:
             if job.status not in TERMINAL:
                 job.user_paused = True
-                if job.id != self._active:   # `message`: what it stepped aside for
-                    job.status, job.pause_reason, job.message = "paused", "user", None
+                if job.id != self._active:
+                    self._settle(job)
                 self._write(job)
                 self._cv.notify_all()
         self._publish(job)
@@ -351,7 +352,7 @@ class JobManager:
             if job.status not in TERMINAL:
                 job.cancel_requested = True
                 if job.id != self._active:
-                    job.status, job.finished_at, job.message = "cancelled", time.time(), None
+                    self._settle(job)
                 self._write(job)
                 self._cv.notify_all()
         self._publish(job)
@@ -417,7 +418,26 @@ class JobManager:
                 and (j.status == "queued" or (j.status == "paused" and j.pause_reason == "take"))]
 
     def _stepped_aside(self) -> list[JobRecord]:
-        return [j for j in self._jobs.values() if j.status == "paused" and j.pause_reason == "take"]
+        return [j for j in self._jobs.values() if j.status == "paused" and j.pause_reason == "take"
+                and not j.user_paused and not j.cancel_requested]
+
+    def _settle(self, job: JobRecord) -> bool:
+        """A job the worker is not on stands as it was asked to: cancelled, paused by you, or stopped with the queue, with
+        no word of what it waited for. Whether that changed it. Under `_cv`; the caller writes and publishes."""
+        if job.status in TERMINAL:
+            return False
+        if job.cancel_requested:
+            now = ("cancelled", None)
+            job.finished_at = time.time()
+        elif job.user_paused:
+            now = ("paused", "user")
+        elif self._held and job.kind in QUEUE_KINDS and job.pause_reason == "take":
+            now = ("queued", "held")
+        else:
+            return False
+        changed = now != (job.status, job.pause_reason)
+        job.status, job.pause_reason, job.message = *now, None
+        return changed
 
     def _tell_who_waits(self, first: JobRecord) -> None:
         """The jobs that stepped aside say for which job: after a sample, new voices may go before them too. Behind another
@@ -459,11 +479,11 @@ class JobManager:
             job.status, job.pause_reason = "paused", "user"
             self._event(job, "Paused")
         elif reason == "take":   # a shorter job goes first (pause_reason stays "take" for the app)
-            job.status, job.pause_reason = "paused", "take"
-            with self._cv:
+            with self._cv:   # all at once: Pause Queue may come right after
                 first = self._pick()
-            job.message = WAITS_FOR.get(first.kind if first is not None else "")   # the app's own words are for a sample
-            self._event(job, job.message or "Paused while a sample is made in Tune")
+                why = WAITS_FOR.get(first.kind if first is not None else "")   # the app's own words are for a sample
+                job.status, job.pause_reason, job.message = "paused", "take", why
+            self._event(job, why or "Paused while a sample is made in Tune")
         elif reason == "held":
             job.status, job.pause_reason = "queued", "held"
             self._event(job, "Queue paused")
@@ -592,6 +612,11 @@ class JobManager:
             finally:
                 with self._cv:
                     self._active = None
+                    settled = self._settle(job)   # Pause, Cancel or Pause Queue, pressed as the worker let go of it
+                    if settled:
+                        self._write(job)
+                if settled:
+                    self._publish(job)
 
     def _run_job(self, job: JobRecord) -> None:
         pipeline = self.pipelines[job.kind]

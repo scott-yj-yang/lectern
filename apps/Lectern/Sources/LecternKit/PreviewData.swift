@@ -234,8 +234,8 @@ public enum PreviewData {
                                   created: Double, position: Double, settings: StyleSettings, fromTake: JobTake? = nil) -> JobSummary {
         let chosen = book.sections.filter { $0.renderState?.jobId == id }
         return JobSummary(id: id, kind: .render, bookId: book.id, bookTitle: book.title, author: book.author, status: status,
-                          pauseReason: reason, message: reason == .user ? "Paused by you" : nil, phase: nil, phases: [:],
-                          progress: 0, createdAt: created, settings: settings,
+                          pauseReason: reason, message: reason == .user ? "Paused by you" : nil, phase: .extract, phases: [:],
+                          progress: 0, current: "", createdAt: created, settings: settings,
                           chapters: chosen.map { ChapterProgress(sectionId: $0.id, title: "\($0.label). \($0.title)", status: .pending,
                                                                  progress: 0, durationS: nil) },
                           queuePos: position, fromTake: fromTake)

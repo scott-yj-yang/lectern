@@ -38,6 +38,21 @@ extension Snapshot {
         }
         state.goRendering()
         await shot("voices-rendering", 1.2)
+        // One that hasn't begun, and nothing else in the queue.
+        let queue = state.queue
+        if let next = state.liveQueue.jobs.first(where: { $0.job.status == .queued }) { state.queue?.jobs = [next] }
+        await shot("voices-next-up", 1.2)
+        // The queue paused meanwhile, in the smallest window that shows the waiting books.
+        state.queue = queue
+        state.queue?.held = true
+        for var job in state.jobs.values where job.pauseReason == .take {
+            (job.status, job.pauseReason, job.message) = (.queued, .held, nil)
+            state.jobs[job.id] = job
+        }
+        window.setContentSize(NSSize(width: 1000, height: 1300))
+        await shot("voices-queue-paused", 1.2)
+        window.setContentSize(size)
+        state.queue = queue
         (state.jobs, state.status) = (jobs, status)
         state.jobs[PreviewData.voicesJob.id] = nil
         state.voicesPage = VoicesPageState()

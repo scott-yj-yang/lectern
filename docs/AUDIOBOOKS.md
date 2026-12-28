@@ -119,7 +119,8 @@ renders go first, between two paragraphs. The **Rendering** page (sidebar, with 
 * **Now rendering** — the book, its phase, the chapters done / in progress (failed paragraphs
   marked; ▶ plays a finished one), audio narrated, speed (× real time and words a minute),
   time left and the finish time if nothing pauses it; *Pause*, *Cancel…*, *Open Book*, *Show in
-  Finder*. Under the title is **how it is read**: voice, level, your direction (click it for all of
+  Finder*. A render that waits its turn says what it comes after (*Starts once the new voices are made*; *Goes on …* when
+  part of it is done). Under the title is **how it is read**: voice, level, your direction (click it for all of
   its text; its tooltip says when a plain read doesn't follow it), pauses, whether chapter titles are read,
   the cue types, and the take the style came from. The Render page shows the same while the book renders. A render queued by an older version
   shows only what it recorded.
@@ -654,6 +655,8 @@ the job is made. The numbers of described voices are also written to `candidates
 `lectern voices design` does before each one: a job and the command never make two voices under one number, and a number
 isn't used again when its voice was never made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3 of 12".
 
+* A render that waits behind it is `queued`. Its `phase` is "extract" from the start, so `started_at` (null) says that nothing
+  of it has begun.
 * It runs after takes and chapter timings and before renders: a render steps aside at a paragraph, with `pause_reason:
   "take"` as for a take and the `message` "Paused while new voices are made". Holding the render queue doesn't hold it.
 * A render that waits after a voice's sample has `pause_reason: "zotero"` with a `message` that says so; without a

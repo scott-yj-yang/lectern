@@ -669,6 +669,79 @@ def test_pausing_the_queue_while_voices_are_made_stops_the_render_that_waits_for
         m.stop()
 
 
+@pytest.mark.parametrize("moment", ["before", "after"])
+@pytest.mark.parametrize("action, state", [("pause", ("paused", "user", None)), ("cancel", ("cancelled", None, None)),
+                                           ("hold", ("queued", "held", None))])
+def test_a_button_pressed_as_a_render_steps_aside_counts(tmp_path, monkeypatch, action, state, moment):
+    """The worker has decided on it but is still at the render: just before it says so, and just after."""
+    gate, pressed = threading.Event(), []
+    m = manager(tmp_path, {"render": FakePipeline(n=30, delay=0.01), "voices": FakePipeline(n=1, block=gate, name="v")})
+    m.stop()
+
+    def press(job):
+        if not pressed:
+            pressed.append(job.id)
+            m.hold() if action == "hold" else getattr(m, action)(job.id)
+
+    suspend, event = m._suspend, m._event
+
+    def suspending(job, reason):
+        if moment == "before" and reason == "take":
+            press(job)
+        suspend(job, reason)
+
+    def telling(job, text):
+        event(job, text)
+        if moment == "after" and text == "Paused while new voices are made":
+            press(job)
+
+    monkeypatch.setattr(m, "_suspend", suspending)
+    monkeypatch.setattr(m, "_event", telling)
+    m.start()
+
+    def says(job):
+        return job.status, job.pause_reason, job.message
+    try:
+        render = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: len(m.job(render.id).done) >= 2)
+        live = m.subscribe()
+        voices = m.submit("voices", None, {})
+        assert wait_for(lambda: m.job(voices.id).status == "running")
+        assert pressed == [render.id] and says(m.job(render.id)) == state
+        last = [e for e in list(live.queue) if e["id"] == render.id][-1]
+        assert (last["status"], last["pause_reason"], last["message"]) == state
+        assert m.store.read_json(f"jobs/{render.id}/state.json")["status"] == state[0]
+        gate.set()
+        assert wait_for(lambda: m.job(voices.id).status == "done")
+        m.release()
+        other = m.submit("render", "b_2", {"settings": {}})
+        assert wait_for(lambda: m.job(other.id).status == "done")
+        if action == "hold":
+            assert m.job(render.id).status == "done"                     # before the other one
+        else:
+            assert says(m.job(render.id)) == state
+        if action == "pause":
+            m.resume(render.id)
+            assert wait_for(lambda: m.job(render.id).status == "done")
+    finally:
+        gate.set()
+        m.stop()
+
+
+@pytest.mark.parametrize("flag, state", [("user_paused", ("paused", "user", None)), ("cancel_requested", ("cancelled", None, None))])
+@pytest.mark.parametrize("status, reason", [("running", None), ("paused", "take")])
+def test_what_was_asked_for_before_a_crash_still_counts(tmp_path, status, reason, flag, state):
+    """Else the render waits in the queue for good: it never runs, and nothing says why."""
+    store = Store(tmp_path / "studio")
+    job = JobRecord(id="j_1", kind="render", book_id="b_1", payload={}, status=status, pause_reason=reason,
+                    message="Paused while new voices are made" if reason else None, **{flag: True})
+    store.write_json("jobs/j_1/state.json", job.to_state())
+    settings = type("S", (), {"studio": {}})()
+    job = JobManager(store, FakeRuntime(), settings, FakeLLM(), {}, keep_awake=False).job("j_1")
+    assert (job.status, job.pause_reason, job.message) == state
+    assert store.read_json("jobs/j_1/state.json")["status"] == state[0]
+
+
 def test_a_render_that_stepped_aside_says_what_goes_first_now(tmp_path):
     """First a sample in Tune, then the voices asked for meanwhile, then a render put before it."""
     take, voices, other = threading.Event(), threading.Event(), threading.Event()
@@ -717,6 +790,9 @@ def test_a_job_can_say_what_it_counts_before_it_starts(tmp_path):
     m.stop()                                                             # nothing runs
     s = m.summary(m.submit("voices", None, {}, phases={"voices": 3}))
     assert (s["phase"], s["phases"], s["progress"]) == ("voices", {"voices": {"done": 0, "total": 3}}, 0.0)
+    # A render can't. It is at its first phase from the start: the app tells by `status` and `started_at` that nothing has begun.
+    s = m.summary(m.submit("render", "b_1", {"settings": {}}))
+    assert (s["status"], s["started_at"], s["phase"], s["phases"], s["current"]) == ("queued", None, "extract", {}, "")
 
 
 # ---- the take a render was started from --------------------------------------------------------

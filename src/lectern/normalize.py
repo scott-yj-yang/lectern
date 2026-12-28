@@ -54,20 +54,22 @@ MATH_CHINESE = str.maketrans({
 _DASH = "[–~～∼〜]"
 _CHINESE_RANGE = re.compile(rf"(?:(?<=[\d%％°℃℉])|(?<=°[CF]))\s*{_DASH}\s*(?=[-−]?\d)")
 # -10～-5, whose hyphen is a minus. After a word (歼-20～30架, 图-3～5) only when the range ends below zero, has a unit that
-# can be, or follows a place or time where it is cold (夜里-10～5, but 下午-3～5点).
+# can be, or follows a place or time where it is cold (夜里-10～5, but 下午-3～5点), or a word that a value follows (在-5～5以内).
 _UNIT_WITH_A_SIGN = r"°\s*[CF]|(?:[摄华]氏)?度|[°℃℉%％‰]|[毫微千]?伏|分贝|[毫厘]?米|(?:[mkμµ]?V|dB|[mc]?m)(?![A-Za-z])"
 _RANGE_AFTER_HYPHEN = re.compile(
     rf"(?<![A-Za-z\d)）\]%％°℃℉])-(?=\d+(?:\.\d+)?\s*(?P<unit>{_UNIT_WITH_A_SIGN})?\s*{_DASH}\s*(?P<below>[-−])?\d++(?:\.\d++)?"
     rf"\s*(?:(?P<end_unit>{_UNIT_WITH_A_SIGN})|(?P<clock>[点时日号月年]))?)")
-_PLACE_OR_TIME = re.compile(
+_BEFORE_A_SIGN = re.compile(
     r"(?:[夜晚晨午]|(?<!公)里|[室屋舱车箱洞]内|[室户屋窗舱]外|[早晚山海地]上|[山地水冰]下|[夜日]间|[白今明昨冬春夏秋]天|"
-    r"[冬春夏秋]季|山[顶区]|[南北]方|当地|气温|温度|[高低]温|海拔)$")
-# Beside a number, a letter or a bracket, or between measures and Chinese numerals (长×宽×高, 两×三). Else it is a cross, or
-# stands for a name left out, as ×× does.
+    r"[冬春夏秋]季|山[顶区]|[南北]方|当地|气温|温度|[高低]温|海拔|[在从自]|(?<![合条公])约|最[高低])$")
+# Beside a number, a letter or a bracket, or between measures and Chinese numerals (长×宽×高, 两×三, 三米×四米). Else it is a
+# cross, or stands for a name left out, as ×× does. 个 is no unit here: a cross follows it (打了三个×两个√).
 _CHINESE_TIMES = re.compile(r"(?<!×)×(?!×)(?:(?<=[\dA-Za-z)）\]]×)|(?<=[\dA-Za-z)）\]]\s×)|(?=\s?[\dA-Za-z(（\[]))")
 _FACTOR = ("(?:[长宽高厚深底边〇零一二两三四五六七八九十百千万亿半]|半径|直径|面积|体积|[长宽高厚深速密]度|身高|体重|时间|质量|重量|数量|"
            "单价|[个次人天]数)")
-_CHINESE_PRODUCT = re.compile(rf"({_FACTOR}\s?)×(?=\s?{_FACTOR})")
+_NUMBER_WITH_UNIT = (r"[\d〇零一二两三四五六七八九十百千万亿半](?:(?:平方|立方)?(?:[毫厘分千]?米|公[里分尺])|[英市]?[寸尺]|[丈里元吨天]|"
+                     r"公?斤|[千毫]?克|毫?升|小时|分钟)")
+_CHINESE_PRODUCT = re.compile(rf"((?:{_FACTOR}|{_NUMBER_WITH_UNIT})\s?)×(?=\s?{_FACTOR})")
 _SIGN_FOLLOWS = "为是于到至"                  # 降到-5度
 _MINUS_OR_HYPHEN = re.compile(r"−|-(?=[\d∞])")
 _EXPONENT_BEFORE = re.compile(r"(?:\^[(（]?|\d[eE])$")   # 10^−4, 3e−4
@@ -182,7 +184,7 @@ def _chinese_range_sign(m: re.Match) -> str:
     before = m.string[max(0, m.start() - 3): m.start()]
     if not HAN.match(before[-1:]) or m["below"] or m["unit"] or m["end_unit"]:
         return "负"
-    return "负" if _PLACE_OR_TIME.search(before) and not m["clock"] else "-"
+    return "负" if _BEFORE_A_SIGN.search(before) and not m["clock"] else "-"
 
 
 def _chinese_minus(m: re.Match) -> str:

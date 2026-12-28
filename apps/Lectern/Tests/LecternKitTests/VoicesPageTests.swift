@@ -64,9 +64,9 @@ struct VoicesModelTests {
         #expect(try words("null") == "Waiting for a quiet minute in Zotero")
     }
 
-    @Test func whatTheNextRenderWaitsFor() {
-        let next = PreviewData.sierraJob
-        func words(_ kind: JobKind, _ status: JobStatus = .running, held: Bool = false) -> String {
+    @Test func whatTheNextRenderWaitsFor() throws {
+        var next = try decodeFixture(JobSummary.self, "job-queued")
+        func words(_ kind: JobKind, _ status: JobStatus = .running, held: Bool = false) -> String? {
             var now = PreviewData.voicesJob
             (now.kind, now.status, now.pauseReason) = (kind, status, status == .paused ? .user : nil)
             return QueueText.starts(next, after: now, held: held)
@@ -78,6 +78,22 @@ struct VoicesModelTests {
         #expect(words(.voices, .paused) == "Starts in a moment")   // by you: it goes first only once you resume it
         #expect(words(.voices, held: true) == "Not started yet")
         #expect(QueueText.starts(next, after: next, held: false) == "Starts in a moment")
+        next.startedAt = 1   // midway
+        #expect(words(.voices) == "Goes on once the new voices are made")
+        #expect(words(.take) == "Goes on after the sample take")
+        #expect(words(.align) == "Goes on once a chapter is timed for the reader")
+        #expect(words(.render) == "Goes on when the render before it finishes")
+        #expect(QueueText.starts(next, after: next, held: false) == "Goes on in a moment")
+        // One that was stopped, or is under way, says where it is instead.
+        #expect(words(.voices, held: true) == nil)
+        (next.status, next.pauseReason) = (.paused, .user)
+        #expect(words(.voices) == nil)
+        next.startedAt = nil
+        #expect(words(.voices) == "Not started yet")
+        for status in [JobStatus.running, .waiting] {
+            next.status = status
+            #expect(words(.voices) == nil)
+        }
     }
 
     @Test func whyAVoiceStays() {
@@ -578,7 +594,7 @@ struct VoicesPageTests {
     }
 
     /// The Rendering page: a render that comes after them says so, and new voices are no render, with no settings of one.
-    @Test func theQueueWhileVoicesAreMade() async {
+    @Test func theQueueWhileVoicesAreMade() async throws {
         let state = PreviewData.appState(), making = PreviewData.voicesJob
         var render = PreviewData.renderJob
         (render.status, render.pauseReason, render.message) = (.paused, .take, "Paused while new voices are made")
@@ -591,11 +607,44 @@ struct VoicesPageTests {
         let tree = AccessibilityTree(RenderingView().environment(state), width: 1000, height: 1400)
         #expect(await eventually { tree.says("Paused while new voices are made") })
         #expect(!tree.says("New voices") && !tree.says("Voice 4 of 9"))
-        // One that hasn't begun has no render before it either.
-        (render.status, render.pauseReason, render.message, render.current) = (.queued, nil, nil, nil)
-        render.phase = nil
+        // The queue paused and resumed meanwhile, or Resume pressed on it: the service calls it queued again, without a word.
+        let place = try #require(render.current)
+        #expect(tree.says("Narrating \(place)"))
+        (render.status, render.pauseReason, render.message) = (.queued, nil, nil)
         state.jobs[render.id] = render
+        #expect(await eventually { tree.says("Goes on once the new voices are made") })
+        #expect(tree.says("NEXT UP") && tree.says("Waiting") && !tree.says("Narrating"))
+        // Stopped by Pause Queue it says where, as one you paused does.
+        state.queue?.held = true
+        #expect(await eventually { tree.says("Narrating \(place)") && tree.says("this render goes on when you resume the queue") })
+    }
+
+    /// As the service tells of a render that hasn't begun: at its first phase from the start.
+    @Test func aRenderBehindNewVoicesHasNotBegun() async throws {
+        let state = PreviewData.appState(), making = PreviewData.voicesJob
+        var render = try decodeFixture(JobSummary.self, "job-queued")
+        state.jobs = [making.id: making, render.id: render]
+        state.status?.job = making
+        state.queue = RenderQueue(jobs: [QueuedJob(job: render, position: 1, words: 58_120)])
+        let tree = AccessibilityTree(RenderingView().environment(state), width: 1000, height: 1400)
         #expect(await eventually { tree.says("Starts once the new voices are made") })
+        #expect(tree.says("NEXT UP") && tree.says("Waiting") && !tree.says("Reading the book") && !tree.says("Extract"))
+        (render.status, render.pauseReason) = (.paused, .user)
+        state.jobs[render.id] = render
+        #expect(await eventually { tree.says("Not started yet") } && !tree.says("Reading the book"))
+        (render.status, render.pauseReason, render.startedAt) = (.running, nil, render.createdAt + 60)
+        state.jobs[render.id] = render
+        #expect(await eventually { tree.says("Reading the book") && tree.says("Extract") })
+    }
+
+    /// Pause Queue stops renders only: the page and the button say what goes on.
+    @Test func aPausedQueueStillMakesVoices() async throws {
+        let state = PreviewData.appState()
+        let tree = AccessibilityTree(RenderingView().environment(state), width: 1000, height: 1400)
+        let pause = try #require(await tree.find("Pause Queue"))
+        #expect(AccessibilityTree.help(pause)?.contains("sample takes and new voices are still made") == true)
+        state.queue?.held = true
+        #expect(await eventually { tree.says("sample takes and new voices are still made") })
     }
 
     /// Dismiss is for good, also once the app is opened again or has been at another Studio.
