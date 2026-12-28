@@ -19,7 +19,8 @@ words or characters correctly.
   - enrichment windows and cue length;
   - the speech check: Whisper runs in Mandarin, and Han is scored by character;
   - the plausibility check on audio length;
-  - the front-matter titles.
+  - the front-matter titles;
+  - word timing: the aligner's result is mapped by character, and the reader highlights one Han character at a time.
 - **Still open:**
   - a measured narration pace for Han characters (estimates still use 155 a minute);
   - whether Drama 3's Mandarin is good enough (not measured);

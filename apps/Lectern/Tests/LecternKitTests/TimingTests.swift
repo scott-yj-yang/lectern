@@ -70,6 +70,18 @@ struct TimingTests {
         #expect(PlaybackCursor(segments: [], time: 1) == nil)
     }
 
+    @Test func cursorStepsThroughChineseOneCharacterAtATime() throws {
+        let text = "月亮升起来。"
+        let words = (0..<5).map { TextTiming(start: $0, end: $0 + 1, t0: Double($0), t1: Double($0) + 0.8) }
+        let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 5, text: text, cues: [], words: words,
+                                  sentences: [TextTiming(start: 0, end: 6, t0: 0, t1: 4.8)])
+        for (i, character) in "月亮升起来".enumerated() {
+            let c = try #require(PlaybackCursor(segments: [segment], time: Double(i) + 0.4))
+            #expect(c.highlight == .word(i, sentence: 0))
+            #expect(words[i].text(in: text) == String(character))
+        }
+    }
+
     // MARK: Clicks
 
     @Test func clickPlaysFromTheWordElseSentenceElseParagraph() {

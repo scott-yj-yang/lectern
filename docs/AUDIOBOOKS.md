@@ -130,8 +130,8 @@ toolbar:
 
 In a rendered chapter, click a sentence (a ▶ shows beside the one under the pointer) to play the
 chapter's `.m4a` from there. The sentence being read is highlighted — and the word, once the
-chapter is timed — and the page follows the voice; scroll away and it stops following until you
-click **Back to playing**. It remembers, per book, the chapter and paragraph you were at, the
+chapter is timed (Chinese character by character) — and the page follows the voice; scroll away
+and it stops following until you click **Back to playing**. It remembers, per book, the chapter and paragraph you were at, the
 view, the layout, the look and the text size.
 
 **Scroll or Pages.** The toolbar's second switch lays the Text view out as one long column
@@ -532,8 +532,10 @@ a paragraph above 12 % is regenerated once.
 the Studio's word counts and cue budget. Chinese sentences can touch without a space.
 The LLM receives the original text, including its punctuation. A request that would exceed
 the model context loses its read-only lead-in first, then splits into smaller requests.
-Whisper checks Mandarin by character, ignoring punctuation and spaces. The duration
-estimate still uses the default narration pace, so treat it as approximate.
+Whisper checks Mandarin by character, ignoring punctuation and spaces. Word timing is by
+character too: the Studio highlights Chinese one character at a time (embedded Latin words
+whole). Chinese chapters rendered before this version are timed when first opened.
+The duration estimate still uses the default narration pace, so treat it as approximate.
 
 If an earlier Chinese render paused during enrichment with a context-length error, use
 **Resume** after updating the service. Lectern keeps the selected sections and voice,
