@@ -43,14 +43,14 @@ public final class AudioPlayer {
     /// Play was asked for last, not a pause, and the audio hasn't come to its end. What AVPlayer says of itself comes late
     /// (`tick`), and audio that fails stops without a pause.
     @ObservationIgnored private(set) var isMeantToPlay = false
-    /// Where it was when it was last told to play.
-    @ObservationIgnored private var playedFrom = 0.0
+    /// When AVPlayer was last told to play.
+    @ObservationIgnored var playedAt = ContinuousClock.now
     /// Meant to play, and not stopped by AVPlayer itself (as when the output device goes): what replaces this audio plays
-    /// on. A rate of 0 is no stop while the clock is still where Play was pressed (AVPlayer says it late), nor when the item
-    /// failed (its watch is over): that one was cut off.
+    /// on. A rate of 0 is no stop just after Play (AVPlayer says it late), nor when the item failed (its watch is over): that
+    /// one was cut off.
     var goesOn: Bool {
         guard isMeantToPlay else { return false }
-        return player.rate != 0 || ranOut || failureWatch == nil || abs(playbackTime() - playedFrom) < 0.1
+        return player.rate != 0 || ranOut || failureWatch == nil || .now - playedAt < .seconds(1)
     }
     public private(set) var currentTime: Double = 0 { didSet { noticeEnd() } }
     public private(set) var duration: Double = 0 { didSet { noticeEnd() } }
@@ -101,6 +101,8 @@ public final class AudioPlayer {
     @ObservationIgnored private var isHeld = false
     /// The audio came to its end under the held thumb.
     @ObservationIgnored private(set) var ranOut = false
+    /// Where an end came too early and was passed over as old news. A second one there is the end of a file cut short.
+    @ObservationIgnored private var earlyEnd: Double?
     /// Previews: the live piece shown.
     @ObservationIgnored private var previewPiece: Int?
 
@@ -225,7 +227,8 @@ public final class AudioPlayer {
         }
         guard player.currentItem != nil else { return }
         if isAtEnd(currentTime) { seek(to: 0) }
-        playedFrom = playbackTime()
+        earlyEnd = nil
+        playedAt = .now
         player.playImmediately(atRate: rate)
         (isPlaying, isMeantToPlay) = (true, true)
     }
@@ -286,6 +289,7 @@ public final class AudioPlayer {
     /// The audio had run out under the thumb, which moved back: it sounds again.
     private func playOn() {
         ranOut = false
+        playedAt = .now
         player.playImmediately(atRate: rate)
         isPlaying = true
     }
@@ -477,7 +481,11 @@ public final class AudioPlayer {
 
     func didEnd() {
         guard isMeantToPlay else { return }   // paused in its last moment: the news comes after
-        if player.currentTime().seconds < duration - 1 { return playOn() }   // and so it does when it was played again
+        let clock = player.currentTime().seconds
+        if clock < duration - 1, earlyEnd.map({ abs(clock - $0) < 0.1 }) != true {   // and when it was played again
+            earlyEnd = clock
+            return playOn()
+        }
         currentTime = duration
         if isHeld {
             ranOut = true

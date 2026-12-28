@@ -308,7 +308,7 @@ extension AppState {
         staleRender = (old, isReloading: true)
         readings[key] = nil
         await loadReading(bookID: bookID, sectionID: sectionID)
-        guard player.item == playing, staleRender != nil else { return nil }   // something else is loaded, or its new render
+        guard player.item == playing, staleRender?.document == old else { return nil }   // something else is loaded
         guard pendingPlayback == nil, readerEnded != key else {
             staleRender?.isReloading = false
             return nil
@@ -317,7 +317,11 @@ extension AppState {
         let autoplay = playing == nil || player.goesOn
         player.stop()   // so `playReader` loads the new file rather than seeking in the one that failed
         guard let reading = readings[key], reading.isPlayable else {
-            if isOffline { alert = Self.notDownloaded }
+            if isOffline {
+                alert = Self.notDownloaded
+            } else if readings[key] != nil {   // no answer at all has been reported
+                alert = readingProblems[key] ?? "This chapter's audio is no longer on the Studio."
+            }
             return nil
         }
         let new = ReaderDocument(bookID: bookID, reading: reading)
