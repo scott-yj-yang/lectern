@@ -167,7 +167,7 @@ public actor APIClient {
         switch response.statusCode {
         case 200..<300: return (data, response)
         case 401, 403: throw Self.authError(status: response.statusCode, data: data, remote: isRemote)
-        default: throw APIClientError.http(status: response.statusCode, message: Self.message(from: data, status: response.statusCode))
+        default: throw APIClientError.http(status: response.statusCode, message: Self.message(from: data, status: response.statusCode, remote: isRemote))
         }
     }
 
@@ -187,8 +187,9 @@ public actor APIClient {
         return .unauthorized
     }
 
-    /// FastAPI `{"detail": "…"}` / `{"detail": [{"msg": …}]}` or the service's `{"error": {"message": …}}`.
-    static func message(from data: Data, status: Int) -> String {
+    /// FastAPI `{"detail": "…"}` / `{"detail": [{"msg": …}]}` or the service's `{"error": {"message": …}}`. A 502, 503 or
+    /// 504 without one, from another Mac, is not the service's: Tailscale Serve answers for it while it is stopped.
+    static func message(from data: Data, status: Int, remote: Bool) -> String {
         if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             if let detail = obj["detail"] as? String { return detail }
             if let details = obj["detail"] as? [[String: Any]] {
@@ -198,6 +199,7 @@ public actor APIClient {
             if let error = obj["error"] as? [String: Any], let message = error["message"] as? String { return message }
             if let message = obj["message"] as? String { return message }
         }
+        if remote, 502...504 ~= status { return ConnectionCopy.studioStopped }
         return HTTPURLResponse.localizedString(forStatusCode: status).capitalizedFirst
     }
 

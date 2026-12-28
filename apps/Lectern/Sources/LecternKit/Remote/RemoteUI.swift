@@ -33,6 +33,9 @@ public enum ConnectionCopy {
         return "Lectern on \(host ?? "the Studio") isn't answering. Check that the Studio is awake and connected to Tailscale."
     }
 
+    /// The Studio's Mac answers, its service doesn't.
+    static let studioStopped = "Lectern isn't running on the Studio. Start it there."
+
     public static func unreachable(remote: Bool) -> String {
         remote ? "The Studio isn't answering. Check that it is awake and connected to Tailscale."
                : "The Lectern service is not running."

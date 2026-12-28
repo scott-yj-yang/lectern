@@ -369,8 +369,10 @@ Install the same Lectern app on the other Mac (a MacBook, say) and open **Settin
 name from [TAILSCALE.md](TAILSCALE.md)), paste the remote key printed by `lectern remote-key` on the Studio, and
 press **Connect**. The key is kept in a private file on this Mac (`~/Library/Application Support/Lectern/remote.key`,
 0600), never in the settings, logs or URLs; once it is saved the field says "Saved: paste a new one to replace it".
-*Status* says what the app is connected to now, or why it isn't. Your Tailscale login must be in the Studio's
-`allowed_tailscale_logins`. A first launch on a Mac with no local service opens **Settings › Connection** by itself.
+*Status* says what the app is connected to now, or why it isn't ("Lectern isn't running on the Studio. Start it
+there." when the Studio's Mac answers and its service doesn't). While it is connected, **Connect** is grey until
+something is changed; without a connection it tries again and keeps what is open. Your Tailscale login must be in the
+Studio's `allowed_tailscale_logins`. A first launch on a Mac with no local service opens **Settings › Connection** by itself.
 **This Mac**, then **Connect**, goes back to the local service.
 
 What the app hides or locks when it is connected to another Mac, and why: the service belongs to the Studio, so

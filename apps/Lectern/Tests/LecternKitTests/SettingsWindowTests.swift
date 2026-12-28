@@ -70,6 +70,15 @@ import Testing
         #expect(!tree.says("Service address"))
     }
 
+    @Test func connectedToTheStudioConnectWaitsForAChange() async {
+        let state = PreviewData.appState(remote: true)
+        let tree = tree(state, .connection)
+        let connect = await tree.find("Connect")
+        #expect(connect.map(AccessibilityTree.isEnabled) == false)
+        state.handle(.problem("Wrong key."))
+        #expect(await eventually { _ = tree.count; return tree.element("Connect").map(AccessibilityTree.isEnabled) == true })
+    }
+
     /// Its row's title stands beside a field, which VoiceOver doesn't know.
     @Test func everyTextFieldHasAName() async {
         func names(_ category: SettingsCategory, remote: Bool, _ expected: [String]) async {

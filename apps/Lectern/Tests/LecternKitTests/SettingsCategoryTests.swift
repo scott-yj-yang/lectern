@@ -192,24 +192,38 @@ import Testing
         #expect(line(status: old) == ConnectionLine(text: "Connected, but it needs Lectern 0.2", kind: .problem))
     }
 
-    /// The remote key is replaced on the Studio, or its service is down behind Tailscale Serve: every poll is refused while
-    /// the status and the settings read before are still here.
-    @Test(arguments: [APIClientError.refused(.badRemoteKey), .http(status: 502, message: "Bad gateway")])
-    func aRefusedPollIsTheStatusUntilTheNextGoodOne(_ error: APIClientError) throws {
-        let state = AppState(client: remoteClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+    nonisolated static let studioStopped = "Lectern isn't running on the Studio. Start it there."
+
+    /// The remote key is replaced on the Studio, or its service is down behind Tailscale Serve, which then answers for it:
+    /// every poll is refused while the status and the settings read before are still here.
+    @Test(arguments: [(401, "", Refusal.badRemoteKey.message), (502, "", studioStopped), (503, "<html>No.</html>", studioStopped),
+                      (504, "", studioStopped), (503, #"{"error":{"message":"Queue full"}}"#, "Queue full")])
+    func aRefusedPollIsTheStatusUntilTheNextGoodOne(_ code: Int, _ body: String, _ why: String) async throws {
+        let server = StubServer()
+        await server.on("GET /studio/status", status: code, json: body)
+        let client = remoteClient(server)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         state.prefs = try decodeFixture(StudioPrefs.self, "settings")
         (state.status, state.connection) = (PreviewData.status, .live)
         #expect(state.connectionLine.kind == .connected && state.settingsNotice == nil)
 
-        state.handle(EventStream.update(for: error))
-        let why = try #require(error.errorDescription)
+        let error = await #expect(throws: APIClientError.self) { _ = try await client.status() }
+        state.handle(EventStream.update(for: try #require(error)))
         for alert in [why, nil, "Only EPUB and PDF files can be imported."] {   // its banner, closed, then another one
-            state.alert = alert
             #expect(state.connectionLine == ConnectionLine(text: why, kind: .problem))
             #expect(state.settingsNotice == SettingsNotice(text: why, help: .openConnection))
+            state.alert = alert
         }
         state.handle(.event(.status(PreviewData.status)))
         #expect(state.connectionLine.kind == .connected && state.settingsNotice == nil)
+    }
+
+    /// Here the service itself answered, or something else on its port did: there is no Studio to go to.
+    @Test func onThisMacA502IsNotTheStudios() async {
+        let server = StubServer()
+        await server.on("GET /studio/status", status: 502, json: "")
+        let error = await #expect(throws: APIClientError.self) { _ = try await localClient(server).status() }
+        #expect(error?.errorDescription?.contains("Studio") == false)
     }
 
     @Test func aReasonIsForgottenWithItsConnection() {
@@ -241,6 +255,91 @@ import Testing
             #expect(draft.form == ConnectionForm(settings: .inUse(state.client, defaults), hasSavedKey: true))
             #expect(draft.localAddress == state.client.baseURL.absoluteString && !draft.canConnect)
         }
+    }
+
+    // MARK: Connect
+
+    /// The app of another Mac at work: a book is open, and its next take's direction and its style are typed.
+    private func atWork(_ change: (AppState) -> Void = { _ in }) -> AppState {
+        let state = PreviewData.appState(remote: true)
+        var settings = StyleSettings.defaults()
+        settings.direction = "Slower, please"
+        state.setTuneDraft(settings, bookID: PreviewData.bookID)
+        change(state)
+        return state
+    }
+
+    private func isStillAtWork(_ state: AppState) -> Bool {
+        state.connectionGeneration == 0 && !state.books.isEmpty && state.page == .book
+            && state.tuneDraft(PreviewData.bookID).direction == "Slower, please"
+    }
+
+    /// Connecting forgets everything read from the Studio, and what is typed in Tune with it: not from a page where
+    /// nothing was changed. Return in a field asks the same.
+    @Test func connectedWithNothingChangedThereIsNothingToConnect() {
+        withTestDefaults { defaults in
+            let state = atWork(), draft = ConnectionDraft(state: state, defaults: defaults, hasSavedKey: true)
+            #expect(state.connectionLine.kind == .connected && draft.missing == nil && !draft.canConnect)
+            draft.connect()
+            #expect(isStillAtWork(state))
+            let address = draft.form.address
+            for same in [" \(address) ", address.replacingOccurrences(of: "https://", with: ""), address + "/"] {
+                draft.form.address = same
+                #expect(!draft.canConnect, "\(same)")
+            }
+            draft.form.key = "  "
+            #expect(!draft.canConnect)
+            draft.form.key = "typed"
+            #expect(draft.canConnect)
+            draft.form.key = ""
+            draft.form.address = "https://another.example.ts.net"
+            #expect(draft.canConnect)
+            draft.reset()
+            draft.form.mode = .thisMac
+            #expect(draft.canConnect)
+        }
+    }
+
+    /// Then Connect tries the same Studio again, and what is open stays open.
+    @Test func withoutAConnectionConnectTriesAgainAndForgetsNothing() async {
+        let ways: [(String, (AppState) -> Void)] = [
+            ("asleep", { $0.connection = .unreachable("asleep") }), ("refused", { $0.handle(.problem("Wrong key.")) }),
+            ("connecting", { $0.connection = .connecting }), ("offline", { $0.setWorkOffline(true) }),
+        ]
+        for (name, way) in ways {
+            withTestDefaults { defaults in
+                let state = atWork(way), draft = ConnectionDraft(state: state, defaults: defaults, hasSavedKey: true)
+                #expect(draft.canConnect, "\(name)")
+                draft.connect()
+                #expect(isStillAtWork(state) && !state.workOffline, "\(name)")
+                #expect(defaults.string(forKey: ConnectionSettings.modeKey) == nil, "\(name)")
+            }
+        }
+    }
+
+    @Test func offlineAnotherAddressIsConnectedTo() {
+        withTestDefaults { defaults in
+            let state = atWork { $0.setWorkOffline(true) }, draft = ConnectionDraft(state: state, defaults: defaults, hasSavedKey: true)
+            draft.form.address = "https://another.example.ts.net"
+            draft.connect()
+            #expect(state.client.baseURL.host == "another.example.ts.net" && state.connectionGeneration == 1 && !state.workOffline)
+        }
+    }
+
+    /// The updates start again at once instead of after the wait they are in.
+    @Test func tryingAgainListensAnew() async {
+        let state = AppState(client: remoteClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+        var streams = 0
+        state.liveUpdates = { _ in
+            streams += 1
+            return AsyncStream { $0.yield(.connection(.connecting)) }
+        }
+        state.start()
+        state.handle(.problem("Wrong key."))
+        state.retryConnection()
+        #expect(streams == 2)
+        #expect(await eventually { state.connectionLine == ConnectionLine(text: "Connecting…", kind: .waiting) })
+        state.stop()
     }
 
     /// The saved mode may be stale (a connection made in another way): what the app talks to now is what the form opens with.

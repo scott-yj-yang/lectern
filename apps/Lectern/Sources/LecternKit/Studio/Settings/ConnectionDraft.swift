@@ -49,14 +49,26 @@ import Observation
         form.mode == .thisMac && localURL == nil ? ConnectionApply.localAddressMissing : form.problem
     }
 
-    var canConnect: Bool {
-        guard missing == nil else { return false }
-        return form.mode == .anotherMac || state.client.isRemote || localAddress != state.client.baseURL.absoluteString
+    /// Whether this is another connection than the one in use, or a new key for it.
+    private var isEdited: Bool {
+        guard form.mode == .anotherMac else {
+            return state.client.isRemote || localAddress != state.client.baseURL.absoluteString
+        }
+        return !state.client.isRemote || !form.typedKey.isEmpty || ConnectionSettings.normalizedAddress(form.address)
+            != ConnectionSettings.normalizedAddress(state.client.baseURL.absoluteString)
     }
 
-    /// Saves the key (if one was typed) and the setting, then talks to that service from now on.
+    /// Connected to the Studio with nothing edited there is nothing to do; not connected, Connect tries it again.
+    var canConnect: Bool {
+        guard missing == nil else { return false }
+        return isEdited || (form.mode == .anotherMac && state.connectionLine.kind != .connected)
+    }
+
+    /// Saves the key (if one was typed) and the setting, then talks to that service from now on. With nothing edited it
+    /// only asks the Studio again: connecting would forget what is typed in Tune, the book's style and what plays.
     func connect() {
         guard canConnect else { return }
+        guard isEdited else { return state.retryConnection() }
         if let error = ConnectionApply.run(form: form, localURL: localURL, defaults: defaults, state: state) {
             self.error = error
         } else {

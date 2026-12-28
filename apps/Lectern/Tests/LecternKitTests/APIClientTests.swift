@@ -313,8 +313,7 @@ struct ServiceControlTests {
 
     /// `uv sync` and `lectern menubar --client` (docs/TAILSCALE.md) put the command on a Mac that has no service.
     @Test func theServiceIsInstalledWithItsCommandAndItsLaunchAgent() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-installed-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = tempDir()
         let command = try failingCommand(in: folder, saying: ""), agent = folder.appendingPathComponent("agent.plist")
         #expect(!ServiceControl.isInstalled(command: command, agent: agent))
         try Data().write(to: agent)
@@ -334,8 +333,7 @@ struct ServiceControlTests {
 
     /// Without the launch agent the command is still run: why it refuses is its own to say.
     @Test func aRefusedStartSaysWhatTheCommandSaid() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-start-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = tempDir()
         let command = try failingCommand(in: folder, saying: "not installed: run `lectern install`")
         let refused = await #expect(throws: ServiceControlError.self) { try await ServiceControl.run(.start, executable: command) }
         #expect(refused?.message == "not installed: run `lectern install`")
