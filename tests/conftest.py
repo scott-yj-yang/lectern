@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import ffmpeg_replay
 import numpy as np
 import pytest
 
@@ -115,8 +116,9 @@ class FakeEngine(Engine):
         return np.concatenate([pad, tone.astype(np.float32), pad])
 
 
-class _NoLMStudioPopen(subprocess.Popen):
-    """subprocess.Popen that refuses LM Studio's CLI (tests/test_hermetic.py says why)."""
+class _NoLMStudioPopen(ffmpeg_replay.ReplayPopen):
+    """subprocess.Popen that refuses LM Studio's CLI (tests/test_hermetic.py says why), and runs ffmpeg only once
+    for the same command on the same audio (tests/ffmpeg_replay.py)."""
 
     def __init__(self, args, *a, **kw):
         argv = [args] if isinstance(args, (str, bytes, Path)) else list(args)
@@ -133,6 +135,25 @@ class _NoLMStudioPopen(subprocess.Popen):
 @pytest.fixture(autouse=True)
 def _no_real_lm_studio(monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", _NoLMStudioPopen)
+
+
+def pytest_collection_modifyitems(items):
+    for item in items:
+        if item.get_closest_marker("real_ffmpeg"):
+            item.add_marker("slow")
+
+
+@pytest.fixture(scope="session")
+def _ffmpeg_answers(request):
+    cache = getattr(request.config, "cache", None)
+    return ffmpeg_replay.Replay(cache.mkdir("ffmpeg") if cache else None)
+
+
+@pytest.fixture(autouse=True)
+def _ffmpeg_once(request, monkeypatch, _ffmpeg_answers):
+    """Tests marked `real_ffmpeg` (they are about ffmpeg itself) always run it."""
+    real = request.node.get_closest_marker("real_ffmpeg")
+    monkeypatch.setattr(ffmpeg_replay, "current", None if real else _ffmpeg_answers)
 
 
 APPLE_BOOKS_FOLDER = "iCloud~com~apple~iBooks"

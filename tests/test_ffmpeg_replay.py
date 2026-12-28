@@ -1,0 +1,186 @@
+"""`tests/ffmpeg_replay.py` may only save time: whatever a test gets from it is what ffmpeg itself would have
+answered to the same command about the same audio, and everything else still goes to ffmpeg."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+
+import ffmpeg_replay
+import numpy as np
+import pytest
+
+from lectern.studio.assemble import (build_m4b, chapter_chunks, chapter_layout, encode_m4a, package_chapter_file,
+                                     probe_duration, probe_tags, read_flac, write_flac)
+
+SR = 24000
+
+
+def tone(seconds: float, hz: float = 220) -> np.ndarray:
+    return (0.2 * np.sin(2 * np.pi * hz * np.arange(int(SR * seconds)) / SR)).astype(np.float32)
+
+
+@pytest.fixture
+def replay(monkeypatch):
+    """A replay of its own, empty: these tests count what is really run."""
+    fresh = ffmpeg_replay.Replay()
+    monkeypatch.setattr(ffmpeg_replay, "current", fresh)
+    return fresh
+
+
+def _book(folder):
+    """What packaging a book asks ffmpeg and ffprobe for: the bytes and answers it got."""
+    folder.mkdir()
+    units = [folder / "a.flac", folder / "b.flac"]
+    write_flac(units[0], tone(0.6), SR)
+    write_flac(units[1], tone(0.4, 330), SR)
+    chapter, m4b = folder / "01.m4a", folder / "book.m4b"
+    package_chapter_file(units, [0.2, 0.3], chapter, title="One", album="Book", artist="Me", track=1)
+    build_m4b([(chapter, "One")], m4b, title="Book", author="Me")
+    chapters = subprocess.run(["ffprobe", "-v", "error", "-show_chapters", "-of", "json", str(m4b)],
+                              capture_output=True, text=True).stdout
+    return ([p.read_bytes() for p in (*units, chapter, m4b)], read_flac(units[0])[0].tobytes(),
+            probe_duration(chapter), probe_tags(m4b), json.loads(chapters))
+
+
+@pytest.mark.slow
+def test_a_replayed_book_is_ffmpegs_own_to_the_last_byte(tmp_path, replay, monkeypatch):
+    first = _book(tmp_path / "one")
+    ran = replay.runs
+    assert ran > 0 and _book(tmp_path / "two") == first and replay.runs == ran       # nothing was run again
+    monkeypatch.setattr(ffmpeg_replay, "current", None)                              # every command to ffmpeg
+    assert _book(tmp_path / "three") == first and replay.runs == ran
+
+
+def test_other_audio_or_another_command_is_run(tmp_path, replay):
+    out = tmp_path / "t.m4a"
+    encode_m4a(tone(0.5), SR, out, title="One", album="Book", artist="Me", gain_db=0.0)
+    seen = {out.read_bytes()}
+    for audio, more in ((tone(0.5, 440), {}), (tone(0.5), {"gain_db": 3.0}), (tone(0.5), {"title": "Two"}),
+                        (tone(0.5), {"track": 2})):
+        before = replay.runs
+        encode_m4a(audio, SR, out, **{"title": "One", "album": "Book", "artist": "Me", "gain_db": 0.0, **more})
+        assert replay.runs == before + 1
+        seen.add(out.read_bytes())
+    assert len(seen) == 5
+
+
+def test_a_listing_stands_for_the_audio_it_names(tmp_path, replay):
+    """The same two file names, one with other audio of the same length: not the same chapter."""
+    units = [tmp_path / "a.flac", tmp_path / "o'brien.flac"]
+    for unit in units:
+        write_flac(unit, tone(0.3), SR)
+    layout = chapter_layout(units, [0.0, 0.0])
+    before = np.concatenate(list(chapter_chunks(units, layout)))
+    write_flac(units[1], tone(0.3, 440), SR)
+    after = np.concatenate(list(chapter_chunks(units, layout)))
+    half = layout.counts[0]
+    assert np.array_equal(before[:half], after[:half]) and not np.array_equal(before[half:], after[half:])
+
+
+def test_a_failure_is_ffmpegs_every_time(tmp_path, replay):
+    """The folder of the second file can't be written: ffmpeg says so, though its answer is known."""
+    encode_m4a(tone(0.5), SR, tmp_path / "ok.m4a", title="t", album="a", artist="b")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    try:
+        for _ in range(2):
+            before = replay.runs
+            with pytest.raises(RuntimeError, match="ffmpeg failed.*Permission denied"):
+                encode_m4a(tone(0.5), SR, locked / "no.m4a", title="t", album="a", artist="b")
+            assert replay.runs == before + 1
+    finally:
+        locked.chmod(0o700)
+
+
+def test_a_missing_file_is_reported_by_ffprobe(tmp_path, replay):
+    for _ in range(2):
+        r = subprocess.run(["ffprobe", "-v", "error", str(tmp_path / "gone.flac")], capture_output=True, text=True)
+        assert r.returncode != 0 and "No such file" in r.stderr
+    assert replay.runs == 2
+
+
+def test_what_ffmpeg_says_is_repeated_unless_it_names_a_file(tmp_path, replay):
+    pcm = np.ascontiguousarray(tone(1.0), dtype="<f4").tobytes()
+    levels = ["-af", "volumedetect", "-f", "null", "-"]
+    said = [subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i",
+                            "pipe:0", *levels], input=pcm, capture_output=True).stderr for _ in range(2)]
+    assert b"max_volume: -14.0 dB" in said[0] and said[1] == said[0] and replay.runs == 1
+    for name in ("one.flac", "two.flac"):
+        write_flac(tmp_path / name, tone(0.2), SR)
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(tmp_path / name), *levels],
+                           capture_output=True, text=True)
+        assert str(tmp_path / name) in r.stderr
+    assert replay.runs == 4                          # the FLAC once, the two files that are named each time
+
+
+def test_a_later_run_has_the_answers_of_an_earlier_one(tmp_path, monkeypatch):
+    kept = tmp_path / "kept"
+    kept.mkdir()
+
+    def run(folder) -> tuple[bytes, float, int]:
+        replay = ffmpeg_replay.Replay(kept)
+        monkeypatch.setattr(ffmpeg_replay, "current", replay)
+        folder.mkdir()
+        write_flac(folder / "u.flac", tone(0.3), SR)
+        return (folder / "u.flac").read_bytes(), probe_duration(folder / "u.flac"), replay.runs
+
+    first = run(tmp_path / "1")
+    assert first[2] == 2 and run(tmp_path / "2") == (*first[:2], 0)
+    files = sorted(kept.iterdir())
+    assert len(files) == 2
+    files[0].write_bytes(files[0].read_bytes()[:-9])                         # damaged: asked again, and kept again
+    assert run(tmp_path / "3") == (*first[:2], 1) and run(tmp_path / "4") == (*first[:2], 0)
+    os.utime(files[1], (time.time() - ffmpeg_replay.Replay.KEEP_S - 60,) * 2)               # over a week old
+    assert run(tmp_path / "5") == (*first[:2], 1)
+
+
+def test_another_ffmpeg_is_asked_itself(tmp_path, replay):
+    program = tmp_path / "ffprobe"
+    for said in ("one", "two and more"):
+        program.write_text(f"#!/bin/sh\necho {said}\n")
+        program.chmod(0o755)
+        for _ in range(2):
+            r = subprocess.run([str(program), "-version"], capture_output=True, text=True)
+            assert r.stdout == f"{said}\n"
+    assert replay.runs == 2
+
+
+def test_an_answer_about_a_file_replaced_meanwhile_is_not_kept(tmp_path, replay):
+    """The .m4b is rebuilt in the background while a chapter's file may be replaced: which one ffmpeg read is unknown."""
+    program, book = tmp_path / "ffprobe", tmp_path / "book.m4b"
+    program.write_text('#!/bin/sh\necho new > "$1"\ncat "$1"\n')
+    program.chmod(0o755)
+    for _ in range(2):
+        book.write_text("old\n")
+        assert subprocess.run([str(program), str(book)], capture_output=True).stdout == b"new\n"
+    assert replay.runs == 2
+
+
+def test_an_encoder_stopped_before_its_audio_ended_writes_nothing(tmp_path, replay):
+    out = tmp_path / "t.flac"
+    proc = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-f", "s16le", "-ar", str(SR), "-ac", "1", "-i", "pipe:0",
+                             str(out)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    proc.stdin.write(b"\0\0" * SR)
+    assert proc.poll() is None
+    proc.kill()
+    assert proc.wait() != 0
+    proc.stdin.close()
+    assert not out.exists() and replay.runs == 0
+
+
+@pytest.mark.real_ffmpeg
+def test_a_marked_test_always_runs_ffmpeg():
+    assert ffmpeg_replay.current is None
+
+
+def test_every_other_test_shares_the_sessions_answers():
+    assert ffmpeg_replay.current is not None
+
+
+def test_other_programs_are_not_touched(replay):
+    r = subprocess.run(["/bin/echo", "hello"], capture_output=True, text=True)
+    assert r.stdout == "hello\n" and replay.runs == 0

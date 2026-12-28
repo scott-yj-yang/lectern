@@ -20,8 +20,10 @@ WORDS = len(PASSAGE.split())
 
 
 def wav(f0: float, sr: int, wpm: float = 150) -> bytes:
+    """A take as long as the passage read at `wpm`. After 2 s it goes on 40 dB down, too quiet to be tracked for its
+    pitch (nearly all the time of these tests went there)."""
     t = np.arange(int(sr * WORDS / wpm * 60)) / sr
-    audio = (0.3 * np.sin(2 * np.pi * f0 * t) * 32767).astype(np.int16)
+    audio = (0.3 * np.sin(2 * np.pi * f0 * t) * np.where(t < 2, 1, 0.01) * 32767).astype(np.int16)
     buf = io.BytesIO()
     wavfile.write(buf, sr, audio)
     return buf.getvalue()
