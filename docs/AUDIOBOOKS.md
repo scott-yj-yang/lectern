@@ -31,15 +31,18 @@ Studio's; offline, importing is off.
    * **Voice** — any Drama 3 voice the service offers (the BF16 narrator by default). To make more —
      from Drama 3's own random voices or from a written description — and listen before keeping
      them, see `lectern voices` in `voices/README.md`;
-   * **Expressiveness** — Monotone (0–20) · Natural (21–60) · Slightly lively (61–100). The reading is
-     shaped by **timing, not tone**: the LLM may only add pauses (Monotone and up), long pauses (Natural
-     and up) and a slower pace for a few phrases (Slightly lively); never tone-of-voice lines, stress,
-     soft or whispered phrases, or sighs and laughs, because Drama 3's emotional delivery can get strong
-     enough to distract. How many cues rises smoothly with the slider: none at 0, 3 per 1,000 words at
-     20, 8 at 60, 12 at 100. (Takes made before this change keep their audio; their number is now read
-     on the new scale.)
+   * **Expressiveness** — Monotone (0–20) · Natural (21–60) · Slightly lively (61–100): click a level, or
+     drag the slider under the three for an exact number. The reading is shaped by **timing, not
+     tone**: the LLM may only add pauses (Monotone and up), long pauses (Natural and up) and a slower
+     pace for a few phrases (Slightly lively); never tone-of-voice lines, stress, soft or whispered
+     phrases, or sighs and laughs, because Drama 3's emotional delivery can get strong enough to
+     distract. How many cues rises smoothly with the slider: none at 0, 3 per 1,000 words at 20, 8 at 60,
+     12 at 100. (Takes made before this change keep their audio; their number is now read on the new
+     scale.)
    * **Your direction** — plain English, e.g. *"Calm and unhurried, like a ranger telling a story by the
      fire. Let the excitement build during the avalanche, then settle."*
+   * **Details** — the pauses between paragraphs and sentences, whether chapter titles are read, and which
+     types of cue the LLM may add (pauses, pace).
 
    These settings are **per book**. A book you haven't changed starts from its newest render, else its newest
    starred take, else the default voice at expressiveness 35; until the Studio has read those, the controls and
@@ -67,14 +70,16 @@ Studio's; offline, importing is off.
    newest first, each with its level, voice, direction, length, time, word errors and cue count.
    Rename a take, star it, delete it, or show only this passage / favourites. To compare, mark two
    takes of the same passage **A** and **B** (the A/B button on each row); ⌘B switches between them
-   at the same word (when it does: *The player*, below).
+   at the same word (when it does: *The player*, below). *Render the book with Take 4 →* under the list
+   makes that take's style the book's and opens Render.
 3. **Render** — choose the chapters, hear *How it will sound* (the voice, the expressiveness, your direction
    and where they come from; ▶ plays the take they are from) and press *Render Now*, or *Add to Queue* when
    something else is queued. **Change…** opens the style: *From a take* or *Custom*; nothing changes before
-   *Use This Style*, and what you once set under *Custom* is offered there again. Each book keeps its own
-   style, starting from its last render, else its newest starred take, else the default voice; if that can't
-   be read, nothing is guessed, and *Use the default style* is yours to press. A style whose voice is gone
-   says so, and the button becomes *Choose a voice*. Phases: Extract →
+   *Use This Style*, and what you once set under *Custom* is offered there again. Each book has its own
+   style, starting from its last render, else its newest starred take, else the default voice; a style you
+   choose is the book's until you quit Lectern, and for good once a render has used it. If the last render or
+   the takes can't be read, nothing is guessed, and *Use the default style* is yours to press. A style whose
+   voice is gone says so, and the button becomes *Choose a voice*. Phases: Extract →
    Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words)
    → Package. Finished chapters can be played immediately; the rest keeps going in the background.
    Each chapter is packaged in the background while the next one is narrated, and the `.m4b` is
@@ -82,8 +87,8 @@ Studio's; offline, importing is off.
 
    **What to render** offers the jobs you come for: *Still to do* (included, never rendered, in no
    render yet — the default), *Need attention* (the problem states below), or *Choose chapters*. Each
-   says how many chapters and how long; one only appears when it has chapters. Below, each chapter
-   shows its **state**; its tooltip says the rest (the style it was made in, and when), and pointing
+   says how many chapters and how long; the first two only appear when they have chapters. Below, each
+   chapter shows its **state**; its tooltip says the rest (the style it was made in, and when), and pointing
    at a rendered one shows its ▶ and ⓘ:
 
    | State | Means |
@@ -101,7 +106,7 @@ Studio's; offline, importing is off.
    needs attention lists the failed paragraphs (¶ number, what was wrong, word-error rate) and ticks it to
    render again. The lines above the button say how many chapters, how much audio, when it will be ready
    behind what is already queued, and which rendered chapters will be replaced; *Details* has the time each
-   step takes, the pauses and the output folder.
+   step takes, the pauses, chapter titles and cue types, and the output folder.
 
 ## The render queue and the Rendering page
 
@@ -289,8 +294,8 @@ Status*, *Tags*, *Show in Finder*, *Open in Books* and *Delete…* (which also c
 render; finished audiobooks in `~/Audiobooks` are kept) for that kind of book, and the same menu is on
 Home's cards and the sidebar. While a book or several are selected, the action bar at the bottom acts on them;
 its **Add to Render Queue** opens one sheet for all of them: what to render (*Still to do* or *Every chapter*), and
-each book's style with its own *Change…*, which can also be used for every book in the list. What you change there is
-for these renders; the books keep their styles.
+under each book the style it will be read in, with its own *Change…* (*Use it for every book in this list* gives them
+all the same one). What you change there is for these renders; the books keep their styles.
 
 **Collections.** Under *Library* the sidebar lists *All Books*, *To Read*, *Reading*, *Finished*, *In the Queue*
 (rendering or queued), *Needs Attention*, *Done* (every included chapter rendered) and *In Apple Books*, each
@@ -713,7 +718,7 @@ contain the book's text, so they go only to the file you name, readable by you a
 * **"Some of this book's files are still in iCloud"** — the Apple Books copy isn't fully on this Mac;
   open the book in Books once so it downloads, then import it again.
 * **A paragraph sounds wrong** — chapters with paragraphs that failed the Whisper check twice show
-  under **Needs Attention** on the Render page (ⓘ lists them; the job report too); listen, and
+  under **Need attention** on the Render page (ⓘ lists them; the job report too); listen, and
   re-render the chapter if needed (or `lectern studio render BOOK --sections sNN`).
 * **A chapter says "File missing"** — its `.m4a` was deleted or moved out of the book's folder; put
   it back, or render the chapter again.
