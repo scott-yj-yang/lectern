@@ -105,7 +105,7 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 
 | Path | Role |
 |---|---|
-| `Sources/Lectern/LecternApp.swift` | `@main`: `MenuBarExtra` + `Window("Audiobook Studio")`; launch intent, single instance |
+| `Sources/Lectern/LecternApp.swift` | `@main`: `MenuBarExtra` + `Window("Audiobook Studio")`; launch intent, single instance, the menus; only the app's own launch makes the real media centre (`SystemPlayback.ofThisMac`, when `LaunchIntent.takesMediaKeys`: not `--snapshot`, `--dump-status-item`, `--demo` or Xcode previews) |
 | `Sources/Lectern/Snapshot.swift`, `StatusItemDump.swift` | dev aids: `--snapshot DIR [--demo]`, `--dump-status-item DIR` |
 | `Sources/LecternKit/Models.swift` | every API type (lenient `Decodable`) |
 | `…/APIClient.swift`, `EventStream.swift` | HTTP client (token from `~/Library/Application Support/lectern/api.token`, or the remote key when connected to another Mac), SSE |
@@ -114,7 +114,8 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 | `…/Remote/BrowseModel.swift`, `BrowseStudioSheet.swift` | Browse on Studio from another Mac: `BrowseModel` (the book's folder, crumbs, what Download / Download All take), `DownloadsFolder` (`~/Downloads/Lectern`, 0700; each file claims a free name first, never replacing one), `AppState.listStudioFolder` / `downloadFromStudio`; the sheet opened from a book's menu (folder table, crumbs, progress, Stop and Close) |
 | `…/Offline/` | the offline library of a Studio: `OfflineStore` (per-Studio folder, manifest, private atomic writes, stale chapters), `DownloadManager` (one download at a time from `queue.json`; a chapter's audio is staged as `<sid>.next.m4a` and taken only when its reading names the same render before and after), `PendingChanges` (reading status, tags and place changed offline, kept in `pending.json` and sent in order when the Studio is reachable), `OfflineViews` (download buttons, badges, the Downloads and offline states), `AppState+Offline` (Work Offline, downloads, the offline fallbacks of the Library and Read page) |
 | `…/AppState.swift` | the observable app state: status, books, jobs, takes, selection, player |
-| `…/AudioPlayer.swift` | playback (word highlighting polls it at ~30 Hz while playing); an `AVQueuePlayer`, so live pieces queue back to back |
+| `…/AudioPlayer.swift` | playback (word highlighting polls it at ~30 Hz while playing); an `AVQueuePlayer`, so live pieces queue back to back; the speeds offered; hold / drag / release of the scrubber's thumb |
+| `…/SystemPlayback.swift`, `MediaCenter.swift` | media keys, headphones and Control Centre: `SystemPlayback` tells the system what plays and does what it asks, through `NowPlayingCenter` (`MediaCenter` in the app, a fake in tests) |
 | `…/GPUMonitor.swift` | GPU utilization from IOKit (`IOAccelerator` → `PerformanceStatistics`), sampled every 2 s, 10-minute history |
 | `…/Panel/` | menu bar panel: what is playing, cards, and the menu bar icon (`MenuBarIcon` draws a template image) |
 | `…/Controls/` | the Studio's own controls: `ChoiceBar` (segmented choice, ← →; `ChoiceStep` is the pure part) and the button styles `PrimaryActionStyle`, `SecondaryActionStyle`, `IconActionStyle`, `PlayActionStyle`; every state is in the `controls-*` snapshot |
@@ -126,6 +127,7 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 | `…/Studio/LibraryTagging.swift`, `DiscoveredImporter.swift` | Set Status and Tags menus, tag chips, New Tag / Manage Tags sheets; opening a listed Apple Books book (import, iCloud download and wait) |
 | `…/Studio/Reader*.swift` | the Read page: `ReaderModel` (pure: what plays, what's highlighted, follow, next chapter, remembered place), `ReaderTextView` (timed text), `ReaderOriginalView` + `ReaderPage`/`ReaderPageScript` (EPUB pages in a WKWebView, `lectern-book://`, offline), `ReaderLive` (AppState: reading a chapter live), `ReaderPaging` (pure: Scroll/Pages, spread geometry, turning, following, the paged text's offsets) + `ReaderPagesView` (Pages: TextKit, one text container per page) |
 | `…/Studio/PlaybackBarModel.swift`, `PlaybackBar.swift`, `PlaybackScrubber.swift`, `PlaybackControls.swift`, `NowPlaying.swift` | the one player under every page (`StudioWindow` mounts it): `PlaybackBarModel` (pure: when it shows and what, what fits a width, the live line) and `PlaybackLook` (its colours); the bar and its transport; `PlaybackScrub` (pure: dragging, times, steps) and the scrubber; speed, the live voice, A/B and ✕; `NowPlaying` (what is loaded or loading) and the playback actions of `AppState` |
+| `…/Studio/PlaybackCommands.swift`, `SpaceBar.swift`, `MenuKeys.swift` | the player by keyboard: the Playback menu and its keys; Space in the Studio window (`SpaceKey`, and where Space is left alone); the menus brought up to date as a ⌘ key goes down |
 | `…/Studio/LiveReading.swift` | live reading, pure: `LivePiece` (the service's answer), `LivePlan` (a chapter's pieces, the prefetch window), `LiveSession` (what to ask for, what is highlighted), `LiveStatus` (the player's words) |
 | `…/Studio/Timing.swift`, `EnrichedTextView.swift`, `CueLayout.swift`, `HighlightShape.swift` | timed text shared by Tune and Read: `TimedText`, `TimedParagraph` + `TimedTextStyle`, `PlaybackCursor`, `TextHitMap`, `TextFollow`; how far the spoken word's box reaches (`HighlightShape`: less around Han characters) |
 | `…/Studio/ChapterText.swift` | a chapter as the Read page sets it (`ChapterTextColumn`: header, timed paragraphs, sentence selection by click and drag), shared by Read and the passage picker |
@@ -167,7 +169,7 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 | `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
 | `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, `package_speed.py`, `revoice_check.py`, `chinese_timing.py`, … |
 | `results/` | measured results (BENCHMARKS, PRIORITY, PRIORITY-VOICES, VOICE_DESIGN, PACKAGE_SPEED, CHINESE_TIMING, cue calibration, samples, app screenshots in `results/app/`) |
-| `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift` | shared Swift test helpers; `withTestDefaults` keeps UserDefaults suites out of `~/Library/Preferences` (use it, never a bare `UserDefaults(suiteName:)`) |
+| `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift` | shared Swift test helpers; `withTestDefaults` keeps UserDefaults suites out of `~/Library/Preferences` (use it, never a bare `UserDefaults(suiteName:)`); `CoverableWindow.swift`: windows never on screen, with the sheet or popover a test puts over them |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
 | `docs/` | user and design docs (`AGENTS.md`: driving Lectern from an AI agent); `docs/superpowers/specs|plans/` hold each round's design and plan |
 

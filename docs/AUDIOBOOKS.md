@@ -12,7 +12,7 @@ Built with Fish Audio.
 The Studio opens on **Home**: the book you worked on last (*Continue*: Tune, Render, Show in Finder),
 your library, a drop area for new books, what is running, and whether Drama 3, the LLM and Zotero are
 busy. While a render runs or waits, it opens on **Rendering** instead (below). *Go* menu: ⇧⌘H Home,
-⇧⌘R Rendering, ⇧⌘L Library, ⌘1–3 Chapters / Tune / Render.
+⇧⌘R Rendering, ⇧⌘L Library, ⌘1–4 Chapters / Read / Tune / Render.
 
 1. **Import** — drop the file on Home or the sidebar (or *＋ Import*, or `lectern studio import PATH`).
    Books from your Apple Books library work too: Books keeps each EPUB as a folder, which Lectern packs
@@ -56,7 +56,7 @@ busy. While a render runs or waits, it opens on **Rendering** instead (below). *
    newest first, each with its level, voice, direction, length, time, word errors and cue count.
    Rename a take, star it, delete it, or show only this passage / favourites. To compare, mark two
    takes of the same passage **A** and **B** (the A/B button on each row); ⌘B switches between them
-   at the same word.
+   at the same word (when it does: *The player*, below).
 3. **Render** — pick the sections, pick the style (*From a take*, shown read-only, or *Custom*),
    check the summary and *Render Now* (nothing else queued) or *Add to Queue*. Phases: Extract →
    Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words)
@@ -171,12 +171,71 @@ and Drama 3 reads it now, the way OpenReader reads a paper in Zotero: the book's
 cues, no LLM and no job, with the usual sentence and paragraph pauses. The sentence being read is
 highlighted and the page follows it. It reads with the book's voice (its last render or take, else
 the default voice; the player's voice menu picks another), a few sentences at a time, asking for the
-next ones while one plays, so it goes on without gaps; ⏮ / ⏭ step by sentence. Live reading is
-Zotero-like work: it goes before renders, which pause while you listen (*Rendering pauses while you
-listen.*) and pick up 60 s after you stop. If Drama 3 isn't loaded (or a render's LLM is), the first
-sentence takes a moment more (*Loading the voice…*). What was read is kept in the audio cache
-(`~/Library/Caches/lectern/audio/`, shared with OpenReader), so reading it again is instant; it is
-not a render and adds nothing to the audiobook.
+next ones while one plays, so it goes on without gaps; the player's two buttons beside play step by
+sentence. Live reading is Zotero-like work: it goes before renders, which pause while you listen
+(*Rendering pauses while you listen.*) and pick up 60 s after you stop. If Drama 3 isn't loaded (or
+a render's LLM is), the first sentence takes a moment more (*Loading the voice…*). What was read is
+kept in the audio cache (`~/Library/Caches/lectern/audio/`, shared with OpenReader), so reading it
+again is instant; it is not a render and adds nothing to the audiobook.
+
+## The player
+
+One player stays under every page of the Studio while something plays or loads. On the Read page it
+is there before that too, and offers the chapter shown, from the paragraph you are reading. It tells
+what is *playing*, whatever page you are on: the cover, the chapter or take, and the book (*Next: …*
+near a chapter's end). Click the cover or the title to go to it: the Read page at the voice, or Tune
+with the take. While something else plays, the Read page's toolbar has **Play this chapter**.
+
+* **Previous / next chapter** move through the book that is playing and pass over left-out sections;
+  a chapter that isn't rendered is read live. Previous starts the chapter again when you are more
+  than 3 s into it, or nothing comes before it. A take has no previous or next.
+* **15 s back and ahead** (read live: the sentence before or after).
+* **The position bar:** click or drag it. A stream from another Mac moves when you let go. Drag to
+  the end and the next chapter waits until you let go. A click on the time at the right shows the
+  whole length instead of the time left. A chapter read live has no bar to drag: a line says what
+  the voice is doing and how far into the chapter it is.
+* **Speed:** 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75 or 2×, for everything it plays, and remembered.
+* **Voice** (a chapter read live): the book's voice, or another Drama 3 voice.
+* **A/B** (when the take in the player is one of the two you compare): switches to the other at the
+  same place in the text.
+* **✕** stops and closes the player (on the Read page it goes back to offering that chapter).
+
+A chapter started from a chapter list (Render, Rendering, the menu bar panel) goes on into the next
+one as on the Read page, and leaves the book's reading status as it is. The panel in the menu bar
+has a row for what is playing or loading, with play / pause and next chapter; its title opens the
+Studio there.
+
+**The Playback menu** works from any page:
+
+| Command | Key |
+|---|---|
+| Play / Pause (Cancel Loading) | ⌘P, Space |
+| Back / Ahead 15 Seconds (Previous / Next Sentence) | ⌥⌘← / ⌥⌘→ |
+| Play Previous / Next Chapter | ⌃⌘← / ⌃⌘→ |
+| Slower / Faster | ⌥⌘↓ / ⌥⌘↑ |
+| Switch A and B | ⌘B |
+| Go to What's Playing | ⌘L |
+| Stop | ⌘. |
+
+(*Go* › Previous / Next Chapter, ⌘[ / ⌘], turn the Read page; they don't play.)
+
+**Space** plays and pauses in the Studio window. It keeps its own meaning while you type in a text
+field, in the Pages reader (next page), in the Render page's chapter list (ticks a chapter), on a
+focused control that uses it, under a sheet, alert or popover, and with ⇧, ⌘, ⌥ or ⌃ held.
+
+**⌘B** switches when one of the two compared takes is in the player, or when both are marked and you
+are on that book's Tune page (not offline). It goes to the other side of the take playing, or to A
+when neither is.
+
+**Media keys, headphones and Control Centre** act on what is playing or loading: play and pause,
+previous and next chapter (read live: sentence), 15 s back and ahead, and moving to a position (not
+read live). They don't start anything while the player is empty.
+
+**Offline** (another Mac without its Studio, or *Work Offline*) only downloaded chapters play.
+Previous, next and going on pass over the others, and on the Read page of a chapter that isn't
+downloaded the play button is off and the player says so. *Work Offline* stops live reading and
+audio streamed from the Studio; a downloaded file plays on. When the Studio just stops answering, a
+stream plays until it fails by itself.
 
 ## The Library
 
@@ -303,12 +362,13 @@ gone, because the files are on the Studio.
   GPU isn't measured.
 - **Listening.** Chapters and takes stream from the Studio (Range requests with the remote key in the header, never in
   a URL), so playback starts without downloading the whole file and you can seek anywhere; the aim is to start within
-  about 2 s, not yet measured over Tailscale. Read-along and live reading work as on the Studio. On the **Read** page,
-  a chapter re-rendered or repackaged while you listen is loaded again and goes on at the same sentence, playing or
-  paused as it was (also when the render finished just before you pressed play: the app checks the chapter's reading
-  once the stream has started). A chapter played from a chapter list has no text to place you by: it stops, and a
-  message says it changed on the Studio. A stream the Studio refuses says why (a remote key rotated on the Studio gets
-  "paste it again" copy), and a lost connection says the Studio isn't answering.
+  about 2 s, not yet measured over Tailscale. Read-along and live reading work as on the Studio. A chapter re-rendered
+  or repackaged while you listen, started from the Read page or a chapter list, is loaded again and goes on at the same
+  sentence, playing or paused as it was (also when the render finished just before you pressed play: the app checks the
+  chapter's reading once the stream has started). When the chapter's text can't be had (its narrated paragraphs are
+  gone, or the Studio is older) it stops instead, and a message says it changed on the Studio. A stream the Studio
+  refuses says why (a remote key rotated on the Studio gets "paste it again" copy), and a lost connection says the
+  Studio isn't answering.
 - **When the Studio doesn't answer** the app says so by name and offers **Retry**.
 
 ### Offline library
