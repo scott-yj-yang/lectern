@@ -11,6 +11,12 @@ public enum LaunchIntent {
         !arguments.contains(loginFlag) && !arguments.contains("--snapshot")
     }
 
+    /// Whether this run shows the sample data and asks nothing of a service. Listing the pictures' names always does: it
+    /// walks through every page, which on your own books could start work on the service.
+    public static func usesDemoData(arguments: [String]) -> Bool {
+        arguments.contains("--demo") || (arguments.contains("--snapshot") && arguments.contains("--list"))
+    }
+
     /// Whether this run may have the Mac's media keys and Control Centre: not a development run or Xcode's canvas, as
     /// the app itself may be playing on this Mac.
     public static func takesMediaKeys(arguments: [String], environment: [String: String]) -> Bool {
