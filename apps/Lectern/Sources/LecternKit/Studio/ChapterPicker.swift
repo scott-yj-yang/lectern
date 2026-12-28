@@ -355,9 +355,7 @@ private struct ChapterStateCell: View {
             }
             if section.rendered != nil {
                 Button {
-                    if state.player.item == item { state.player.togglePlay() } else {
-                        Task { await state.playChapter(bookID: book.id, sectionID: section.id, title: section.displayTitle) }
-                    }
+                    Task { await state.toggleChapter(bookID: book.id, sectionID: section.id, title: section.displayTitle) }
                 } label: {
                     Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 10))
                 }

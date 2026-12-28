@@ -70,14 +70,9 @@ struct ReaderView: View {
     @ViewBuilder private func chapterEnded(section: BookSection, look: ReaderLook, inset: CGFloat) -> some View {
         if state.readerEnded == AppState.readingKey(book.id, section.id), state.readerPlayingItem()?.chapter?.sectionID == section.id,
            !state.player.isPlaying,
-           let next = ReaderNavigation.nextToContinue(after: section.id, in: book) ?? ReaderNavigation.neighbor(of: section.id, in: book, offset: 1) {
+           let next = state.chapterToOffer(after: section.id, in: book) {
             Button {
-                Task {
-                    await state.openReaderSection(next.id, bookID: book.id)
-                    if let document = state.readerDocument(bookID: book.id, sectionID: next.id) {
-                        await state.playReader(document, segment: 0, target: nil)
-                    }
-                }
+                Task { await state.playOffered(next.id, bookID: book.id) }
             } label: {
                 Label("Next: \(next.shortTitle)", systemImage: "arrow.right.circle.fill")
                     .font(.system(size: 12.5, weight: .medium))

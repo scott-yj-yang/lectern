@@ -140,7 +140,7 @@ struct ReaderPlayerBar: View {
         } else {
             nearEnd = player.duration > 0 && player.duration - player.currentTime < 20
         }
-        return nearEnd ? ReaderNavigation.nextToContinue(after: sectionID, in: book) : nil
+        return nearEnd ? state.chapterToGoOnTo(after: sectionID, in: book) : nil
     }
 
     /// Live: what the voice is doing (loading, reading, why it stopped) over a bar of how far it is

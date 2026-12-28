@@ -296,6 +296,11 @@ public final class AudioPlayer {
         return (first.index, playbackTime())
     }
 
+    /// Tests: the playing live piece comes to its end, without waiting for AVFoundation to say so.
+    func endPlayingPiece() {
+        if let first = queued.first { pieceEnded(ObjectIdentifier(first.item)) }
+    }
+
     private func pieceEnded(_ id: ObjectIdentifier) {
         guard let position = queued.firstIndex(where: { ObjectIdentifier($0.item) == id }), let item else { return }
         let ended = queued[position]

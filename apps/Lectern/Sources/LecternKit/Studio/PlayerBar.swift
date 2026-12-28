@@ -12,11 +12,7 @@ struct PlayerBar: View {
     var body: some View {
         HStack(spacing: 14) {
             Button {
-                if let take, player.takeID != take.id {
-                    Task { await state.play(take: take) }
-                } else {
-                    player.togglePlay()
-                }
+                if let take { Task { await state.toggleTake(take) } } else { Task { await state.togglePlayback() } }
             } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 12, weight: .bold))

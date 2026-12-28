@@ -19,14 +19,16 @@ extension AppState {
 
     /// Reads a chapter live from a sentence: plays at once what is already here, else asks for its
     /// piece first (and returns once that is here, or failed), then keeps the next ones coming.
-    public func playLive(_ document: ReaderDocument, from ref: SentenceRef, follow: Bool = true) async {
+    /// `marksReading`: as `playReader`'s.
+    public func playLive(_ document: ReaderDocument, from ref: SentenceRef, follow: Bool = true,
+                         marksReading: Bool = true) async {
         guard document.isLive, let item = document.item else { return }
         let plan = LivePlan(segments: document.segments)
         guard let index = plan.index(of: ref) ?? plan.firstIndex(atOrAfter: ref.segment) else { return }
         supersedePlayback()   // a click: whatever was still loading is dropped
         if follow { readerFollow.follow() }
-        readerItem = item
-        Task { await markPlaybackStarted(bookID: document.bookID) }   // no status / To read -> Reading
+        startedPlaying(item, marksReading: marksReading)
+        if marksReading { Task { await markPlaybackStarted(bookID: document.bookID) } }   // no status / To read -> Reading
         readerEnded = nil
         let sentence = plan.pieces[index].contains(ref) ? ref.sentence : nil
         if var session = live, session.documentID == document.id {
@@ -69,7 +71,7 @@ extension AppState {
         let cursor = position.flatMap { session.cursor(piece: $0.piece, time: $0.time) } ?? session.waitingCursor
         stopLive()
         let ref = cursor?.sentence ?? SentenceRef(segment: 0, sentence: 0)
-        await playLive(document, from: ref, follow: readerFollow.isFollowing)
+        await playLive(document, from: ref, follow: readerFollow.isFollowing, marksReading: playingMarksReading)
     }
 
     /// Ends live reading: its requests are cancelled (one already on the GPU still finishes and is
@@ -103,7 +105,7 @@ extension AppState {
                 target = SentenceRef(segment: previous, sentence: counts[previous] - 1)
             } else { return }
         }
-        await playLive(document, from: target, follow: readerFollow.isFollowing)
+        await playLive(document, from: target, follow: readerFollow.isFollowing, marksReading: playingMarksReading)
     }
 
     /// What the page highlights for a document: the time in its file, or the sentence read live.
@@ -207,7 +209,7 @@ extension AppState {
     /// will be read live too), so going on into it starts at once.
     func readNextChapterAhead(after session: LiveSession) async {
         guard readerContinues, !isPreview, let book = book(id: session.bookID),
-              let next = ReaderNavigation.nextToContinue(after: session.sectionID, in: book), next.rendered == nil else { return }
+              let next = chapterToGoOnTo(after: session.sectionID, in: book), next.rendered == nil else { return }
         await loadSection(bookID: book.id, sectionID: next.id)
         guard let document = readerDocument(bookID: book.id, sectionID: next.id), document.isLive,
               let first = LivePlan(segments: document.segments).pieces.first else { return }

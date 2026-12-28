@@ -515,11 +515,7 @@ private struct ChapterGrid: View {
             switch c.status {
             case .done:
                 Button {
-                    if state.player.item == .chapter(bookID: book.id, sectionID: c.sectionId) {
-                        state.player.togglePlay()
-                    } else {
-                        Task { await state.playChapter(bookID: book.id, chapter: c) }
-                    }
+                    Task { await state.toggleChapter(bookID: book.id, sectionID: c.sectionId, title: c.title) }
                 } label: {
                     HStack(spacing: 4) {
                         Text(c.durationS.map(Format.clock) ?? "")

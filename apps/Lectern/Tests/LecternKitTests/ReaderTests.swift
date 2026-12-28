@@ -224,14 +224,14 @@ struct ReaderTests {
 
     @Test func theNextChapterToGoOnToInBookOrder() {
         let book = PreviewData.book
-        #expect(ReaderNavigation.nextToContinue(after: "s03", in: book)?.id == "s04")
-        #expect(ReaderNavigation.nextToContinue(after: "s07", in: book)?.id == "s08")   // not rendered: read live
-        #expect(ReaderNavigation.nextToContinue(after: "s19", in: book) == nil)        // only switched-off sections follow
-        #expect(ReaderNavigation.nextToContinue(after: "s99", in: book) == nil)
+        #expect(ReaderNavigation.nextToPlay(after: "s03", in: book)?.id == "s04")
+        #expect(ReaderNavigation.nextToPlay(after: "s07", in: book)?.id == "s08")   // not rendered: read live
+        #expect(ReaderNavigation.nextToPlay(after: "s19", in: book) == nil)        // only switched-off sections follow
+        #expect(ReaderNavigation.nextToPlay(after: "s99", in: book) == nil)
         var skipping = book
         skipping.sections[2].include = false                                            // ch. 2 switched off
         skipping.sections[3].words = 0                                                  // ch. 3 has no text
-        #expect(ReaderNavigation.nextToContinue(after: "s03", in: skipping)?.id == "s06")
+        #expect(ReaderNavigation.nextToPlay(after: "s03", in: skipping)?.id == "s06")
     }
 
     @Test func thePreviousAndNextChaptersToPlay() {

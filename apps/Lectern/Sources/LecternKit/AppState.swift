@@ -238,6 +238,8 @@ public final class AppState {
     @ObservationIgnored public let readerMemory: ReaderMemory
     /// The chapter the Read page played last: at its end playback goes on to the next one.
     var readerItem: AudioPlayer.Item?
+    /// Whether it, and what it goes on to, marks the book Reading (`playingMarksReading`).
+    @ObservationIgnored var readerMarksReading = true
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
     /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking.
     @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio)?
@@ -1163,8 +1165,10 @@ public final class AppState {
         do {
             try await fromService { try await $0.deleteBook(id: id) }
             // Its audio goes, loading or loaded (before its takes go: they say whose a take is).
-            if pendingPlayback?.bookID == id { supersedePlayback() }
-            if player.item?.chapter?.bookID == id || takes(for: id).contains(where: { $0.id == player.takeID }) { unloadPlayer() }
+            let loaded = player.item?.chapter?.bookID == id || takes(for: id).contains { $0.id == player.takeID }
+            // Also a chapter's end on its way into the next one (nothing pending): it must not start.
+            if pendingPlayback?.bookID == id || (loaded && pendingPlayback == nil) { supersedePlayback() }
+            if loaded { unloadPlayer() }
             books.removeAll { $0.id == id }
             takes[id] = nil
             renderSelections[id] = nil
@@ -1364,7 +1368,7 @@ public final class AppState {
     /// selected one while no take plays).
     public func switchAB(to side: ABSide) async {
         let playingID = comparedTakeID
-        let bookID = takes.first { $0.value.contains { $0.id == playingID } }?.key ?? selectedBookID
+        let bookID = playingID.flatMap { take(id: $0)?.bookId } ?? selectedBookID
         guard let id = comparison.id(for: side),
               let target = takes(for: bookID).first(where: { $0.id == id }), target.isPlayable,
               playingID != target.id else { return }
@@ -1454,18 +1458,20 @@ public final class AppState {
         defer { finishPlayback(request) }
         let shown = book(id: bookID)?.sections.first { $0.id == sectionID }?.shortTitle ?? title
         awaitPlayback(item, title: shown, bookID: bookID, request: request)
-        await loadReading(bookID: bookID, sectionID: sectionID)
+        await loadReading(bookID: bookID, sectionID: sectionID, quiet: true)   // the file plays without it
         guard request == playbackRequest else { return }
         if let reading = reading(bookID: bookID, sectionID: sectionID), reading.isPlayable {
             await startReader(ReaderDocument(bookID: bookID, reading: reading), at: 0, marksReading: false,
                               title: title, request: request)
         } else {
-            await playChapterFile(bookID: bookID, sectionID: sectionID, title: shown, request: request)
+            await playChapterFile(bookID: bookID, sectionID: sectionID, title: shown, follow: true, marksReading: false,
+                                  request: request)
         }
     }
 
     /// A chapter's audio without its text: streamed from another Mac, downloaded on this one; offline, its stored copy.
-    private func playChapterFile(bookID: String, sectionID: String, title: String, request: Int) async {
+    func playChapterFile(bookID: String, sectionID: String, title: String, follow: Bool, marksReading: Bool,
+                         request: Int) async {
         let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
         let route = "/studio/books/\(bookID)/chapters/\(sectionID)/audio"
         let source: AudioSource
@@ -1479,15 +1485,18 @@ public final class AppState {
             guard let online = AudioSourcing.chapter(localFile: nil, route: route, remote: isRemote) else { return }
             source = online
         }
-        readerItem = item
         readerEnded = nil
-        readerFollow.follow()
+        if follow { readerFollow.follow() }
+        if marksReading { Task { await markPlaybackStarted(bookID: bookID) } }
         if isPreview {
+            startedPlaying(item, marksReading: marksReading)
             player.showPreview(item: item, title: title, duration: 0, at: 0, playing: true)
             return
         }
         do {
-            try await load(source, item: item, title: title, request: request)
+            if try await load(source, item: item, title: title, marksReading: marksReading, request: request) {
+                startedPlaying(item, marksReading: marksReading)
+            }
         } catch {
             if request == playbackRequest { report(error) }
         }

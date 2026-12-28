@@ -296,25 +296,18 @@ public enum ReaderNavigation {
         return book.firstReadableSection
     }
 
-    /// The chapter playback goes on to when one ends: the next included section with text, in
-    /// book order; it plays its rendered file, or is read live. Sections switched off for the
-    /// audiobook (front matter, tables) are passed over.
-    public static func nextToContinue(after sectionID: String, in book: Book) -> BookSection? {
-        guard let i = book.sections.firstIndex(where: { $0.id == sectionID }) else { return nil }
-        return book.sections[(i + 1)...].first { $0.include && $0.words > 0 }
-    }
-
-    /// The section the previous button plays: the included one with text before this one, rendered or read live, as
-    /// `nextToContinue` goes forward. `rendered` (offline: the stored chapters): only these count.
-    public static func previousToPlay(before sectionID: String, in book: Book, rendered: Set<String>? = nil) -> BookSection? {
-        guard let i = book.sections.firstIndex(where: { $0.id == sectionID }) else { return nil }
-        return book.sections[..<i].last { $0.include && $0.words > 0 && rendered?.contains($0.id) != false }
-    }
-
-    /// The section the next button plays (`previousToPlay`, forward).
+    /// The chapter playback goes on to when one ends, and the next button plays: the next included section with text,
+    /// in book order, rendered or read live. Sections switched off for the audiobook (front matter, tables) are passed
+    /// over. `rendered` (offline: the stored chapters): only these count.
     public static func nextToPlay(after sectionID: String, in book: Book, rendered: Set<String>? = nil) -> BookSection? {
         guard let i = book.sections.firstIndex(where: { $0.id == sectionID }) else { return nil }
         return book.sections[(i + 1)...].first { $0.include && $0.words > 0 && rendered?.contains($0.id) != false }
+    }
+
+    /// The section the previous button plays: `nextToPlay`, backward.
+    public static func previousToPlay(before sectionID: String, in book: Book, rendered: Set<String>? = nil) -> BookSection? {
+        guard let i = book.sections.firstIndex(where: { $0.id == sectionID }) else { return nil }
+        return book.sections[..<i].last { $0.include && $0.words > 0 && rendered?.contains($0.id) != false }
     }
 
     /// The section before (-1) or after (+1) this one, for the chapter arrows.

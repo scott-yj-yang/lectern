@@ -26,6 +26,7 @@ struct PendingPlayback: Equatable {
     var title: String
     var bookID: String
     var autoplay: Bool
+    var marksReading: Bool
 }
 
 /// The actions the player bar, the menus and the media keys call.
@@ -64,12 +65,12 @@ extension AppState {
     }
 
     /// A take of any book.
-    private func take(id: String) -> Take? {
+    func take(id: String) -> Take? {
         takes.values.lazy.flatMap { $0 }.first { $0.id == id }
     }
 
     /// Offline, only stored chapters play (nil: online, any chapter, rendered or read live).
-    private func playableOffline(in book: Book) -> Set<String>? {
+    func playableOffline(in book: Book) -> Set<String>? {
         guard isOffline else { return nil }
         return Set(book.sections.map(\.id).filter { sectionID in
             let key = Self.readingKey(book.id, sectionID)
@@ -99,10 +100,22 @@ extension AppState {
     }
 
     /// `request` has to wait for the service: what plays pauses, and the player shows what is coming.
-    func awaitPlayback(_ item: AudioPlayer.Item, title: String, bookID: String, autoplay: Bool = true, request: Int) {
+    func awaitPlayback(_ item: AudioPlayer.Item, title: String, bookID: String, autoplay: Bool = true,
+                       marksReading: Bool = true, request: Int) {
         guard request == playbackRequest else { return }
         if player.isPlaying { player.pause() }
-        pendingPlayback = PendingPlayback(item: item, title: title, bookID: bookID, autoplay: autoplay)
+        pendingPlayback = PendingPlayback(item: item, title: title, bookID: bookID, autoplay: autoplay,
+                                          marksReading: marksReading)
+    }
+
+    /// Whether what is playing (or coming) marks its book Reading: not a chapter started from a list, nor anything it
+    /// goes on to.
+    var playingMarksReading: Bool { pendingPlayback?.marksReading ?? readerMarksReading }
+
+    /// The chapter now loaded, which goes on into the next one at its end.
+    func startedPlaying(_ item: AudioPlayer.Item, marksReading: Bool) {
+        readerItem = item
+        readerMarksReading = marksReading
     }
 
     /// `request` is over, whether it loaded or failed (nothing when a later one took its place).
@@ -113,12 +126,46 @@ extension AppState {
     // MARK: Actions
 
     /// Pauses or resumes what is loaded. While something is loading, drops it. A live piece that couldn't be read is
-    /// asked for again.
+    /// asked for again; a chapter read live to its end starts again.
     public func togglePlayback() async {
         if pendingPlayback != nil { return supersedePlayback() }
         if await retryLivePiece() { return }
+        if await restartFinishedLive() { return }
         guard player.item != nil else { return }
         player.togglePlay()
+    }
+
+    /// A live chapter that played to its end has no piece left to resume: it starts again. False when that isn't the case.
+    func restartFinishedLive() async -> Bool {
+        guard let item = player.item, item.isLive, !player.isPlaying, let (bookID, sectionID) = item.chapter,
+              readerEnded == Self.readingKey(bookID, sectionID) else { return false }
+        supersedePlayback()
+        await restartChapter()
+        return true
+    }
+
+    // MARK: Clicks in lists (over anything still loading)
+
+    /// A chapter row's play / pause.
+    func toggleChapter(bookID: String, sectionID: String, title: String) async {
+        if player.item == .chapter(bookID: bookID, sectionID: sectionID) {
+            toggleLoadedPlayback()
+        } else {
+            await playChapter(bookID: bookID, sectionID: sectionID, title: title)
+        }
+    }
+
+    /// A take's play / pause.
+    func toggleTake(_ take: Take) async {
+        if player.takeID == take.id { toggleLoadedPlayback() } else { await play(take: take) }
+    }
+
+    /// A click in a take's text: plays it from there.
+    func playTake(_ take: Take, from seconds: Double) async {
+        guard player.takeID == take.id else { return await play(take: take, at: seconds) }
+        supersedePlayback()
+        player.seek(to: seconds)
+        player.play()
     }
 
     /// Play / pause on what the player holds, over anything still loading.
@@ -134,7 +181,8 @@ extension AppState {
               let document = readerDocument(bookID: session.bookID, sectionID: session.sectionID), document.id == session.documentID,
               session.plan.pieces.indices.contains(session.current) else { return false }
         let piece = session.plan.pieces[session.current]
-        await playLive(document, from: SentenceRef(segment: piece.segment, sentence: session.startSentence ?? piece.start))
+        await playLive(document, from: SentenceRef(segment: piece.segment, sentence: session.startSentence ?? piece.start),
+                       marksReading: playingMarksReading)
         return true
     }
 
@@ -166,11 +214,12 @@ extension AppState {
             target = next
         }
         let movePage = readerSection(of: book)?.id == sectionID   // the page goes along when it showed the chapter left
+        let marksReading = playingMarksReading                   // read before the request drops what is pending
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
         awaitPlayback(target.rendered == nil ? .live(bookID: bookID, sectionID: target.id) : .chapter(bookID: bookID, sectionID: target.id),
-                      title: target.shortTitle, bookID: bookID, request: request)
-        _ = await playFromStart(target.id, bookID: bookID, movePage: movePage, request: request)
+                      title: target.shortTitle, bookID: bookID, marksReading: marksReading, request: request)
+        _ = await playFromStart(target.id, bookID: bookID, movePage: movePage, marksReading: marksReading, request: request)
     }
 
     /// The loaded chapter from its start (one still loading starts there anyway).
@@ -181,7 +230,12 @@ extension AppState {
             supersedePlayback()
             player.seek(to: 0)
         } else if let document = readerDocument(bookID: bookID, sectionID: sectionID) {
-            await playLive(document, from: SentenceRef(segment: 0, sentence: 0), follow: false)
+            if document.isLive {
+                await playLive(document, from: SentenceRef(segment: 0, sentence: 0), follow: false,
+                               marksReading: playingMarksReading)
+            } else {   // rendered since it was started live
+                await playReader(document, at: 0, follow: false, marksReading: playingMarksReading)
+            }
         }
     }
 

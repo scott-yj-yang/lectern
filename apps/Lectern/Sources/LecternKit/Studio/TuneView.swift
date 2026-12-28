@@ -74,12 +74,7 @@ struct TuneView: View {
     @ViewBuilder private var content: some View {
         if let take = shownTake, !take.segments.isEmpty {
             EnrichedTextView(take: take, mode: state.textMode, player: state.player) { start in
-                if state.player.takeID == take.id {
-                    state.player.seek(to: start)
-                    state.player.play()
-                } else {
-                    Task { await state.play(take: take, at: start) }
-                }
+                Task { await state.playTake(take, from: start) }
             }
         } else {
             let job = state.activeTakeJob(bookID: book.id)
