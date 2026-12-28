@@ -123,6 +123,15 @@ public final class AppState {
     public var palette: Palette?
     public var voices: [Voice] = []
 
+    // Voices page (`VoiceLibrary.swift`)
+    /// The Studio's voices and the new ones to choose from; nil until read.
+    public var voiceLibrary: VoiceLibrary?
+    /// Why they couldn't be read last (`voicesNeedUpdate`: a service from before the page).
+    public internal(set) var voiceLibraryProblem: String?
+    /// The reads of `voiceLibrary` so far, and the newest one that has been shown.
+    @ObservationIgnored var voiceReads = (asked: 0, shown: 0)
+    @ObservationIgnored var voiceRefreshTask: Task<Void, Never>?
+
     // Render
     /// Per book: its style, once changed (`bookStyle`).
     private var bookStyles: [String: BookStyle] = [:]
@@ -418,6 +427,10 @@ public final class AppState {
         status = nil
         prefs = nil
         voices = []
+        voiceLibrary = nil
+        voiceLibraryProblem = nil
+        voiceRefreshTask?.cancel()
+        voiceRefreshTask = nil
         palette = nil
         alert = nil
 
@@ -611,6 +624,7 @@ public final class AppState {
             let done = job.chapters.filter { $0.status == .done && !before.contains($0.sectionId) }.map(\.sectionId)
             if previous != nil, !done.isEmpty { refreshReadings(bookID: bookID, sectionIDs: done) }
         }
+        if job.kind == .voices { voicesJobChanged(job, from: previous) }
         guard job.isQueueKind else { return }
         // A new render, one that started, stopped or finished, or a chapter done: the queue and
         // the book's chapter states change.
@@ -652,6 +666,7 @@ public final class AppState {
         async let paletteTask = try? client.palette()
         async let voicesTask = try? client.voices()
         async let jobsTask: Void = loadJobsAndPrefs()
+        Task { await loadVoiceLibrary() }   // on its own: nothing here waits for it
         let loaded = await booksTask
         let (paletteRead, voicesRead, _) = await (paletteTask, voicesTask, jobsTask)
         // Another service now (`adopt`): answers from the old one are dropped.

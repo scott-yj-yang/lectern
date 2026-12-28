@@ -58,8 +58,10 @@ struct NowPlayingRow: View {
             HStack(spacing: 6) {
                 Button { Task { await state.showPlayingInStudio(openStudio) } } label: {
                     HStack(spacing: 10) {
-                        BookCover(title: state.book(id: now.bookID)?.title ?? now.title,
-                                  image: now.bookID.flatMap { state.covers[$0] }, width: 27, aspect: 40.0 / 54.0)
+                        if now.isSample { VoiceMark(width: 27) } else {
+                            BookCover(title: state.book(id: now.bookID)?.title ?? now.title,
+                                      image: now.bookID.flatMap { state.covers[$0] }, width: 27, aspect: 40.0 / 54.0)
+                        }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(now.title).font(.system(size: 13, weight: .semibold))
                             if !now.subtitle.isEmpty {

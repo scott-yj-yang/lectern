@@ -497,11 +497,61 @@ public actor APIClient {
 
     /// `omitting`: wire keys left out of the body (the service changes only the keys it is sent).
     public func updatePrefs(_ prefs: StudioPrefs, omitting keys: [String] = []) async throws -> StudioPrefs {
+        // "" is no voice: the service would refuse the whole form for it.
+        let keys = prefs.defaultVoiceChinese.isEmpty ? keys + ["default_voice_chinese"] : keys
         guard !keys.isEmpty else { return try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: prefs) }
         var body = (try JSONSerialization.jsonObject(with: StudioJSON.encode(prefs)) as? [String: Any]) ?? [:]
         for key in keys { body.removeValue(forKey: key) }
         let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
         return try decode(StudioPrefs.self, try await perform(request("PATCH", "/studio/settings", body: data)), "/studio/settings")
+    }
+
+    // MARK: Voices
+
+    public func voiceLibrary() async throws -> VoiceLibrary {
+        try await get(VoiceLibrary.self, "/studio/voices")
+    }
+
+    /// Has the Studio make a voice's sample and keep it; it answers when the sample is ready. Long timeout: Drama 3 may
+    /// have to load first.
+    public func makeSample(voiceID: String, language: VoiceLanguage) async throws {
+        try await sendIgnoringBody("POST", "/studio/voices/\(voiceID)/sample", json: SampleBody(language: language), timeout: 300)
+    }
+
+    /// A voice's sample in a temp file (404: not made yet).
+    public func sampleAudio(voiceID: String, language: VoiceLanguage) async throws -> URL {
+        try await downloadAudio(path: "/studio/voices/\(voiceID)/sample", query: [URLQueryItem(name: "language", value: language.rawValue)])
+    }
+
+    public func candidateAudio(id: String) async throws -> URL {
+        try await downloadAudio(path: "/studio/voices/candidates/\(id)/audio")
+    }
+
+    public func keepCandidate(id: String, name: String) async throws -> StudioVoice {
+        try await send(StudioVoice.self, "POST", "/studio/voices/candidates/\(id)/keep", json: VoiceNameBody(name))
+    }
+
+    public func discardCandidate(id: String) async throws {
+        try await sendIgnoringBody("POST", "/studio/voices/candidates/\(id)/discard", json: Empty())
+    }
+
+    public func renameVoice(id: String, name: String) async throws {
+        try await sendIgnoringBody("PATCH", "/studio/voices/\(id)", json: VoiceNameBody(name))
+    }
+
+    public func removeVoice(id: String) async throws {
+        _ = try await perform(request("DELETE", "/studio/voices/\(id)"))
+    }
+
+    /// Queues a job that makes new voices (409: its model isn't installed).
+    public func makeVoices(_ new: NewVoices) async throws -> JobSummary {
+        try await send(JobSummary.self, "POST", "/studio/voices/make", json: new)
+    }
+
+    /// Changes one language's default voice and no other setting.
+    public func setDefaultVoice(id: String, language: VoiceLanguage) async throws -> StudioPrefs {
+        try await send(StudioPrefs.self, "PATCH", "/studio/settings",
+                       json: [language == .chinese ? "default_voice_chinese" : "default_voice": id])
     }
 
     // MARK: Browse on Studio
@@ -541,14 +591,17 @@ public actor APIClient {
 
     // MARK: Audio
 
-    /// Downloads `/studio/takes/{id}/audio` or a chapter's audio with the Authorization header into
-    /// a temp `.m4a` and returns its file URL (AVPlayer then plays the local file).
-    public func downloadAudio(path: String) async throws -> URL {
-        let data = try await perform(request("GET", path, accept: "audio/mp4", timeout: 300))
+    /// Downloads `/studio/takes/{id}/audio`, a chapter's audio or a voice's sample with the Authorization header into
+    /// a temp file and returns its URL (AVPlayer then plays the local file). It is named for what it holds: AVFoundation
+    /// goes by the extension.
+    public func downloadAudio(path: String, query: [URLQueryItem] = []) async throws -> URL {
+        let data = try await perform(request("GET", path, query: query, accept: "audio/*", timeout: 300))
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-audio", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let name = path.split(separator: "/").filter { $0 != "studio" && $0 != "audio" }.joined(separator: "-")
-        let file = dir.appendingPathComponent((name.isEmpty ? UUID().uuidString : name) + ".m4a")
+        let parts = path.split(separator: "/").map(String.init).filter { $0 != "studio" && $0 != "audio" }
+        let name = (parts + query.compactMap(\.value)).joined(separator: "-")
+        let isWAV = data.starts(with: Data("RIFF".utf8))
+        let file = dir.appendingPathComponent((name.isEmpty ? UUID().uuidString : name) + (isWAV ? ".wav" : ".m4a"))
         try data.write(to: file, options: .atomic)
         return file
     }
@@ -595,6 +648,11 @@ private struct RenameBody: Encodable {
     }
 }
 private struct PolicyBody: Encodable { let idleUnloadS: Int }
+private struct SampleBody: Encodable { let language: VoiceLanguage }
+private struct VoiceNameBody: Encodable {
+    let name: String
+    init(_ name: String) { self.name = name.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
 
 private struct StatusBody: Encodable {
     let status: ReadingStatus?

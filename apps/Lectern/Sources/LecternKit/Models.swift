@@ -235,8 +235,8 @@ public struct PolicyInfo: Codable, Sendable, Equatable {
 // MARK: - Jobs
 
 public enum JobKind: String, LenientStringEnum, CaseIterable {
-    /// `align`: times the words of a rendered chapter for the Read page (reader round).
-    case take, render, calibrate, align, unknown
+    /// `align`: times the words of a rendered chapter for the Read page (reader round). `voices`: makes new voices.
+    case take, render, calibrate, align, voices, unknown
     public static var fallback: JobKind { .unknown }
 
     /// What the panel and Home call a job of this kind.
@@ -245,6 +245,7 @@ public enum JobKind: String, LenientStringEnum, CaseIterable {
         case .take: return "Sample take"
         case .calibrate: return "Cue calibration"
         case .align: return "Timing chapter for the reader"
+        case .voices: return "New voices"
         case .render, .unknown: return "Audiobook"
         }
     }
@@ -255,6 +256,7 @@ public enum JobKind: String, LenientStringEnum, CaseIterable {
         case .take: return "Take"
         case .align: return "Timing"
         case .calibrate: return "Calibration"
+        case .voices: return "Voices"
         case .render, .unknown: return "Render"
         }
     }
@@ -278,8 +280,8 @@ public enum PauseReason: String, LenientStringEnum, CaseIterable {
 }
 
 public enum JobPhase: String, LenientStringEnum, CaseIterable {
-    /// `align`: an align job's only phase (reader round).
-    case extract, enrich, narrate, package, align, unknown
+    /// `align`: an align job's only phase (reader round); `voices`: that of a job making voices.
+    case extract, enrich, narrate, package, align, voices, unknown
     public static var fallback: JobPhase { .unknown }
 
     public static let order: [String] = ["extract", "enrich", "narrate", "package"]
@@ -1626,6 +1628,8 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
     public var asrCheck: Bool
     public var llmModel: String
     public var defaultVoice: String
+    /// The voice of Chinese books ("": the service has none, and they get `defaultVoice`).
+    public var defaultVoiceChinese: String
     /// List the books in Apple Books' iCloud folder (read only; a listed book is imported when opened).
     public var discoverAppleBooks: Bool
     public var appleBooksDir: String
@@ -1636,7 +1640,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
     public init(batchHoldoffS: Double, enrichHoldoffS: Double, outputDir: String, asrCheck: Bool,
                 llmModel: String, defaultVoice: String, discoverAppleBooks: Bool = true,
                 appleBooksDir: String = StudioPrefs.defaultAppleBooksDir, discoverIntervalS: Double = 300,
-                remoteBrowse: Bool = false) {
+                remoteBrowse: Bool = false, defaultVoiceChinese: String = "") {
         self.batchHoldoffS = batchHoldoffS
         self.enrichHoldoffS = enrichHoldoffS
         self.outputDir = outputDir
@@ -1647,6 +1651,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         self.appleBooksDir = appleBooksDir
         self.discoverIntervalS = discoverIntervalS
         self.remoteBrowse = remoteBrowse
+        self.defaultVoiceChinese = defaultVoiceChinese
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1663,6 +1668,8 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         discoverIntervalS = ((try? c.decodeIfPresent(Double.self, forKey: .discoverIntervalS)) ?? nil) ?? 300
         // a service from before Browse on Studio has no switch: off
         remoteBrowse = ((try? c.decodeIfPresent(Bool.self, forKey: .remoteBrowse)) ?? nil) ?? false
+        // a service from before the Voices page has one default for every language
+        defaultVoiceChinese = ((try? c.decodeIfPresent(String.self, forKey: .defaultVoiceChinese)) ?? nil) ?? ""
     }
 }
 

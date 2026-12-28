@@ -110,6 +110,23 @@ struct NowPlayingTests {
                                                previous: nil, next: nil))
     }
 
+    @Test func aVoicesSampleSaysWhoseItIsAndInWhichLanguage() throws {
+        let state = Self.state(remoteClient(StubServer()))
+        state.voiceLibrary = try decodeFixture(VoiceLibrary.self, "voices")
+        func show(_ id: String, _ language: VoiceLanguage) -> NowPlaying? {
+            Self.show(state, .sample(id: id, language: language))
+            return state.nowPlaying
+        }
+        let now = try #require(show("drama3-2008", .english))
+        #expect(now == NowPlaying(kind: .sample(id: "drama3-2008", language: .english), bookID: nil, title: "Voice 2008",
+                                  subtitle: "Sample in English", isLoading: false, canSeek: true, previous: nil, next: nil))
+        #expect(now.canSkip && !now.canPlayPrevious && !now.canPlayNext)
+        let candidate = show("c_chinese_drama_2032", .chinese)
+        #expect(candidate?.title == "Voice 2032" && candidate?.subtitle == "Sample in Mandarin")
+        #expect(show("gone", .english)?.title == "Player's title")
+        #expect(!state.canReturnToPlaying)
+    }
+
     @Test func aSectionOrBookThatIsGoneKeepsThePlayersTitle() {
         let state = Self.state(remoteClient(StubServer()))
         Self.show(state, Self.chapter("s99"))

@@ -101,7 +101,7 @@ private struct ServiceStrip: View {
                      "Zotero has priority · \(s.zotero.active ? "reading now" : zoteroIdle(s.zotero))",
                      help: "Book work pauses while you read in Zotero and resumes after a quiet minute")
                 if let job = state.currentJob, job.status.isActive {
-                    pill(dot: Tint.blue, icon: job.kind == .take ? "text.badge.plus" : (job.kind == .align ? "text.word.spacing" : "books.vertical"),
+                    pill(dot: Tint.blue, icon: job.kind == .take ? "text.badge.plus" : (job.kind == .align ? "text.word.spacing" : (job.kind == .voices ? "person.wave.2" : "books.vertical")),
                          "\(job.kind.shortTitle) \(Format.percent(job.progress))",
                          help: job.current ?? job.displayTitle)
                 }
@@ -508,7 +508,7 @@ private struct RunningJob: View {
         }
         .buttonStyle(.plain)
         .help("Show it")
-        .accessibilityLabel("\(job.kind == .take ? "Sample take" : "Render of \(job.displayTitle)"), \(Format.percent(job.progress)), \(detail)")
+        .accessibilityLabel("\(job.kind == .take || job.kind == .voices ? job.kind.title : "Render of \(job.displayTitle)"), \(Format.percent(job.progress)), \(detail)")
     }
 
     private var detail: String {
