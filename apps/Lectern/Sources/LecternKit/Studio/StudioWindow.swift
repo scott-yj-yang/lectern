@@ -56,6 +56,7 @@ public struct StudioWindow: View {
             }
         }
         .frame(minWidth: 1000, minHeight: 600)
+        .background { SpacePlays() }
         .sheet(item: $state.tagSheet) { sheet in
             switch sheet {
             case .new(let keys): NewTagSheet(keys: keys).environment(state)

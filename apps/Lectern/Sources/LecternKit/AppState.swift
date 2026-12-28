@@ -1398,6 +1398,9 @@ public final class AppState {
         await play(take: target, at: position, autoplay: playing || source == nil || !sameText)
     }
 
+    /// Whether ⌘B can do anything: two takes are compared, of the book `switchAB` looks in.
+    var canSwitchAB: Bool { comparedTakes(bookID: comparedTakeID.flatMap { take(id: $0)?.bookId } ?? selectedBookID) != nil }
+
     /// ⌘B: to the other side of the one playing (A when neither is).
     public func toggleABSide() async {
         let playing = comparedTakeID.flatMap { comparison.side(of: $0) }

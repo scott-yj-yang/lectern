@@ -23,6 +23,19 @@ public struct NowPlaying: Equatable, Sendable {
         if case .live = kind { return true }
         return false
     }
+
+    // What the player's buttons, the Playback menu and the media keys can do.
+
+    /// Back and ahead 15 s, or a sentence.
+    var canSkip: Bool { !isLoading }
+
+    /// With none before it, or well into it, previous starts the chapter again.
+    var canPlayPrevious: Bool {
+        if case .take = kind { return false }
+        return previous != nil || !isLoading
+    }
+
+    var canPlayNext: Bool { next != nil }
 }
 
 /// A click whose audio isn't loaded yet.
@@ -141,6 +154,29 @@ extension AppState {
     /// `request` is over, whether it loaded or failed (nothing when a later one took its place).
     func finishPlayback(_ request: Int) {
         if request == playbackRequest, pendingPlayback != nil { pendingPlayback = nil }
+    }
+
+    // MARK: The play button
+
+    /// The Read page's chapter, which the button starts while nothing plays.
+    var offeredPage: ReaderDocument? {
+        guard nowPlaying == nil, page == .book, tab == .read, let book = selectedBook, let section = readerSection(of: book),
+              let document = readerDocument(bookID: book.id, sectionID: section.id), canPlay(document) else { return nil }
+        return document
+    }
+
+    var hasSomethingToPlay: Bool { nowPlaying != nil || offeredPage != nil }
+
+    /// What the button shows.
+    var playButton: PlayButton.State {
+        guard let now = nowPlaying else { return .paused }
+        return PlaybackBarModel.playButton(isLoading: now.isLoading, isPlaying: player.isPlaying, isStarved: player.isStarved, live: live)
+    }
+
+    /// The button, Space, ⌘P and the media keys: plays and pauses what is loaded, cancels what is loading; with nothing
+    /// playing, starts the Read page's chapter from the paragraph being read.
+    func playOrPause() async {
+        if let offeredPage { await playPage(offeredPage) } else { await togglePlayback() }
     }
 
     // MARK: Actions

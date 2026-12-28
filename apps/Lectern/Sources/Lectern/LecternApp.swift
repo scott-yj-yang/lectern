@@ -35,7 +35,10 @@ struct LecternApp: App {
         .defaultSize(width: 1240, height: 740)
         .defaultLaunchBehavior(.suppressed)
         .windowToolbarStyle(.unified)
-        .commands { StudioCommands(state: delegate.state) }
+        .commands {
+            StudioCommands(state: delegate.state)
+            PlaybackCommands(state: delegate.state)
+        }
 
         Settings {
             SettingsView()
@@ -80,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return AppState(client: ConnectionSettings.load(.standard).client(), remoteKeyStore: .standard,
                         offlineBase: OfflineStore.defaultBase, defaults: .standard)
     }()
+    /// The media keys and Control Centre (nil in a development run).
+    private var systemPlayback: SystemPlayback?
+    private var menuKeys: MenuKeys?
 
     /// Only one copy runs: a newer one steps aside (see `SecondLaunch`) before it adds a menu bar item.
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -114,6 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The bundle sets LSUIElement; `swift run` has no bundle, so do the same here.
         NSApp.setActivationPolicy(.accessory)
         state.start()
+        menuKeys = MenuKeys()
+        if LaunchIntent.takesMediaKeys(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment) {
+            systemPlayback = .ofThisMac(state)
+            systemPlayback?.start()
+        }
         if let snapshot = Snapshot.directory {
             // No menu bar item to open the Studio from: its own window, then the snapshots.
             guard Snapshot.visibleStatusItems().isEmpty else { exit(1) }

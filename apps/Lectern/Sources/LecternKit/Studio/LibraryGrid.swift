@@ -314,7 +314,7 @@ struct LibraryGrid: View {
 }
 
 /// Hands over the window a view is in (nil once it leaves it).
-private struct WindowReader: NSViewRepresentable {
+struct WindowReader: NSViewRepresentable {
     var found: (NSWindow?) -> Void
 
     func makeNSView(context: Context) -> NSView { ReaderView(found: found) }

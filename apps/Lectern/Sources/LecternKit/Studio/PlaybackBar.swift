@@ -220,24 +220,22 @@ private struct PlaybackTransport: View {
     var look: PlaybackLook
 
     var body: some View {
-        let isLoaded = now?.isLoading == false
-        let isTake = if case .take? = now?.kind { true } else { false }
+        let canSkip = now?.canSkip == true
         let next = now?.next.flatMap { id in state.book(id: now?.bookID)?.sections.first { $0.id == id }?.shortTitle }
         HStack(spacing: 8) {
-            // With none before it, or well into it, previous starts the chapter again.
-            button("Previous chapter", "backward.end.fill", size: 32, enabled: !isTake && (now?.previous != nil || isLoaded)) {
+            button("Previous chapter", "backward.end.fill", size: 32, enabled: now?.canPlayPrevious == true) {
                 await state.playNeighbor(-1)
             }
             if showsSkips {
                 button(isLive ? "Previous sentence" : "Back 15 seconds", isLive ? "backward.frame.fill" : "gobackward.15",
-                       size: isLive ? 32 : 36, enabled: isLoaded) { state.skip(by: -15) }
+                       size: isLive ? 32 : 36, enabled: canSkip) { state.skip(by: -15) }
             }
             PlaybackPlayButton(now: now, offered: offered, look: look)
             if showsSkips {
                 button(isLive ? "Next sentence" : "Ahead 15 seconds", isLive ? "forward.frame.fill" : "goforward.15",
-                       size: isLive ? 32 : 36, enabled: isLoaded) { state.skip(by: 15) }
+                       size: isLive ? 32 : 36, enabled: canSkip) { state.skip(by: 15) }
             }
-            button("Next chapter", "forward.end.fill", size: 32, help: next.map { "Next chapter: \($0)" }, enabled: now?.next != nil) {
+            button("Next chapter", "forward.end.fill", size: 32, help: next.map { "Next chapter: \($0)" }, enabled: now?.canPlayNext == true) {
                 await state.playNeighbor(1)
             }
         }
@@ -261,16 +259,8 @@ struct PlaybackPlayButton: View {
     var look: PlaybackLook
 
     var body: some View {
-        PlayButton(state: shown, look: look, help: help) {
-            if now != nil { await state.togglePlayback() } else if let offered { await state.playPage(offered) }
-        }
-        .disabled(now == nil && offered == nil)
-    }
-
-    private var shown: PlayButton.State {
-        guard let now else { return .paused }
-        return PlaybackBarModel.playButton(isLoading: now.isLoading, isPlaying: state.player.isPlaying,
-                                           isStarved: state.player.isStarved, live: state.live)
+        PlayButton(state: state.playButton, look: look, help: help) { await state.playOrPause() }
+            .disabled(now == nil && offered == nil)
     }
 
     private var help: String? {

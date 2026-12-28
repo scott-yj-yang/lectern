@@ -78,7 +78,7 @@ struct VoiceMenu: View {
     }
 }
 
-/// The two takes compared: a click on the other one plays it at the same place in the text (⌘B).
+/// The two takes compared: a click on the other one plays it at the same place in the text (⌘B, in the Playback menu).
 private struct ABControl: View {
     @Environment(AppState.self) private var state
     /// The take that is playing.
@@ -115,7 +115,6 @@ private struct ABControl: View {
             }
         }
         .buttonStyle(SideStyle(active: active, namesTake: showsNames))
-        .keyboardShortcut(active ? nil : KeyboardShortcut("b", modifiers: .command))
         .help(active ? "\(side.rawValue): \(take.displayName) is playing"
                      : "Switch to \(side.rawValue) (\(take.displayName)) at the same place in the text (⌘B)")
         .accessibilityLabel("\(side.rawValue): \(take.displayName)")

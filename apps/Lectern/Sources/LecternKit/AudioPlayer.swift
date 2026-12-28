@@ -30,6 +30,11 @@ public final class AudioPlayer {
     /// The speeds offered, one list for every kind of audio.
     public nonisolated static let rates: [Float] = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
 
+    /// The next speed offered, slower (-1) or faster (+1); nil at the end of the list.
+    func rate(steps: Int) -> Float? {
+        steps < 0 ? Self.rates.last { $0 < rate } : Self.rates.first { $0 > rate }
+    }
+
     public private(set) var item: Item?
     /// Where the loaded take or chapter plays from (nil for live pieces, previews and when stopped).
     public private(set) var source: AudioSource?
@@ -40,6 +45,9 @@ public final class AudioPlayer {
     /// In the last 20 s of a file or stream. It changes only when the answer does, so a view can ask without being drawn
     /// again with the position.
     public private(set) var isNearEnd = false
+    /// Counts the times the audio went somewhere else than on: loaded, moved to, let go after a drag. For whoever shows
+    /// the time without watching the clock (Control Centre).
+    private(set) var jumps = 0
     /// Peak envelope for the scrubber (takes only; empty for long chapters).
     public private(set) var waveform: [Float] = []
     public var rate: Float = 1 {
@@ -177,6 +185,7 @@ public final class AudioPlayer {
         self.currentTime = startAt
         self.duration = 0
         self.waveform = []
+        jumps += 1
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
                                                              object: playerItem, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.didEnd() }
@@ -211,6 +220,7 @@ public final class AudioPlayer {
     public func seek(to seconds: Double) {
         let t = max(0, duration > 0 ? min(seconds, duration) : seconds)
         currentTime = t
+        if !isHeld { jumps += 1 }
         guard player.currentItem != nil, !isPreview else { return }
         seekTarget = t
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
@@ -242,7 +252,7 @@ public final class AudioPlayer {
     public func release(at seconds: Double?) {
         guard isHeld else { return }
         isHeld = false
-        if let seconds { seek(to: seconds) }
+        if let seconds { seek(to: seconds) } else { jumps += 1 }
         guard ranOut else { return }   // still sounding: at the very end AVPlayer says so
         if isAtEnd(currentTime) {
             ranOut = false
