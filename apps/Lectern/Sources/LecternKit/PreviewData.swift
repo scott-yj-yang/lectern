@@ -626,6 +626,8 @@ public enum PreviewData {
         state.showsHome = false  // previews show the book; the window opens on Home
         state.tab = tab
         state.takes[bookID] = takes
+        for book in books where book.id != bookID { state.takes[book.id] = [] }
+        state.jobsLoaded = true
         state.selectedTakeID = "t_0004"
         state.passages[bookID] = passage
         state.comparison.set(takes[2], as: .a)  // Take 4 "Warm, slower"

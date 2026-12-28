@@ -131,6 +131,7 @@ private struct Sheet: View {
         let state = PreviewData.appState()
         var other = PreviewData.book
         other.id = "other"
+        state.takes[other.id] = []   // read, so its style is known and its controls are on
         let shown = Shown(book: PreviewData.book)
         let window = TypingWindow(Switching(shown: shown).environment(state))
         let before = state.tuneDraft(other.id).direction

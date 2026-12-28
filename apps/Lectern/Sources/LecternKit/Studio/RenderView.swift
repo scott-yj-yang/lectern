@@ -123,16 +123,20 @@ private struct RenderStylePanel: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
+                        .disabled(!state.styleIsKnown(book.id))
                     }
-                    if case .take(let id) = state.bookStyle(book.id).source, let take = choices.first(where: { $0.id == id }) {
-                        TakeStyleChooser(book: book, take: take, choices: choices)
-                    } else {
-                        StyleControls(settings: Binding(get: { state.bookStyle(book.id).settings },
-                                                        set: { state.editBookSettings($0, bookID: book.id) }),
-                                      voices: state.voices, palette: state.palette,
-                                      advancedExpanded: $state.renderAdvancedExpanded)
-                            .id(book.id)  // a half-typed direction stays with its book
+                    Group {
+                        if case .take(let id) = state.bookStyle(book.id).source, let take = choices.first(where: { $0.id == id }) {
+                            TakeStyleChooser(book: book, take: take, choices: choices)
+                        } else {
+                            StyleControls(settings: Binding(get: { state.bookStyle(book.id).settings },
+                                                            set: { state.editBookSettings($0, bookID: book.id) }),
+                                          voices: state.voices, palette: state.palette,
+                                          advancedExpanded: $state.renderAdvancedExpanded)
+                                .id(book.id)  // a half-typed direction stays with its book
+                        }
                     }
+                    .disabled(!state.styleIsKnown(book.id))
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -145,11 +149,10 @@ private struct RenderStylePanel: View {
     private func fromTake(_ choices: [Take]) -> Binding<Bool> {
         Binding(get: { if case .take = state.bookStyle(book.id).source { true } else { false } },
                 set: { on in
-                    let style = state.bookStyle(book.id)
                     if on, let take = choices.first {
                         state.setBookStyle(BookStyle(source: .take(id: take.id), settings: take.settings), bookID: book.id)
                     } else if !on {
-                        state.setBookStyle(BookStyle(source: .custom, settings: style.settings), bookID: book.id)
+                        state.chooseCustomStyle(book.id)
                     }
                 })
     }
@@ -194,7 +197,7 @@ private struct TakeStyleChooser: View {
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.05)))
                 Button("Edit a Copy as Custom") {
-                    state.setBookStyle(BookStyle(source: .custom, settings: take.settings), bookID: book.id)
+                    state.setCustomStyle(take.settings, bookID: book.id)
                 }
                 .controlSize(.small)
                 .help("Start from this take's settings and change them")
@@ -268,7 +271,8 @@ private struct RenderSummary: View {
             .disabled(!canStart(plan))
             .opacity(canStart(plan) ? 1 : 0.45)
             .help(queued ? "Joins the end of the render queue (reorder it on the Rendering page)" : "Sends exactly the selected sections")
-            Text(queued ? "Joins the queue; reorder it on the Rendering page." : "Runs in the background. Zotero always goes first.")
+            Text(!state.styleIsKnown(book.id) ? "Reading this book's style…"
+                 : queued ? "Joins the queue; reorder it on the Rendering page." : "Runs in the background. Zotero always goes first.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -276,7 +280,7 @@ private struct RenderSummary: View {
     }
 
     private func canStart(_ plan: RenderPlan) -> Bool {
-        !plan.isEmpty && state.serviceUp
+        !plan.isEmpty && state.serviceUp && state.styleIsKnown(book.id)
     }
 
     /// "Render Now" when the queue is empty, "Add to Queue" otherwise.

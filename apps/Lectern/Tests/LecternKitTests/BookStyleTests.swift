@@ -133,12 +133,100 @@ struct BookStyleTests {
         #expect(state.tuneDraft("b") == take.settings && state.tuneDraft("c") == .defaults())
     }
 
-    @Test func aDeletedBookAndAnotherServiceForgetTheStyles() {
+    @Test func anotherServiceForgetsTheStyles() {
         let state = AppState(preview: true)
         state.editBookSettings(Self.settings("x"), bookID: "b")
         state.setTuneDraft(Self.settings("y"), bookID: "b")
         state.adopt(APIClient(baseURL: URL(string: "http://127.0.0.1:9")!))
         #expect(state.bookStyle("b").source == .standard && state.tuneDraft("b") == .defaults())
+        state.chooseCustomStyle("b")
+        #expect(state.bookStyle("b").settings.direction == "")   // the typed one was not kept either
+    }
+
+    /// A book's id is its file's hash: importing the same file again must not bring its old direction back.
+    @Test func aDeletedBookComesBackBlank() async throws {
+        let server = StubServer()
+        await server.on("DELETE /studio/books/b", json: #"{"deleted":"b"}"#)
+        let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
+                               transport: { try await server.handle($0) })
+        let state = AppState(client: client)
+        state.editBookSettings(Self.settings("x"), bookID: "b")
+        state.setTuneDraft(Self.settings("y"), bookID: "b")
+        state.jobs["j"] = Self.job("j", created: 1, settings: Self.settings("rendered"))
+        state.jobs["k"] = Self.job("k", book: "c", created: 1, settings: Self.settings("kept"))
+        await state.deleteBook("b")
+        #expect(state.jobs["j"] == nil && state.jobs["k"] != nil)
+        #expect(state.bookStyle("b").source == .standard && state.tuneDraft("b") == .defaults())
+        state.chooseCustomStyle("b")
+        #expect(state.bookStyle("b").settings.direction == "")
+    }
+
+    // MARK: Switching to Custom
+
+    @Test func customSettingsAreTheTypedOnesThenTheRendersThenTheTakes() {
+        let typed = Self.settings("typed")
+        let render = BookStyle(source: .lastRender(jobID: "j"), settings: Self.settings("rendered"))
+        let standard = BookStyle(source: .standard, settings: Self.settings(""))
+        let starred = BookStyle(source: .take(id: "s"), settings: Self.settings("starred"))
+        let shown = BookStyle(source: .take(id: "t"), settings: Self.settings("shown"))
+        #expect(BookStyle.customSettings(kept: typed, initial: render, current: shown) == typed)
+        #expect(BookStyle.customSettings(kept: nil, initial: render, current: shown) == render.settings)
+        #expect(BookStyle.customSettings(kept: nil, initial: standard, current: shown) == standard.settings)
+        #expect(BookStyle.customSettings(kept: nil, initial: starred, current: shown) == shown.settings)
+    }
+
+    @Test func lookingAtATakeKeepsTheTypedDirection() {
+        let state = AppState(preview: true)
+        let chosen = Self.take("t", created: 1, direction: "chosen")
+        state.takes["b"] = [chosen]
+        state.jobs["j"] = Self.job("j", created: 1, settings: Self.settings("rendered"))
+        state.useForWholeBook(chosen)
+        state.chooseCustomStyle("b")                     // nothing typed: back to the last render's
+        #expect(state.bookStyle("b") == BookStyle(source: .custom, settings: Self.settings("rendered")))
+        state.editBookSettings(Self.settings("typed"), bookID: "b")
+        state.useForWholeBook(chosen)
+        state.chooseCustomStyle("b")
+        #expect(state.bookStyle("b") == BookStyle(source: .custom, settings: Self.settings("typed")))
+        state.useForWholeBook(chosen)
+        state.chooseCustomStyle("c")                     // another book has its own
+        #expect(state.bookStyle("c").settings.direction == "")
+    }
+
+    // MARK: Add to Queue rows
+
+    static func row(_ style: BookStyle, takes: [Take] = [], known: Bool = true) -> QueuePickRow {
+        QueuePickRow(bookID: "b", style: style, takes: takes, isKnown: known)
+    }
+
+    @Test func whichPickARowShows() {
+        let takes = [Self.take("star", number: 1, created: 1, direction: "star"),
+                     Self.take("own", number: 2, created: 2, favorite: false, direction: "own")]
+        let plain = Self.row(BookStyle(source: .standard, settings: Self.settings("")), takes: takes)
+        let onTake = Self.row(BookStyle(source: .take(id: "own"), settings: Self.settings("own")), takes: takes)
+        #expect(plain.pick(nil) == .book && onTake.pick(nil) == .take("own"))
+        #expect(plain.pick(.custom) == .custom && plain.pick(.take("star")) == .take("star"))
+        #expect(plain.pick(.take("gone")) == .book && onTake.pick(.take("gone")) == .take("own"))
+        #expect(onTake.pick(.book) == .take("own"))      // "the book's own" became a take while the sheet was open
+    }
+
+    @Test func aRowOffersTheBooksOwnTakeAlsoWhenItIsNotStarred() {
+        let takes = [Self.take("star", number: 1, created: 1, direction: "star"),
+                     Self.take("own", number: 2, created: 2, favorite: false, direction: "own")]
+        let onTake = Self.row(BookStyle(source: .take(id: "own"), settings: Self.settings("own")), takes: takes)
+        #expect(onTake.takeChoices.map(\.id) == ["own", "star"] && !onTake.offersOwn)
+        let onStarred = Self.row(BookStyle(source: .take(id: "star"), settings: Self.settings("star")), takes: takes)
+        #expect(onStarred.takeChoices.map(\.id) == ["star"])
+        let plain = Self.row(BookStyle(source: .standard, settings: Self.settings("")), takes: takes)
+        #expect(plain.takeChoices.map(\.id) == ["star"] && plain.offersOwn)
+    }
+
+    @Test func aRowsSettingsAreThoseItsRenderUses() {
+        let takes = [Self.take("star", created: 1, direction: "star")]
+        let row = Self.row(BookStyle(source: .lastRender(jobID: "j"), settings: Self.settings("rendered")), takes: takes)
+        let custom = Self.settings("shared")
+        #expect(row.settings(.book, custom: custom).direction == "rendered")
+        #expect(row.settings(.take("star"), custom: custom).direction == "star")
+        #expect(row.settings(.custom, custom: custom).direction == "shared")
     }
 
     // MARK: What is sent
@@ -153,6 +241,8 @@ struct BookStyleTests {
         state.connection = .live
         let book = PreviewData.book
         state.books = [book]
+        state.jobsLoaded = true
+        state.takes[book.id] = []
         state.changeRenderSelection(for: book) { $0.selectNone(); $0.click("s05", .plain) }
         prepare(state, book)
         await state.startRender(book: book)
@@ -187,7 +277,7 @@ struct BookStyleTests {
 
     // MARK: Add to Queue
 
-    @Test func aQueueRowStartsFromItsOwnBooksStyle() {
+    @Test func aQueuePickRowStartsFromItsOwnBooksStyle() {
         let custom = Self.settings("picked for some books")
         let own = BookStyle(source: .lastRender(jobID: "j"), settings: Self.settings("own"))
         let take = BookStyle(source: .take(id: "t"), settings: Self.settings("take"))
@@ -229,5 +319,7 @@ struct BookStyleTests {
         #expect(uses(35, nil, palette: nil))
         #expect(!uses(35, [], palette: nil))
         #expect(!uses(0, nil, palette: nil))
+        #expect(uses(35, ["point"], palette: nil) && uses(35, ["span"], palette: nil))
+        #expect(!uses(35, ["line"], palette: nil))   // no tone lines are offered without a palette saying so
     }
 }

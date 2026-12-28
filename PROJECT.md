@@ -138,6 +138,7 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 | `…/Studio/Timing.swift`, `EnrichedTextView.swift`, `CueLayout.swift`, `HighlightShape.swift` | timed text shared by Tune and Read: `TimedText`, `TimedParagraph` + `TimedTextStyle`, `PlaybackCursor`, `TextHitMap`, `TextFollow`; how far the spoken word's box reaches (`HighlightShape`: less around Han characters) |
 | `…/Studio/ChapterText.swift` | a chapter as the Read page sets it (`ChapterTextColumn`: header, timed paragraphs, sentence selection by click and drag), shared by Read and the passage picker |
 | `…/Studio/PassagePicker.swift`, `PassageSelection.swift`, `BookSearch.swift` | Tune's passage picker (chapters or search on the left, the chapter on the right, Use Passage); whole-sentence selection, selection → `Passage`; search over the whole book in the app |
+| `…/Studio/BookStyle.swift` | each book's own style: what it is worked out from (last render, newest starred take, default voice), what a render of it sends, Add to Queue's rows, whether the LLM runs |
 | `…/PreviewData.swift`, `PreviewData+Reader.swift`, `PreviewData+Player.swift` | demo data for `--demo`, previews and snapshots |
 
 Pure logic sits in small types next to the views (e.g. `Timing.swift`, `RenderPlan.swift`,

@@ -30,6 +30,7 @@ public struct InspectorView: View {
                                   voices: state.voices, palette: state.palette,
                                   advancedExpanded: $state.tuneAdvancedExpanded)
                         .id(book.id)  // a half-typed direction stays with its book
+                        .disabled(!state.tuneDraftIsKnown(book.id))
                         .padding(.horizontal, 14)
                         .padding(.bottom, 14)
                 }
@@ -41,7 +42,7 @@ public struct InspectorView: View {
                         // ⌘↩ generates on this tab too (the Generate button lives on Style).
                         Button("Generate Take") { Task { await state.generateTake() } }
                             .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(runningJob != nil || state.passages[book.id] == nil || !state.serviceUp)
+                            .disabled(runningJob != nil || !canGenerate)
                             .opacity(0)
                             .accessibilityHidden(true)
                     }
@@ -76,6 +77,10 @@ public struct InspectorView: View {
         return takes.first { $0.id == state.selectedTakeID } ?? takes.first(where: \.favorite) ?? takes.first
     }
 
+    private var canGenerate: Bool {
+        state.passages[book.id] != nil && state.serviceUp && state.tuneDraftIsKnown(book.id)
+    }
+
     private var runningJob: JobSummary? { state.activeTakeJob(bookID: book.id) }
 
     @ViewBuilder private var generate: some View {
@@ -99,8 +104,8 @@ public struct InspectorView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(runningJob != nil || state.passages[book.id] == nil || !state.serviceUp)
-            .opacity(runningJob == nil && (state.passages[book.id] == nil || !state.serviceUp) ? 0.45 : 1)
+            .disabled(runningJob != nil || !canGenerate)
+            .opacity(runningJob == nil && !canGenerate ? 0.45 : 1)
             .keyboardShortcut(.return, modifiers: .command)
             .help("Generate a take of the passage above the text (⌘↩)")
 
@@ -127,6 +132,7 @@ public struct InspectorView: View {
 
     private var estimateText: String {
         guard let passage = state.passages[book.id] else { return "Choose a passage first" }
+        guard state.tuneDraftIsKnown(book.id) else { return "Reading this book's style…" }
         let cues = state.tuneDraft(book.id).usesLLM(palette: state.palette)
         let e = RenderEstimate(words: passage.words, enrich: cues)
         return "≈ \(Format.duration(e.renderS.rounded())) · " + (cues ? "LLM adds cues, then Drama 3 reads" : "Drama 3 reads (no cues)")

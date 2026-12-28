@@ -41,6 +41,10 @@ Studio's; offline, importing is off.
    * **Your direction** — plain English, e.g. *"Calm and unhurried, like a ranger telling a story by the
      fire. Let the excitement build during the avalanche, then settle."*
 
+   These settings are **per book**. A book you haven't changed starts from its newest render, else its newest
+   starred take, else the default voice at expressiveness 35; until the Studio has read those, the controls and
+   *Generate* are off. *Use These Settings for the Next Take* copies a take's settings here.
+
    *Generate* makes a numbered take (about 1½–2 minutes for a paragraph: the LLM adds cues, then
    Drama 3 reads). The enriched text shows each cue where it landed — gray: a pause, underlined: a
    phrase read more slowly (older takes may also show purple tone lines, emphasis and orange vocal events). While a take plays, the word being
