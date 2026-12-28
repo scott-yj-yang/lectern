@@ -149,7 +149,12 @@ package struct ServiceDetails: View {
     package var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let s = state.status, state.serviceUp, !state.isOffline {
-                if state.isRemote { Text("On the Studio").font(.system(size: 12.5, weight: .semibold)) }
+                // Of a busy service: what its symbol stands for. The rows say the rest.
+                if state.serviceSummary.level == .busy {
+                    summary.fontWeight(.semibold)
+                } else if state.isRemote {
+                    Text("On the Studio").fontWeight(.semibold)
+                }
                 drama3(s)
                 if s.isLegacy {
                     row(ServiceSummary.Level.warning.color, "LLM", "Studio: needs service 0.2")
@@ -158,19 +163,23 @@ package struct ServiceDetails: View {
                 }
                 row(s.zotero.active ? Tint.orange : Tint.green, "Zotero", s.zotero.active ? "Reading now" : "Idle")
                 Divider()
-                Text("Memory: \(Format.gb(s.memory.freeGb)) free of \(Format.gb(s.memory.totalGb))")
-                    .foregroundStyle(.secondary)
+                Text("Memory: \(Format.gb(s.memory.freeGb)) free").foregroundStyle(.secondary)
             } else {
-                let line = state.serviceSummary
-                HStack(spacing: 7) {
-                    Image(systemName: line.level.symbol).foregroundStyle(line.level.color)
-                    Text(line.text)
-                }
+                summary
             }
         }
         .font(.system(size: 12.5))
         .frame(width: 220, alignment: .leading)
         .padding(14)
+    }
+
+    private var summary: some View {
+        let line = state.serviceSummary
+        return HStack(spacing: 7) {
+            Image(systemName: line.level.symbol).foregroundStyle(line.level.color).accessibilityHidden(true)
+            Text(line.text)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func drama3(_ s: StudioStatus) -> some View {

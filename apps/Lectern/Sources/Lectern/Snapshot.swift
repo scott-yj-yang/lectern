@@ -336,7 +336,7 @@ enum Snapshot {
         let size = window.frame.size
         state.openQueueSettings = Set(state.liveQueue.upNext.map(\.id))
         await shot("studio-rendering-settings", 1.2)
-        window.setContentSize(NSSize(width: 1000, height: 1180))
+        window.setContentSize(NSSize(width: 1000, height: 1800))    // the system's card stands above the waiting books
         await shot("studio-rendering-narrow", 1.2)
         state.openQueueSettings = []
         window.setContentSize(NSSize(width: 1000, height: 600))

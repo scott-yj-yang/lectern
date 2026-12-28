@@ -332,7 +332,10 @@ struct BookStyleLoadingTests {
         let state = app(server)
         _ = await state.loadStudioData()
         let job = try #require(state.jobs["j_1"])
+        state.renderChoosing = ["b_1"]
+        state.setRenderPage(.progress(jobID: "j_1"), bookID: "b_1")
         await state.deleteBook("b_1")
+        #expect(state.renderChoosing.isEmpty && state.renderPages.isEmpty)      // the same file imported again starts anew
         state.merge(job)
         #expect(state.jobs["j_1"] == nil)
         _ = await state.loadStudioData()   // a list read before the delete

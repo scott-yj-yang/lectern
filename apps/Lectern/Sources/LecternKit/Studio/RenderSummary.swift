@@ -73,8 +73,8 @@ public enum RenderAction: Equatable, Sendable {
     case renderNow
     case addToQueue
 
-    public init(voiceIsGone: Bool, queueIsEmpty: Bool) {
-        self = voiceIsGone ? .chooseVoice : queueIsEmpty ? .renderNow : .addToQueue
+    public init(voiceIsGone: Bool, queueIsEmpty: Bool, held: Bool) {
+        self = voiceIsGone ? .chooseVoice : queueIsEmpty && !held ? .renderNow : .addToQueue
     }
 
     public var title: String {
@@ -118,7 +118,7 @@ struct RenderSummary: View {
     var body: some View {
         let queue = state.liveQueue
         let voiceIsGone = style.isKnown && StyleText.missingVoice(style.style.settings.voice, in: state.voices) != nil
-        let action = RenderAction(voiceIsGone: voiceIsGone, queueIsEmpty: queue.jobs.isEmpty)
+        let action = RenderAction(voiceIsGone: voiceIsGone, queueIsEmpty: queue.jobs.isEmpty, held: queue.held)
         let placement = QueuePlacement.estimate(queue: queue, words: plan.words, extraS: plan.enrichS, now: state.now.timeIntervalSince1970)
         let canStart = state.serviceUp && style.isKnown && !voiceIsGone
         let isStarting = state.startingRenders.contains(book.id)

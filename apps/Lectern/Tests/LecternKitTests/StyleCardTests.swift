@@ -80,11 +80,15 @@ struct StyleCardTests {
     @Test func theDetailsInWords() {
         var advanced = AdvancedSettings(paragraphPauseS: 0.75, sentencePauseS: 0.6)
         #expect(StyleText.pauses(advanced) == "Paragraphs 0.75 s, sentences 0.6 s")
-        #expect(StyleText.cueTypes(advanced, choices: CueTypeChoice.timingDefaults) == "Pauses, pace")
+        func cueTypes(isPlain: Bool = false) -> String {
+            StyleText.cueTypes(advanced, isPlain: isPlain, choices: CueTypeChoice.timingDefaults)
+        }
+        #expect(cueTypes() == "All")
         advanced.allowedKinds = ["span"]
-        #expect(StyleText.cueTypes(advanced, choices: CueTypeChoice.timingDefaults) == "Pace")
+        #expect(cueTypes() == "Pace")
+        #expect(cueTypes(isPlain: true) == "None")     // a plain read has no cues
         advanced.allowedKinds = []
-        #expect(StyleText.cueTypes(advanced, choices: CueTypeChoice.timingDefaults) == "None")
+        #expect(cueTypes() == "None")
     }
 
     // MARK: Expressiveness

@@ -8,7 +8,7 @@ struct JobChapterGrid: View {
     var chapters: [ChapterProgress]
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)], alignment: .leading, spacing: 0) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 0) {
             ForEach(chapters) { JobChapterRow(bookID: bookID, chapter: $0) }
         }
     }
@@ -20,9 +20,9 @@ private struct JobChapterRow: View {
     var chapter: ChapterProgress
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             words
-            if chapter.status == .done, let bookID { play(bookID) } else { Color.clear.frame(width: 28, height: 28) }
+            if chapter.status == .done, let bookID { play(bookID) }     // the others' titles have its room
         }
         .font(.system(size: 12))
         .monospacedDigit()

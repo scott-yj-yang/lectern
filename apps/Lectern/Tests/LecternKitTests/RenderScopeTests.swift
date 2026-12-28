@@ -185,10 +185,12 @@ struct RenderSentenceTests {
     }
 
     @Test func whatTheButtonDoes() {
-        #expect(RenderAction(voiceIsGone: false, queueIsEmpty: true) == .renderNow)
-        #expect(RenderAction(voiceIsGone: false, queueIsEmpty: false) == .addToQueue)
-        #expect(RenderAction(voiceIsGone: true, queueIsEmpty: true) == .chooseVoice)
-        #expect(RenderAction(voiceIsGone: true, queueIsEmpty: false) == .chooseVoice)
+        #expect(RenderAction(voiceIsGone: false, queueIsEmpty: true, held: false) == .renderNow)
+        #expect(RenderAction(voiceIsGone: false, queueIsEmpty: false, held: false) == .addToQueue)
+        #expect(RenderAction(voiceIsGone: false, queueIsEmpty: true, held: true) == .addToQueue)   // nothing starts now
+        for (empty, held) in [(true, false), (false, false), (true, true)] {
+            #expect(RenderAction(voiceIsGone: true, queueIsEmpty: empty, held: held) == .chooseVoice)
+        }
         #expect([RenderAction.renderNow, .addToQueue, .chooseVoice].map(\.title) == ["Render Now", "Add to Queue", "Choose a voice"])
     }
 }

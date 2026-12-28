@@ -86,10 +86,11 @@ public enum StyleText {
     /// Of the chapters' titles: "Read aloud"
     public static func titles(_ advanced: AdvancedSettings) -> String { advanced.readTitles ? "Read aloud" : "Not read" }
 
-    /// "Pauses, pace"
-    public static func cueTypes(_ advanced: AdvancedSettings, choices: [CueTypeChoice]) -> String {
-        let on = choices.filter { advanced.allows($0.kind) }.map { $0.title.lowercased() }
-        return on.isEmpty ? "None" : on.joined(separator: ", ").capitalizedFirst
+    /// Of the types of cue to choose from, the ones that are used: "Pauses, pace", "All" or "None". A plain read has none.
+    public static func cueTypes(_ advanced: AdvancedSettings, isPlain: Bool, choices: [CueTypeChoice]) -> String {
+        let on = isPlain ? [] : choices.filter { advanced.allows($0.kind) }
+        if on.isEmpty { return "None" }
+        return on.count == choices.count ? "All" : on.map { $0.title.lowercased() }.joined(separator: ", ").capitalizedFirst
     }
 }
 
@@ -101,6 +102,7 @@ struct StyleCard: View {
 
     var body: some View {
         let settings = style.style.settings
+        let isPlain = settings.expressiveness <= 0
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 11) {
                 if let take { PlayTakeButton(take: take) }
@@ -114,11 +116,16 @@ struct StyleCard: View {
                 }
             }
             if let missing = StyleText.missingVoice(settings.voice, in: state.voices) { WarningLine(missing) }
-            Text(StyleText.direction(settings))
-                .font(.system(size: 12.5))
-                .foregroundStyle(settings.direction.isEmpty ? .secondary : .primary)
-                .lineLimit(2)
-                .help(settings.direction)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(StyleText.direction(settings))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(settings.direction.isEmpty || isPlain ? .secondary : .primary)
+                    .lineLimit(2)
+                    .help(settings.direction)
+                if isPlain, !settings.direction.isEmpty {
+                    Text("Not used in a plain read").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
             HStack(spacing: 8) {
                 Text(StyleText.source(style.style, takes: style.takes))
                     .font(.system(size: 12)).foregroundStyle(.secondary)

@@ -15,12 +15,17 @@ public struct StylePart: Equatable, Sendable, Identifiable {
 public enum StyleStripModel {
     static let directionLimit = 60
 
+    /// Whether the job says that it is a plain read, which follows no direction and has no cues.
+    static func isPlain(_ job: JobSummary) -> Bool {
+        !job.unsaid.contains(.expressiveness) && (job.settings?.expressiveness ?? 35) <= 0
+    }
+
     /// `compact`: the voice, the level and the direction. `cueTypes`: the ones there are to choose from.
     public static func parts(_ job: JobSummary, voiceName: (String) -> String, compact: Bool,
                              cueTypes: [CueTypeChoice] = CueTypeChoice.timingDefaults) -> [StylePart] {
         guard job.kind != .calibrate, let settings = job.settings else { return [] }
         func says(_ field: StyleField) -> Bool { !job.unsaid.contains(field) }
-        let isPlain = says(.expressiveness) && settings.expressiveness <= 0
+        let isPlain = isPlain(job)
         var parts: [StylePart] = []
 
         if says(.voice) {
@@ -60,13 +65,12 @@ public enum StyleStripModel {
     static func line(_ parts: [StylePart]) -> String { parts.map(\.text).joined(separator: " · ") }
 
     private static func cues(_ advanced: AdvancedSettings, isPlain: Bool, choices: [CueTypeChoice]) -> StylePart {
-        let allowed = choices.filter { advanced.allows($0.kind) }
-        if isPlain || allowed.isEmpty { return StylePart(kind: .cues, text: "No cues", help: "No cues are used.") }
-        if allowed.count == choices.count {
-            return StylePart(kind: .cues, text: "All cue types", help: "Every type of cue may be used.")
+        let names = StyleText.cueTypes(advanced, isPlain: isPlain, choices: choices).lowercased()
+        switch names {
+        case "none": return StylePart(kind: .cues, text: "No cues", help: "No cues are used.")
+        case "all": return StylePart(kind: .cues, text: "All cue types", help: "Every type of cue may be used.")
+        default: return StylePart(kind: .cues, text: "Cues: \(names)", help: "Only these types of cue may be used: \(names).")
         }
-        let names = StyleText.cueTypes(advanced, choices: choices).lowercased()
-        return StylePart(kind: .cues, text: "Cues: \(names)", help: "Only these types of cue may be used: \(names).")
     }
 
     private static func source(_ take: JobTake) -> StylePart {
@@ -91,7 +95,7 @@ struct StyleStrip: View {
             FlowLayout(spacing: 6, lineSpacing: 4) {
                 ForEach(parts) { part in
                     if part.kind == .direction {
-                        DirectionPill(part: part, direction: settings.direction)
+                        DirectionPill(part: part, direction: settings.direction, isUsed: !StyleStripModel.isPlain(job))
                     } else {
                         StylePill(part: part, level: settings.level)
                     }
@@ -143,6 +147,8 @@ private struct StylePill: View {
 private struct DirectionPill: View {
     var part: StylePart
     var direction: String
+    /// A plain read doesn't follow it, which nothing else beside it says.
+    var isUsed: Bool
 
     @State private var isOpen = false
     @State private var press = PopoverPress()
@@ -157,7 +163,7 @@ private struct DirectionPill: View {
         .buttonStyle(PillStyle { press.begin(isOpen: isOpen, at: ProcessInfo.processInfo.systemUptime) })
         .onChange(of: isOpen) { if !isOpen { press.closed(at: ProcessInfo.processInfo.systemUptime) } }
         .popover(isPresented: $isOpen, arrowEdge: .bottom) { DirectionText(direction: direction) }
-        .help("Shows all of it")
+        .help(isUsed ? "Shows all of it" : part.help)
         .accessibilityLabel(part.help)
     }
 

@@ -1296,6 +1296,12 @@ public final class AppState {
         }
     }
 
+    /// Imports books one after another, into the Studio they were chosen for.
+    func importBooks(at urls: [URL]) async {
+        let generation = connectionGeneration
+        for url in urls where generation == connectionGeneration { await importBook(at: url) }
+    }
+
     public func deleteBook(_ id: String) async {
         do {
             try await fromService { try await $0.deleteBook(id: id) }
@@ -1306,6 +1312,8 @@ public final class AppState {
             books.removeAll { $0.id == id }
             takes[id] = nil
             renderSelections[id] = nil
+            renderChoosing.remove(id)
+            renderPages[id] = nil
             chapterSearches[id] = nil
             tuneDrafts[id] = nil
             bookStyles[id] = nil
@@ -1330,9 +1338,10 @@ public final class AppState {
         }
     }
 
-    /// Deletes books one after another (after you confirmed).
+    /// Deletes books one after another (after you confirmed). Another Studio connected meanwhile may have the same files.
     public func deleteBooks(_ ids: [String]) async {
-        for id in ids { await deleteBook(id) }
+        let generation = connectionGeneration
+        for id in ids where generation == connectionGeneration { await deleteBook(id) }
     }
 
     /// "Add to Render Queue…" for these books: loads their takes (for the style) and shows the sheet.
@@ -1340,7 +1349,8 @@ public final class AppState {
         guard !bookIDs.isEmpty else { return }
         queueSheetBookIDs = bookIDs
         guard !isPreview else { return }
-        Task { for id in bookIDs where takes[id] == nil { await loadTakes(bookID: id) } }
+        let generation = connectionGeneration
+        Task { for id in bookIDs where generation == connectionGeneration && takes[id] == nil { await loadTakes(bookID: id) } }
     }
 
     /// "Delete…" for these books: shows the confirmation.
@@ -1820,15 +1830,17 @@ public final class AppState {
         }
     }
 
-    /// Queues one render per request (Add to Render Queue), each with its sections spelled out.
-    /// Returns how many were queued.
+    /// Queues one render per request (Add to Render Queue), each with its sections spelled out; none of them on another
+    /// Studio connected meanwhile. Returns how many were queued.
     @discardableResult
     public func queueRenders(_ requests: [RenderRequest]) async -> Int {
+        let generation = connectionGeneration
         var queued = 0
-        for r in requests where !r.sections.isEmpty {
+        for r in requests where generation == connectionGeneration && !r.sections.isEmpty {
             do {
                 merge(try await fromService { try await $0.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake) })
                 renderSelections[r.bookID] = nil
+                renderChoosing.remove(r.bookID)
                 queued += 1
                 await reloadBook(id: r.bookID)
             } catch {

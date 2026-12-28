@@ -56,6 +56,17 @@ final class AccessibilityTree {
         return found
     }
 
+    /// The first plain text that is this, once it is there.
+    func text(_ text: String) async -> NSObject? {
+        var found: NSObject?
+        _ = await eventually { [self] in
+            host.layoutSubtreeIfNeeded()
+            found = all(under: host).first { Self.value($0) == text }
+            return found != nil
+        }
+        return found
+    }
+
     /// What can be pressed there now, but for the parts of scroll bars: each one's label and size.
     var controls: [(label: String, size: CGSize)] {
         host.layoutSubtreeIfNeeded()

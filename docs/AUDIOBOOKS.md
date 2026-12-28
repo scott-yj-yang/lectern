@@ -16,8 +16,8 @@ the LLM and Zotero are busy. While a render runs or waits, it opens on **Renderi
 
 The row under the sidebar has *Import book…*, the service's status and Settings. The status is a dot and a
 symbol; its tooltip says it in words (*Drama 3 in memory*, *Rendering*, *Zotero: reading now*, *Service not
-running*…), and a click lists Drama 3, the LLM, Zotero and the free memory. From another Mac these are the
-Studio's; offline, importing is off.
+running*…), and a click lists Drama 3, the LLM, Zotero and the free memory, under what the service is busy with.
+From another Mac these are the Studio's; offline, importing is off.
 
 1. **Import** — drop the file anywhere in the Studio window (*Drop to import* shows while you drag it
    over), or use *Import book…* under the sidebar, *＋ Import* in the toolbar (⌘O), or
@@ -74,8 +74,8 @@ Studio's; offline, importing is off.
    makes that take's style the book's and opens Render.
 3. **Render** — choose the chapters, hear *How it will sound* (the voice, the expressiveness, your direction
    and where they come from; ▶ plays the take they are from) and press *Render Now*, or *Add to Queue* when
-   something else is queued. **Change…** opens the style: *From a take* or *Custom*; nothing changes before
-   *Use This Style*, and what you once set under *Custom* is offered there again. Each book has its own
+   something else is queued or the queue is paused. **Change…** opens the style: *From a take* or *Custom*;
+   nothing changes before *Use This Style*, and what you once set under *Custom* is offered there again. Each book has its own
    style, starting from its last render, else its newest starred take, else the default voice; a style you
    choose is the book's until you quit Lectern, and for good once a render has used it. If the last render or
    the takes can't be read, nothing is guessed, and *Use the default style* is yours to press. A style whose
@@ -121,8 +121,8 @@ between two paragraphs. The **Rendering** page (sidebar, with a live badge) show
   marked; ▶ plays a finished one), audio narrated, speed (× real time and words a minute),
   time left and the finish time if nothing pauses it; *Pause*, *Cancel…*, *Open Book*, *Show in
   Finder*. Under the title is **how it is read**: voice, level, your direction (click it for all of
-  its text), pauses, whether chapter titles are read, the cue types, and the take the style came
-  from. The Render page shows the same while the book renders. A render queued by an older version
+  its text; its tooltip says when a plain read doesn't follow it), pauses, whether chapter titles are read,
+  the cue types, and the take the style came from. The Render page shows the same while the book renders. A render queued by an older version
   shows only what it recorded.
 * **System** — GPU utilization now and over the last 10 minutes (read from the GPU driver's
   statistics every 2 s, no special permissions), memory (Drama 3, LLM, other, free) and which
@@ -299,7 +299,8 @@ render; finished audiobooks in `~/Audiobooks` are kept) for that kind of book, a
 Home's cards and the sidebar. While a book or several are selected, the action bar at the bottom acts on them;
 its **Add to Render Queue** opens one sheet for all of them: what to render (*Still to do* or *Every chapter*), and
 under each book the style it will be read in, with its own *Change…* (*Use it for every book in this list* gives them
-all the same one). What you change there is for these renders; the books keep their styles.
+all the same one). What you change there is for these renders. A style you chose for a book stays; a book you haven't
+changed starts from this render's style next time.
 
 **Collections.** Under *Library* the sidebar lists *All Books*, *To Read*, *Reading*, *Finished*, *In the Queue*
 (rendering or queued), *Needs Attention*, *Done* (every included chapter rendered) and *In Apple Books*, each

@@ -44,7 +44,10 @@ struct ChapterPicker: View {
 
     private func pick(_ option: RenderScopeOption) {
         switch option.scope {
-        case .toDo, .attention:
+        case .toDo:
+            state.renderSelections[book.id] = nil       // what the book still has to do, also once that changes
+            state.renderChoosing.remove(book.id)
+        case .attention:
             state.changeRenderSelection(for: book) { $0.select(option.ids) }
             state.renderChoosing.remove(book.id)
         case .choose:

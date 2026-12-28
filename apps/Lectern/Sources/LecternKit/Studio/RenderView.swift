@@ -156,7 +156,8 @@ private struct RenderDetails: View {
                 }
                 row("Pauses", StyleText.pauses(advanced))
                 row("Chapter titles", StyleText.titles(advanced))
-                row("Cue types", StyleText.cueTypes(advanced, choices: state.palette?.cueTypeChoices ?? CueTypeChoice.timingDefaults))
+                row("Cue types", StyleText.cueTypes(advanced, isPlain: plan.settings.expressiveness <= 0,
+                                                    choices: state.palette?.cueTypeChoices ?? CueTypeChoice.timingDefaults))
             }
             row("Folder", outputFolder(book: book, prefs: state.prefs))
         }

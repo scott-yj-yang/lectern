@@ -121,6 +121,34 @@ struct RenderingStateTests {
         #expect(state.alert?.contains("render queue update") == true)
     }
 
+    /// Another Studio connected meanwhile doesn't get the rest of a list that was made for the first.
+    @Test(arguments: ["queue", "import", "delete"])
+    func aListStopsWhenTheConnectionIsSwitched(_ what: String) async throws {
+        let (first, second, gate) = (StubServer(), StubServer(), RequestGate())
+        func client(_ server: StubServer, holds: Bool = false) -> APIClient {
+            APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"), transport: { request in
+                if holds, request.httpMethod != "GET" { await gate.hold() }
+                return try await server.handle(request)
+            })
+        }
+        let state = AppState(client: client(first, holds: true), gpuSource: FixedGPUSource(values: []))
+        (state.status, state.connection) = (PreviewData.status, .live)
+        let list = Task {
+            switch what {
+            case "queue":
+                await state.queueRenders(["b1", "b2"].map { RenderRequest(bookID: $0, sections: ["s1"], settings: .defaults(), fromTake: nil) })
+            case "import": await state.importBooks(at: ["a", "b"].map { URL(fileURLWithPath: "/tmp/\($0).epub") })
+            default: await state.deleteBooks(["b1", "b2"])
+            }
+        }
+        #expect(await eventually { await gate.held == 1 })
+        state.adopt(client(second))
+        await gate.open()
+        _ = await list.value
+        #expect(await first.requests.filter { $0.httpMethod != "GET" }.count == 1)
+        #expect(await second.requests.filter { $0.httpMethod != "GET" }.isEmpty)
+    }
+
     @Test func queueingSeveralBooksSendsOneRenderEach() async throws {
         let server = StubServer()
         try await server.on("POST /studio/books/b1/renders", fixture: "job")

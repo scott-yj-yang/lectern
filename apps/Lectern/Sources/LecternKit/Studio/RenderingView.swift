@@ -5,7 +5,8 @@ import SwiftUI
 /// chapters, audio, speed, time left, finish time), the GPU and memory, the queue (reorder,
 /// pause, remove) and the renders that finished.
 struct RenderingView: View {
-    /// Under this the system's card stands below the render's, which would be too narrow for its words and buttons.
+    /// Under this the system's card stands below the render's, which would be too narrow for its words and buttons, and a
+    /// waiting book's size below its title.
     private static let twoColumns: CGFloat = 860
 
     @Environment(AppState.self) private var state
@@ -24,7 +25,7 @@ struct RenderingView: View {
                     SystemCard()
                         .frame(maxWidth: isNarrow ? .infinity : 300)
                 }
-                QueueCard(queue: queue)
+                QueueCard(queue: queue, isNarrow: isNarrow)
                 HistoryCard()
             }
             .padding(.horizontal, 24)
@@ -502,6 +503,7 @@ private struct QueueCard: View {
     static let endTarget = "end of queue"
     @Environment(AppState.self) private var state
     var queue: RenderQueue
+    var isNarrow: Bool
     @State private var removing: JobSummary?
     @State private var dropTarget: String?
 
@@ -523,7 +525,7 @@ private struct QueueCard: View {
                 } else {
                     columnHeader
                     ForEach(upNext) { entry in
-                        QueueRow(entry: entry, queue: queue, remove: { removing = entry.job })
+                        QueueRow(entry: entry, queue: queue, isNarrow: isNarrow, remove: { removing = entry.job })
                             .overlay(alignment: .top) {
                                 if dropTarget == entry.id { Rectangle().fill(Tint.blue).frame(height: 2).offset(y: -3) }
                             }
@@ -570,7 +572,7 @@ private struct QueueCard: View {
         HStack(spacing: 10) {
             Color.clear.frame(width: 12 + 26 + 28 + 20, height: 1)
             Text("Book").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Size").frame(width: QueueRow.sizeWidth, alignment: .leading)
+            if !isNarrow { Text("Size").frame(width: QueueRow.sizeWidth, alignment: .leading) }
             Text("Starts / finishes").frame(width: QueueRow.timeWidth, alignment: .leading)
             Color.clear.frame(width: QueueRow.actionsWidth, height: 1)
         }
@@ -599,6 +601,7 @@ private struct QueueRow: View {
     @Environment(AppState.self) private var state
     var entry: QueuedJob
     var queue: RenderQueue
+    var isNarrow: Bool
     var remove: () -> Void
 
     var body: some View {
@@ -629,17 +632,12 @@ private struct QueueRow: View {
     private func line(_ job: JobSummary, ids: [String], pinned: Set<String>) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(job.displayTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(job.displayTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1).help(job.displayTitle)
                 Text(byline(job)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                if isNarrow { size(job).padding(.top, 2) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(sizeLine(job)).lineLimit(1)
-                Text("≈ \(Format.duration(audioS(job))) of audio").foregroundStyle(.secondary).lineLimit(1)
-            }
-            .font(.system(size: 11.5))
-            .monospacedDigit()
-            .frame(width: Self.sizeWidth, alignment: .leading)
+            if !isNarrow { size(job).frame(width: Self.sizeWidth, alignment: .leading) }
             times(job)
                 .frame(width: Self.timeWidth, alignment: .leading)
             HStack(spacing: 0) {
@@ -666,6 +664,15 @@ private struct QueueRow: View {
             .frame(width: Self.actionsWidth, alignment: .trailing)
         }
         .frame(minHeight: Self.lineHeight)
+    }
+
+    private func size(_ job: JobSummary) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(sizeLine(job)).lineLimit(1)
+            Text("≈ \(Format.duration(audioS(job))) of audio").foregroundStyle(.secondary).lineLimit(1)
+        }
+        .font(.system(size: 11.5))
+        .monospacedDigit()
     }
 
     @ViewBuilder private func menuItems(_ job: JobSummary, ids: [String], pinned: Set<String>) -> some View {

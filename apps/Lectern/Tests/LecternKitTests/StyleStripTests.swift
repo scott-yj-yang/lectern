@@ -178,6 +178,15 @@ struct StyleStripTests {
         #expect(tree.count == parts.count + 1)     // and the strip they are in
     }
 
+    /// Beside "Plain read" the direction looks as if it counted: its tooltip says that it doesn't.
+    @Test func aPlainReadSaysThatItsDirectionIsNotFollowed() async throws {
+        let plain = job(style(0, direction: "Calm."))
+        let direction = try #require(parts(plain).first { $0.kind == .direction })
+        let tree = AccessibilityTree(StyleStrip(job: plain).environment(PreviewData.appState()), width: 700)
+        #expect(direction.help == "A plain read doesn't follow your direction: “Calm.”")
+        #expect(AccessibilityTree.help(try #require(await tree.find(direction.help))) == direction.help)
+    }
+
     @Test func aWaitingBookOpensItsSettings() async throws {
         let state = PreviewData.appState()
         state.page = .rendering

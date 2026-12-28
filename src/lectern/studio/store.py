@@ -78,7 +78,7 @@ class Store:
     # ---- takes -------------------------------------------------------------------------
 
     def take_record(self, take_id: str) -> dict | None:
-        """The take's take.json; None when it is gone, or when the id isn't one (an id becomes a path only here)."""
+        """The take's take.json; None when it is gone or the id isn't one (a render may name anything as its take)."""
         return self.read_json(f"takes/{take_id}/take.json") if TAKE_ID.fullmatch(take_id) else None
 
     def take_name(self, take_id: str) -> str | None:

@@ -172,7 +172,7 @@ public struct StudioWindow: View {
         panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Developer/books")
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
-        Task { for url in urls { await state.importBook(at: url) } }
+        Task { await state.importBooks(at: urls) }
     }
 }
 

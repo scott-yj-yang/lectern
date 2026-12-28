@@ -27,6 +27,49 @@ struct RenderPageTests {
         #expect(AccessibilityTree.value(choose) == RenderScopeModel.detail(book.sections.filter { model.attentionIDs.contains($0.id) }))
     }
 
+    /// "Still to do" is the choice, not the chapters of that moment: it follows what Chapters includes.
+    @Test func stillToDoFollowsTheBook() async throws {
+        let page = page()
+        press(try #require(await page.find("Need attention")))
+        press(try #require(await page.find("Still to do")))
+        #expect(state.renderSelection(for: book).ordered == RenderScopeModel(book: book).toDoIDs)
+        var changed = book
+        let left = try #require(changed.sections.firstIndex { $0.id == RenderScopeModel(book: book).toDoIDs.first })
+        changed.sections[left].include = false
+        #expect(!state.renderSelection(for: changed).contains(changed.sections[left].id))
+        #expect(state.renderSelection(for: changed).ordered == RenderScopeModel(book: changed).toDoIDs)
+    }
+
+    /// The card shows a direction that a plain read leaves out, and says so.
+    @Test func aPlainReadsCardSaysTheDirectionIsNotUsed() async throws {
+        var settings = state.bookStyle(book.id).settings
+        settings.direction = "Calm."
+        state.setBookStyle(.custom(settings), bookID: book.id)
+        state.renderDetailsExpanded = true
+        let page = page()
+        #expect(await eventually { page.says("“Calm.”") })
+        #expect(!page.says("Not used in a plain read"))
+        settings.expressiveness = 0
+        state.setBookStyle(.custom(settings), bookID: book.id)
+        #expect(await eventually { page.says("Not used in a plain read") })
+        #expect(page.says("“Calm.”") && page.says("None"))      // and Details: no cue types
+        settings.direction = ""
+        state.setBookStyle(.custom(settings), bookID: book.id)
+        #expect(await eventually { !page.says("Not used in a plain read") })
+    }
+
+    /// Paused, an empty queue starts nothing either.
+    @Test func aPausedQueueIsAddedTo() async throws {
+        let state = PreviewData.appState(status: PreviewData.idleStatus, tab: .render)
+        (state.queue, state.jobs) = (RenderQueue(held: true), [:])
+        state.setRenderPage(.setup, bookID: book.id)
+        let page = AccessibilityTree(RenderView(book: book).environment(state), width: 1000, height: 700)
+        #expect(await page.find("Add to Queue") != nil)
+        #expect(page.says("Starts when you resume the queue."))
+        state.queue?.held = false
+        #expect(await page.find("Render Now") != nil)
+    }
+
     @Test func aRowTicksItsChapterAndPlaysIt() async throws {
         let page = page()
         let rendered = try #require(book.sections.first { ChapterState($0) == .rendered })
@@ -281,6 +324,18 @@ struct RenderPageTests {
         for page in [pages[0].1, pages[4].1] { #expect(page.element("Play \(first.listTitle)") != nil) }
     }
 
+    /// In a small window a waiting book keeps its title: the size goes under it.
+    @Test func aWaitingBooksTitleHasRoom() async throws {
+        let title = try #require(state.liveQueue.upNext.map(\.job.displayTitle).max { $0.count < $1.count })
+        func width(of page: CGFloat) async throws -> CGFloat {
+            let tree = AccessibilityTree(RenderingView().environment(PreviewData.appState()), width: page, height: 1600)
+            let element = try #require(await tree.text(title))
+            #expect(AccessibilityTree.help(element) == title)
+            return AccessibilityTree.frame(element).width
+        }
+        #expect(try await width(of: 700) == width(of: 1180))
+    }
+
     // MARK: What closes the editor
 
     /// What is typed there would be gone: neither an import that ends nor a page that makes way for another closes it.
@@ -329,6 +384,23 @@ struct RenderPageTests {
         let unread = PreviewData.unreadStyleState()
         let waiting = AccessibilityTree(AddToQueueSheet(bookIDs: [walk.id]).environment(unread), width: 640, height: 500)
         #expect(await eventually(within: 5) { waiting.says("Couldn't read the style of \(walk.title).") })
+    }
+
+    /// Under way it can't be taken back: Cancel would only close the sheet.
+    @Test func cancelIsOffWhileBooksAreAdded() async throws {
+        let server = StubServer(), gate = RequestGate(), book = PreviewData.walkBook, path = "/studio/books/\(PreviewData.walkBook.id)/renders"
+        await server.on("POST \(path)", json: String(decoding: try encoded(Self.queued("j_new", book)), as: UTF8.self))
+        let state = stubbed(server, holding: path, at: gate, book: book)
+        state.renderChoosing = [book.id]
+        let sheet = AccessibilityTree(AddToQueueSheet(bookIDs: [book.id]).environment(state), width: 640, height: 500)
+        let cancel = try #require(await sheet.find("Cancel"))
+        #expect(AccessibilityTree.isEnabled(cancel))
+        press(try #require(await sheet.find("Add to Queue")))
+        #expect(await eventually(within: 5) { sheet.element("Adding…") != nil })
+        #expect(!AccessibilityTree.isEnabled(cancel))
+        await gate.open()
+        #expect(await eventually(within: 5) { AccessibilityTree.isEnabled(cancel) })
+        #expect(state.renderChoosing.isEmpty)       // its Render page starts anew, as after a render from there
     }
 
     @Test func aBookWhoseVoiceIsGoneHoldsBackAddToQueue() async throws {
