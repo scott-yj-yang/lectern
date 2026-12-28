@@ -253,8 +253,9 @@ public final class AppState {
     /// Whether it, and what it goes on to, marks the book Reading (`playingMarksReading`).
     @ObservationIgnored var readerMarksReading = true
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
-    /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking.
-    @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio)? { didSet { staleRender = nil } }
+    /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking, and the
+    /// highlight there is found through `document`, whose times are the audio's.
+    @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio, document: ReaderDocument)? { didSet { staleRender = nil } }
     /// The chapter loaded, once the Studio was seen to have another render of it: a stream then has no more than its buffer.
     /// Its reload is on its way, or was called off and comes when it is to play again (`reloadToPlay`).
     @ObservationIgnored var staleRender: (document: ReaderDocument, isReloading: Bool)?

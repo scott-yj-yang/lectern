@@ -25,8 +25,8 @@ extension AppState {
         guard document.isLive, let item = document.item else { return }
         let plan = LivePlan(segments: document.segments)
         guard let index = plan.index(of: ref) ?? plan.firstIndex(atOrAfter: ref.segment) else { return }
-        if isOffline, [pendingPlayback?.item, player.item].contains(where: { $0 != nil && $0 != item }) {
-            alert = Self.notDownloaded   // it can't be read now: what plays goes on
+        if isOffline, player.item != item || pendingPlayback != nil {
+            alert = Self.notDownloaded   // it can't be read now: what plays goes on, and with nothing playing nothing opens
             return
         }
         supersedePlayback()   // a click: whatever was still loading is dropped
@@ -46,7 +46,7 @@ extension AppState {
         }
         let title = book(id: document.bookID)?.sections.first { $0.id == document.sectionID }?.shortTitle
             ?? (player.item == item ? player.title : document.sectionID)
-        if isOffline {   // Drama 3 is on the Studio: nothing is asked for
+        if isOffline {   // the Studio went while Drama 3 read it there: nothing is asked for
             player.beginLive(item: item, title: title)
             live?.failure = Self.needsStudio
             return
@@ -72,10 +72,8 @@ extension AppState {
         liveAhead = [:]   // read in the other voice
         guard pendingPlayback == nil, let session = live, session.bookID == bookID, readerPlayingItem()?.isLive == true
         else { return }
-        let position = player.livePosition()
-        let cursor = position.flatMap { session.cursor(piece: $0.piece, time: $0.time) } ?? session.waitingCursor
+        let ref = liveCursor?.sentence ?? SentenceRef(segment: 0, sentence: 0)
         stopLive()
-        let ref = cursor?.sentence ?? SentenceRef(segment: 0, sentence: 0)
         await playLive(session.document, from: ref, follow: readerFollow.isFollowing, marksReading: playingMarksReading)
     }
 
@@ -90,10 +88,7 @@ extension AppState {
 
     /// The sentence before (-1) or after (+1) the one being read live (the player's ⏪ / ⏩).
     public func skipLiveSentence(_ offset: Int) async {
-        guard let session = live else { return }
-        let position = player.livePosition()
-        guard let now = (position.flatMap { session.cursor(piece: $0.piece, time: $0.time) } ?? session.waitingCursor)?.sentence
-        else { return }
+        guard let session = live, let now = liveCursor?.sentence else { return }
         let counts = session.document.segments.map(\.sentences.count)
         var target = now
         if offset > 0 {
@@ -112,14 +107,33 @@ extension AppState {
         await playLive(session.document, from: target, follow: readerFollow.isFollowing, marksReading: playingMarksReading)
     }
 
-    /// What the page highlights for a document: the time in its file, or the sentence read live.
+    /// The sentence read live now, or waited for: a place in the session's own text.
+    private var liveCursor: PlaybackCursor? {
+        guard let session = live else { return nil }
+        return player.livePosition().flatMap { session.cursor(piece: $0.piece, time: $0.time) } ?? session.waitingCursor
+    }
+
+    /// The player holds the document's chapter, in its file or read live, whichever of its texts the page shows.
+    private func holds(_ document: ReaderDocument) -> Bool {
+        player.item?.chapter.map { $0 == (document.bookID, document.sectionID) } ?? false
+    }
+
+    /// The document's chapter is read aloud now: the page's highlight moves.
+    func isReadAloud(_ document: ReaderDocument) -> Bool { player.isPlaying && holds(document) }
+
+    /// What the page highlights for a document: the time in its file, or the sentence read live. When the voice reads
+    /// another text of the chapter than the page shows by now (it was rendered since, or rendered again), the same words.
     func readerCursor(for document: ReaderDocument) -> PlaybackCursor? {
-        guard document.isLive else {
-            return TimedText(id: document.id, segments: document.segments, audio: document.item).cursor(in: player)
+        guard holds(document) else { return nil }
+        if player.item?.isLive == true {
+            guard let session = live, let cursor = liveCursor else { return nil }
+            return document.cursor(cursor, of: session.document)
         }
-        guard let session = live, session.document.id == document.id, let item = document.item, player.item == item else { return nil }
-        if let position = player.livePosition() { return session.cursor(piece: position.piece, time: position.time) }
-        return session.waitingCursor
+        let time = player.isPlaying ? player.playbackTime() : player.currentTime   // as `TimedText.cursor`'s
+        if let loaded = readerRender, loaded.item == player.item, document.audio?.isSameRender(as: loaded.audio) != true {
+            return loaded.document.cursor(at: time).flatMap { document.cursor($0, of: loaded.document) }
+        }
+        return document.cursor(at: time)
     }
 
     // MARK: Pieces
@@ -227,11 +241,13 @@ extension AppState {
               let first = LivePlan(segments: document.segments).pieces.first else { return }
         let key = "\(document.id)#0"
         guard liveAhead[key] == nil, live?.document.id != document.id else { return }
+        let voice = liveVoice(bookID: book.id)
         do {
             let piece = try await fromService {
                 try await $0.live(bookID: book.id, sectionID: next.id, paragraphID: first.paragraphID,
-                                  startSentence: first.start, endSentence: first.end, voice: session.requestedVoice)
+                                  startSentence: first.start, endSentence: first.end, voice: voice)
             }
+            guard liveVoice(bookID: book.id) == voice else { return }   // another was chosen meanwhile
             let file = piece.audio.isEmpty ? nil : Self.writeLiveAudio(piece)
             liveAhead = [key: LiveAudio(sentences: piece.sentences, durationS: piece.durationS, file: file)]
         } catch {

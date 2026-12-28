@@ -13,9 +13,7 @@ struct ReaderOriginalView: View {
     var look: ReaderLook
 
     var body: some View {
-        let player = state.player
-        let text = document.map { TimedText(id: $0.id, segments: $0.segments, audio: $0.item) }
-        let playing = text.map { $0.isLoaded(in: player) && player.isPlaying } ?? false
+        let playing = document.map(state.isReadAloud) ?? false
         TimelineView(.animation(minimumInterval: 1.0 / 10, paused: !playing)) { _ in
             let cursor = document.flatMap { state.readerCursor(for: $0) }
             BookPageView(

@@ -251,6 +251,25 @@ public struct ReaderDocument: Equatable, Sendable {
         return SentenceRef(segment: segment, sentence: s)
     }
 
+    /// Where `cursor`, a place in `other`, is in this text of the same chapter (the render that came while it was read
+    /// live, or a new one): found by its paragraph's id and the offset in it, as finely as this text has words and
+    /// sentences. nil when the paragraph isn't here or says something else.
+    func cursor(_ cursor: PlaybackCursor, of other: ReaderDocument) -> PlaybackCursor? {
+        let read = other.segments[cursor.segment]
+        guard let i = index(ofParagraph: read.paragraphId), segments[i].text == read.text else { return nil }
+        let offset: Int
+        switch cursor.highlight {
+        case .none, .paragraph: return PlaybackCursor(segment: i, highlight: cursor.highlight)
+        case .sentence(let s): offset = read.sentences[s].start
+        case .word(let w, _): offset = read.words[w].start
+        }
+        let sentence = TimingLookup.containing(offset: offset, in: segments[i].sentences)
+        if case .word = cursor.highlight, let word = TimingLookup.containing(offset: offset, in: segments[i].words) {
+            return PlaybackCursor(segment: i, highlight: .word(word, sentence: sentence))
+        }
+        return PlaybackCursor(segment: i, highlight: sentence.map { .sentence($0) } ?? .paragraph)
+    }
+
     /// The paragraph playing at a time (your place moves with the voice while you listen).
     public func paragraphID(at time: Double) -> String? {
         guard isRendered, let i = CueLayout.segmentIndex(at: time, in: segments) else { return nil }
@@ -337,6 +356,20 @@ public enum ReaderAdvance: Equatable, Sendable {
     }
 }
 
+/// How a chapter plays when you click in its text now.
+enum ChapterPlayback {
+    case rendered, live, notDownloaded
+
+    /// `stored`: offline, the chapters that play (`AppState.playableOffline`), whatever the book says is rendered; nil online.
+    init(_ section: BookSection, stored: Set<String>?) {
+        if let stored {
+            self = stored.contains(section.id) ? .rendered : .notDownloaded
+        } else {
+            self = section.rendered != nil ? .rendered : .live
+        }
+    }
+}
+
 /// One row of the chapter list.
 public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
     public var id: String
@@ -347,11 +380,19 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
     public var detail: String?
     /// Not included in the audiobook (front matter, a table, one you switched off).
     public var isExcluded: Bool
+    /// The tooltip: the title, and what a click in the chapter's text does.
+    public var help: String
 
-    public init(_ section: BookSection) {
+    /// `stored`: as `ChapterPlayback`'s.
+    public init(_ section: BookSection, stored: Set<String>? = nil) {
         id = section.id
         title = section.displayTitle
         isRendered = section.rendered != nil
+        switch ChapterPlayback(section, stored: stored) {
+        case .rendered: help = "\(title) · rendered: click a sentence to listen"
+        case .live: help = "\(title) · not rendered: click a sentence to hear it read live"
+        case .notDownloaded: help = "\(title) · isn't downloaded"
+        }
         isExcluded = !section.include
         let state = ChapterState(section)
         if let rendered = section.rendered, !state.isInProgress {
@@ -365,7 +406,9 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
         }
     }
 
-    public static func rows(for book: Book) -> [ReaderChapterRow] { book.sections.map(ReaderChapterRow.init) }
+    public static func rows(for book: Book, stored: Set<String>? = nil) -> [ReaderChapterRow] {
+        book.sections.map { ReaderChapterRow($0, stored: stored) }
+    }
 }
 
 /// Whether the page follows the voice. Scrolling yourself stops it ("Back to playing" then

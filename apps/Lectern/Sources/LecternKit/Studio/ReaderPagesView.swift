@@ -19,9 +19,7 @@ struct ReaderPagesView: View {
     @State private var info = PagesInfo()
 
     var body: some View {
-        let player = state.player
-        let text = TimedText(id: document.id, segments: document.segments, audio: document.item)
-        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !(text.isLoaded(in: player) && player.isPlaying))) { _ in
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !state.isReadAloud(document))) { _ in
             PagedTextRepresentable(
                 content: PagedContent(documentID: document.id, segments: document.segments, titleIndex: document.titleIndex,
                                       label: section.label, title: section.title, look: look, playable: document.isPlayable),
@@ -63,7 +61,7 @@ struct ReaderPagesView: View {
                             .lineLimit(1)
                     }
                     .buttonStyle(.plain)
-                    .help(ReaderNextChapter.detail(next, continues: state.readerContinues))
+                    .help(ReaderNextChapter.detail(next, continues: state.readerContinues, stored: state.playableOffline(in: book)))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
