@@ -107,7 +107,7 @@ extension View {
 }
 
 /// Behind a `TextEditor`: registers the text view over it for text alone.
-private struct TextDropsOnly: NSViewRepresentable {
+struct TextDropsOnly: NSViewRepresentable {
     final class Probe: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -116,23 +116,42 @@ private struct TextDropsOnly: NSViewRepresentable {
             apply()
         }
 
+        /// The text view already seen to: asked again at every layout, `apply` then costs one comparison.
+        private weak var settled: NSTextView?
+        private(set) var searches = 0
+
+        private var isSettled: Bool {
+            guard let settled, settled.window === window else { return false }
+            return settled.registeredDraggedTypes == [.string]
+        }
+
         /// After this turn of the loop, when the text view is there and has registered.
         func apply() {
+            if isSettled { return }
             DispatchQueue.main.async { [weak self] in
-                guard let self, let text = self.textView(), text.registeredDraggedTypes != [.string] else { return }
+                guard let self, !self.isSettled, let text = self.textView() else { return }
                 text.unregisterDraggedTypes()
                 text.registerForDraggedTypes([.string])
+                self.settled = text
             }
         }
 
-        private func textView() -> NSTextView? {
-            func find(_ view: NSView) -> NSTextView? {
-                if let text = view as? NSTextView, text.convert(text.bounds, to: nil).intersects(convert(bounds, to: nil)) {
-                    return text
+        /// The nearest text view this one lies over. Each view is visited once: under the superview first, then under
+        /// each view further out, leaving out what was just searched. (A recursive search in a lazy chain doubles its
+        /// work at every level, and froze the app for minutes.)
+        func textView() -> NSTextView? {
+            searches += 1
+            let frame = convert(bounds, to: nil)
+            var searched: NSView = self
+            while let outer = searched.superview {
+                var left = [outer]
+                while let view = left.popLast() {
+                    if let text = view as? NSTextView, text.convert(text.bounds, to: nil).intersects(frame) { return text }
+                    left += view.subviews.reversed().filter { $0 !== searched }
                 }
-                return view.subviews.lazy.compactMap(find).first
+                searched = outer
             }
-            return sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0.flatMap(find) }.first
+            return nil
         }
     }
 
