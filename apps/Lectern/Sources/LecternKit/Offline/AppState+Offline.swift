@@ -109,8 +109,7 @@ extension AppState {
         await loadReading(bookID: bookID, sectionID: sectionID)
         guard let loaded, let played, !isOffline, player.item == item,
               let now = readings[key]?.audio, !now.isSameRender(as: loaded) else { return }
-        _ = await reloadChangedChapter(bookID: bookID, sectionID: sectionID, at: player.currentTime, from: played,
-                                       autoplay: player.isPlaying)
+        await reloadChangedChapter(bookID: bookID, sectionID: sectionID, at: player.currentTime, from: played)
     }
 
     /// The render queue, importing, deleting and downloading talk to the Studio: not offline.

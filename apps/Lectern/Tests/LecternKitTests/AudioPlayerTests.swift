@@ -107,6 +107,45 @@ struct AudioPlayerTests {
         #expect(ends.count == 0 && !player.isPlaying)
     }
 
+    /// AVPlayer takes a pause back for a moment while it is still starting: its clock then tells of the rate it had.
+    @Test func aPauseStaysThoughTheClockSaysItPlays() async throws {
+        let player = try await playing(Ends())
+        defer { player.stop() }
+        player.pause()
+        player.tick(1, rate: 1)
+        #expect(!player.isPlaying)
+        player.play()
+        player.tick(1, rate: 1)
+        #expect(player.isPlaying)
+    }
+
+    /// Paused in the last moment, the news of the end comes after the pause: the next chapter must not start.
+    @Test func pausedAsItEndsTheAudioIsNotOver() async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        player.seek(to: player.duration)
+        player.pause()
+        player.didEnd()
+        #expect(ends.count == 0 && !player.isPlaying)
+        player.play()
+        #expect(await eventually { player.isPlaying && player.currentTime > 0.1 && player.currentTime < LongSilence.half })
+        #expect(ends.count == 0)
+    }
+
+    /// Loaded paused over audio that plays, it is paused: AVPlayer would go on at the rate it had.
+    @Test func newAudioLoadedPausedStaysSilent() async throws {
+        let player = try await playing(Ends())
+        defer { player.stop() }
+        let file = tempDir().appending(path: "next.m4a")
+        try LongSilence.audio.write(to: file)
+        player.load(file: file, item: .take("t_2"), title: "", autoplay: false)
+        #expect(!player.isPlaying)
+        try #require(await eventually { player.duration > 0 })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!player.isPlaying && player.currentTime == 0)
+    }
+
     /// What loads next isn't held by a thumb that was on the audio before it.
     @Test func newAudioIsNotHeld() async throws {
         let ends = Ends()

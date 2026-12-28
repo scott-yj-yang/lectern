@@ -28,7 +28,7 @@ import Testing
     }
 
     /// One paragraph of three sentences; `starts` are their `t0` in the render `jobID`.
-    private static func reading(jobID: String, starts: [Double]) -> SectionReading {
+    static func reading(jobID: String, starts: [Double]) -> SectionReading {
         let sentences = starts.enumerated().map { i, t in TextTiming(start: i * 5, end: i * 5 + 4, t0: t, t1: t + 3) }
         let segment = TakeSegment(paragraphId: "p1", startS: 0, endS: starts.last! + 3, text: "One. Two. Six.", cues: [],
                                   sentences: sentences)
@@ -38,7 +38,7 @@ import Testing
                               timing: .sentences, segments: [segment])
     }
 
-    private static func json(_ reading: SectionReading) throws -> String {
+    static func json(_ reading: SectionReading) throws -> String {
         String(decoding: try StudioJSON.encoder().encode(reading), as: UTF8.self)
     }
 
@@ -222,7 +222,7 @@ import Testing
         let route = "/studio/books/b_1/chapters/s01/audio", readingPath = "/studio/books/b_1/sections/s01/reading"
         let old = Self.reading(jobID: "j_1", starts: [0, 0.4, 0.8]), new = Self.reading(jobID: "j_2", starts: [0, 0.5, 1.0])
         let server = StubServer()
-        await server.on("GET \(route)", ranged: try m4a(seconds: 2, amplitude: 0), contentType: "audio/mp4")
+        await server.on("GET \(route)", ranged: LongSilence.audio, contentType: "audio/mp4")
         await server.on("GET \(readingPath)", json: try Self.json(new))
         let gate = RequestGate()
         let state = AppState(client: gatedClient(server, holding: readingPath, gate: gate), readerMemory: ReaderMemory(defaults: nil))
@@ -230,6 +230,7 @@ import Testing
         await state.playReader(ReaderDocument(bookID: "b_1", reading: old), at: 0)
         #expect(await eventually { await gate.held == 1 })      // the stream's render check is on its way
         state.player.pause()
+        state.player.tick(state.player.currentTime, rate: 1)    // AVPlayer can say it plays for a moment after the pause
         await gate.open()
         // The check, the reload, and the new stream's check.
         #expect(await eventually { await server.calls("GET \(readingPath)") == 3 })

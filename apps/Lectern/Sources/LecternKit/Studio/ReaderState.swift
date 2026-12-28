@@ -248,10 +248,8 @@ extension AppState {
             // this document's (the reading may already be the new render's: a render's end refreshes it).
             onChanged = { [weak self] in
                 guard let self, self.readerPlayingItem() == item else { return }
-                let (at, playing) = (self.player.currentTime, self.player.isPlaying)   // paused stays paused
-                Task {
-                    await self.reloadChangedChapter(bookID: bookID, sectionID: sectionID, at: at, from: document,
-                                                    autoplay: playing)
+                Task.immediate {   // what it reloads is what plays now, not what a click has made of it by the next turn
+                    await self.reloadChangedChapter(bookID: bookID, sectionID: sectionID, at: self.player.currentTime, from: document)
                 }
             }
             confirm = streamConfirmation(for: document, item: item, source: source)
@@ -296,23 +294,26 @@ extension AppState {
     }
 
     /// A chapter re-rendered (or repackaged) while it streamed: its new reading, and the new file from the sentence that
-    /// was playing at `seconds` in the old one (`from`: the document that played; default the chapter's reading now),
-    /// playing or paused as `autoplay` says. Returns where it goes on from; nil when the chapter no longer plays, or you
-    /// played something else meanwhile.
+    /// was playing at `seconds` in the old one (`from`: the document that played; default the chapter's reading now).
+    /// The old audio sounds on until the reading is here, so what you do meanwhile counts: paused it stays paused, and
+    /// moved it goes on from there. Returns where it goes on from; nil when the chapter no longer plays, or you played
+    /// something else meanwhile.
     @discardableResult
     public func reloadChangedChapter(bookID: String, sectionID: String, at seconds: Double,
-                                     from played: ReaderDocument? = nil, autoplay: Bool = true) async -> Double? {
+                                     from played: ReaderDocument? = nil) async -> Double? {
         let key = Self.readingKey(bookID, sectionID)
         guard pendingPlayback == nil,   // something else was asked for: it comes instead
               let old = played ?? readings[key].map({ ReaderDocument(bookID: bookID, reading: $0) }) else { return nil }
-        let (playing, request) = (player.item, playbackRequest)
+        let (playing, request, jumps) = (player.item, playbackRequest, player.jumps)
         readings[key] = nil
         await loadReading(bookID: bookID, sectionID: sectionID)
-        guard player.item == playing, request == playbackRequest else { return nil }
+        guard player.item == playing, request == playbackRequest, pendingPlayback == nil else { return nil }
+        let place = player.jumps == jumps ? seconds : player.playbackTime()
+        let autoplay = playing == nil || player.isMeantToPlay   // a stream the change cut off wasn't paused
         player.stop()   // so `playReader` loads the new file rather than seeking in the one that failed
         guard let reading = readings[key], reading.isPlayable else { return nil }
         let new = ReaderDocument(bookID: bookID, reading: reading)
-        let time = new.resumeTime(after: old, at: seconds)
+        let time = new.resumeTime(after: old, at: place)
         // Following the voice or not, as you were; the same listening, so it marks as it did.
         await playReader(new, at: time, follow: false, autoplay: autoplay, marksReading: playingMarksReading)
         return player.item == new.item ? time : nil

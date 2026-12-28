@@ -230,7 +230,7 @@ extension AppState {
 
     /// Play / pause on what the player holds, over anything still loading.
     func toggleLoadedPlayback() {
-        supersedePlayback()
+        if pendingPlayback != nil { supersedePlayback() }   // else it would call off the reload of a changed chapter
         if !player.isPlaying { readerEnded = nil }   // played again after its end: the page's "Next: …" goes
         player.togglePlay()
         if player.isPlaying, player.isStarved { enqueueLive() }   // paused before a last piece with nothing to say: the end
