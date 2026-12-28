@@ -40,7 +40,7 @@ extension AppState {
         } else {
             stopLive()
             var session = LiveSession(document: document, current: index, startSentence: sentence,
-                                      voice: readerPlace(bookID: document.bookID).liveVoice)
+                                      voice: liveVoice(bookID: document.bookID))
             if let ahead = liveAhead.removeValue(forKey: "\(document.id)#\(index)") { session.ready[index] = ahead }
             live = session
         }
@@ -62,8 +62,10 @@ extension AppState {
     }
 
     /// The voice a book is read live with (nil: its own, which the service picks: the last render
-    /// or take, else the Studio's default).
-    public func liveVoice(bookID: String) -> String? { readerPlace(bookID: bookID).liveVoice }
+    /// or take, else the Studio's default). One that was removed since counts as none: the service would refuse it.
+    public func liveVoice(bookID: String) -> String? {
+        readerPlace(bookID: bookID).liveVoice.flatMap { id in voices.isEmpty || voices.contains { $0.id == id } ? id : nil }
+    }
 
     /// Reads live with another voice from now on; the sentence playing starts again in it, unless the next chapter is
     /// already on its way.

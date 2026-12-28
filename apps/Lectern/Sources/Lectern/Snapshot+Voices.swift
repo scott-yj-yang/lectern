@@ -38,7 +38,11 @@ extension Snapshot {
             host(VoiceNameSheet(keep: new, in: state).environment(state), to: dir.appendingPathComponent("voices-keep-\(suffix).png"))
         }
         let small = CGSize(width: 788, height: 560)   // what the smallest window leaves it
-        host(VoicesPage().environment(PreviewData.appState(remote: true)), size: small, to: dir.appendingPathComponent("voices-remote-\(suffix).png"))
+        let remote = PreviewData.appState(remote: true)
+        var made = PreviewData.voicesJob
+        made.status = .done   // a batch to listen to there, and to decide on at the Studio
+        remote.jobs[made.id] = made
+        host(VoicesPage().environment(remote), size: small, to: dir.appendingPathComponent("voices-remote-\(suffix).png"))
         let empty = PreviewData.appState()
         empty.voiceLibrary = VoiceLibrary(canDesign: .init(drama: true, qwen: true))
         host(VoicesPage().environment(empty), size: small, to: dir.appendingPathComponent("voices-empty-\(suffix).png"))
@@ -53,10 +57,21 @@ extension Snapshot {
         many.voicesPage.language = .chinese
         for id in ["drama3-chinese-linden", "drama3-narrator"] { many.voicesPage.ticks.toggle(id) }
         host(VoicesPage().environment(many), size: small, to: dir.appendingPathComponent("voices-compare-\(suffix).png"))
+        // A search with a batch under way: what it finds comes first.
+        many.jobs[PreviewData.voicesJob.id] = PreviewData.voicesJob
+        many.voicesPage.query = "Linden"
+        host(VoicesPage().environment(many), size: small, to: dir.appendingPathComponent("voices-find-\(suffix).png"))
+        // Made with the command line, before there was a job: under your voices.
+        let earlier = PreviewData.appState()
+        earlier.voiceLibrary?.voices.removeAll { $0.language == .english }
+        earlier.voiceLibrary?.candidates += (1...3).map {
+            VoiceCandidate(id: "d300\($0)", language: .english, method: .drama, seed: 3000 + $0, band: $0 == 2 ? .higher : .lower, pace: 150,
+                           paceUnit: .wpm, seconds: 19, madeAt: Double($0))
+        }
+        host(VoicesPage().environment(earlier), size: CGSize(width: 788, height: 900), to: dir.appendingPathComponent("voices-earlier-\(suffix).png"))
         host(VoiceMenuGallery(state: state).environment(state), to: dir.appendingPathComponent("voices-menu-\(suffix).png"))
         let live = PreviewData.appState()
         if let i = live.books.firstIndex(where: { $0.id == PreviewData.bookID }) { live.books[i].textLanguage = .chinese }
-        await live.setLiveVoice("drama3-2008", bookID: PreviewData.bookID)
         host(LiveVoiceList(bookID: PreviewData.bookID) {}.environment(live), to: dir.appendingPathComponent("voices-live-menu-\(suffix).png"))
     }
 }

@@ -21,6 +21,7 @@ from test_voices_cli import FakeService, Transcripts, wav
 
 from lectern import voicemaking as vm
 from lectern.config import PROJECT_ROOT, load_settings
+from lectern.studio.llm import LLMError
 from lectern.studio.voices import SAMPLES, book_language, default_voice_for
 
 from .test_api_studio import P1, _import, _wait_job, api  # noqa: F401 (fixture)
@@ -347,6 +348,32 @@ def _speak(c, voice="drama3-narrator"):
 
 def _ask_sample(c, vid):
     return c.post(f"/studio/voices/{vid}/sample", json={"language": "chinese"})
+
+
+def test_a_sample_while_a_render_adds_cues_costs_it_a_minute_not_five(lib, settings, tmp_path, monkeypatch):
+    """Drama 3 has to load for the sample, so the LLM goes; the render says why it waits, and goes on by itself."""
+    runtime, llm, calls = lib.app.state.runtime, lib.app.state.studio.llm, []
+    settings.studio.update(batch_holdoff_s=0.5, enrich_holdoff_s=300)
+    runtime.batch_holdoff_s = 0.5
+
+    def chat_json(system, user, schema, **kw):
+        calls.append(llm.loaded)
+        if len(calls) == 1:
+            _until(lambda: not llm.loaded)
+            raise LLMError("unreachable", "the model was unloaded")
+        return {"edits": []}, {}
+    monkeypatch.setattr(llm, "chat_json", chat_json)
+    book = _import(lib, tmp_path)
+    job = lib.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01"], "settings": {"expressiveness": 100}}).json()
+    _until(lambda: calls)
+    assert _ask_sample(lib, "drama3-2008").status_code == 200 and not llm.loaded
+    assert lib.get("/studio/status").json()["zotero"]["active"] is False
+    waiting = _until(lambda: (j := lib.get(f"/studio/jobs/{job['id']}").json())["status"] == "waiting" and j)
+    assert waiting["pause_reason"] == "zotero" and "sample" in waiting["message"]
+    done = _wait_job(lib, job["id"])
+    assert done["status"] == "done" and len(calls) > 1 and all(calls)
+    texts = [e["text"] for e in done["events"]]
+    assert any("sample" in t for t in texts) and not any("Zotero" in t for t in texts)
 
 
 def test_a_sample_never_unloads_the_model_someone_reads_with(lib):

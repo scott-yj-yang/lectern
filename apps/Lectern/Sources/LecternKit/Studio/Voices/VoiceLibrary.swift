@@ -291,16 +291,36 @@ public struct VoiceGroup: Sendable, Equatable, Identifiable {
     public var id: String { "\(language.rawValue)-\(band.rawValue)" }
 }
 
+/// New voices of one language and pitch.
+struct CandidateGroup: Equatable, Identifiable {
+    var language: VoiceLanguage
+    var band: VoiceBand
+    var candidates: [VoiceCandidate]
+    var title: String { band.title }
+    /// Unlike a `VoiceGroup`'s: the page lists both.
+    var id: String { "new-\(language.rawValue)-\(band.rawValue)" }
+}
+
 public enum VoiceGroups {
     /// By language, `first` before the others, then from lower to higher; within a group in the Studio's order.
     /// `filter`: that language alone.
     public static func make(_ voices: [StudioVoice], language filter: VoiceLanguage? = nil,
                             first: VoiceLanguage = .english) -> [VoiceGroup] {
-        let languages = [first] + VoiceLanguage.allCases.filter { $0 != first }
-        return languages.filter { filter == nil || $0 == filter }.flatMap { language in
+        sorted(voices.filter { filter == nil || $0.language == filter }, first: first) { ($0.language, $0.band) }
+            .map { VoiceGroup(language: $0, band: $1, voices: $2) }
+    }
+
+    /// New voices as the voices, in the order they come within a group.
+    static func make(_ candidates: [VoiceCandidate], first: VoiceLanguage = .english) -> [CandidateGroup] {
+        sorted(candidates, first: first) { ($0.language, $0.band) }.map { CandidateGroup(language: $0, band: $1, candidates: $2) }
+    }
+
+    private static func sorted<Item>(_ items: [Item], first: VoiceLanguage, by sound: (Item) -> (VoiceLanguage, VoiceBand))
+        -> [(VoiceLanguage, VoiceBand, [Item])] {
+        ([first] + VoiceLanguage.allCases.filter { $0 != first }).flatMap { language in
             VoiceBand.allCases.compactMap { band in
-                let own = voices.filter { $0.language == language && $0.band == band }
-                return own.isEmpty ? nil : VoiceGroup(language: language, band: band, voices: own)
+                let own = items.filter { sound($0) == (language, band) }
+                return own.isEmpty ? nil : (language, band, own)
             }
         }
     }
@@ -327,6 +347,7 @@ extension AppState {
         case .success(let fresh):
             if fresh != voiceLibrary { voiceLibrary = fresh }
             voiceLibraryProblem = nil
+            await followLibrary(fresh)
         case .failure(APIClientError.http(404, _)):
             voiceLibrary = nil
             voiceLibraryProblem = Self.voicesNeedUpdate
@@ -334,6 +355,26 @@ extension AppState {
             voiceLibraryProblem = message(error)
             if case APIClientError.unreachable? = error as? APIClientError { report(error) }
         }
+    }
+
+    /// The voice menus and the settings were read when this app connected. Another Mac may have kept, renamed or removed a
+    /// voice since, or made one the default: what differs is read again.
+    private func followLibrary(_ library: VoiceLibrary) async {
+        if !voices.isEmpty, library.voices.map({ [$0.id, $0.name] }) != voices.map({ [$0.id, $0.name] }) { await loadVoiceMenus() }
+        let defaults = library.defaults
+        guard let before = prefs, [(VoiceLanguage.english, defaults.english), (.chinese, defaults.chinese)].contains(where: { language, voice in
+            !voice.isEmpty && voice != before.defaultVoice(for: language)
+        }) else { return }
+        if let fresh = try? await fromService({ try await $0.prefs() }), prefs == before { prefs = fresh }   // not over what was saved here since
+    }
+
+    /// `voices`, for the menus. A failed read leaves what is there.
+    func loadVoiceMenus() async {
+        menuReads.asked += 1
+        let read = menuReads.asked
+        guard let fresh = try? await fromService({ try await $0.voices() }), read > menuReads.shown else { return }
+        menuReads.shown = read
+        voices = fresh
     }
 
     /// A job that makes voices moved on. Each voice it counts is stored, so it is listed at once.
@@ -473,7 +514,8 @@ extension AppState {
     }
 
     /// Always downloaded, also from another Mac: it is a few seconds long. `seconds`: how long a preview says it is.
-    private func listen(to item: AudioPlayer.Item, title: String, seconds: Double, _ file: (_ request: Int) async throws -> URL) async {
+    private func listen(to item: AudioPlayer.Item, title: String, seconds: Double,
+                        _ file: @escaping (_ request: Int) async throws -> URL) async {
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
         if isPreview {
@@ -481,8 +523,10 @@ extension AppState {
             return
         }
         awaitPlayback(item, title: title, bookID: nil, marksReading: false, request: request)
+        let fetch = Task { try await file(request) }
+        sampleRequest = fetch
         do {
-            try await load(.file(file(request)), item: item, title: title, waveform: true, marksReading: false, request: request)
+            try await load(.file(fetch.value), item: item, title: title, waveform: true, marksReading: false, request: request)
         } catch {
             if request == playbackRequest { report(error) }
         }
@@ -508,6 +552,19 @@ extension AppState {
     @discardableResult
     public func discardCandidate(_ candidate: VoiceCandidate) async -> Bool {
         await changeVoices(gone: candidate.id) { try await $0.discardCandidate(id: candidate.id) } != nil
+    }
+
+    /// Discards several, then reads the list once. It stops at the first the Studio refuses (an alert says why).
+    func discardCandidates(_ candidates: [VoiceCandidate]) async {
+        do {
+            for candidate in candidates {
+                try await fromService { try await $0.discardCandidate(id: candidate.id) }
+                stopListening(to: candidate.id)
+            }
+        } catch {
+            report(error)
+        }
+        await loadVoiceLibrary()
     }
 
     @discardableResult
@@ -548,9 +605,10 @@ extension AppState {
             let generation = connectionGeneration
             apply(answer)
             if let gone { stopListening(to: gone) }
+            let menus = menuReads.asked
             await loadVoiceLibrary()
             guard generation == connectionGeneration else { return nil }
-            if let menus = try? await fromService({ try await $0.voices() }) { voices = menus }
+            if menus == menuReads.asked { await loadVoiceMenus() }   // that list couldn't be read, or tells no difference
             return generation == connectionGeneration ? answer : nil
         } catch {
             report(error)

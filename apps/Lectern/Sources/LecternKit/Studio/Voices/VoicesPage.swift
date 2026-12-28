@@ -3,7 +3,6 @@ import SwiftUI
 /// Voices: hear every voice in either language, compare two, make new ones and keep those you like.
 package struct VoicesPage: View {
     @Environment(AppState.self) private var state
-    @State private var query = ""
     @FocusState private var isFiltering: Bool
     @State private var filterBox = DirectionBox()
     @State private var removing: StudioVoice?
@@ -14,10 +13,12 @@ package struct VoicesPage: View {
         @Bindable var state = state
         Group {
             if let library = state.voiceLibrary {
+                let new = NewVoiceList(library.candidates, jobs: state.jobs.values.filter { $0.kind == .voices })
+                let hasFilter = max(library.voices.count, new.earlier.count) > VoiceSearch.above
                 VStack(spacing: 0) {
-                    header(library)
+                    header(library, hasFilter: hasFilter)
                     Divider()
-                    list(library)
+                    list(library, new, query: hasFilter ? state.voicesPage.query : "")   // no field to clear it with
                 }
             } else if let problem = state.voiceLibraryProblem {
                 unavailable(problem)
@@ -27,14 +28,17 @@ package struct VoicesPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: state.connectionGeneration) { await read() }
-        .onDisappear { state.voicesPage.sheet = nil }
+        .onDisappear {
+            state.voicesPage.sheet = nil
+            state.voicesPage.query = ""
+        }
         .sheet(item: $state.voicesPage.sheet) { VoicesPageSheet(sheet: $0).environment(state) }
         .confirmationDialog("Remove \(removing.map(name) ?? "this voice")?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { voice in
             Button("Remove", role: .destructive) { Task { await state.removeVoice(voice) } }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("What it has read stays. Its recording is set aside on the Studio, not deleted.")
+            Text(VoiceText.removal)
         }
     }
 
@@ -52,7 +56,7 @@ package struct VoicesPage: View {
     // MARK: Header
 
     /// It stays while the list scrolls: the language, and comparing, are for every row.
-    private func header(_ library: VoiceLibrary) -> some View {
+    private func header(_ library: VoiceLibrary, hasFilter: Bool) -> some View {
         @Bindable var state = state
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 16) {
@@ -73,7 +77,7 @@ package struct VoicesPage: View {
             if let problem = state.voiceLibraryProblem { WarningLine(problem) }
             if !library.voices.isEmpty {
                 HStack(spacing: 16) {
-                    if library.voices.count > VoiceLibrary.filterAbove { filter }
+                    if hasFilter { filter }
                     CompareLine(voices: state.voicesPage.ticks.voices(in: library.voices))
                     Spacer(minLength: 0)
                 }
@@ -92,12 +96,13 @@ package struct VoicesPage: View {
 
     private var filter: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        @Bindable var state = state
         return HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 12)).accessibilityHidden(true)
                 .allowsHitTesting(false)   // the box's click
-            TextField("Find a voice", text: $query).textFieldStyle(.plain).font(.system(size: 13)).focused($isFiltering)
-            if !query.isEmpty {
-                Button { query = "" } label: { Label("Clear the search", systemImage: "xmark.circle.fill") }
+            TextField("Find a voice", text: $state.voicesPage.query).textFieldStyle(.plain).font(.system(size: 13)).focused($isFiltering)
+            if !state.voicesPage.query.isEmpty {
+                Button { state.voicesPage.query = "" } label: { Label("Clear the search", systemImage: "xmark.circle.fill") }
                     .buttonStyle(IconActionStyle(size: 28))
             }
         }
@@ -112,17 +117,21 @@ package struct VoicesPage: View {
 
     private static let margin: CGFloat = 24
 
-    private func list(_ library: VoiceLibrary) -> some View {
-        let query = library.voices.count > VoiceLibrary.filterAbove ? query : ""   // no field to clear it with
+    /// The last batch, the voices, and new ones from before. A search shows what it finds and nothing else, your voices first:
+    /// over them, a batch would keep it out of sight.
+    private func list(_ library: VoiceLibrary, _ new: NewVoiceList, query: String) -> some View {
         // The open book's language first: a voice for it is what one comes for.
-        let groups = VoiceGroups.make(library.voices(matching: query), first: state.textLanguage(state.selectedBookID))
+        let first = state.textLanguage(state.selectedBookID)
+        let groups = VoiceGroups.make(library.voices(matching: query), first: first)
+        let isSearching = !query.allSatisfy(\.isWhitespace)
+        let found = isSearching ? new.matching(query) : []
         let booksVoice = state.selectedBookID.flatMap { state.voice(ofBook: $0) }
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                CandidateList(candidates: library.candidates)
-                if library.voices.isEmpty {
+                if !isSearching { CandidateList(list: new) }
+                if library.voices.isEmpty, !isSearching {
                     noVoices
-                } else if groups.isEmpty {
+                } else if groups.isEmpty, found.isEmpty {
                     Text("No voice matches “\(query)”.")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.vertical, 30)
@@ -136,6 +145,12 @@ package struct VoicesPage: View {
                         }
                     }
                     .padding(.bottom, 20)
+                }
+                if !found.isEmpty {
+                    VoicesHeading("New voices").padding(.bottom, 8)
+                    CandidateGroups(candidates: found, first: first)
+                } else if !isSearching, !new.earlier.isEmpty {
+                    EarlierVoices(candidates: new.earlier, opens: new.opensEarlier, first: first)
                 }
             }
             .padding(.horizontal, Self.margin)
@@ -279,13 +294,17 @@ extension AppState {
     /// The voice a book is rendered with; nil while its style isn't known.
     func voice(ofBook bookID: String) -> String? { styleIsKnown(bookID) ? bookStyle(bookID).settings.voice : nil }
 
-    /// Use for "<book>": its next render and its next take in Tune. Everything else about how it sounds stays.
-    func useVoice(_ voice: StudioVoice, forBook bookID: String) {
+    /// Use for "<book>": its next render, its next take in Tune, and reading it live (a chapter that is being read goes on in
+    /// this voice). Everything else about how it sounds stays.
+    func useVoice(_ voice: StudioVoice, forBook bookID: String) async {
         guard styleIsKnown(bookID) else { return }
         var take = tuneDraft(bookID)   // first: without changes of its own it follows from what the style does
         var style = bookStyle(bookID).settings
         (take.voice, style.voice) = (voice.id, voice.id)
         if tuneDraftIsKnown(bookID) { setTuneDraft(take, bookID: bookID) }
         setBookStyle(.custom(style), bookID: bookID)
+        if voices.first(where: { $0.id == voice.id })?.readsLive == true, liveVoice(bookID: bookID) != voice.id {
+            await setLiveVoice(voice.id, bookID: bookID)
+        }
     }
 }

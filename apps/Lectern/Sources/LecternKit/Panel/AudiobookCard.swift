@@ -174,6 +174,7 @@ enum PauseText {
     static func describe(_ job: JobSummary) -> String {
         switch job.pauseReason {
         case .zotero?:
+            if let message = job.message { return message }   // it was a voice's sample, not Zotero
             return job.status == .waiting ? "Waiting for a quiet minute in Zotero" : "Paused: you're reading in Zotero"
         case .take?: return job.message ?? "Paused for a sample take"
         case .user?: return "Paused by you"

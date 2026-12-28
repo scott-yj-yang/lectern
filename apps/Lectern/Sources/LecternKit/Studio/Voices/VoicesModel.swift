@@ -7,6 +7,8 @@ public struct VoicesPageState: Equatable, Sendable {
     /// The language samples are played in.
     public var language: VoiceLanguage = .english
     package var ticks = VoiceTicks()
+    /// What is typed in Find a voice; gone with the page.
+    package var query = ""
     public var sheet: VoiceSheet?
 
     public init() {}
@@ -90,6 +92,10 @@ enum VoiceText {
         }
     }
 
+    /// Asked before a voice is removed. Which voice Zotero reads with is set in OpenReader, so nothing here can tell.
+    static let removal = "What it has read stays. Its recording is set aside on the Studio, not deleted. "
+        + "If Zotero reads with this voice, choose another one there first."
+
     /// Said of a voice made from speech in another language than the book's text. That it sounds accented isn't known.
     static func languageNote(voice: VoiceLanguage, book: VoiceLanguage) -> String? {
         guard voice != book, voice != .unknown, book != .unknown else { return nil }
@@ -139,8 +145,9 @@ enum VoiceNames {
 struct NewVoiceList: Equatable {
     /// Of the last batch, as they came: one that comes in moves none of the others.
     var fresh: [VoiceCandidate]
-    /// The newest first.
+    /// The newest first. No news: they stand under your voices.
     var earlier: [VoiceCandidate]
+    /// Of the last batch. The command line said itself what it couldn't use.
     var rejected: [VoiceCandidate]
     private var noneUsable: Bool
 
@@ -154,15 +161,20 @@ struct NewVoiceList: Equatable {
         let isRejected = { (c: VoiceCandidate) in c.status == .rejected || c.status == .revoiceFailed }
         fresh = (batch ?? []).filter { $0.status == .candidate }
         earlier = sorted.filter { $0.status == .candidate && (began == nil || $0.madeAt < began!) }.reversed()
-        rejected = (batch ?? sorted).filter(isRejected)
+        rejected = (batch ?? []).filter(isRejected)
         noneUsable = batch.map { !$0.isEmpty && $0.allSatisfy(isRejected) } ?? false
     }
 
-    /// Nothing to decide on, and nothing to say.
-    var isEmpty: Bool { fresh.isEmpty && earlier.isEmpty && !noneUsable }
+    /// The last batch leaves nothing to decide on, and nothing to say.
+    var isEmpty: Bool { fresh.isEmpty && !noneUsable }
 
-    /// A few from before stand open while there is no new batch over them.
+    /// A few from before stand open while there is no new batch.
     var opensEarlier: Bool { fresh.isEmpty && earlier.count <= 6 }
+
+    /// Those of `fresh` and `earlier` with this in their name or in the line under it.
+    func matching(_ query: String) -> [VoiceCandidate] {
+        (fresh + earlier).filter { VoiceSearch.has(query, in: [$0.title, VoiceText.line($0)]) }
+    }
 
     /// "3 weren't usable"
     var rejectedTitle: String {
@@ -230,16 +242,21 @@ enum VoiceCompare {
     }
 }
 
-extension VoiceLibrary {
-    /// More voices than this get a filter field.
-    static let filterAbove = 12
+/// Find a voice: looks through the voices and the new ones.
+enum VoiceSearch {
+    /// More voices than this, or as many made earlier, get the field.
+    static let above = 12
 
+    static func has(_ query: String, in texts: [String]) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || texts.contains { MenuFieldModel.has(query, $0) }
+    }
+}
+
+extension VoiceLibrary {
     /// Those with this in their name or in the line under it.
     func voices(matching query: String) -> [StudioVoice] {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty ? voices : voices.filter {
-            MenuFieldModel.has(query, name(of: $0.id) ?? $0.name) || MenuFieldModel.has(query, VoiceText.line($0))
-        }
+        voices.filter { VoiceSearch.has(query, in: [name(of: $0.id) ?? $0.name, VoiceText.line($0)]) }
     }
 
     /// Every voice's name as it is shown, except this one's.

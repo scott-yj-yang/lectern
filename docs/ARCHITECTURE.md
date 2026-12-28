@@ -91,7 +91,8 @@
   chance to free memory. The Studio's hook unloads its LM Studio instance (`atts-enricher`) whenever
   it is loaded, so the LLM (≈ 30 GB) and Drama 3 BF16 (≈ 77 GB) are never resident together; an
   interrupted enrichment step is redone later. Renders evict Drama 3 for the LLM only after
-  `studio.enrich_holdoff_s` (300 s) of Zotero silence.
+  `studio.enrich_holdoff_s` (300 s) of Zotero silence. A voice's sample runs on the interactive lane too, but nobody is
+  reading: after one the LLM waits for `studio.batch_holdoff_s` only.
 
 ## Audiobook Studio (`lectern.studio`, `/studio/*`)
 ```

@@ -1,33 +1,23 @@
 import SwiftUI
 
-/// The new voices, over all others while there are any: how far the job is, each with ▶, Keep… and Discard, and what
-/// wasn't usable. Another Mac can listen.
+/// The last batch, over all voices while there is something to decide on: how far the job is, each with ▶, Keep… and
+/// Discard, and what wasn't usable. Another Mac can listen.
 struct CandidateList: View {
     @Environment(AppState.self) private var state
-    var candidates: [VoiceCandidate]
+    var list: NewVoiceList
 
-    /// nil until you open or close it yourself.
-    @State private var showsEarlier: Bool?
     @State private var showsRejected = false
 
     var body: some View {
-        let list = NewVoiceList(candidates, jobs: state.jobs.values.filter { $0.kind == .voices })
         let running = state.voicesJobs
         if !list.isEmpty || !running.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     VoicesHeading("New voices")
-                    if !state.controls.voiceChanges {
-                        Text("Keep or discard them on the Studio.").font(.system(size: 12)).foregroundStyle(.secondary)
-                    }
+                    ChangedOnTheStudio()
                 }
                 ForEach(running) { VoicesJobRow(job: $0) }
-                rows(list.fresh)
-                if !list.earlier.isEmpty {
-                    let isOpen = showsEarlier ?? list.opensEarlier
-                    DisclosureRow("Made earlier", count: list.earlier.count, isOpen: Binding(get: { isOpen }, set: { showsEarlier = $0 }))
-                    if isOpen { rows(list.earlier) }
-                }
+                if !list.fresh.isEmpty { VoicesCard(list.fresh) { CandidateRow(candidate: $0) } }
                 if !list.rejected.isEmpty {
                     DisclosureRow(list.rejectedTitle, isOpen: $showsRejected)
                     if showsRejected { reasons(list.rejected) }
@@ -39,10 +29,6 @@ struct CandidateList: View {
         }
     }
 
-    @ViewBuilder private func rows(_ candidates: [VoiceCandidate]) -> some View {
-        if !candidates.isEmpty { VoicesCard(candidates) { CandidateRow(candidate: $0) } }
-    }
-
     private func reasons(_ candidates: [VoiceCandidate]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             ForEach(candidates) { candidate in
@@ -52,6 +38,80 @@ struct CandidateList: View {
         }
         .padding(.leading, 18)
         .padding(.bottom, 4)
+    }
+}
+
+/// New voices from before the last batch, or made with the command line: under your voices, in groups like theirs. There can
+/// be a hundred.
+struct EarlierVoices: View {
+    @Environment(AppState.self) private var state
+    var candidates: [VoiceCandidate]
+    /// Until you open or close it yourself.
+    var opens: Bool
+    var first: VoiceLanguage
+
+    @State private var isOpen: Bool?
+    @State private var isAsking = false
+    @State private var isGoing = false
+
+    // Several views, no stack around them: the page's own builds only those in sight.
+    var body: some View {
+        let shown = isOpen ?? opens
+        HStack(spacing: 8) {
+            DisclosureRow("New voices made earlier", count: candidates.count, isOpen: Binding(get: { shown }, set: { isOpen = $0 }))
+            if shown {
+                ChangedOnTheStudio()
+                if state.controls.voiceChanges, candidates.count > 1 { discardAll }
+            }
+        }
+        .padding(.bottom, 8)
+        if shown { CandidateGroups(candidates: candidates, first: first) }
+    }
+
+    private var discardAll: some View {
+        Button("Discard all…") { isAsking = true }
+            .buttonStyle(SecondaryActionStyle())
+            .disabled(isGoing)
+            .accessibilityHint("The \(candidates.count) made earlier")
+            .confirmationDialog("Discard \(candidates.count) new voices?", isPresented: $isAsking) {
+                Button("Discard \(candidates.count) voices", role: .destructive) {
+                    isGoing = true
+                    Task {
+                        await state.discardCandidates(candidates)
+                        isGoing = false
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Those made earlier leave this list. Their recordings stay on the Studio.")
+            }
+    }
+}
+
+/// New voices under headings, as the voices are.
+struct CandidateGroups: View {
+    var candidates: [VoiceCandidate]
+    var first: VoiceLanguage
+
+    var body: some View {
+        ForEach(VoiceGroups.make(candidates, first: first)) { group in
+            VStack(alignment: .leading, spacing: 8) {
+                VoicesHeading("\(group.language.title), \(group.title.lowercased())")
+                VoicesCard(group.candidates) { CandidateRow(candidate: $0) }
+            }
+            .padding(.bottom, 20)
+        }
+    }
+}
+
+/// Said beside new voices on another Mac, where they have no buttons.
+private struct ChangedOnTheStudio: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        if !state.controls.voiceChanges {
+            Text("Keep or discard them on the Studio.").font(.system(size: 12)).foregroundStyle(.secondary).fixedSize()
+        }
     }
 }
 

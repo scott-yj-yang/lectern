@@ -206,3 +206,15 @@ def test_a_sample_never_unloads_a_model_for_want_of_free_memory(rt, settings, mo
     with pytest.raises(MemoryBudgetExceeded):
         sample.future.result(5)
     assert list(rt.engines) == ["drama3-bf16"]
+
+
+def test_a_sample_is_told_apart_from_reading(rt, settings):
+    """Both go first, and batch work waits a moment after either; only reading earns a render's long hold-off."""
+    seen = []
+    rt.add_memory_yield_hook(lambda missing_gb: seen.append(rt.sampling) or False)
+    rt.synth(settings.voices["drama3-narrator"], "A sample.", None, for_sample=True).future.result(10)
+    assert rt.interactive_idle_s() < 5 and rt.reading_idle_s() == float("inf")
+    rt.unload(None, lane="batch").future.result(10)
+    rt.synth(settings.voices["drama3-narrator"], "A sentence.", None).future.result(10)
+    assert rt.reading_idle_s() < 5
+    assert seen == [True, False] and rt.sampling is False

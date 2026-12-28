@@ -54,8 +54,19 @@ struct VoicesModelTests {
         #expect(try words("null") == "Paused for a sample take")
     }
 
+    /// The service holds it back as for Zotero; its message says when that was somebody hearing voices.
+    @Test func aRenderThatWaitsAfterASampleDoesNotNameZotero() throws {
+        func words(_ message: String) throws -> String {
+            let json = #"{"id":"j_1","kind":"render","status":"waiting","pause_reason":"zotero","message":\#(message)}"#
+            return PauseText.describe(try StudioJSON.decode(JobSummary.self, from: Data(json.utf8)))
+        }
+        #expect(try words(#""Paused for a voice's sample; goes on after a quiet minute""#) == "Paused for a voice's sample; goes on after a quiet minute")
+        #expect(try words("null") == "Waiting for a quiet minute in Zotero")
+    }
+
     @Test func whyAVoiceStays() {
         #expect(VoiceText.reasonsToStay(Self.voice()).isEmpty)
+        #expect(VoiceText.removal.contains("Zotero"))   // it stops reading with a voice that is gone, and nothing here knows which it has
         #expect(VoiceText.reasonsToStay(Self.voice(made: .builtin, removable: false)) == ["It comes with Lectern"])
         #expect(VoiceText.reasonsToStay(Self.voice(defaultFor: [.english, .chinese], usedBy: [.default]))
                 == ["It is the default for English and Mandarin"])
@@ -128,7 +139,8 @@ struct VoicesModelTests {
 
     @Test func voicesMadeWithTheCommandLineOpenByThemselvesWhenTheyAreFew() {
         let few = NewVoiceList((1...6).map { Self.candidate("c\($0)", at: Double($0)) } + [Self.candidate("bad", at: 9, .rejected)], jobs: [])
-        #expect(few.fresh.isEmpty && few.earlier.count == 6 && few.opensEarlier && few.rejected.map(\.id) == ["bad"])
+        #expect(few.fresh.isEmpty && few.earlier.count == 6 && few.opensEarlier)
+        #expect(few.rejected.isEmpty && few.isEmpty)   // what the command couldn't use it said itself; nothing goes over your voices
         #expect(!NewVoiceList((1...7).map { Self.candidate("c\($0)", at: Double($0)) }, jobs: []).opensEarlier)
     }
 
@@ -145,9 +157,21 @@ struct VoicesModelTests {
 
     @Test func howManyWerentUsable() {
         func title(_ n: Int) -> String {
-            NewVoiceList([Self.candidate("ok", at: 1)] + (0..<n).map { Self.candidate("r\($0)", at: 2, .rejected) }, jobs: []).rejectedTitle
+            NewVoiceList([Self.candidate("ok", at: 1)] + (0..<n).map { Self.candidate("r\($0)", at: 2, .rejected) },
+                         jobs: [Self.job("a", .done, created: 1)]).rejectedTitle
         }
         #expect(title(1) == "1 wasn't usable" && title(3) == "3 weren't usable")
+    }
+
+    /// Many made with the command line stand as your voices do: by language, then from lower to higher.
+    @Test func newVoicesStandInTheGroupsOfTheVoices() {
+        let new = [Self.candidate("a", at: 5, band: .higher), Self.candidate("b", at: 4, language: .chinese), Self.candidate("c", at: 3),
+                   Self.candidate("d", at: 2, language: .chinese), Self.candidate("e", at: 1, band: .middle)]
+        let lines = { (first: VoiceLanguage) in
+            VoiceGroups.make(new, first: first).map { "\($0.language.title), \($0.title): \($0.candidates.map(\.id).joined())" }
+        }
+        #expect(lines(.english) == ["English, Lower: c", "English, Middle: e", "English, Higher: a", "Mandarin, Lower: bd"])
+        #expect(lines(.chinese).first == "Mandarin, Lower: bd")
     }
 
     // MARK: How long it takes
@@ -190,6 +214,17 @@ struct VoicesModelTests {
         #expect(found("higher") == ["fern"])
         #expect(found("story") == ["harbour"])
         #expect(found("nothing").isEmpty)
+    }
+
+    /// A search looks through the new voices too: there can be far more of them than voices.
+    @Test func theFilterFindsNewVoicesToo() {
+        var described = Self.candidate("q", at: 3, method: .qwen, band: .middle, seed: 4)
+        described.description = "A warm storyteller."
+        let list = NewVoiceList([Self.candidate("a", at: 1, language: .chinese, seed: 2032), Self.candidate("b", at: 2, seed: 2033), described,
+                                 Self.candidate("bad", at: 4, .rejected, seed: 2034)], jobs: [])
+        func found(_ query: String) -> [String] { list.matching(query).map(\.id).sorted() }
+        #expect(found("2032") == ["a"] && found("mandarin") == ["a"] && found("STORY") == ["q"] && found("lower") == ["a", "b"])
+        #expect(found("2034").isEmpty)
     }
 
     // MARK: The voice menus
@@ -439,6 +474,52 @@ struct VoicesPageTests {
         #expect(await eventually { tree.says("No voices yet") })
     }
 
+    /// Enough voices for the filter, a batch coming in, and some made before.
+    private func busy() -> AppState {
+        let state = PreviewData.appState()
+        for i in 0..<6 { state.voiceLibrary?.voices.append(VoicesModelTests.voice("more\(i)")) }
+        state.jobs[PreviewData.voicesJob.id] = PreviewData.voicesJob
+        state.voiceLibrary?.candidates += (0..<8).map {
+            VoicesModelTests.candidate("old\($0)", at: Double($0), language: .chinese, band: $0 < 4 ? .lower : .higher, seed: 4000 + $0)
+        }
+        return state
+    }
+
+    private static func top(_ element: NSObject?) throws -> CGFloat {
+        let frame = try #require(element).value(forKey: "accessibilityFrame") as? NSRect
+        return try #require(frame).maxY   // on the screen, where up is more
+    }
+
+    /// What was looked for comes first: over the new voices it could lie out of sight.
+    @Test func aSearchShowsWhatItFindsAndNothingElse() async throws {
+        let state = busy(), tree = page(state)
+        #expect(await tree.find("Making voices") != nil && tree.element("Play Voice 2032") != nil)
+        state.voicesPage.query = "linden"
+        #expect(await eventually { tree.element("Making voices") == nil })
+        #expect(tree.element("Play Linden") != nil && tree.element("Play Fern") == nil && tree.element("Play Voice 2032") == nil)
+        #expect(tree.element("New voices made earlier, 8") == nil)
+        // New ones it finds stand under the voices, those made earlier too.
+        state.voicesPage.query = "higher"
+        #expect(await tree.find("Play Voice 4007") != nil)
+        #expect(try Self.top(tree.element("Play Fern")) > Self.top(tree.element("Play Voice 2032")))
+        #expect(!tree.says("No voice matches"))
+        state.voicesPage.query = "nobody"
+        #expect(await eventually { tree.says("No voice matches “nobody”.") })
+        state.voicesPage.query = ""
+        #expect(await tree.find("Making voices") != nil)
+    }
+
+    /// What was made earlier is no news: it stands under your voices, in their order, and goes at once if you like.
+    @Test func voicesMadeEarlierStandUnderYoursAndCanGoTogether() async throws {
+        let state = busy(), tree = page(state)
+        let earlier = try #require(await tree.find("New voices made earlier, 8"))
+        #expect(try Self.top(earlier) < Self.top(tree.element("Play Fern")) && Self.top(earlier) < Self.top(tree.element("Play Voice 2032")))
+        #expect(tree.element("Play Voice 4000") == nil && tree.element("Discard all…") == nil)
+        try press(earlier)
+        #expect(await tree.find("Play Voice 4000") != nil && tree.element("Discard all…") != nil)
+        #expect(try Self.top(tree.element("Play Voice 4000")) > Self.top(tree.element("Play Voice 4007")))
+    }
+
     @Test func aJobShowsHowFarItIsAndCanBeCancelled() async throws {
         let state = PreviewData.appState()
         state.voiceLibrary?.candidates = []
@@ -479,21 +560,65 @@ struct VoicesPageTests {
 
     // MARK: A book's voice
 
-    @Test func aVoiceForTheOpenBookLeavesTheRestOfItsStyle() throws {
+    @Test func aVoiceForTheOpenBookLeavesTheRestOfItsStyle() async throws {
         let state = PreviewData.appState(), id = PreviewData.bookID
         let (style, take) = (state.bookStyle(id).settings, state.tuneDraft(id))
         let linden = try VoiceLibraryTests.voice(state, "drama3-chinese-linden")
-        state.useVoice(linden, forBook: id)
+        await state.useVoice(linden, forBook: id)
         #expect(state.voice(ofBook: id) == linden.id && state.bookStyle(id).source == .custom)
         #expect(state.bookStyle(id).settings.direction == style.direction && state.bookStyle(id).settings.expressiveness == style.expressiveness)
         #expect(state.tuneDraft(id).voice == linden.id && state.tuneDraft(id).direction == take.direction)
     }
 
     /// Nothing is guessed while the book's style isn't known: its direction would be lost.
-    @Test func aBookWhoseStyleIsntKnownKeepsWaitingForIt() throws {
+    @Test func aBookWhoseStyleIsntKnownKeepsWaitingForIt() async throws {
         let state = PreviewData.unreadStyleState(), id = try #require(state.selectedBookID)
-        state.useVoice(try VoiceLibraryTests.voice(state, "drama3-chinese-linden"), forBook: id)
+        await state.useVoice(try VoiceLibraryTests.voice(state, "drama3-chinese-linden"), forBook: id)
         #expect(!state.styleIsKnown(id) && state.voice(ofBook: id) == nil)
+    }
+
+    /// The book's voice is one voice: the Read page reads with it too, also when it was reading in another.
+    @Test func aVoiceForTheOpenBookAlsoReadsItLive() async throws {
+        let state = PreviewData.appState(status: PreviewData.idleStatus, tab: .read), id = PreviewData.bookID
+        defer { state.stopPlayback() }
+        await state.openReaderSection("s09", bookID: id)
+        await state.setLiveVoice("drama3-2008", bookID: id)
+        await state.playLive(try #require(state.readerDocument(bookID: id, sectionID: "s09")), from: SentenceRef(segment: 1, sentence: 3))
+        #expect(state.live?.requestedVoice == "drama3-2008")
+        await state.useVoice(try VoiceLibraryTests.voice(state, "drama3-chinese-linden"), forBook: id)
+        #expect(state.liveVoice(bookID: id) == "drama3-chinese-linden" && state.live?.requestedVoice == "drama3-chinese-linden")
+        // One that can't read live changes nothing there.
+        let kokoro = VoicesModelTests.voice("small")
+        state.voices.append(Voice(id: kokoro.id, name: kokoro.name, model: "small-model"))
+        await state.useVoice(kokoro, forBook: id)
+        #expect(state.voice(ofBook: id) == "small" && state.liveVoice(bookID: id) == "drama3-chinese-linden")
+        // Removed since: the service would refuse it, so the book's own voice reads.
+        state.voices.removeAll { $0.id == "drama3-chinese-linden" }
+        #expect(state.liveVoice(bookID: id) == nil)
+        state.voices = []   // not read yet: nothing is known of it
+        #expect(state.liveVoice(bookID: id) == "drama3-chinese-linden")
+    }
+
+    /// As the service chooses it (`LiveReader.book_voice`): the newest render or take, whichever, else the default.
+    @Test func theVoiceABookIsReadLiveWithByItself() throws {
+        let state = PreviewData.appState(), id = PreviewData.bookID, i = try #require(state.books.firstIndex { $0.id == id })
+        func own() -> [String?] { [state.ownLiveVoice(id)?.voice, state.ownLiveVoice(id)?.isDefault.description] }
+        func item() -> [String?] { [LiveVoiceList.items(state, bookID: id)[0].title, LiveVoiceList.items(state, bookID: id)[0].detail] }
+        state.books[i].textLanguage = .chinese
+        (state.jobs, state.takes) = ([:], [id: []])
+        #expect(own() == ["drama3-chinese-linden", "true"] && item() == ["The book's voice: Linden", "The default for Mandarin"])
+        var take = try #require(PreviewData.appState().takes(for: id).first)
+        (take.settings.voice, take.createdAt) = ("drama3-2008", 10)
+        state.takes[id] = [take]
+        #expect(own() == ["drama3-2008", "false"] && item() == ["The book's voice: Voice 2008", "As in its last render or take"])
+        var render = VoicesModelTests.job("r", .cancelled, created: 20)
+        (render.kind, render.bookId, render.settings) = (.render, id, .defaults(voice: "drama3-chinese-fern"))
+        state.jobs["r"] = render
+        #expect(own() == ["drama3-chinese-fern", "false"])
+        state.voices.removeAll { $0.id == "drama3-chinese-fern" }   // removed since
+        #expect(own() == ["drama3-2008", "false"])
+        state.takes[id] = nil   // not read yet: nothing is guessed
+        #expect(own() == [nil, nil] && item() == ["The book's voice", "Its last render's or take's, else the default"])
     }
 
     @Test func aChineseBookIsReadWithTheMandarinDefault() throws {
@@ -645,13 +770,19 @@ struct VoicesPageTypingTests {
     @Test func theLiveListSaysWhatEachVoiceIs() async throws {
         let (state, list) = try await readingLive {}
         defer { state.stopPlayback() }
-        let own = try #require(await list.find("The book's voice"))
-        #expect(AccessibilityTree.isSelected(own) && !list.says("may sound accented"))
+        // The voice of its last render, an English one, reads this Chinese book: that is said without a choice made.
+        let own = try #require(await list.find("The book's voice: Narrator (BF16)"))
+        #expect(AccessibilityTree.isSelected(own) && list.says(Self.note) && list.element("See Mandarin voices") != nil)
         #expect(AccessibilityTree.value(try #require(list.element("Linden"))) == "Mandarin, lower pitch")
         #expect(list.element("Play Linden") != nil && list.element("Play Voice 2008") != nil)
         #expect(LiveVoiceList.items(state, bookID: PreviewData.bookID).map(\.section).prefix(2) == [nil, "Mandarin"])
         state.voices = []   // not read yet: the book's own is there all the same
         #expect(LiveVoiceList.items(state, bookID: PreviewData.bookID).map(\.title) == ["The book's voice"])
+        // None in Mandarin yet: they are made from here.
+        let (first, open) = try await readingLive {}
+        defer { first.stopPlayback() }
+        first.voiceLibrary?.voices.removeAll { $0.language == .chinese }
+        #expect(await open.find("Make Mandarin voices…") != nil)
     }
 
     /// A sample ends live reading, as anything else that is played: choosing a voice goes on where it was.
@@ -679,8 +810,7 @@ struct VoicesPageTypingTests {
         let (state, list) = try await readingLive { closed += 1 }
         defer { state.stopPlayback() }
         try press(await list.find("Voice 2008"))
-        #expect(await eventually { list.says(Self.note) } && closed == 0)
-        #expect(state.live?.requestedVoice == "drama3-2008")
+        #expect(await eventually { state.live?.requestedVoice == "drama3-2008" } && list.says(Self.note) && closed == 0)
         try press(list.element("See Mandarin voices"))
         #expect(await list.find("Linden") != nil)
         try press(list.element("Voice 2008"))   // it is to be this one

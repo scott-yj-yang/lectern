@@ -1252,8 +1252,8 @@ struct NowPlayingTests {
         await state.skipLiveSentence(-1)
         let before = SentenceRef(segment: last - 1, sentence: document.segments[last - 1].sentences.count - 1)
         #expect(Self.sentence(state) == before)
-        await state.setLiveVoice("drama3-other", bookID: id)
-        #expect(state.live?.requestedVoice == "drama3-other" && Self.sentence(state) == before)
+        await state.setLiveVoice("drama3-2008", bookID: id)
+        #expect(state.live?.requestedVoice == "drama3-2008" && Self.sentence(state) == before)
         #expect(state.player.item == item && state.player.title == title && state.player.isPlaying)
     }
 

@@ -216,8 +216,8 @@ plays, the Read page's toolbar has **Play this chapter**.
   whole length instead of the time left. A chapter read live has no bar to drag: a line says what
   the voice is doing and how far into the chapter it is.
 * **Speed:** 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75 or 2×, for everything it plays, and remembered.
-* **Voice** (a chapter read live): the book's voice, or another Drama 3 voice. ▶ in its list plays a voice's
-  sample; choose a voice there and the reading goes on where it was.
+* **Voice** (a chapter read live): the book's voice, which the list names, or another Drama 3 voice. ▶ in its list plays a
+  voice's sample; choose a voice there and the reading goes on where it was.
 * **A/B** (when the take in the player is one of the two you compare): switches to the other at the
   same place in the text.
 * **✕** stops and closes the player (on the Read page it goes back to offering that chapter).
@@ -270,13 +270,15 @@ The pitch is measured from the voice's recording and says nothing else about it:
   row. In its own language a voice plays the recording it was made from. In the other one it reads two short sentences; the
   Studio makes that sample the first time you ask, which takes a moment, and keeps it.
 * **Comparing two.** Tick them and press **Play both**: one and then the other, saying the same two sentences.
-* **⋯** (or a right-click) has *Use for "…"* (the open book: its next render and next take), *Use as the default for
+* **⋯** (or a right-click) has *Use for "…"* (the open book: its next render, its next take, and reading it live), *Use as the default for
   English* or *Mandarin*, *Rename…* and *Remove…*. A default reads the books in its language that have no voice yet. Lectern
   tells the language from a book's text, not from its tag; every text that isn't Chinese counts as English here, and
   without a default for Mandarin, Chinese books get the English one.
 * **Remove…** works for voices added on this Mac, not for those that come with Lectern. It is off while the voice is a
   default, or while a render or take that isn't finished, or a failed render, uses it; the menu says which. The recording is
-  set aside, not deleted.
+  set aside, not deleted. If Zotero reads with the voice, choose another one there first: with a voice that is gone it stops
+  reading.
+* **Find a voice** comes with more than 12 voices. It looks through the new voices as well, and shows only what it finds.
 
 ### New voices
 
@@ -295,6 +297,9 @@ pitch and pace:
 * One that said a word wrong, was too slow or too fast, or was clipped can't be kept. It is under *3 weren't usable*, with the
   reason.
 * **Cancel** stops the job; the voices made so far stay.
+
+New voices from before the last batch, and those made with `lectern voices`, stand under your voices as *New voices made
+earlier*, by language and pitch. **Discard all…** takes them off the list together; their recordings stay on the Studio.
 
 From another Mac you can listen, compare and choose voices and defaults. Making, keeping, discarding, renaming and removing
 voices is done on the Studio; offline the page says **Needs the Studio**. `lectern voices` makes voices from a terminal
@@ -646,7 +651,8 @@ yet (`""`: the default voice). What a book is in is worked out from its text, no
   is abandoned within a fraction of a second and redone later.
 * While you read in Zotero, the Studio waits; it resumes 60 s after your last sentence (setting:
   *batch hold-off*).
-* A render only swaps Drama 3 out for the LLM after 5 min without Zotero use (*enrich hold-off*).
+* A render only swaps Drama 3 out for the LLM after 5 min without Zotero use (*enrich hold-off*). After a voice's sample
+  the batch hold-off is enough.
   If you start reading while the LLM is loaded, the service unloads it and loads Drama 3 (≈ 20–30 s,
   like the first sentence after an idle unload); enrichment continues later.
 * The LLM and Drama 3 BF16 are never in memory together (≈ 30 GB + ≈ 77 GB would not fit well in

@@ -23,7 +23,7 @@ struct LiveVoiceMenu: View {
         .onChange(of: isOpen) { if !isOpen { press.closed(at: ProcessInfo.processInfo.systemUptime) } }
         .onDisappear(perform: close)
         .help("Voice for reading live: the book's (its last render or take), or another Drama 3 voice")
-        .accessibilityValue(state.liveVoice(bookID: bookID).map(state.voiceName) ?? "The book's voice")
+        .accessibilityValue(state.liveVoice(bookID: bookID).map(state.voiceName) ?? LiveVoiceList.ownTitle(state, bookID: bookID))
     }
 
     private func close() { if state.choosingLiveVoice != nil { state.choosingLiveVoice = nil } }
@@ -56,6 +56,7 @@ package struct LiveVoiceList: View {
 
     package var body: some View {
         let language = state.textLanguage(bookID), chosen = state.liveVoice(bookID: bookID) ?? "", items = Self.items(state, bookID: bookID)
+        let heard = chosen.nilIfEmpty ?? state.ownLiveVoice(bookID)?.voice ?? ""
         let width = MenuFieldMetrics.width(items, field: 300, hasAccessory: true)
         VStack(alignment: .leading, spacing: 0) {
             MenuFieldPopover("Voice", list: MenuFieldList(items: items, selection: chosen, at: opensAt), items: items, selection: chosen,
@@ -63,9 +64,9 @@ package struct LiveVoiceList: View {
                 VoiceField.play($0, state: state, language: language, before: state.leaveLiveReading)
             }
             .id(openings)
-            if VoiceField.note(chosen, state: state, language: language) != nil {
+            if VoiceField.note(heard, state: state, language: language) != nil {
                 Divider()
-                VoiceLanguageNote(voice: chosen, language: language, items: items) {
+                VoiceLanguageNote(voice: heard, language: language, items: items) {
                     opensAt = $0
                     openings += 1
                 } makeVoices: {
@@ -80,18 +81,34 @@ package struct LiveVoiceList: View {
 
     /// The book's own voice (""), then those Drama 3 reads live with.
     static func items(_ state: AppState, bookID: String) -> [MenuFieldItem<String>] {
-        let own = MenuFieldItem(value: "", title: "The book's voice", detail: "As in its last render or take")
-        let voices = state.voices.filter { $0.model.hasPrefix("drama3") }
+        let why = switch state.ownLiveVoice(bookID)?.isDefault {
+        case true?: "The default for \(state.textLanguage(bookID).title)"
+        case false?: "As in its last render or take"
+        case nil: "Its last render's or take's, else the default"
+        }
+        let own = MenuFieldItem(value: "", title: ownTitle(state, bookID: bookID), detail: why)
+        let voices = state.voices.filter(\.readsLive)
         guard !voices.isEmpty else { return [own] }
         return [own] + StyleText.voiceItems(voices, library: state.voiceLibrary?.voices ?? [], first: state.textLanguage(bookID), current: "")
+    }
+
+    /// "The book's voice: Narrator"
+    static func ownTitle(_ state: AppState, bookID: String) -> String {
+        "The book's voice" + (state.ownLiveVoice(bookID).map { ": \(state.voiceName($0.voice))" } ?? "")
     }
 
     private func choose(_ voice: String) {
         let isNew = voice != state.liveVoice(bookID: bookID) ?? "", left = state.choosingLiveVoice?.left
         state.choosingLiveVoice?.left = nil
         Task { await state.readLive(voice: voice.nilIfEmpty, bookID: bookID, from: left) }
-        if !isNew || VoiceField.note(voice, state: state, language: state.textLanguage(bookID)) == nil { close() }
+        let heard = voice.nilIfEmpty ?? state.ownLiveVoice(bookID)?.voice ?? ""
+        if !isNew || VoiceField.note(heard, state: state, language: state.textLanguage(bookID)) == nil { close() }
     }
+}
+
+extension Voice {
+    /// Live reading is Drama 3's.
+    var readsLive: Bool { model.hasPrefix("drama3") }
 }
 
 /// The player's list of voices, while it is open.
@@ -110,6 +127,20 @@ struct LivePlace: Equatable {
 }
 
 extension AppState {
+    /// The voice this book is read live with while none was chosen for that, as the service works it out
+    /// (`LiveReader.book_voice`): that of its newest render or take, else the default for its language. nil until what it
+    /// depends on has been read.
+    func ownLiveVoice(_ bookID: String) -> (voice: String, isDefault: Bool)? {
+        guard jobsLoaded, takes[bookID] != nil, !voices.isEmpty else { return nil }
+        let isThere = { (id: String) in self.voices.contains { $0.id == id } }
+        let renders = jobs.values.filter { $0.kind == .render && $0.bookId == bookID }.map { ($0.createdAt, $0.settings?.voice ?? "") }
+        let read = (renders + takes(for: bookID).map { ($0.createdAt, $0.settings.voice) }).filter { isThere($0.1) }
+        if let newest = read.max(by: { $0 < $1 }) { return (newest.1, false) }
+        let language = textLanguage(bookID), defaults = voiceLibrary?.defaults
+        let voice = (language == .chinese ? defaults?.chinese : defaults?.english)?.nilIfEmpty ?? prefs?.defaultVoice(for: language)
+        return voice.flatMap { isThere($0) ? ($0, true) : nil }
+    }
+
     /// Where this book is being read live; nil when it isn't, or when its next chapter is on its way.
     func livePlace(bookID: String) -> LivePlace? {
         guard pendingPlayback == nil, let session = live, session.bookID == bookID, readerPlayingItem()?.isLive == true else { return nil }

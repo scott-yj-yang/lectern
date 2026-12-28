@@ -137,6 +137,8 @@ extension AppState {
     /// Drops whatever was asked for and hasn't loaded: its answer, when it comes, plays nothing.
     func supersedePlayback() {
         playbackRequest += 1
+        sampleRequest?.cancel()
+        sampleRequest = nil
         if pendingPlayback != nil { pendingPlayback = nil }
     }
 

@@ -179,7 +179,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                    "pinned": v["pinned"]} for k, v in st["loaded_models"].items()]
         policy = (st.get("policy") or {}).get("drama3-bf16") or next(iter((st.get("policy") or {}).values()), {})
         llm_now = llm_state()
-        idle = runtime.interactive_idle_s()
+        idle = runtime.reading_idle_s()   # a voice's sample is no reading
         mem = st["memory"]
         active = manager().active()
         return {
@@ -190,7 +190,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                        "llm_gb": llm_now["gb"]},
             "llm": {"model": llm.model_key, "identifier": getattr(llm, "identifier", "atts-enricher"),
                     "loaded": llm_now["loaded"], "reachable": llm_now["reachable"]},
-            "zotero": {"active": st["queue_depth"] > 0 or (st.get("busy_lane") == "interactive")
+            "zotero": {"active": st["queue_depth"] > 0 or (st.get("busy_lane") == "interactive" and not runtime.sampling)
                        or idle < float(settings.studio.get("batch_holdoff_s", 60)),
                        "last_request_s_ago": None if idle == float("inf") else round(idle, 1),
                        "queued": st["queue_depth"]},

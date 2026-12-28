@@ -16,14 +16,22 @@ from lectern.studio.store import Store
 
 
 class FakeRuntime:
+    """`idle`: seconds since anything was asked for; `reading`: since somebody read (None: the same). `sampling`: a
+    voice's sample is being made now."""
+
     def __init__(self):
         self.idle = 1e9
+        self.reading = None
+        self.sampling = False
         self.batch_holdoff_s = 0.0
         self.hooks = []
         self.unloads = []
 
     def interactive_idle_s(self):
         return self.idle
+
+    def reading_idle_s(self):
+        return self.idle if self.reading is None else self.reading
 
     def add_memory_yield_hook(self, hook):
         self.hooks.append(hook)
@@ -169,6 +177,39 @@ def test_llm_step_waits_for_zotero_holdoff(tmp_path):
         rt.idle = 1e9
         assert wait_for(lambda: m.job(job.id).status == "done")
         assert llm.loads == 1 and rt.unloads and rt.unloads[0][1] == "batch"
+    finally:
+        m.stop()
+
+
+def test_after_a_voices_sample_an_llm_step_waits_a_minute_not_five(tmp_path):
+    """Somebody hearing voices isn't reading: the long hold-off, renewed by each sample, would keep a render still."""
+    rt, llm = FakeRuntime(), FakeLLM()
+    rt.idle, rt.reading = 5, 1e9                    # a sample a moment ago; nobody has read
+    m = manager(tmp_path, {"render": FakePipeline(n=1, needs="llm")}, runtime=rt, llm=llm, batch_holdoff_s=60,
+                enrich_holdoff_s=300)
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "waiting")
+        assert m.job(job.id).pause_reason == "zotero" and "sample" in m.job(job.id).message and llm.loads == 0
+        rt.idle = 61
+        assert wait_for(lambda: m.job(job.id).status == "done")
+        texts = " ".join(e["text"] for e in m.job(job.id).events)
+        assert "sample" in texts and "Zotero" not in texts and m.job(job.id).message is None
+    finally:
+        m.stop()
+
+
+def test_reading_after_a_sample_still_gets_the_long_holdoff(tmp_path):
+    rt, llm = FakeRuntime(), FakeLLM()
+    rt.idle = rt.reading = 61
+    m = manager(tmp_path, {"render": FakePipeline(n=1, needs="llm")}, runtime=rt, llm=llm, batch_holdoff_s=60,
+                enrich_holdoff_s=300)
+    try:
+        job = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(job.id).status == "waiting")
+        assert m.job(job.id).message is None and llm.loads == 0
+        rt.idle, rt.reading = 1e9, 1e9
+        assert wait_for(lambda: m.job(job.id).status == "done")
     finally:
         m.stop()
 

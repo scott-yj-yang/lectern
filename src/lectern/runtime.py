@@ -71,6 +71,7 @@ class Job:
     cancel: threading.Event = field(default_factory=threading.Event)
     enqueued: float = field(default_factory=time.monotonic)
     lane: str = "interactive"
+    for_sample: bool = False   # a voice's sample: somebody hears voices, nobody reads
 
 
 _STOP = object()
@@ -102,6 +103,8 @@ class Runtime:
         self._cv = threading.Condition()
         self._preempt = threading.Event()
         self.last_interactive: float | None = None
+        self.last_reading: float | None = None   # the same, but for voices' samples
+        self.sampling = False                    # the job running now makes one
         self.batch_holdoff_s = float(getattr(settings, "studio", {}).get("batch_holdoff_s", 60))
         self._yield_hooks: list[Callable[[float], bool]] = []
         self.stats: Counter = Counter()
@@ -142,12 +145,12 @@ class Runtime:
         return self._thread.is_alive()
 
     def submit(self, label: str, fn: Callable[[], Any], deadline: float | None = None, *,
-               lane: str = "interactive", priority: int = 0) -> Job:
+               lane: str = "interactive", priority: int = 0, for_sample: bool = False) -> Job:
         """Queue a job. Interactive jobs (bounded FIFO) always run first; batch jobs
         (unbounded, lowest `priority` first, FIFO within a priority) wait for the hold-off."""
         if lane not in ("interactive", "batch"):
             raise ValueError(f"unknown lane {lane!r}")
-        job = Job(label=label, fn=fn, deadline=deadline, lane=lane)
+        job = Job(label=label, fn=fn, deadline=deadline, lane=lane, for_sample=for_sample)
         with self._cv:
             if lane == "interactive":
                 try:
@@ -155,7 +158,7 @@ class Runtime:
                 except queue.Full:
                     self.stats["rejected_queue_full"] += 1
                     raise QueueFull(f"GPU queue is full ({self.queue.maxsize} jobs)")
-                self.last_interactive = time.monotonic()
+                self._asked_now(job)
                 if self.busy_lane == "batch":
                     self._preempt.set()
             else:
@@ -167,9 +170,19 @@ class Runtime:
         """True while an interactive job waits behind a running batch job."""
         return self._preempt.is_set()
 
+    def _asked_now(self, job: Job) -> None:
+        self.last_interactive = time.monotonic()
+        if not job.for_sample:
+            self.last_reading = self.last_interactive
+
     def interactive_idle_s(self) -> float:
         """Seconds since the last interactive job arrived or finished (inf if never)."""
         last = self.last_interactive
+        return float("inf") if last is None else time.monotonic() - last
+
+    def reading_idle_s(self) -> float:
+        """The same, of what is read: a voice's sample doesn't count."""
+        last = self.last_reading
         return float("inf") if last is None else time.monotonic() - last
 
     def add_memory_yield_hook(self, hook: Callable[[float], bool]) -> None:
@@ -209,6 +222,7 @@ class Runtime:
                 continue
             with self._cv:
                 self.busy, self.busy_since, self.busy_lane = job.label, time.monotonic(), job.lane
+                self.sampling = job.for_sample
                 if job.lane == "batch":
                     # Only an interactive job queued from now on should stop this one.
                     self._preempt.clear()
@@ -229,8 +243,8 @@ class Runtime:
             finally:
                 with self._cv:
                     if job.lane == "interactive":
-                        self.last_interactive = time.monotonic()
-                    self.busy, self.busy_since, self.busy_lane = None, None, None
+                        self._asked_now(job)
+                    self.busy, self.busy_since, self.busy_lane, self.sampling = None, None, None, False
 
     # ---- model management (worker thread only) -------------------------------
 
@@ -343,7 +357,8 @@ class Runtime:
         is plain already (nothing is queued, so a render's paragraph isn't stopped for it), else from the job."""
         if for_sample:
             self._check_sample(voice.model)
-        return self.submit(f"synth:{voice.id}", lambda: self._synth(voice, text, for_sample), deadline)
+        return self.submit(f"synth:{voice.id}", lambda: self._synth(voice, text, for_sample), deadline,
+                           for_sample=for_sample)
 
     def load(self, key: str) -> Job:
         return self.submit(f"load:{key}", lambda: self.engine(key).spec.key)

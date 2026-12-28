@@ -33,6 +33,7 @@ KIND_PRIORITY = {"take": 0, "align": 0.5, "voices": 0.6, "render": 1, "calibrate
 RESUMABLE_KINDS = ("render", "align", "voices")  # queued again by themselves after a restart
 # What a job that stepped aside waits for, by the kind of the job that goes first (any other: a sample).
 WAITS_FOR = {"align": "Paused while a chapter is timed for the reader", "voices": "Paused while new voices are made"}
+WAITS_FOR_SAMPLE = "Paused for a voice's sample; goes on after a quiet minute"
 QUEUE_KINDS = ("render", "calibrate")   # the render queue; takes always go first and are not queued
 PHASE_WEIGHT = {"extract": 0.01, "enrich": 0.15, "narrate": 0.80, "package": 0.04}
 TERMINAL = ("done", "failed", "cancelled")
@@ -393,6 +394,7 @@ class JobManager:
         return self._interrupt_reason(job, mid_step=True) is not None or self._llm_interrupted.is_set()
 
     def _suspend(self, job: JobRecord, reason: str) -> None:
+        job.message = None   # what it waited for until now
         if reason == "cancel":
             job.status, job.finished_at, job.pause_reason = "cancelled", time.time(), None
             self._event(job, "Cancelled")
@@ -418,21 +420,36 @@ class JobManager:
             return float(studio.get("enrich_holdoff_s", 300))
         return float(studio.get("batch_holdoff_s", 60))
 
+    def _waits_for(self, holdoff: float) -> str | None:
+        """What a step that needs a model still waits for: "reading", or "sample". After a voice's sample the short
+        hold-off of all batch work is enough: somebody hearing voices isn't reading."""
+        if self.runtime.reading_idle_s() < holdoff:
+            return "reading"
+        short = float((getattr(self.settings, "studio", {}) or {}).get("batch_holdoff_s", 60))
+        return "sample" if self.runtime.interactive_idle_s() < min(holdoff, short) else None
+
     def _wait_zotero(self, job: JobRecord, holdoff: float) -> bool:
-        if self.runtime.interactive_idle_s() >= holdoff:
+        why = self._waits_for(holdoff)
+        if why is None:
             return True
-        started = time.time()
-        job.status, job.pause_reason = "waiting", "zotero"
-        self._save(job)
-        while self.runtime.interactive_idle_s() < holdoff:
+        started, reading, said = time.time(), False, None
+        while why is not None:
+            if why != said:   # to the app either is "zotero"; the message says when it is a sample
+                reading, said = reading or why == "reading", why
+                job.status, job.pause_reason, job.message = "waiting", "zotero", WAITS_FOR_SAMPLE if why == "sample" else None
+                self._save(job)
             if self._interrupt_reason(job):
                 return False
             with self._cv:
                 self._cv.wait(0.05)
+            why = self._waits_for(holdoff)
         minutes = (time.time() - started) / 60
-        job.status, job.pause_reason = "running", None
-        self._event(job, f"Paused {minutes:.0f} min: you were reading in Zotero" if minutes >= 1
-                    else "Waited for Zotero to finish")
+        job.status, job.pause_reason, job.message = "running", None, None
+        if not reading:
+            self._event(job, "Waited after a voice's sample was made")
+        else:
+            self._event(job, f"Paused {minutes:.0f} min: you were reading in Zotero" if minutes >= 1
+                        else "Waited for Zotero to finish")
         return True
 
     def _release_llm(self) -> None:
@@ -451,7 +468,7 @@ class JobManager:
             if not (self._llm_ours and self.llm.is_loaded()):
                 job.current = job.current or "Loading the LLM…"
                 self.runtime.unload(None, "audiobook: making room for the LLM", lane="batch", priority=-1).future.result()
-                if self.runtime.interactive_idle_s() < self._holdoff(job, needs):
+                if self._waits_for(self._holdoff(job, needs)):
                     return False  # Zotero started while Drama 3 was being evicted: wait again
                 with self._llm_lock:
                     # Ours from the moment the load starts: a Zotero request may arrive while
@@ -486,7 +503,8 @@ class JobManager:
             self._llm_ours = False
         job = self._jobs.get(self._active or "")
         if job is not None:
-            self._event(job, "Zotero needed the memory: the LLM was unloaded; enrichment continues later")
+            who = "A voice's sample" if self.runtime.sampling else "Zotero"
+            self._event(job, f"{who} needed the memory: the LLM was unloaded; enrichment continues later")
         return True
 
     def _set_awake(self, on: bool) -> None:

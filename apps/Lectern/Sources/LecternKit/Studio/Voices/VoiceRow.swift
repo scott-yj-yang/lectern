@@ -126,8 +126,11 @@ private struct VoiceActions: View {
 
     var body: some View {
         if let book = state.selectedBook {
-            choice("Use for “\(book.title)”", isOn: state.voice(ofBook: book.id) == voice.id) { state.useVoice(voice, forBook: book.id) }
-                .disabled(!state.styleIsKnown(book.id))
+            choice("Use for “\(book.title)”", isOn: state.voice(ofBook: book.id) == voice.id) {
+                Task { await state.useVoice(voice, forBook: book.id) }
+            }
+            .disabled(!state.styleIsKnown(book.id))
+            if let note = VoiceText.languageNote(voice: voice.language, book: state.textLanguage(book.id)) { Text(note) }
             Divider()
         }
         ForEach([VoiceLanguage.english, .chinese], id: \.self) { language in

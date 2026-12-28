@@ -135,6 +135,8 @@ public final class AppState {
     public internal(set) var voiceLibraryProblem: String?
     /// The reads of `voiceLibrary` so far, and the newest one that has been shown.
     @ObservationIgnored var voiceReads = (asked: 0, shown: 0)
+    /// The same for the voice menus' list (`voices`), once a newer one is known to be there.
+    @ObservationIgnored var menuReads = (asked: 0, shown: 0)
     @ObservationIgnored var voiceRefreshTask: Task<Void, Never>?
 
     // Render
@@ -303,6 +305,9 @@ public final class AppState {
     var pendingPlayback: PendingPlayback?
     /// Bumped by every click to play and every stop: an answer for an older one plays nothing.
     @ObservationIgnored var playbackRequest = 0
+    /// The Studio making or sending the voice's sample last asked for. It makes one at a time, so one that nobody waits for
+    /// any more is cancelled, as live reading's requests are.
+    @ObservationIgnored var sampleRequest: Task<URL, any Error>?
 
     // Offline library (remote only)
     /// The downloaded books of the Studio connected now (nil: this Mac's service, or no base given). Paths only until
@@ -671,15 +676,14 @@ public final class AppState {
         let generation = connectionGeneration
         async let booksTask: Bool = refreshBooks()
         async let paletteTask = try? client.palette()
-        async let voicesTask = try? client.voices()
+        async let voicesTask: Void = loadVoiceMenus()
         async let jobsTask: Void = loadJobsAndPrefs()
         Task { await loadVoiceLibrary() }   // on its own: nothing here waits for it
         let loaded = await booksTask
-        let (paletteRead, voicesRead, _) = await (paletteTask, voicesTask, jobsTask)
+        let (paletteRead, _, _) = await (paletteTask, voicesTask, jobsTask)
         // Another service now (`adopt`): answers from the old one are dropped.
         guard generation == connectionGeneration else { return false }
         if let p = paletteRead { palette = p }
-        if let v = voicesRead { voices = v }
         await refreshQueue()
         guard generation == connectionGeneration else { return false }
         settleLanding()

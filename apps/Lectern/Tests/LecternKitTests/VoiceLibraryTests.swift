@@ -182,6 +182,43 @@ struct VoiceLibraryTests {
         #expect(try Self.voice(state).hasSample(in: .chinese))   // made all the same
     }
 
+    /// The Studio makes one sample at a time: the last voice clicked would wait for all those nobody is listening for by now.
+    @Test(arguments: ["another voice", "stop", "a chapter", "compare, then stop"])
+    func aSampleNobodyWaitsForIsGivenUp(after action: String) async throws {
+        let server = try await Self.studio(), asked = Locked<[String]>([]), givenUp = Locked<[String]>([])
+        let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: tempDir().appending(path: "api.token"), transport: { request in
+            if request.httpMethod == "POST", let path = request.url?.path, path.hasSuffix("/sample") {
+                asked.withLock { $0.append(path) }
+                do { try await Task.sleep(for: .seconds(30)) } catch {
+                    givenUp.withLock { $0.append(path) }
+                    throw URLError(.cancelled)   // as URLSession says it
+                }
+            }
+            return try await server.handle(request)
+        })
+        let state = await Self.state(client)
+        defer { state.stopPlayback() }
+        let voice = try Self.voice(state), other = try Self.voice(state, "drama3-2009")
+        let click = Task {
+            if action.hasPrefix("compare") {
+                await state.compareVoices(voice, other, language: .chinese)
+            } else {
+                await state.playSample(voice: voice, language: .chinese)
+            }
+        }
+        #expect(await eventually { asked.value.count == 1 })
+        let first = asked.value
+        switch action {
+        case "another voice": Task { await state.playSample(voice: other, language: .chinese) }
+        case "a chapter": _ = state.newPlaybackRequest()
+        default: state.stopPlayback()
+        }
+        #expect(await eventually { givenUp.value == first })
+        await click.value
+        #expect(state.alert == nil && asked.value.count == (action == "another voice" ? 2 : 1))
+        #expect(state.nowPlaying?.title == (action == "another voice" ? "Voice 2009" : nil))
+    }
+
     @Test func aSampleTheStudioNoLongerHasIsMadeAgain() async throws {
         let server = try await Self.studio()
         let gone = Self.refusal("sample_missing", "This voice has no sample in this language yet.")
@@ -309,6 +346,62 @@ struct VoiceLibraryTests {
         #expect(state.voiceLibrary == nil && state.voiceLibraryProblem == nil)
     }
 
+    /// Voices are kept, named and made the default on the Studio: a second Mac that stays connected hears of it here only.
+    @Test func whatChangedOnTheStudioIsInTheMenusToo() async throws {
+        let server = try await Self.studio()
+        let state = await Self.state(localClient(server))
+        let narrator = #"{"id":"drama3-narrator","name":"Narrator","language":"english","model":"drama3-bf16"}"#
+        let fern = { (name: String) in #"{"id":"drama3-zh-d3001","name":"\#(name)","language":"chinese","model":"drama3-bf16"}"# }
+        let settings = String(decoding: try fixture("settings"), as: UTF8.self)
+        func studio(_ voices: [String], chinese: String) async {
+            let list = "[\(voices.joined(separator: ","))]"
+            await server.on(Self.list, json: #"{"voices":\#(list),"defaults":{"english":"drama3-narrator","chinese":"\#(chinese)"}}"#)
+            await server.on("GET /v1/audio/voices", json: #"{"voices":\#(list)}"#)
+            await server.on("GET /studio/settings",
+                            json: settings.replacingOccurrences(of: "{", with: #"{"default_voice_chinese":"\#(chinese)","#, range: settings.range(of: "{")))
+        }
+        await server.on("GET /studio/books", json: #"{"books":[]}"#)
+        await studio([narrator], chinese: "drama3-narrator")
+        await state.loadStudioData()
+        #expect(await eventually { state.voiceLibrary?.voices.count == 1 })
+        #expect(state.voices.map(\.id) == ["drama3-narrator"] && StyleText.missingVoice("drama3-zh-d3001", in: state.voices) != nil)
+        // Kept there, and the default for Mandarin.
+        await studio([narrator, fern("Fern")], chinese: "drama3-zh-d3001")
+        await state.loadVoiceLibrary()
+        #expect(state.voices.map(\.id) == ["drama3-narrator", "drama3-zh-d3001"])
+        #expect(StyleText.missingVoice("drama3-zh-d3001", in: state.voices) == nil)
+        #expect(state.prefs?.defaultVoice(for: .chinese) == "drama3-zh-d3001")
+        // Another name.
+        await studio([narrator, fern("Ferne")], chinese: "drama3-zh-d3001")
+        await state.loadVoiceLibrary()
+        #expect(state.voices.last?.name == "Ferne")
+        // The same as before: nothing more is asked for.
+        let (menus, prefs) = (await server.calls("GET /v1/audio/voices"), await server.calls("GET /studio/settings"))
+        await state.loadVoiceLibrary()
+        #expect(await server.calls("GET /v1/audio/voices") == menus && menus == 3)
+        #expect(await server.calls("GET /studio/settings") == prefs && prefs == 2)
+    }
+
+    /// Two reads of the menus' list at once: the answer of the first, coming last, is old news.
+    @Test func aLateMenuListDoesNotBringBackAnOlderOne() async throws {
+        let server = StubServer(), gate = RequestGate(), first = Locked(true)
+        let list = { (name: String) in StubServer.Reply.json(#"{"voices":[{"id":"v","name":"\#(name)","model":"drama3-bf16"}]}"#) }
+        await server.on(Self.list, sequence: [list("One"), list("Two")])
+        await server.on("GET /v1/audio/voices", sequence: [list("One"), list("Two")])
+        let state = AppState(client: steppedClient(server) { request in
+            guard request.url?.path == "/v1/audio/voices" else { return }
+            if first.withLock({ let was = $0; $0 = false; return was }) { await gate.hold() }
+        }, gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
+        state.voices = [Voice(id: "v", name: "Before", model: "drama3-bf16")]
+        let slow = Task { await state.loadVoiceLibrary() }
+        #expect(await eventually { await gate.held == 1 })
+        await state.loadVoiceLibrary()
+        #expect(state.voices.map(\.name) == ["Two"])
+        await gate.open()
+        await slow.value
+        #expect(state.voices.map(\.name) == ["Two"])
+    }
+
     // MARK: Keeping, naming, removing
 
     @Test func aKeptVoiceIsInThePageAndTheMenusAtOnce() async throws {
@@ -322,6 +415,20 @@ struct VoiceLibraryTests {
         #expect(voice?.id == "drama3-zh-d3001" && voice?.name == "Fern")
         #expect(bodyJSON(await server.requests.first { $0.url?.path.hasSuffix("/keep") == true })?["name"] as? String == "Fern")
         #expect(state.voiceLibrary?.voices.map(\.name) == ["Fern"] && state.voices.map(\.name) == ["Fern"])
+    }
+
+    @Test func discardingSeveralReadsTheListOnce() async throws {
+        let server = try await Self.studio()
+        let state = await Self.state(localClient(server))
+        for id in ["one", "three"] { await server.on("POST /studio/voices/candidates/\(id)/discard", json: "{}") }
+        await server.on("POST /studio/voices/candidates/two/discard", status: 409, json: Self.refusal("already_kept", "It is kept."))
+        func discard(_ ids: [String]) async { await state.discardCandidates(ids.map { VoicesModelTests.candidate($0, at: 1) }) }
+        await discard(["one", "three"])
+        #expect(await server.calls(Self.list) == 2 && state.alert == nil)
+        await discard(["two", "three"])   // stops at a refusal, and shows how far it came
+        #expect(state.alert == "It is kept.")
+        #expect(await server.calls("POST /studio/voices/candidates/three/discard") == 1)
+        #expect(await server.calls(Self.list) == 3)
     }
 
     @Test func aRefusedChangeSaysWhyAndChangesNothing() async throws {
