@@ -617,6 +617,8 @@ a paragraph above 12 % is regenerated once.
 the Studio's word counts and cue budget. Chinese sentences can touch without a space.
 The LLM receives the original text, including its punctuation. A request that would exceed
 the model context loses its read-only lead-in first, then splits into smaller requests.
+Symbols are read in Chinese in a paragraph that is at least half Chinese (`±3` as 正负3, `37°C` as 37摄氏度, `10–20` as
+10到20). Greek letters, units, abbreviations and exponents are given to the voice as they are written.
 Whisper checks Mandarin by character, ignoring punctuation and spaces. Word timing is by
 character too: the Studio highlights Chinese one character at a time (embedded Latin words
 whole). Chinese chapters rendered before this version are timed when first opened.

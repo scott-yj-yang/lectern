@@ -24,13 +24,14 @@ of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
 | `app.py` | FastAPI app: `/health`, `/v1/models`, `/v1/audio/voices`, `/v1/audio/speech`, `/admin/*`; mounts the Studio router; auth (api.token; from an allowed Tailscale login the remote key; `/studio` is local or remote-with-key, see `remote.py`); model id `lectern` plus the aliases in `legacy.py` |
 | `runtime.py` | **the GPU runtime**: one worker thread owns every model; interactive lane (FIFO) before batch lane (priority heap); hold-off, per-frame preemption, memory-yield hooks, idle unload |
 | `engines.py` | MLX engines (Drama 3 BF16/int8): load, synthesize, `synthesize_unit` for the Studio |
-| `normalize.py` | scientific-text normalization (symbols, units, Greek, notation) |
+| `normalize.py` | scientific-text normalization (symbols, units, Greek, notation); in mostly Chinese text symbols get their Chinese reading and no English word is added |
 | `audio.py` | trim, gain, plausibility checks, encoding |
 | `cache.py` | bounded on-disk audio cache for OpenReader requests |
 | `config.py` | settings: `config/lectern.toml` + git-ignored `config/local.toml`; `STUDIO_DEFAULTS` |
 | `cli.py` | `lectern …` (service control, models, `studio …`, `menubar`, `migrate`, install helpers); `atts` is the same entry point <!-- lectern-rename: keep --> |
-| `voices_cli.py` | `lectern voices design|import|list|page|add`: new reference voices from Drama 3 seeds or Qwen VoiceDesign descriptions (re-voiced by Drama 3 at 44.1 kHz), checked with the Studio's Whisper, kept in `config/voices.local.toml` |
-| `voicelab.py` | measures of a candidate voice take: median F0 (YIN), 12–16 kHz energy, pace, level, the strict-WER usable rule |
+| `voicemaking.py` | making reference voices in English or Mandarin: Drama 3 seeds or Qwen VoiceDesign descriptions (re-voiced by Drama 3 at 44.1 kHz), checked with the Studio's Whisper; the candidates folder; keeping one in `config/voices.local.toml` |
+| `voices_cli.py` | `lectern voices design|import|list|page|add`: `voicemaking.py` through the running service, and the listening page |
+| `voicelab.py` | measures of a candidate voice take: median F0 (YIN), 12–16 kHz energy, pace (words or, in Mandarin, characters a minute), level, the strict-WER usable rule |
 | `studio_cli.py` | `lectern studio …` batch commands (books, sections, renders, jobs, queue, takes, outputs, transcripts): arguments and printing, `--json` everywhere |
 | `control.py` | the operations behind `lectern studio …` and `lectern mcp`: each takes `cli.api` and returns stable JSON shapes (no book text); `transcripts` writes the only text, to a 0600 file |
 | `mcp_server.py` | `lectern mcp`: stdio MCP server (stdlib JSON-RPC) whose tools are `control.py`'s operations; guide `docs/AGENTS.md` |

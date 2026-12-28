@@ -29,7 +29,7 @@ from .. import audio as audiolib
 from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
-from ..text_units import HAN, reading_units
+from ..text_units import HAN, mostly_chinese, reading_units
 from .align import TIMING_REV, needs_timing, sentence_times
 from .assemble import (audio_encoding, concat, encode_m4a, build_m4b, flac_samples, package_chapter_file, probe_tags,
                        read_flac, silence, write_flac)
@@ -892,11 +892,14 @@ def _safe_name(name: str) -> str:
 
 # ---- narration ------------------------------------------------------------------------
 
-def _normalizer(settings):
+def _normalizer(settings, text: str):
+    """The normalizer for the pieces of `text` (cues and sentences split it): whether it is Chinese is decided from the
+    whole, since a piece can be only "37°C"."""
     if not settings.normalization.get("enabled", False):
         return lambda s: s
     pron = expand_path(settings.normalization["pronunciation_file"])
-    return lambda s: normalize(s, settings.normalization, pron)
+    chinese = mostly_chinese(text)
+    return lambda s: normalize(s, settings.normalization, pron, chinese=chinese)
 
 
 def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], index: int, units_dir: Path,
@@ -917,7 +920,7 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
     if first_text is not None and index > first_text:
         pin_path = units_dir / f"{units[first_text].file_stem}.first.npz"
         pinned = Turn.from_npz(pin_path) if pin_path.exists() else None
-    text = normalize_protected(unit.tts_text, _normalizer(services.settings))
+    text = normalize_protected(unit.tts_text, _normalizer(services.settings, unit.plain_text))
     asr = bool(services.studio.get("asr_check", True)) and services.checker is not None
     threshold = float(services.studio.get("asr_wer_threshold", 0.12))
 
@@ -1770,7 +1773,7 @@ class CalibratePipeline:
             def clip(c: JobContext, kind=kind, name=name, p=p, t=t, i=i):
                 probe = PROBES[p]
                 text, cues = (probe[0], []) if not kind else _cued_text(kind, name, probe)
-                tts = normalize_protected(render_tts_text(text, cues), _normalizer(self.s.settings))
+                tts = normalize_protected(render_tts_text(text, cues), _normalizer(self.s.settings, text))
                 voice = self.s.voice(voice_id)
                 rt = self.s.runtime
 

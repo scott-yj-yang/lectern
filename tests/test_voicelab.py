@@ -10,6 +10,8 @@ from scipy.io import wavfile
 
 from lectern.voicelab import band_energy_db, exact_wer, measure, median_f0, pitch_band
 
+MANDARIN = ("清晨，山谷里起了薄雾。老人推开木门，看见远处湖面闪着微光。风从松林吹来，带着泥土和雨水清香。小船慢慢靠岸，"
+            "有人轻声问道：“今天天气怎么样？”老人笑了笑，回答说：“雨停了，我们出发吧！”")
 ROOT = Path(__file__).resolve().parents[1]
 PASSAGE = ("In this chapter, we examine how neural circuits transform sensory signals into coordinated movement. "
            "We begin with a simple question: what information does the brain need in order to act?")
@@ -68,3 +70,26 @@ def test_exact_wer_forgives_case_and_punctuation_only():
     assert exact_wer("We begin with a simple question: what?", "we begin with a simple question. What") == 0
     assert exact_wer("the brain", "the train") == 0.5
     assert exact_wer("a b c d", "a b c") == 0.25
+
+
+@pytest.mark.parametrize("cpm, usable", [(150, False), (200, True), (310, False)])
+def test_a_mandarin_take_is_paced_in_characters(cpm, usable):
+    sr = 44100
+    m = measure(tone(180, sr, 75 / cpm * 60), sr, MANDARIN, MANDARIN, language="chinese")
+    assert m["cpm"] == pytest.approx(cpm, abs=1) and "wpm" not in m
+    assert m["wer"] == 0 and m["usable"] is usable
+
+
+def test_a_mandarin_transcript_may_be_traditional_but_not_wrong():
+    """Whisper may answer in traditional characters, with other punctuation or with spaces: the words are the same."""
+    sr = 44100
+    audio = tone(180, sr, 75 / 200 * 60)
+    traditional = ("清晨,山谷裡起了薄霧。老人推開木門,看見遠處湖面閃著微光。風從松林吹來,帶著泥土和雨水清香。 小船慢慢靠岸,"
+                   "有人輕聲問道:「今天天氣怎麼樣?」老人笑了笑,回答說:「雨停了,我們出發吧!」")
+    hong_kong = traditional.replace("裡", "裏").replace("說", "説")
+    for heard in (traditional, hong_kong):
+        m = measure(audio, sr, MANDARIN, heard, language="chinese")
+        assert m["wer"] == 0 and m["usable"], heard
+    for right, wrong in (("霧", "物"), ("湖", "胡"), ("我們", "我")):
+        m = measure(audio, sr, MANDARIN, traditional.replace(right, wrong), language="chinese")
+        assert m["wer"] == pytest.approx(1 / 75, abs=0.001) and not m["usable"], wrong

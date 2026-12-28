@@ -76,3 +76,52 @@ def test_citations_only_when_enabled():
 def test_plain_text_unchanged():
     src = "Reinforcement learning agents explored the environment."
     assert n(src) == src
+
+
+@pytest.mark.parametrize("src, expected", [
+    ("误差±3", "误差正负3"),
+    ("α波", "α波"),
+    ("水温是37°C。", "水温是37摄氏度。"),
+    ("水温是37 °C的时候，也就是37℃。", "水温是37 摄氏度的时候，也就是37摄氏度。"),
+    ("华氏100°F，转动30°。", "华氏100华氏度，转动30度。"),
+    ("每周读10–20小时", "每周读10到20小时"),
+    ("大约占全部的10%–20%，白天气温20°C~25°C", "大约占全部的10%到20%，白天气温20摄氏度到25摄氏度"),
+    ("当5≤x时", "当5小于等于x时"),
+    ("只有当x ≥ 5并且y≠3时", "只有当x 大于等于 5并且y不等于3时"),
+    ("圆周率π≈3.14", "圆周率π约等于3.14"),
+    ("面积＝3×4，再÷2", "面积等于3乘以4，再除以2"),
+    ("当n = 12时，从A→B，趋于∞", "当n 等于 12时，从A到B，趋于无穷大"),
+    ("结果显著（p<0.05）", "结果显著（p小于0.05）"),
+    # a minus is a sign where nothing stands before it, else a subtraction
+    ("气温是−3度", "气温是负3度"),
+    ("夜间最低温度（−3 °C，-5 °C）", "夜间最低温度（负3 摄氏度，负5 摄氏度）"),
+    ("算式5−3和x − 1，利润＝收入−成本", "算式5减3和x 减 1，利润等于收入减成本"),
+    # what has no set reading in the list stays as it is written
+    ("结果大约是3×10^-4，也就是3e-4", "结果大约是3乘以10^-4，也就是3e-4"),
+    ("有的书上写作10⁻⁴或10^−4，面积是5 m²", "有的书上写作10⁻⁴或10^−4，面积是5 m²"),
+    ("神经元间距5 μm，电阻3 kΩ，见图Fig. 3，等等 e.g. 如此", "神经元间距5 μm，电阻3 kΩ，见图Fig. 3，等等 e.g. 如此"),
+    ("歼-20和2019-2020年", "歼-20和2019-2020年"),
+    ("他住在××路", "他住在××路"),
+])
+def test_chinese_text_gets_chinese_readings(src, expected):
+    out = n(src)
+    assert out == expected
+    assert set(re.findall(r"[A-Za-z]", out)) <= set(re.findall(r"[A-Za-z]", src))
+
+
+def test_what_counts_as_chinese_text():
+    """At least half of the reading units (a Han character, or a word) are Han."""
+    assert n("Beijing (北京) rose by 12 ± 3 °C.") == "Beijing (北京) rose by 12 plus or minus 3 degrees Celsius."
+    assert n("误差 ab ±3") == "误差 ab 正负3"                          # 2 of 4
+    assert n("误差 ab cd ±3") == "误差 ab cd plus or minus 3"          # 2 of 5
+    assert n("±3 °C") == "plus or minus 3 degrees Celsius"
+    assert normalize("±3 °C", OPTS, DICT, chinese=True) == "正负3 摄氏度"   # a piece of a Chinese paragraph
+
+
+def test_chinese_readings_follow_the_same_switches():
+    assert n("误差±3°C", math_symbols=False) == "误差±3摄氏度"
+    assert n("误差±3°C", units=False) == "误差正负3°C"
+
+
+def test_the_pronunciation_list_still_applies_to_chinese_text():
+    assert n("我们使用 PyTorch 训练模型") == "我们使用 Pie-Torch 训练模型"

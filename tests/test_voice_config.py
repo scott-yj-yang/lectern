@@ -50,6 +50,17 @@ def test_the_test_config_never_carries_a_local_voice_list(settings):
     assert set(settings.voices) == set(tracked)
 
 
+@pytest.mark.parametrize("vid, today", [
+    ("drama3-narrator", "cbe83a471f6422278f540e8fbbc86d7daa7485b7fa0a80fd36f9237f63b8136b"),
+    ("drama3-2008", "54a5c71ed7d804f1a757dce27775a73d723ed527c52f01029c85b5850a0812d0"),
+])
+def test_an_existing_voice_keeps_its_fingerprint(settings, vid, today):
+    """The values of 2026-12-28. A voice's cached audio is found by its fingerprint: a new one would throw it away."""
+    model = ModelSpec(key="drama3-bf16", engine="drama3", variant="bf16", est_memory_gb=77,
+                      repo="mlx-community/fish-audio-drama-3-bf16", revision="8c5496f9af370bb9342ab98130b27b5389d1b1cb")
+    assert settings.voices[vid].fingerprint(model) == today
+
+
 def test_the_voicedesign_model_is_registered_and_offers_no_voice(settings):
     spec = settings.models[KEY]
     assert (spec.engine, spec.variant) == ("qwen", "voicedesign")
@@ -85,6 +96,8 @@ def test_qwen_design_passes_instruct_and_seeds(monkeypatch):
     audio = eng.design("A short passage to read.", 7, "A calm, mid-pitched voice")
     assert seeds == [7] and len(audio) == 2400
     assert calls == [{"text": "A short passage to read.", "instruct": "A calm, mid-pitched voice", "lang_code": "english"}]
+    eng.design("清晨，山谷里起了薄雾。", 8, "A calm, mid-pitched voice", "chinese")
+    assert calls[1]["lang_code"] == "chinese"
 
 
 def test_qwen_design_needs_instruct(monkeypatch):
@@ -109,6 +122,22 @@ def _drama() -> Drama3Engine:
 def test_drama_design_refuses_instruct():
     with pytest.raises(ValueError, match="description"):
         _drama().design("A short passage to read.", 3, "A calm voice")
+
+
+def test_drama_design_reads_any_language_as_it_is(monkeypatch):
+    """Drama 3 hears the language in the text: it takes no language setting."""
+    _fake_mx(monkeypatch)
+    calls: list = []
+
+    class Model:
+        def generate(self, **kw):
+            calls.append(kw)
+            yield SimpleNamespace(audio=np.zeros(441, dtype=np.float32))
+
+    eng = _drama()
+    eng.model = Model()
+    eng.design("清晨，山谷里起了薄雾。", 3, language="chinese")
+    assert calls == [{"text": "清晨，山谷里起了薄雾。"}]
 
 
 def test_drama_clone_reads_in_a_candidates_voice(monkeypatch, tmp_path):

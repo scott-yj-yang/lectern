@@ -330,14 +330,15 @@ class Runtime:
 
         return self.submit(f"warmup:{voice.id}", run)
 
-    def design_voice(self, key: str, text: str, seed: int, instruct: str | None = None) -> Job:
+    def design_voice(self, key: str, text: str, seed: int, instruct: str | None = None,
+                     language: str = "english") -> Job:
         """A take in a voice the model picks (Drama 3, by seed) or is told (Qwen VoiceDesign, `instruct`), to make a
         new reference voice. Batch work: OpenReader requests always go first."""
         def run():
             engine = self.engine(key)
             if not hasattr(engine, "design"):
                 raise ValueError(f"{key} cannot design voices")
-            return engine.design(text, seed, instruct), engine.sample_rate
+            return engine.design(text, seed, instruct, language), engine.sample_rate
 
         return self.submit(f"design:{key}:{seed}", run, lane="batch", priority=DESIGN_PRIORITY)
 

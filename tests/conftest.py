@@ -51,8 +51,9 @@ class FakeEngine(Engine):
 
     design_calls: list = []
 
-    def design(self, text, seed, instruct=None):
-        FakeEngine.design_calls.append({"model": self.spec.key, "text": text, "seed": seed, "instruct": instruct})
+    def design(self, text, seed, instruct=None, language="english"):
+        FakeEngine.design_calls.append({"model": self.spec.key, "text": text, "seed": seed, "instruct": instruct,
+                                        "language": language})
         return self.synthesize(text, None)
 
     clone_calls: list = []

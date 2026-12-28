@@ -14,3 +14,9 @@ def reading_units(text: str) -> int:
         return len(text.split())
     other, count = HAN.subn(" ", text)
     return count + len(_MIXED_WORD.findall(other))
+
+
+def mostly_chinese(text: str) -> bool:
+    """At least half of the text's reading units are Han characters."""
+    han = len(HAN.findall(text))
+    return han > 0 and 2 * han >= reading_units(text)

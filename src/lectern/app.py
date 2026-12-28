@@ -70,6 +70,7 @@ class DesignRequest(BaseModel):
     seed: int = Field(ge=0, le=2**31 - 1)
     model: str = "drama3-bf16"
     instruct: str | None = Field(default=None, max_length=500)   # Qwen VoiceDesign: the voice, described
+    language: Literal["english", "chinese"] = "english"          # what `text` is in; Drama 3 hears it in the text
 
 
 class RevoiceRequest(BaseModel):
@@ -530,7 +531,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
         """A take in a voice the model picks (Drama 3, by seed, 44.1 kHz) or is told (Qwen VoiceDesign, `instruct`,
         24 kHz), as a WAV, for making new reference voices. Not cached; not usable for reading. Batch work."""
         design_model(body.model, instruct=bool(body.instruct))
-        return await wav_response(runtime.design_voice(body.model, body.text, body.seed, body.instruct))
+        return await wav_response(runtime.design_voice(body.model, body.text, body.seed, body.instruct, body.language))
 
     @app.post("/admin/revoice", dependencies=[Depends(authorize), Depends(local_only)])
     async def revoice(body: RevoiceRequest):

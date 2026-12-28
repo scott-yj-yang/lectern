@@ -32,7 +32,11 @@ Two ways to make a voice, both ending in a 44.1 kHz Drama 3 reference of the nar
   `config/models.toml`) makes the voice at 24 kHz; Drama 3 then reads the passage in that voice at 44.1 kHz (up to
   three tries), and that take is the reference (`--no-revoice` keeps the 24 kHz take).
 
-Every take must transcribe exactly (the Studio's Whisper), read at 120–185 words a minute and not clip; its pitch,
+`--language chinese` makes Mandarin voices: they read `narrator.zh.txt` (an original passage) and their ids start with
+`zh-`, so a seed can be used once per language.
+
+Every take must transcribe exactly (the Studio's Whisper), read at 120–185 words a minute (Mandarin: 160–300 characters;
+simplified or traditional characters both count as exact) and not clip; its pitch,
 pace, level and 12–16 kHz energy are recorded in `candidates/candidates.json`. The tool refuses while the Studio is
 rendering (hold the queue, or wait). Its takes are batch work: they wait for Zotero's requests and the hold-off after
 them, though a take already under way finishes first.

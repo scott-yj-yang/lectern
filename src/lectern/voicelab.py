@@ -1,6 +1,7 @@
 """Measures of a candidate reference voice (spec 2026-12-15-voice-design-design.md): its pitch (median F0), the energy
 it carries at 12-16 kHz (a 24 kHz take has none), its pace and level, and whether it is usable as a reference:
-an exact transcript (WER 0), 120-185 words a minute, no clipping. Pure numpy/scipy: no model, nothing written."""
+an exact transcript (WER 0), 120-185 words a minute (Mandarin: 160-300 characters), no clipping. Pure numpy/scipy: no
+model, nothing written."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from .studio.checks import _words
+from .text_units import reading_units
 
 F0_SR = 16000                 # pitch is tracked at 16 kHz: plenty for 60-400 Hz, and fast
 F0_MIN, F0_MAX = 60.0, 400.0
@@ -17,7 +19,13 @@ FRAME_S, HOP_S = 0.040, 0.010
 YIN_THRESHOLD = 0.15
 VOICED_RANGE_DB = 30.0        # a frame counts only within 30 dB of the loudest frame
 USABLE_WPM = (120, 185)
+USABLE_CPM = (160, 300)       # Mandarin: characters a minute
 NO_ENERGY_DB = -200.0
+
+
+# Whisper may answer a Mandarin take in traditional characters. The Mandarin passage's own characters only
+# (voices/narrator.zh.txt), with the Hong Kong forms: a list for any text would need a dictionary.
+_TRADITIONAL = str.maketrans("裡裏霧開門見遠處閃著風從來帶輕聲問氣麼麽樣說説們發", "里里雾开门见远处闪着风从来带轻声问气么么样说说们发")
 
 
 def _mono(audio: np.ndarray) -> np.ndarray:
@@ -114,11 +122,13 @@ def pitch_band(f0: float | None, low: float = 150.0, high: float = 185.0) -> str
     return "middle" if f0 <= high else "higher"
 
 
-def measure(audio: np.ndarray, sr: int, text: str, transcript: str) -> dict:
-    """Everything the candidates file records about one take, and whether it is usable as a reference."""
+def measure(audio: np.ndarray, sr: int, text: str, transcript: str, language: str = "english") -> dict:
+    """Everything the candidates file records about one take, and whether it is usable as a reference. The pace is
+    `wpm` (words a minute), or `cpm` (characters a minute) for "chinese"."""
+    chinese = language == "chinese"
     a = _mono(audio).astype(np.float32)
     seconds = len(a) / sr if sr else 0.0
-    words = len(text.split())
+    units = reading_units(text) if chinese else len(text.split())
     frame = max(1, int(sr * 0.02))
     frames = len(a) // frame
     if frames:
@@ -127,12 +137,13 @@ def measure(audio: np.ndarray, sr: int, text: str, transcript: str) -> dict:
     else:
         silence = 100.0
     peak = float(np.max(np.abs(a))) if a.size else 0.0
-    wpm = words / seconds * 60 if seconds else 0.0
-    wer = exact_wer(text, transcript)
+    pace = units / seconds * 60 if seconds else 0.0
+    slowest, fastest = USABLE_CPM if chinese else USABLE_WPM
+    wer = exact_wer(text, transcript.translate(_TRADITIONAL) if chinese else transcript)
     f0 = median_f0(a, sr)
     out = {
         "seconds": round(seconds, 2),
-        "wpm": round(wpm),
+        "cpm" if chinese else "wpm": round(pace),
         "rms_dbfs": round(float(20 * np.log10(np.sqrt(np.mean(a**2)) + 1e-10)) if a.size else NO_ENERGY_DB, 1),
         "peak": round(peak, 3),
         "silence_pct": round(silence),
@@ -140,5 +151,5 @@ def measure(audio: np.ndarray, sr: int, text: str, transcript: str) -> dict:
         "f0_hz": round(f0, 1) if f0 is not None else None,
         "hf_12_16_db": round(band_energy_db(a, sr, 12000, 16000), 1),
     }
-    out["usable"] = wer == 0 and USABLE_WPM[0] <= wpm <= USABLE_WPM[1] and peak < 0.999
+    out["usable"] = wer == 0 and slowest <= pace <= fastest and peak < 0.999
     return out

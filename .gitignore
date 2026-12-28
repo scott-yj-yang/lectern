@@ -11,6 +11,7 @@ voices/**
 !voices/README.md
 !voices/narrator.wav
 !voices/narrator.txt
+!voices/narrator.zh.txt
 !voices/drama3-[0-9]*.wav
 !voices/drama3-[0-9]*.txt
 results/*/audio/

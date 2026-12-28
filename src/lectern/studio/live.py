@@ -150,7 +150,8 @@ class LiveReader:
         voice = services.voice(voice_id or self.book_voice(book_id))
         if services.settings.models[voice.model].engine != "drama3":
             raise ValueError(f"Voice '{voice.id}' can't read live: the Studio reads with Drama 3 voices.")
-        spoken = spoken_pieces(piece, _normalizer(services.settings))
+        paragraph = next((p.text for p in section.paragraphs if p.id == paragraph_id), section.spoken_title)
+        spoken = spoken_pieces(piece, _normalizer(services.settings, paragraph))
         audio_cfg = services.settings.audio
         normalized = bool(services.settings.normalization.get("enabled", False))
         key = cache_key("studio-live", LIVE_SCHEMA, self._fingerprint(voice), spoken,

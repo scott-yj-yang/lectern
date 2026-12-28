@@ -117,7 +117,7 @@ class QwenEngine(Engine):
         return audio
 
 
-    def design(self, text: str, seed: int, instruct: str | None = None) -> np.ndarray:
+    def design(self, text: str, seed: int, instruct: str | None = None, language: str = "english") -> np.ndarray:
         """Speech in a voice written as a description (Qwen3-TTS VoiceDesign), at the model's 24 kHz. Used only to
         make new reference voices, which Drama 3 then re-voices at 44.1 kHz; never used for reading."""
         if self.spec.variant != "voicedesign":
@@ -125,7 +125,7 @@ class QwenEngine(Engine):
         if not instruct:
             raise ValueError("a VoiceDesign take needs a description of the voice")
         mx.random.seed(seed)
-        audio = _concat(self.model.generate(text=text, instruct=instruct, lang_code="english"))
+        audio = _concat(self.model.generate(text=text, instruct=instruct, lang_code=language))
         mx.clear_cache()
         return audio
 
@@ -186,11 +186,12 @@ class Drama3Engine(Engine):
                              previous=None, should_stop=lambda: False, max_frames=max_frames,
                              sentence_pause_s=sentence_pause_s, pieces=pieces, **kw)
 
-    def design(self, text: str, seed: int, instruct: str | None = None) -> np.ndarray:
+    def design(self, text: str, seed: int, instruct: str | None = None, language: str = "english") -> np.ndarray:
         """Speech with no reference: Drama 3 picks a voice itself (a different one per
         seed). Used once to create new synthetic reference voices at the codec's full
         44.1 kHz bandwidth; never used for reading (the voice would change per sentence).
-        Drama 3 takes no description of the voice: `instruct` is refused."""
+        Drama 3 takes no description of the voice: `instruct` is refused. It hears the
+        language in the text: `language` changes nothing."""
         if instruct:
             raise ValueError(f"{self.spec.key} takes no description of the voice: it picks one per seed")
         mx.random.seed(seed)

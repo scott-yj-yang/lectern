@@ -146,3 +146,35 @@ def test_chinese_epub_counts_body_without_enabling_copyright(epub_factory):
     path = epub_factory([("版权信息", [text]), ("序言", [text]), ("", [text])])
     book = ingest(path)
     assert [s.include for s in book.sections] == [False, True, True]
+
+
+def test_a_number_cut_off_by_a_cue_is_still_read_in_chinese(studio):
+    """Cues split a paragraph into pieces before its symbols are spelled out: "37°C" alone holds no Han character."""
+    from conftest import FakeEngine
+
+    from .test_pipelines import wait_done
+
+    services, manager, tmp = studio
+    book = book_with(tmp, services.store)
+    p = book.sections[0].paragraphs[0]
+    p.text = "窗外下雨了。" * 30 + "气温是37°C。"
+    services.store.save_book(book)
+    services.llm.chat_json = FakeLLM([{"sentence": 31, "kind": "pause", "phrase": "37"}]).chat_json
+    _take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 1}, {"expressiveness": 60})
+    job = wait_done(manager, job.id)
+    assert job.status == "done", job.message
+    assert "".join(c["text"] for c in FakeEngine.unit_calls).endswith("气温是[pause] 37摄氏度。")
+
+
+def test_a_sentence_read_live_follows_its_paragraph(studio):
+    from lectern.studio.live import LiveReader
+
+    services, _manager, tmp = studio
+    book = book_with(tmp, services.store)
+    chinese, english = book.sections[0].paragraphs
+    chinese.text = "今天外面有多热？37°C。"
+    english.text = "How hot is it today? 37 °C. The sign says 热±3."
+    services.store.save_book(book)
+    live = LiveReader(services, None)
+    assert live.plan(book.id, "s01", chinese.id, 1, 2, None)["spoken"] == ["37摄氏度。"]
+    assert live.plan(book.id, "s01", english.id, 1, 2, None)["spoken"] == ["37 degrees Celsius."]
