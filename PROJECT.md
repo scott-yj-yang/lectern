@@ -129,12 +129,15 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide, voices/{id}
 | `…/Controls/PopoverPress.swift` | a click on the button of an open popover closes it (`MenuField`, `InfoButton`) |
 | `…/Controls/StepField.swift` | − value +, typed or stepped. Pure: `StepFormat` (text and units), `StepScale` (steps, range), `HoldRepeat` (a held button). `TypedNumber.take()` takes the number still being typed when a button is pressed |
 | `…/Controls/DisclosureRow.swift`, `DirectionField.swift` | a row that opens and closes what is under it; the field for a direction |
-| `…/Studio/` | Home, Rendering (queue + status), Library, Chapters, Tune (enriched text, timing), takes library, Render (chapter picker, plan), settings, commands |
+| `…/Studio/` | Home, Rendering (queue + status), Voices, Library, Chapters, Tune (enriched text, timing), takes library, Render (chapter picker, plan), settings, commands |
 | `…/Studio/RenderingView.swift`, `QueueModel.swift` | the Rendering page: now rendering, System (GPU, memory, models), Up Next (reorder, hold), History; queue order, start/finish times, speed |
 | `…/Studio/RenderView.swift`, `RenderSummary.swift` | the Render page: a render under way, or the setup; the bottom right of the setup (`RenderSentence` and `RenderAction` are the pure part) |
 | `…/Studio/ChapterPicker.swift`, `RenderScope.swift`, `ChapterStates.swift`, `ChapterInfoView.swift` | the Render page's *What to render* (still to do / need attention / choose) and chapter list: per-chapter state, search, keyboard; behind a chapter's ⓘ, how it was rendered and why it needs attention |
 | `…/Studio/StyleCard.swift`, `StyleEditor.swift`, `ExpressivenessControl.swift` | how a book will sound: the card (`StyleText` words it), the sheet behind Change… (`StyleDraft` is the copy it works on), the three levels over a fine slider (also in Tune's inspector) |
 | `…/Studio/AddToQueueSheet.swift` | Add to Render Queue: which chapters, and each book's style for these renders |
+| `…/Studio/Voices/VoiceLibrary.swift`, `VoicesModel.swift` | the voices, first what `/studio/voices` answers (`StudioVoice`, `VoiceCandidate`, `VoiceGroups`) and what `AppState` does with them (play, compare, keep, rename, remove, make, defaults); then the pure part of the page: `VoiceText` (its words), `VoiceNames`, `NewVoiceList` (the last batch, the earlier ones, those not usable), `VoiceEstimate`, `VoiceTicks`, `VoiceCompare` |
+| `…/Studio/Voices/VoicesPage.swift`, `VoiceRow.swift`, `CandidateList.swift`, `NewVoicesSheet.swift`, `VoiceMark.swift` | the Voices page; a voice's row and its ⋯; the new voices with the job that makes them; New voices… and the sheet that names one; what stands for a voice where a book has its cover |
+| `…/Studio/Voices/VoiceField.swift`, `LiveVoiceMenu.swift` | the voice menu of Tune, Render and Add to Queue, with `VoiceLanguageNote` and `SampleButton` (▶); the one in the player, for a chapter read live |
 | `…/Studio/LibraryView.swift`, `LibraryModel.swift`, `BookActions.swift` | the Library page (toolbar: search, Grid/List, sort, cover size; the List table of books and books listed from Apple Books with reading status, tags, render status, groups; the action bar), `LibraryModel`'s filters and sort, the book menu shared by Home, sidebar and Library; what the sidebar lists; the playback → Reading rule |
 | `…/Studio/LibraryGridModel.swift`, `LibraryGrid.swift` | the Library's cover grid: `LibraryGridModel` holds the decisions (collection → query and counts, the two shelves and their rows, cover badges, ⌘/⇧ range selection, the arrow keys' moves, ⌘A and Return, the remembered view settings); `LibraryGrid` draws the shelves and cover cards and maps the keys to the model |
 | `…/Studio/LibrarySidebar.swift`, `SidebarFooter.swift` | the sidebar: the list, and under it (never over it) one row: Import book…, the status button (`ServiceSummary` is the pure line; `ServiceDetails` its popover), Settings |
@@ -148,7 +151,7 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide, voices/{id}
 | `…/Studio/ChapterText.swift` | a chapter as the Read page sets it (`ChapterTextColumn`: header, timed paragraphs, sentence selection by click and drag), shared by Read and the passage picker |
 | `…/Studio/PassagePicker.swift`, `PassageSelection.swift`, `BookSearch.swift` | Tune's passage picker (chapters or search on the left, the chapter on the right, Use Passage); whole-sentence selection, selection → `Passage`; search over the whole book in the app |
 | `…/Studio/BookStyle.swift` | each book's own style: what it is worked out from (last render, newest starred take, default voice), what a render of it sends, whether it is known, whether the LLM runs |
-| `…/PreviewData.swift`, `PreviewData+Reader.swift`, `PreviewData+Player.swift` | demo data for `--demo`, previews and snapshots |
+| `…/PreviewData.swift`, `PreviewData+Reader.swift`, `PreviewData+Player.swift`, `PreviewData+Voices.swift` | demo data for `--demo`, previews and snapshots (`Snapshot+Voices.swift`, beside `Snapshot.swift`, draws the voices' pictures) |
 
 Pure logic sits in small types next to the views (e.g. `Timing.swift`, `RenderPlan.swift`,
 `TakesLibrary.swift`, `HomeModel.swift`, `ChapterStates.swift`, `QueueModel.swift`, `LibraryModel.swift`)
@@ -194,7 +197,8 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 - **New `/studio` field or endpoint:** `StudioServices` (+ `api.py` route) → pytest in
   `tests/studio/test_api_studio.py` → Swift model in `Models.swift` (lenient) + `APIClient` method
   → fixture + decoding test → UI → docs. The voices' fixtures are the service's own answers, written and compared by
-  `tests/studio/test_app_fixtures.py`.
+  `tests/studio/test_app_fixtures.py`; `tests/test_docs.py` checks that the guide has every `/studio/voices` route and error
+  code, that this map has the voices' files, and that links between the docs lead somewhere.
 - **New batch operation (CLI + MCP):** a function in `control.py` (stable shape, no book text) → a
   command in `studio_cli.py` (with `--json`) → a tool in `mcp_server.py` (annotations; `confirm` if
   destructive) → tests against `tests/fake_studio.py` → `docs/AGENTS.md`.
@@ -204,5 +208,5 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
   it only if it passes (`config/cues.toml`, report in `results/cues/`).
 - **New screen:** view + pure model type in `LecternKit/Studio/`, demo data in `PreviewData`,
   a shot in `Snapshot.swift`, tests for the model type.
-- **New voice:** `lectern voices design --method drama|qwen …` → `lectern voices page` (listen) →
-  `lectern voices add ID --group …` → `lectern restart` (see `voices/README.md`).
+- **New voice:** the Studio's Voices page (New voices…, listen, Keep…), or `lectern voices design --method drama|qwen …` →
+  `lectern voices page` (listen) → `lectern voices add ID --group …` → `lectern restart` (see `voices/README.md`).

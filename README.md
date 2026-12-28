@@ -129,6 +129,11 @@ This Passage* takes them straight to Tune. One player stays under every page, wi
 
 <p align="center"><img src="docs/images/read-pages.png" width="860" alt="The Read page in Pages: the chapter as two pages side by side, the sentence and word being read highlighted, page numbers under the pages"></p>
 
+**Hear every voice, and make your own.** The **Voices** page plays a sample of each voice in English or
+Mandarin, or two voices in turn saying the same words. Make new ones: let Drama 3 surprise you, or
+describe the voice you want. Listen, keep the ones you like under a name you choose, and they can
+read at once, in Zotero too. Chinese books can have a default voice of their own.
+
 **Use the Studio from another Mac.** Install the same app on a MacBook, choose *Settings › Connection ›
 Another Mac*, enter the Studio's Tailscale address and paste the remote key: browse, read along, tune
 and render there; the books, voices and GPU stay on the Studio. See
@@ -232,6 +237,7 @@ lectern studio jobs | job | queue    what's running and queued, with ETAs; reord
 lectern studio wait | pause | resume | cancel    one job, several, a book's, or --all
 lectern studio outputs | takes | transcripts     where the audiobooks are; export takes and transcripts
 lectern studio align-takes           word timings: takes from before they existed, Chinese takes before 27 Dec 2026
+lectern voices design | list | page | add        make voices from the terminal, listen, keep them
 lectern mcp                          the same, as an MCP server for AI agents
 lectern logs [-f] | doctor | contract-test | token [--show | --rotate]
 ```
@@ -247,6 +253,8 @@ Processes show as **`lectern-service`** (service) and **`Lectern`** (app) in Act
 
 ## Voices
 
+These come with Lectern:
+
 | Voice | Model | Keeps up with playback to | Notes |
 |---|---|---|---|
 | `drama3-narrator` | Drama 3 BF16 | ≈ 1.7× | default (male narrator) |
@@ -255,7 +263,12 @@ Processes show as **`lectern-service`** (service) and **`Lectern`** (app) in Act
 | `drama3-2005` | Drama 3 BF16 | ≈ 1.7× | lighter male |
 | `drama3-narrator-int8` | Drama 3, 8-bit experts | ≈ 1.9–2× | faster listening; swaps in in ~7 s |
 
-All voices are synthetic (designed by Drama 3 itself). Listen: [results/samples/](results/samples/) ·
+All of them are synthetic: the narrator was made from a written description, the others by Drama 3 itself.
+Make more, in English or Mandarin, on the Studio's **Voices** page
+([docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#voices)) or with `lectern voices`
+([voices/README.md](voices/README.md)); what you keep stays on this Mac.
+
+Listen: [results/samples/](results/samples/) ·
 measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MODELS.md](docs/MODELS.md).
 
 ## Memory, priority and restarts
@@ -284,11 +297,12 @@ measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MO
 
 | | |
 |---|---|
-| [AUDIOBOOKS.md](docs/AUDIOBOOKS.md) | the Audiobook Studio: workflow, pauses, word timings, troubleshooting |
+| [AUDIOBOOKS.md](docs/AUDIOBOOKS.md) | the Audiobook Studio: workflow, voices, pauses, word timings, troubleshooting |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | runtime lanes, memory policy, jobs, the Studio pipelines |
 | [DRAMA3-CUES.md](docs/DRAMA3-CUES.md) | Drama 3's cue syntax and what calibration found |
 | [OPENREADER.md](docs/OPENREADER.md) · [TAILSCALE.md](docs/TAILSCALE.md) | Zotero setup, remote access |
 | [MODELS.md](docs/MODELS.md) · [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) · [UNINSTALL.md](docs/UNINSTALL.md) | models, fixes, rollback |
+| [voices/README.md](voices/README.md) | where the voices come from, making more, using your own |
 | [UPGRADING.md](docs/UPGRADING.md) | moving a Mac from the old name to Lectern (`lectern migrate`) |
 | [BACKLOG.md](docs/BACKLOG.md) | features planned for later, and paused work |
 | [PROJECT.md](PROJECT.md) · [CLAUDE.md](CLAUDE.md) | a map of the code, and the rules for working on it |

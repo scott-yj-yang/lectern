@@ -22,8 +22,12 @@ were rejected (two slower than 120 words/min, one with background sound). You ch
 (male, ~127 Hz) and 2005 (male, ~159 Hz). In separate sentence requests their pitch stays within 4–9% of the
 reference. The other candidates stay in `drama3-candidates/` (git-ignored).
 
-## More voices: `lectern voices`
-Two ways to make a voice, both ending in a 44.1 kHz Drama 3 reference of the narrator passage (`narrator.txt`):
+## More voices
+The easy way is the Studio's **Voices** page: *New voices…*, listen, *Keep…*, and the voice can read with no restart
+([docs/AUDIOBOOKS.md](../docs/AUDIOBOOKS.md#voices)). `lectern voices` does the same from a terminal, with seeds you choose, many
+descriptions at once and one page to listen to them all. Both make voices the same way and share `candidates/` and `designed/`.
+
+There are two methods, both ending in a 44.1 kHz Drama 3 reference of the narrator passage (`narrator.txt`):
 
 - **Drama 3 seeds:** `lectern voices design --method drama --count 50 --first-seed 3000`. Drama 3 picks a voice per
   seed.
@@ -33,7 +37,8 @@ Two ways to make a voice, both ending in a 44.1 kHz Drama 3 reference of the nar
   three tries), and that take is the reference (`--no-revoice` keeps the 24 kHz take).
 
 `--language chinese` makes Mandarin voices: they read `narrator.zh.txt` (an original passage) and their ids start with
-`zh-`, so a seed can be used once per language.
+`zh-`, so a seed can be used once per language. They are for Chinese text, where a voice made from English speech may sound
+accented. That a Mandarin one sounds less so is a hypothesis, not a measurement.
 
 Every take must transcribe exactly (the Studio's Whisper), read at 120–185 words a minute (Mandarin: 160–300 characters;
 simplified or traditional characters both count as exact) and not clip; its pitch,
@@ -45,10 +50,10 @@ Then `lectern voices page` writes `candidates/index.html`: the usable takes grou
 higher — only a guide; voice 2005, heard as male, measures about 159 Hz). Keep one with
 `lectern voices add d3012 --group female` (or `male`, `non-binary`; `--label "…"` to name it): its take goes to
 `designed/` and a `[voices.drama3-d3012]` block to `config/voices.local.toml`, which is git-ignored, so new voices stay on
-this Mac. `lectern restart`, and it is in the voice menus. `lectern voices import` brings in the first round's takes (not the ones already kept as voices).
+this Mac. `lectern restart`, and it is in the voice menus and on the Voices page. `lectern voices import` brings in the first round's takes (not the ones already kept as voices).
 
-The running service can also make candidates, as a job that goes before renders, keep one with no restart, and remove a
-voice made here (`/studio/voices`, see docs/AUDIOBOOKS.md): a removed voice's files move to `designed/_removed/`.
+To remove a voice, use its ⋯ on the Voices page: its block leaves `config/voices.local.toml` and its files move to
+`designed/_removed/`.
 
 ## Using your own voice
 The Fish Audio Community License (§IV(b)) forbids imitating an identifiable person without
@@ -56,7 +61,7 @@ consent; your own voice is fine.
 
 1. Record 10–30 s of yourself reading any paragraph, mono, quiet room (44.1 kHz WAV is ideal).
 2. Save it as `voices/me.wav` and the exact words as `voices/me.txt`; `chmod 600 voices/me.*`.
-3. Add a profile to `config/voices.toml`:
+3. Add a profile to `config/voices.local.toml` (git-ignored; make the file if there is none):
    ```toml
    [voices.drama3-me]
    model = "drama3-bf16"
@@ -64,6 +69,8 @@ consent; your own voice is fine.
    ref_audio = "voices/me.wav"
    ref_text_file = "voices/me.txt"
    ```
-4. `lectern restart`. The new id appears in OpenReader's voice list (or add it to the manual list).
+   If you read a Mandarin text, add `language = "chinese"`: the voice is then listed with the Mandarin ones.
+4. `lectern restart`. The new id appears in OpenReader's voice list (or add it to the manual list) and on the Studio's
+   Voices page.
 
 Audio files here are git-ignored and kept private (directory 0700, files 0600).
