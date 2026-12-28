@@ -81,6 +81,24 @@ struct SnapshotRunTests {
         #expect(SnapshotOptions.message(about: ["read-sep-dark"], files: files).hasPrefix("no picture's name begins with read-sep-dark."))
     }
 
+    /// A run on your own books came by the pictures it can draw there. `files` are the demo's: of one that is only in the
+    /// other appearance, nobody knows whether it needs the demo too.
+    @Test func aPictureOnlyTheDemoDrawsIsSaidToNeedIt() {
+        let files = ["picker-dark", "picker-light", "studio-read-sepia-light"]
+        func message(_ unknown: String..., passed: SnapshotOptions.Appearance...) -> String {
+            SnapshotOptions.message(about: unknown, files: files, onOwnData: passed)
+        }
+        #expect(message("picker", passed: .light) == "drawn only with --demo: picker")
+        #expect(message("picker", "read-sepia", passed: .dark, .light) == "drawn only with --demo: picker, read-sepia")
+        #expect(message("picker", "read-sepia", passed: .dark) == """
+            drawn only with --demo: picker
+            drawn only in light, and perhaps only with --demo: read-sepia
+            """)
+        #expect(message("studio-read-sepia-dark", passed: .dark, .light)
+                == "drawn only in light, and perhaps only with --demo: studio-read-sepia-dark")
+        #expect(message("piker", passed: .light).hasPrefix("no picture's name begins with piker."))
+    }
+
     /// The other appearance's names, for that message.
     @Test func theOtherAppearancesNamesComeFromADemoRunThatDrawsNothing() throws {
         let arguments = ["/x/Lectern"] + SnapshotOptions.listing(.light)
