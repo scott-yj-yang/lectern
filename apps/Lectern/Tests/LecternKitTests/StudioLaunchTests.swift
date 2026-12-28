@@ -20,6 +20,14 @@ struct StudioLaunchTests {
         #expect(LaunchIntent.opensStudioAtLaunch(arguments: ["/x/Lectern", "--snapshot", "/tmp/s"]) == false)
     }
 
+    /// `--snapshot --list` walks through every page to print the names: never on the owner's books and service.
+    @Test func listingThePicturesUsesTheDemo() {
+        #expect(LaunchIntent.usesDemoData(arguments: ["/x/Lectern", "--snapshot", "--list"]))
+        #expect(LaunchIntent.usesDemoData(arguments: ["/x/Lectern", "--demo"]))
+        #expect(!LaunchIntent.usesDemoData(arguments: ["/x/Lectern", "--snapshot", "/tmp/s"]))
+        #expect(!LaunchIntent.usesDemoData(arguments: ["/x/Lectern", "--login"]))
+    }
+
     @MainActor
     @Test func reopeningRequestsTheStudio() async {
         let center = NotificationCenter()

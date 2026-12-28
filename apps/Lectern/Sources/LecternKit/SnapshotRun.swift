@@ -2,7 +2,7 @@ import Foundation
 
 /// What a snapshot run draws: `Lectern --demo --snapshot DIR` every picture, dark and light;
 /// `--only read,settings` those whose names begin like this; `--appearance light` one of the two;
-/// `--snapshot --list` prints the names and draws none.
+/// `--demo --snapshot --list` prints the names and draws none.
 public struct SnapshotOptions: Equatable, Sendable {
     public enum Appearance: String, CaseIterable, Sendable { case dark, light }
 
@@ -32,7 +32,7 @@ public struct SnapshotOptions: Equatable, Sendable {
         guard lists || directory != nil else { throw Mistake(message: "--snapshot needs a folder to write to") }
         if arguments.contains("--only") {
             only = (value(of: "--only") ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-            guard !only.isEmpty else { throw Mistake(message: "--only needs names, like --only read,settings (--snapshot --list prints them)") }
+            guard !only.isEmpty else { throw Mistake(message: "--only needs names, like --only read,settings (--demo --snapshot --list prints them)") }
         }
         if arguments.contains("--appearance") {
             guard let one = value(of: "--appearance").flatMap(Appearance.init) else { throw Mistake(message: "--appearance is light or dark") }
@@ -56,9 +56,43 @@ public struct SnapshotOptions: Equatable, Sendable {
         arguments.dropFirst() + ["--appearance", Appearance.light.rawValue, "--half"]
     }
 
-    /// What `--only` asks for that is none of these pictures.
-    public func unknown(among names: [String]) -> [String] {
-        only.filter { beginning in !names.contains { Self.begins($0, with: beginning) } }
+    /// The arguments of a run that gives this appearance's pictures by name and draws none.
+    public static func listing(_ appearance: Appearance) -> [String] {
+        ["--demo", "--snapshot", "--list", "--appearance", appearance.rawValue, "--half"]
+    }
+
+    /// What `--only` asks for that is none of these pictures ("studio-read-light": names with their appearance).
+    public func unknown(among files: [String]) -> [String] {
+        only.filter { beginning in !files.contains { Self.begins($0, with: beginning) } }
+    }
+
+    /// What to say about names that are none of a run's pictures. `files`: all there are, in dark and in light.
+    public static func message(about unknown: [String], files: [String]) -> String {
+        /// The appearance a picture has when it isn't one this run draws, or not the one its name was given.
+        func elsewhere(_ beginning: String) -> Appearance? {
+            let asked = name(of: beginning)
+            let file = files.first { begins($0, with: beginning) }
+                ?? files.first { asked != beginning && [asked, "studio-" + asked].contains(name(of: $0)) }
+            return Appearance.allCases.first { file?.hasSuffix("-" + $0.rawValue) == true }
+        }
+        var lines = Appearance.allCases.compactMap { appearance in
+            let there = unknown.filter { elsewhere($0) == appearance }
+            return there.isEmpty ? nil : "drawn only in \(appearance.rawValue): \(there.joined(separator: ", "))"
+        }
+        let nowhere = unknown.filter { elsewhere($0) == nil }
+        if !nowhere.isEmpty {
+            lines += ["no picture's name begins with \(nowhere.joined(separator: ", ")). There are:"] + names(of: files)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The pictures' names without their appearance, each once.
+    public static func names(of files: [String]) -> [String] {
+        files.map(name).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    private static func name(of file: String) -> String {
+        file.replacing(/-(light|dark)$/, with: "")
     }
 
     /// "read" is enough for "studio-read".
@@ -75,11 +109,13 @@ public struct SnapshotOptions: Equatable, Sendable {
 /// Waiting for a view to stop changing.
 public enum Settling {
     /// Draws every `pause` until every drawing for `quiet` is the same, and gives the last one. A view that keeps moving
-    /// is given as it is after `limit`. The first comes after a `pause` too: a list drawn while it fills makes AppKit
-    /// complain. Nothing moves during a drawing, so a slow one is followed by as long a pause.
+    /// is given as it is after `limit`, and so is one that is still loading, which may look still because it is blank.
+    /// The first comes after a `pause` too: a list drawn while it fills makes AppKit complain. Nothing moves during a
+    /// drawing, so a slow one is followed by as long a pause.
     @MainActor
     public static func drawing<Drawing: Equatable>(within limit: Duration, quiet: Duration, every pause: Duration,
                                                    clock: some Clock<Duration> = ContinuousClock(),
+                                                   isLoading: (Drawing) -> Bool = { _ in false },
                                                    draw: () async -> Drawing) async -> Drawing {
         let start = clock.now
         try? await clock.sleep(for: pause)
@@ -91,7 +127,8 @@ public enum Settling {
             began = clock.now
             let next = await draw()
             took = began.duration(to: clock.now)
-            if next != last { since = clock.now }
+            let loads = isLoading(next)
+            if loads || next != last { since = clock.now }
             last = next
         }
         return last

@@ -60,7 +60,7 @@ private struct LaunchActions: ViewModifier {
             guard !done else { return }
             done = true
             // A Mac with no local service and no saved choice: Settings › Connection first.
-            if !CommandLine.arguments.contains("--demo"), ConnectionSettings.needsSetup(.standard, localTokenExists: FileManager.default.fileExists(atPath: APIClient.defaultTokenURL.path)) {
+            if !LaunchIntent.usesDemoData(arguments: CommandLine.arguments), ConnectionSettings.needsSetup(.standard, localTokenExists: FileManager.default.fileExists(atPath: APIClient.defaultTokenURL.path)) {
                 AppActivation.bringToFront()
                 openSettings()
             }
@@ -78,7 +78,7 @@ private struct LaunchActions: ViewModifier {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let state: AppState = {
-        if CommandLine.arguments.contains("--demo") { return PreviewData.appState(tab: .tune) }
+        if LaunchIntent.usesDemoData(arguments: CommandLine.arguments) { return PreviewData.appState(tab: .tune) }
         // The only place the real offline library and the app's own defaults are named; AppState uses the offline
         // library for a remote connection only, and the defaults to remember the Library's view.
         return AppState(client: ConnectionSettings.load(.standard).client(), remoteKeyStore: .standard,

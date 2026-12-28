@@ -6,7 +6,7 @@ import WebKit
 /// Development aid: `Lectern --snapshot DIR [--demo]` writes PNGs of the menu bar panel, the
 /// sidebar, the inspector and takes library, and the Studio screens (light and dark) by drawing
 /// the app's own views — no screen-recording permission needed — then quits. `--only read,settings`
-/// and `--appearance light` draw some of them, `--snapshot --list` prints their names (`SnapshotOptions`).
+/// and `--appearance light` draw some of them, `--demo --snapshot --list` prints their names (`SnapshotOptions`).
 /// The run passes through every state whatever it draws, so a picture is the same alone as in the full set.
 @MainActor
 enum Snapshot {
@@ -19,19 +19,22 @@ enum Snapshot {
         }
     }()
 
-    /// The names of the pictures come by so far, drawn or not, without their appearance.
-    private static var names: [String] = []
+    /// The names of the pictures come by so far, drawn or not, with their appearance.
+    private static var files: [String] = []
 
     /// Whether this run draws the picture. Ask before any waiting for it.
     static func draws(_ url: URL) -> Bool {
         let file = url.deletingPathExtension().lastPathComponent
-        let name = file.replacing(/-(light|dark)$/, with: "")
-        if !names.contains(name) { names.append(name) }
+        if !files.contains(file) { files.append(file) }
         return options?.draws(file) == true
     }
 
-    private static func fail(_ message: String) -> Never {
+    private static func warn(_ message: String) {
         FileHandle.standardError.write(Data("snapshot: \(message)\n".utf8))
+    }
+
+    private static func fail(_ message: String) -> Never {
+        warn(message)
         exit(1)
     }
 
@@ -95,14 +98,15 @@ enum Snapshot {
             NSApp.terminate(nil)
             return
         }
-        let demo = CommandLine.arguments.contains("--demo")
+        let demo = LaunchIntent.usesDemoData(arguments: CommandLine.arguments)
         if options?.lists == false { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
         // The library shots switch Grid/List: a run on your own data (no --demo) mustn't remember that as your choice.
         state.keepLibraryViewInMemory()
         if !demo { try? await Task.sleep(for: .seconds(5.5)) }  // first status / books
         // Dark and light at once, each in a run of its own that starts from the same state.
         var appearances = options?.appearances ?? []
-        let light = demo && options?.lists == false && appearances.count > 1 ? lightHalf() : nil
+        let light = demo && options?.lists == false && appearances.count > 1
+            ? again(SnapshotOptions.lightHalf(of: CommandLine.arguments)) : nil
         if light != nil { appearances = [.dark] }
         for appearance in appearances.map(\.name) {
             NSApp.appearance = NSAppearance(named: appearance)
@@ -270,26 +274,33 @@ enum Snapshot {
                 }
             }
         }
-        if let light { names += light().filter { !names.contains($0) } }
-        if options?.lists == true || options?.isHalf == true { print(names.joined(separator: "\n")) }
-        let unknown = options?.isHalf == true ? [] : options?.unknown(among: names) ?? []
-        if !unknown.isEmpty {
-            fail("no picture's name begins with \(unknown.joined(separator: ", ")). There are:\n" + names.joined(separator: "\n"))
+        if let light { files += light() }
+        if options?.isHalf == true {
+            print(files.joined(separator: "\n"))
+        } else if let options {
+            if options.lists { print(SnapshotOptions.names(of: files).joined(separator: "\n")) }
+            let unknown = options.unknown(among: files)
+            if !unknown.isEmpty {
+                for other in SnapshotOptions.Appearance.allCases where !options.appearances.contains(other) {
+                    files += again(SnapshotOptions.listing(other))?() ?? []
+                }
+                fail(SnapshotOptions.message(about: unknown, files: files))
+            }
         }
         NSApp.terminate(nil)
     }
 
-    /// This app again, drawing the light pictures: gives the names it came by, once it has ended.
-    private static func lightHalf() -> (() -> [String])? {
+    /// This app again, for the other appearance's pictures or names: gives the names it came by, once it has ended.
+    private static func again(_ arguments: [String]) -> (() -> [String])? {
         let (half, output) = (Process(), Pipe())
         half.executableURL = Bundle.main.executableURL
-        half.arguments = SnapshotOptions.lightHalf(of: CommandLine.arguments)
+        half.arguments = arguments
         half.standardOutput = output
         guard (try? half.run()) != nil else { return nil }
         return {
             let names = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             half.waitUntilExit()
-            if half.terminationStatus != 0 { fail("the light pictures failed") }
+            if half.terminationStatus != 0 { fail("the run for the other appearance failed") }
             return names.split(separator: "\n").map(String.init)
         }
     }
@@ -700,26 +711,33 @@ enum Snapshot {
     /// The window, with its toolbar and title, once it stops changing or after `limit` seconds.
     static func write(_ window: NSWindow, within limit: Double, to url: URL) async {
         let drawing = await settled(window, within: limit)
+        if drawing.isLoading { warn("\(url.lastPathComponent): its page wasn't there after \(limit) s, so it may be blank") }
         try? drawing.pixels?.representation(using: .png, properties: [:])?.write(to: url)
     }
 
     @discardableResult
     private static func settled(_ window: NSWindow, within limit: Double) async -> Drawing {
-        await Settling.drawing(within: .seconds(limit), quiet: .milliseconds(300), every: .milliseconds(50)) { await Drawing(window) }
+        await Settling.drawing(within: .seconds(limit), quiet: .milliseconds(300), every: .milliseconds(50), isLoading: \.isLoading) {
+            await Drawing(window)
+        }
     }
 
     /// A window's pixels, with each web view's own snapshot drawn over its place (a web view draws in
     /// another process, so `cacheDisplay` leaves it blank). Equal when every pixel is.
     private struct Drawing: Equatable {
         var pixels: NSBitmapImageRep?
+        /// Whether a book's page wasn't there yet as the drawing began.
+        var isLoading = false
 
         @MainActor init(_ window: NSWindow) async {
             guard let view = window.contentView?.superview ?? window.contentView else { return }
             view.layoutSubtreeIfNeeded()
+            let pages = Snapshot.webViews(in: view).filter { !$0.isHiddenOrHasHiddenAncestor }
+            isLoading = pages.contains(where: \.isLoadingPage)
             view.display()
             guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
             view.cacheDisplay(in: view.bounds, to: rep)
-            for web in webViews(in: view) where !web.isHiddenOrHasHiddenAncestor {
+            for web in pages {
                 guard let image = try? await web.takeSnapshot(configuration: nil) else { continue }
                 var frame = web.convert(web.bounds, to: view)
                 if view.isFlipped { frame.origin.y = view.bounds.height - frame.maxY }
@@ -738,8 +756,8 @@ enum Snapshot {
         }
     }
 
-    private static func webViews(in view: NSView) -> [WKWebView] {
-        (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap(webViews(in:))
+    private static func webViews(in view: NSView) -> [BookWebView] {
+        (view as? BookWebView).map { [$0] } ?? view.subviews.flatMap(webViews(in:))
     }
 }
 
