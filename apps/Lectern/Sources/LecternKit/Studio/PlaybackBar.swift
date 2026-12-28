@@ -286,15 +286,16 @@ struct PlayButton: View {
             Label {
                 Text(title)
             } icon: {
-                // One image whatever it shows: accessibility makes the button of it, and a new one would lose VoiceOver's place.
+                // One image whatever it shows: accessibility makes the button of it, and a new one, or a second one as
+                // the loading mark is under Reduce Motion, would lose VoiceOver's place.
                 Image(systemName: state == .paused ? "play.fill" : "pause.fill")
                     .foregroundStyle(state == .loading ? .clear : look.cutout)
                     .offset(x: state == .paused ? size / 32 : 0)   // a triangle looks centred a little right
-                    .overlay { if state == .loading { LoadingArc(color: look.cutout) } }
             }
         }
         .buttonStyle(PlayActionStyle(size: size, cutout: look.cutout))
         .help(help ?? (state == .loading ? "Loading… Click to cancel" : title))
+        .overlay { if state == .loading { LoadingArc(color: look.cutout).allowsHitTesting(false).accessibilityHidden(true) } }
     }
 
     private var title: String {

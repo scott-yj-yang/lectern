@@ -11,9 +11,6 @@ struct NowPlayingTests {
 
     // MARK: Helpers
 
-    /// Silence, long enough that nothing ends by itself; encoded once (encoding holds the main actor the suites share).
-    private static let silence = try! m4a(seconds: 10, amplitude: 0)
-
     /// "The Yosemite" (b_off1, s01–s03, all rendered) and another book, which is the selected one.
     private static func books(rendered: [String] = ["s01", "s02", "s03"]) -> [Book] {
         var yosemite = offlineBook(rendered: Dictionary(uniqueKeysWithValues: rendered.map { ($0, "j_1") }))
@@ -44,8 +41,8 @@ struct NowPlayingTests {
     private static func studio(_ sections: [String] = ["s01", "s02", "s03"]) async throws -> StubServer {
         let server = StubServer()
         for sid in sections {
-            await server.on("GET /studio/books/b_off1/sections/\(sid)/reading", json: try readingJSON(sid, "j_1", durationS: 10))
-            await server.on("GET /studio/books/b_off1/chapters/\(sid)/audio", ranged: Self.silence, contentType: "audio/mp4")
+            await server.on("GET /studio/books/b_off1/sections/\(sid)/reading", json: try readingJSON(sid, "j_1", durationS: LongSilence.seconds))
+            await server.on("GET /studio/books/b_off1/chapters/\(sid)/audio", ranged: LongSilence.audio, contentType: "audio/mp4")
         }
         return server
     }
@@ -72,7 +69,7 @@ struct NowPlayingTests {
         if button == "the player" { await state.togglePlayback() } else {
             await state.toggleChapter(bookID: "b_off1", sectionID: "s01", title: "1")
         }
-        #expect(state.player.isPlaying && state.player.currentTime < 5)
+        #expect(state.player.isPlaying && state.player.currentTime < LongSilence.half)
         #expect(state.readerEnded == nil)
         #expect(state.player.item == Self.chapter("s01"))
     }
@@ -224,7 +221,7 @@ struct NowPlayingTests {
     private func gatedTakes(_ gate: RequestGate) async throws -> (AppState, Take, Take) {
         let server = StubServer()
         let (one, two) = (try Self.take("t_1", number: 1), try Self.take("t_2", number: 2))
-        for take in [one, two] { await server.on("GET \(take.audioUrl!)", bytes: Self.silence, contentType: "audio/mp4") }
+        for take in [one, two] { await server.on("GET \(take.audioUrl!)", bytes: LongSilence.audio, contentType: "audio/mp4") }
         await server.on("DELETE /studio/takes/t_1", json: "{}")
         await server.on("DELETE /studio/books/b_off1", json: "{}")
         await server.on("DELETE /studio/books/b_other", json: "{}")
@@ -397,7 +394,7 @@ struct NowPlayingTests {
         let state = Self.state(localClient(StubServer()))
         defer { state.stopPlayback() }
         let file = tempDir().appending(path: "t_4.m4a")
-        try Self.silence.write(to: file)
+        try LongSilence.audio.write(to: file)
         state.audioFiles[take.id] = file
         await state.play(take: take)
         #expect(state.player.isPlaying)
@@ -620,7 +617,7 @@ struct NowPlayingTests {
             await state.playChapter(bookID: "b_off1", sectionID: "s01", title: "1")
         } else {
             let file = tempDir().appending(path: "t_4.m4a")
-            try Self.silence.write(to: file)
+            try LongSilence.audio.write(to: file)
             state.player.load(file: file, item: .take(take.id), title: "Take 4")
         }
         let loaded = state.player.item
@@ -713,12 +710,12 @@ struct NowPlayingTests {
     /// Offline, s01 and s03 stored (s02 not).
     private func offlineWithTwoStored() throws -> AppState {
         let (state, store) = try offlineAppState()
-        try store.write(Self.silence, "chapters/s01.m4a", bookID: "b_off1")
-        try store.write(Self.silence, "chapters/s03.m4a", bookID: "b_off1")
-        try store.write(encoded(offlineReading("s01", jobID: "j_1", durationS: 10)), "chapters/s01.reading.json", bookID: "b_off1")
-        try store.write(encoded(offlineReading("s03", jobID: "j_1", durationS: 10)), "chapters/s03.reading.json", bookID: "b_off1")
+        try store.write(LongSilence.audio, "chapters/s01.m4a", bookID: "b_off1")
+        try store.write(LongSilence.audio, "chapters/s03.m4a", bookID: "b_off1")
+        try store.write(encoded(offlineReading("s01", jobID: "j_1", durationS: LongSilence.seconds)), "chapters/s01.reading.json", bookID: "b_off1")
+        try store.write(encoded(offlineReading("s03", jobID: "j_1", durationS: LongSilence.seconds)), "chapters/s03.reading.json", bookID: "b_off1")
         try store.write(encoded(offlineBook(rendered: ["s01": "j_1", "s02": "j_1", "s03": "j_1"])), "book.json", bookID: "b_off1")
-        let chapter = OfflineChapter(jobId: "j_1", bytes: Int64(Self.silence.count), durationS: 10, timing: .words, downloadedAt: 1)
+        let chapter = OfflineChapter(jobId: "j_1", bytes: Int64(LongSilence.audio.count), durationS: LongSilence.seconds, timing: .words, downloadedAt: 1)
         try store.saveManifest(OfflineManifest(bookId: "b_off1", source: "epub", downloadedAt: 1, pages: [:],
                                                chapters: ["s01": chapter, "s03": chapter]))
         state.setWorkOffline(true)
@@ -816,9 +813,9 @@ struct NowPlayingTests {
     func aClickThatLoadsNothingLeavesTheChapterGoingOn(_ how: String) async throws {
         let server = StubServer()
         for sid in ["s01", "s02"] {
-            await server.on("GET /studio/books/b_off1/sections/\(sid)/reading", json: try readingJSON(sid, "j_1", durationS: 10))
+            await server.on("GET /studio/books/b_off1/sections/\(sid)/reading", json: try readingJSON(sid, "j_1", durationS: LongSilence.seconds))
         }
-        await server.on("GET /studio/books/b_off1/chapters/s01/audio", bytes: Self.silence, contentType: "audio/mp4")
+        await server.on("GET /studio/books/b_off1/chapters/s01/audio", bytes: LongSilence.audio, contentType: "audio/mp4")
         let gate = RequestGate()
         let held = "/studio/books/b_off1/chapters/s02/audio"   // unstubbed: 404
         let state = Self.state(APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: tempDir().appending(path: "api.token"),
@@ -908,11 +905,11 @@ struct NowPlayingTests {
 
     // MARK: Between two chapters
 
-    /// A piece read live that sounds for ten seconds (the fixture's can't be played, so it ends as it comes).
+    /// A piece read live that sounds for ten minutes (the fixture's can't be played, so it ends as it comes).
     private static let soundingPiece = #"""
-        {"paragraph_id": "s01.p001", "format": "m4a", "voice": "drama3-narrator", "duration_s": 10,
+        {"paragraph_id": "s01.p001", "format": "m4a", "voice": "drama3-narrator", "duration_s": \#(LongSilence.seconds),
          "sentences": [{"start": 0, "end": 4, "t0": 0, "t1": 3}, {"start": 5, "end": 9, "t0": 3, "t1": 6},
-                       {"start": 10, "end": 16, "t0": 6, "t1": 9}], "audio": "\#(silence.base64EncodedString())"}
+                       {"start": 10, "end": 16, "t0": 6, "t1": 9}], "audio": "\#(LongSilence.audio.base64EncodedString())"}
         """#
 
     /// Paragraphs of three sentences.
@@ -1028,7 +1025,7 @@ struct NowPlayingTests {
             #expect(await server.calls(pieces) > asked)
             #expect(await eventually { state.player.queuedPieces.first == 0 && !state.player.isStarved })
         } else {
-            #expect(state.player.currentTime < 5)
+            #expect(state.player.currentTime < LongSilence.half)
         }
     }
 
@@ -1046,7 +1043,7 @@ struct NowPlayingTests {
         await gate.open()
         await state.playOrPause()
         #expect(await eventually { state.player.item == item && state.player.isPlaying && !state.player.isStarved })
-        #expect(state.player.currentTime < 5 && state.readerEnded == nil)
+        #expect(state.player.currentTime < LongSilence.half && state.readerEnded == nil)
     }
 
     @Test(arguments: ["live", "rendered"])

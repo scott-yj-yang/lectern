@@ -16,13 +16,18 @@ enum SpaceBar {
     /// (scrolls), text that can be selected but not edited. The sidebar's list has the focus when the window opens.
     @MainActor static func takesForNothing(_ responder: NSResponder?) -> Bool {
         switch responder {
-        case is NSText, is PagedTextCanvas: false   // typing; the Pages reader turns its page
+        // `.textSelection(.enabled)`: on macOS 26 a label under the window's own text view, which can't be edited then; on
+        // later ones a private view of SwiftUI's, which says what it is.
+        case let text as NSText: !text.isEditable
+        case is PagedTextCanvas: false   // turns its page
         case is NSTableView, is WKWebView: true
-        // `.textSelection(.enabled)`: SwiftUI's view for it is private, but says what it is.
         case let view as NSView: view.accessibilityRole() == .staticText
         default: false
         }
     }
+
+    /// Where Space is a space.
+    @MainActor static func isTyping(in responder: NSResponder?) -> Bool { (responder as? NSText)?.isEditable == true }
 
     /// Something over a window that Space is meant for, or that hides what it would do: a sheet, an alert, a popover. A
     /// popover's window is a panel; in full screen the toolbar has a window of its own over it too, a plain one.
@@ -108,7 +113,7 @@ final class SpaceKey: NSResponder {
 
     private func take(_ event: NSEvent, handled: Bool) -> Bool {
         guard let window, SpaceBar.isSpace(event), event.windowNumber == window.windowNumber,
-              SpaceBar.plays(responderIsText: window.firstResponder is NSText, responderHandlesSpace: handled,
+              SpaceBar.plays(responderIsText: SpaceBar.isTyping(in: window.firstResponder), responderHandlesSpace: handled,
                              hasSheet: SpaceBar.isCovered(window), somethingToPlay: canPlay(), modifiers: event.modifierFlags)
         else { return false }
         if !event.isARepeat { play() }   // held down it counts once
