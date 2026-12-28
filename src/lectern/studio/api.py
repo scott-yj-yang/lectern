@@ -219,7 +219,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             next_status = 0.0
             try:
                 while limit is None or sent < limit:
-                    if await request.is_disconnected():
+                    if services.stopping or await request.is_disconnected():
                         break
                     now = time.monotonic()
                     if now >= next_status:

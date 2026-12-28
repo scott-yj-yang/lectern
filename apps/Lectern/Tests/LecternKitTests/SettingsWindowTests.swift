@@ -347,7 +347,7 @@ import Testing
         #expect(await server.requests.count == 8)   // 16 s
     }
 
-    /// The old one is given 30 s to end what it was doing before the new one starts.
+    /// The old one gives what is still open 30 s, audio on its way to Zotero for one, before the new one starts.
     @Test func restartWaitsForTheOldServiceToEnd() async throws {
         let (state, server) = try await stopped(answering: 20)
         #expect(await state.runService(.restart) == nil)
@@ -356,6 +356,41 @@ import Testing
         let (stuck, silent) = try await stopped(answering: nil)
         #expect(await stuck.runService(.restart) == "The service still isn't answering. Its log may say why.")
         #expect(await silent.requests.count == 23)   // 46 s
+    }
+
+    /// The app's own live updates would keep the old service for those 30 s: they end before the command, and start again
+    /// once the wait is over, be the command refused.
+    @Test(arguments: [nil, "Bootstrap failed: 5"])
+    func restartLetsGoOfTheLiveUpdates(_ refusal: String?) async throws {
+        let (state, _) = try await stopped(answering: 2)
+        let opened = Locked(0), open = Locked(0), openThen = Locked(-1)
+        state.liveUpdates = { _ in
+            AsyncStream { updates in
+                opened.withLock { $0 += 1 }
+                open.withLock { $0 += 1 }
+                updates.onTermination = { _ in open.withLock { $0 -= 1 } }
+                updates.yield(.connection(.connecting))
+            }
+        }
+        state.serviceCommand = { _ in
+            openThen.withLock { $0 = open.withLock { $0 } }
+            if let refusal { throw ServiceControlError(message: refusal) }
+            return "restarted"
+        }
+        state.start()
+        #expect(await eventually { state.connection == .connecting })     // it listens
+        #expect(await state.runService(.restart) == refusal)
+        #expect(openThen.withLock { $0 } == 0)
+        #expect(opened.withLock { $0 } == 2 && open.withLock { $0 } == 1)
+        state.stop()
+    }
+
+    @Test func restartStartsNoLiveUpdatesThatWereOff() async throws {
+        let (state, _) = try await stopped(answering: 1)
+        let opened = Locked(0)
+        state.liveUpdates = { _ in opened.withLock { $0 += 1 }; return AsyncStream { $0.finish() } }
+        #expect(await state.runService(.restart) == nil)
+        #expect(opened.withLock { $0 } == 0)
     }
 
     @Test func aRefusedCommandIsSaidAtOnce() async throws {

@@ -2046,13 +2046,17 @@ public final class AppState {
         return await withNote("Saving idle setting…", alerts: alerts) { try await $0.setIdlePolicy(seconds: seconds) }
     }
 
-    /// Runs the command, and waits for the service to answer: 16 s at most after a start, 46 s after a restart, which gives
-    /// the old service 30 s to end what it was doing. Returns why it doesn't run, for the place that asked; what the command
-    /// itself said is the app's alert too.
+    /// Runs the command, and waits for the service to answer: 16 s at most after a start, 46 s after a restart. The old
+    /// service ends once nothing is open any more, or after 30 s. So the live updates, which have no end of their own, stop
+    /// for a restart; audio on its way to Zotero may still take its time. Returns why it doesn't run, for the place that
+    /// asked; what the command itself said is the app's alert too.
     @discardableResult
     public func runService(_ command: ServiceCommand) async -> String? {
         actionNote = command.progressNote
         defer { actionNote = nil }
+        let generation = connectionGeneration, pausesUpdates = command == .restart && streamTask != nil
+        if pausesUpdates { stop() }
+        defer { if pausesUpdates, generation == connectionGeneration { start() } }
         var failure: String?
         do {
             _ = try await serviceCommand(command)
@@ -2061,7 +2065,7 @@ public final class AppState {
             report(error)
             failure = message(error)
         }
-        let generation = connectionGeneration, isAwaited = command != .stop && failure == nil
+        let isAwaited = command != .stop && failure == nil
         for _ in 0..<(isAwaited ? (command == .start ? 8 : 23) : 1) {
             try? await Task.sleep(for: .seconds(command == .stop ? 0.5 : serviceStartTime))
             guard generation == connectionGeneration else { return nil }

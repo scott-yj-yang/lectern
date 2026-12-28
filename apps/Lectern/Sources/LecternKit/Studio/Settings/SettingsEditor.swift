@@ -98,8 +98,13 @@ private extension String {
 
     private var isCurrent: Bool { generation == state.connectionGeneration }
 
-    /// Why a setting's last change wasn't saved: shown in its row until a change of it is.
-    public var errors: [PrefKey: String] { isCurrent ? refused : [:] }
+    /// Why a setting's last change wasn't saved: shown in its row until a change of it is, or until the service turns out
+    /// to hold its value (it was saved, and only the answer got lost).
+    public var errors: [PrefKey: String] {
+        guard isCurrent else { return [:] }
+        guard let saved = state.prefs else { return refused }
+        return refused.filter { asked[$0.key]?.applied(to: saved) != saved }
+    }
 
     /// The settings on their way to the service.
     public var saving: Set<PrefKey> { isCurrent ? Set(sending.keys) : [] }
@@ -125,6 +130,7 @@ private extension String {
     public func change(_ change: PrefChange, after delay: Duration = .zero) {
         startOverIfSwitched()
         let key = change.key
+        if errors[key] == nil { refused[key] = nil }   // the one before was saved after all: its message is over
         asked[key] = change
         if let refusal = state.refusal(of: change) {
             stopDelay(key)

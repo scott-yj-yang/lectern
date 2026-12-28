@@ -150,6 +150,37 @@ import Testing
         #expect(editor.errors.isEmpty)
     }
 
+    /// The connection dropped before the answer came. Read again, the settings say whether the change was saved: then the
+    /// row has nothing left to say (for a switch, trying again would undo it).
+    @Test(arguments: [true, false])
+    func whetherALostAnswerWasSavedShowsOnceTheSettingsAreReadAgain(_ wasSaved: Bool) async throws {
+        let server = try await service(), isLost = Locked(true)
+        try await server.on("GET /studio/settings", fixture: "settings")
+        let s = try state(APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: tempDir().appending(path: "api.token"),
+                                    transport: { request in
+                                        let isPatch = request.httpMethod == "PATCH", drops = isPatch && isLost.withLock { $0 }
+                                        if drops, !wasSaved { throw URLError(.networkConnectionLost) }
+                                        let reply = try await server.handle(request)
+                                        if isPatch { await server.on("GET /studio/settings", json: String(decoding: reply.0, as: UTF8.self)) }
+                                        if drops { throw URLError(.networkConnectionLost) }
+                                        return reply
+                                    }))
+        let editor = SettingsEditor(state: s), why = "The service didn't answer. Try again."
+        editor.change(.asrCheck(false))
+        await editor.flush()
+        #expect(editor.errors == [.asrCheck: why] && editor.shown?.asrCheck == true)
+        await s.refreshPrefs()
+        #expect(editor.shown?.asrCheck == !wasSaved)
+        #expect(editor.errors == (wasSaved ? [:] : [.asrCheck: why]))
+        guard wasSaved else { return }
+
+        isLost.withLock { $0 = false }
+        editor.change(.asrCheck(true))
+        #expect(editor.errors.isEmpty)                                    // the old message doesn't come back meanwhile
+        await editor.flush()
+        #expect(editor.errors.isEmpty && editor.shown?.asrCheck == true)
+    }
+
     @Test(arguments: [(PrefChange.outputDir(""), "Choose a folder."), (.appleBooksDir(" \n"), "Choose a folder."),
                       (.llmModel("  "), "Type the model's name.")])
     func blankTextIsNeverSent(_ change: PrefChange, _ problem: String) async throws {

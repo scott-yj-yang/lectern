@@ -422,7 +422,7 @@ def test_server_main_exits_before_starting_when_blocked(monkeypatch, mac, tmp_pa
     home, _ = mac
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
     monkeypatch.setattr(config, "LOG_DIR", tmp_path / "logs")          # if the guard failed: no real logs,
-    monkeypatch.setattr(uvicorn, "run", lambda *a, **k: pytest.fail("the service started"))   # no server
+    monkeypatch.setattr(uvicorn.Server, "run", lambda *a, **k: pytest.fail("the service started"))   # no server
     with pytest.raises(SystemExit) as e:
         server.main()
     assert "lectern migrate" in str(e.value.code)
