@@ -12,7 +12,7 @@ struct DownloadsSettings: View {
             SettingsRow(title: "Stored on this Mac", error: actions.failure(.removeDownloads) ?? state.downloads?.lastError.map { "Last download: \($0)" }) {
                 SettingsValue(Format.bytes(state.downloadsTotalBytes))
             }
-            SettingsSwitch(title: "Work offline",
+            SettingsSwitch(title: "Work Offline",
                            info: "Stops talking to the Studio and pauses downloads; the books you downloaded still read and play.",
                            isOn: Binding { state.workOffline } set: { state.setWorkOffline($0) })
         }

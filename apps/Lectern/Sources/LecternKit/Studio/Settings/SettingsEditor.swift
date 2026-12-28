@@ -76,7 +76,7 @@ private extension String {
 /// Saves the Settings window's changes, each on its own and as soon as it is made: a refused one says why in its row
 /// and goes back, and the others are untouched. What was changed on one connection never reaches another.
 @MainActor @Observable public final class SettingsEditor {
-    private let state: AppState
+    fileprivate let state: AppState
     /// `AppState.connectionGeneration` the changes below were made on; on another connection they count for nothing.
     private var generation: Int
     /// Made, not sent yet: their delay runs, or an earlier value of the same setting is still on its way.
@@ -99,7 +99,7 @@ private extension String {
     private var isCurrent: Bool { generation == state.connectionGeneration }
 
     /// Why a setting's last change wasn't saved: shown in its row until a change of it is.
-    public var errors: [PrefKey: String] { isCurrent ? refused.filter { state.isStillTrue($0.value) } : [:] }
+    public var errors: [PrefKey: String] { isCurrent ? refused : [:] }
 
     /// The settings on their way to the service.
     public var saving: Set<PrefKey> { isCurrent ? Set(sending.keys) : [] }
@@ -194,12 +194,15 @@ private extension String {
     /// Why the last change wasn't saved, or what is missing from a value that was saved blank.
     func error(_ key: PrefKey) -> String? {
         if let error = editor.errors[key] { return error }
-        return switch key {
+        let missing = switch key {
         case .outputDir: PrefChange.outputDir(prefs.outputDir).problem
         case .appleBooksDir: PrefChange.appleBooksDir(prefs.appleBooksDir).problem
         case .llmModel: PrefChange.llmModel(prefs.llmModel).problem
-        default: nil
+        default: String?.none
         }
+        // The Studio's folders have no Choose… on another Mac.
+        let isElsewhere = editor.state.isRemote && StudioPrefs.localOnlyKeys.contains(key.rawValue)
+        return missing != nil && isElsewhere ? "No folder is chosen. Choose it on the Studio." : missing
     }
 
     /// `delay`: see `SettingsEditor.change(_:after:)`.
@@ -248,11 +251,6 @@ extension AppState {
         guard !isPreview, !isOffline, prefs != nil else { return }
         let known = savedChanges.count
         if let answer = try? await fromService({ try await $0.prefs() }) { takePrefs(answer, knowing: known) }
-    }
-
-    /// Whether a row still has to say this: that the service doesn't answer is over once it does.
-    func isStillTrue(_ failure: String) -> Bool {
-        !(connection.isReachable && failure == ConnectionCopy.unreachable(remote: isRemote))
     }
 
     /// The service's settings, asked for when the first `known` changes were saved: one saved since may be missing from

@@ -2046,8 +2046,9 @@ public final class AppState {
         return await withNote("Saving idle setting…", alerts: alerts) { try await $0.setIdlePolicy(seconds: seconds) }
     }
 
-    /// Runs the command. Started, the service takes some seconds to answer: this waits for it, 16 s at most. Returns why
-    /// it doesn't run, for the place that asked; what the command itself said is the app's alert too.
+    /// Runs the command, and waits for the service to answer: 16 s at most after a start, 46 s after a restart, which gives
+    /// the old service 30 s to end what it was doing. Returns why it doesn't run, for the place that asked; what the command
+    /// itself said is the app's alert too.
     @discardableResult
     public func runService(_ command: ServiceCommand) async -> String? {
         actionNote = command.progressNote
@@ -2061,13 +2062,13 @@ public final class AppState {
             failure = message(error)
         }
         let generation = connectionGeneration, isAwaited = command != .stop && failure == nil
-        for _ in 0..<(isAwaited ? 8 : 1) {
+        for _ in 0..<(isAwaited ? (command == .start ? 8 : 23) : 1) {
             try? await Task.sleep(for: .seconds(command == .stop ? 0.5 : serviceStartTime))
             guard generation == connectionGeneration else { return nil }
             await refreshStatus()
             if serviceUp || connectionProblem != nil { return failure }   // it answers, be it with a refusal
         }
-        return isAwaited ? "The service didn't start. Its log says why." : failure
+        return isAwaited ? "The service still isn't answering. Its log may say why." : failure
     }
 
     @discardableResult
@@ -2098,8 +2099,12 @@ public final class AppState {
     /// What to say in the row that asked, without an alert. That the service doesn't answer is told to the whole app.
     func rowMessage(_ error: any Error) -> String? {
         if error is CancellationError || isPreview { return nil }
-        if case APIClientError.unreachable? = error as? APIClientError { report(error) }
-        return message(error)
+        switch error as? APIClientError {
+        case .unreachable: report(error)
+        case .http(_, ConnectionCopy.studioStopped): break
+        default: return message(error)
+        }
+        return ConnectionCopy.didNotAnswer(remote: isRemote)
     }
 
     func message(_ error: any Error) -> String {

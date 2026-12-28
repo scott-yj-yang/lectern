@@ -30,7 +30,8 @@ extension AppState {
         if prefs != nil { return nil }
         if status.isLegacy {
             return isRemote ? SettingsNotice(text: "The Studio needs Lectern 0.2 before its settings can be changed here.", help: .openConnection)
-                            : SettingsNotice(text: "The settings need Lectern 0.2. Restart the service after updating.", help: .restartService)
+                            : SettingsNotice(text: "The settings need Lectern 0.2. Restart the service after updating.",
+                                             help: canRunService ? .restartService : .openConnection)
         }
         return prefsFailed ? SettingsNotice(text: "The settings couldn't be read.", help: .readAgain)
                            : SettingsNotice(text: "Reading the settings…")
@@ -60,8 +61,8 @@ struct SettingsNoticeView: View {
         switch help {
         case .openConnection: Button("Open Connection") { state.settingsCategory = .connection }
         case .openDownloads: Button("Open Downloads") { state.settingsCategory = .downloads }
-        case .startService: ServiceButton(command: .start, title: "Start the service", failure: $failure)
-        case .restartService: ServiceButton(command: .restart, title: "Restart the service", failure: $failure)
+        case .startService: ServiceButton(command: .start, failure: $failure)
+        case .restartService: ServiceButton(command: .restart, failure: $failure)
         case .readAgain: Button("Try again") { Task { await state.loadStudioData() } }
         }
     }
@@ -70,7 +71,6 @@ struct SettingsNoticeView: View {
 /// Starts or restarts this Mac's service. When that didn't work, the log is one press away.
 struct ServiceButton: View {
     var command: ServiceCommand
-    var title: String
     /// Why it isn't running after that, to be said beside the button.
     @Binding var failure: String?
 
@@ -78,12 +78,13 @@ struct ServiceButton: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button(state.actionNote ?? title) {
+            Button(state.actionNote ?? command.title) {
                 failure = nil
                 Task { failure = await state.runService(command) }
             }
             .disabled(state.actionNote != nil)
-            if failure != nil { Button("Open log") { ServiceControl.openLog() } }
+            if failure != nil { Button("Open Log") { ServiceControl.openLog() } }
         }
+        .fixedSize()   // what stands beside them wraps
     }
 }

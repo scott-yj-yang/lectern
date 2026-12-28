@@ -4,6 +4,15 @@ import Foundation
 public enum ServiceCommand: String, Sendable, CaseIterable {
     case start, stop, restart
 
+    /// What its buttons and menu items say, everywhere.
+    var title: String {
+        switch self {
+        case .start: "Start Service"
+        case .stop: "Stop Service"
+        case .restart: "Restart Service"
+        }
+    }
+
     public var progressNote: String {
         switch self {
         case .start: return "Starting service…"

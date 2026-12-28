@@ -23,9 +23,7 @@ import Observation
     func isRunning(_ action: Action) -> Bool { isCurrent && running[action] != nil }
 
     /// Why it didn't work the last time.
-    func failure(_ action: Action) -> String? {
-        failures[action].flatMap { isCurrent && state.isStillTrue($0) ? $0 : nil }
-    }
+    func failure(_ action: Action) -> String? { isCurrent ? failures[action] : nil }
 
     /// `request` returns why it didn't work. Asked again meanwhile, only the later answer counts.
     func run(_ action: Action, _ request: @escaping @MainActor (AppState) async -> String?) {

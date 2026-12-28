@@ -127,16 +127,27 @@ import Testing
         #expect(await sent(server).count == 1)
     }
 
-    @Test func aServiceThatDoesNotAnswerIsSaidInTheRow() async throws {
-        let server = StubServer(); await server.failAll(URLError(.cannotConnectToHost))
-        let s = try state(localClient(server)), editor = SettingsEditor(state: s)
+    /// The row says it once the service is back, too: that is when it is seen, and the change is lost. So it may not say
+    /// how the service is now.
+    @Test(arguments: [(false, false, "The service didn't answer. Try again."), (true, false, "The Studio didn't answer. Try again."),
+                      (true, true, "The Studio didn't answer. Try again.")])
+    func aChangeLostToAServiceThatDidNotAnswerSaysSo(_ remote: Bool, _ isOnlyStopped: Bool, _ why: String) async throws {
+        let server = StubServer()
+        await server.on(Self.patch, status: 502, json: "")                // Tailscale Serve answers for a stopped service
+        if !isOnlyStopped { await server.failAll(URLError(.cannotConnectToHost)) }
+        let s = try state(remote ? remoteClient(server) : localClient(server)), editor = SettingsEditor(state: s)
         editor.change(.asrCheck(false))
         await editor.flush()
-        #expect(editor.errors == [.asrCheck: ConnectionCopy.unreachable(remote: false)])
+        #expect(editor.errors == [.asrCheck: why])
         #expect(editor.shown?.asrCheck == true && s.alert == nil)
-        #expect(!s.connection.isReachable)                                // the rest of the app knows it too
+        if !isOnlyStopped { #expect(!s.connection.isReachable) }          // the rest of the app knows it too
         s.handle(.event(.status(PreviewData.status)))
-        #expect(editor.errors.isEmpty)                                    // no longer true
+        #expect(editor.errors == [.asrCheck: why])
+        await server.recover()
+        try await server.on(Self.patch, fixture: "settings")
+        editor.change(.asrCheck(false))
+        await editor.flush()
+        #expect(editor.errors.isEmpty)
     }
 
     @Test(arguments: [(PrefChange.outputDir(""), "Choose a folder."), (.appleBooksDir(" \n"), "Choose a folder."),

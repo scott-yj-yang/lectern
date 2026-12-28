@@ -133,6 +133,7 @@ import Testing
         var old = PreviewData.status
         old.service.version = ServiceInfo.legacyVersion
         #expect(notice(status: old) { $0.prefs = nil }?.help == .restartService)
+        #expect(notice(status: old) { $0.prefs = nil; $0.serviceInstalled = false }?.help == .openConnection)
         old.caller = .remote
         #expect(notice(status: old, remote: true) { $0.prefs = nil }?.help == .openConnection)
     }
@@ -211,9 +212,9 @@ import Testing
         let error = await #expect(throws: APIClientError.self) { _ = try await client.status() }
         state.handle(EventStream.update(for: try #require(error)))
         for alert in [why, nil, "Only EPUB and PDF files can be imported."] {   // its banner, closed, then another one
+            state.alert = alert
             #expect(state.connectionLine == ConnectionLine(text: why, kind: .problem))
             #expect(state.settingsNotice == SettingsNotice(text: why, help: .openConnection))
-            state.alert = alert
         }
         state.handle(.event(.status(PreviewData.status)))
         #expect(state.connectionLine.kind == .connected && state.settingsNotice == nil)

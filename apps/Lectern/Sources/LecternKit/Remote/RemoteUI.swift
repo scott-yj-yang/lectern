@@ -34,9 +34,16 @@ public enum ConnectionCopy {
     }
 
     static let notInstalled = "Lectern's service isn't installed on this Mac"
+    static let notInstalledDetail = "Connect to the Mac that runs it, or run “lectern install” in Terminal."
 
     /// The Studio's Mac answers, its service doesn't.
     static let studioStopped = "Lectern isn't running on the Studio. Start it there."
+
+    /// For the row that asked. It stays there until the next try, also once the service is back, so it says what happened
+    /// and not how the service is.
+    static func didNotAnswer(remote: Bool) -> String {
+        "\(remote ? "The Studio" : "The service") didn't answer. Try again."
+    }
 
     public static func unreachable(remote: Bool) -> String {
         remote ? "The Studio isn't answering. Check that it is awake and connected to Tailscale."

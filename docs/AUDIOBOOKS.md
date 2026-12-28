@@ -436,7 +436,7 @@ connection to the Studio.
 - **Update available.** A book or chapter shows **Update available** when the Studio re-rendered a stored chapter
   (another render) or repackaged it (same render, another length). The old copy keeps playing until the new one
   replaces it. Offline nothing shows as stale: the Studio's renders are not known.
-- **Work Offline** (the panel's ••• menu; *Work offline* in Settings › Downloads): the app stops talking to the
+- **Work Offline** (the panel's ••• menu, Settings › Downloads): the app stops talking to the
   Studio, pauses downloads and shows only the downloaded books (the Library's **Downloaded** collection does the same
   while online).
   The app also goes offline by itself when the Studio does not answer. Tune, Render and Rendering say **Needs the
@@ -713,10 +713,12 @@ row goes back to its old value and says why.
 | **Library** | *Audiobooks folder*, *Let other Macs browse this folder* ([Browse on Studio](#browse-on-studio)); for [Apple Books](#books-from-apple-books): *Find books in Apple Books*, *Folder*, *Last scan*, *Removed books* |
 | **Performance** | *Wait before narrating* and *Wait before loading the LLM* ([how long Zotero must be quiet](#zotero-always-goes-first)), *Unload Drama 3 when idle* (also in the menu bar panel) |
 | **Connection** | *This Mac* (*Service address*) or *Another Mac* (*Studio address*, *Remote key*), and the *Status*. Nothing changes until you press *Connect* ([the Studio from another Mac](#using-the-studio-from-another-mac)) |
-| **Downloads** (on another Mac only) | *Stored on this Mac*, *Work offline*, *Remove all downloads…* ([Offline library](#offline-library)) |
+| **Downloads** (on another Mac only) | *Stored on this Mac*, *Work Offline*, *Remove all downloads…* ([Offline library](#offline-library)) |
 
 When the service can't be reached or refuses requests, the first three show only why, and a button that helps (on this
-Mac *Start the service* or *Restart the service*, which wait until it answers); Connection and Downloads still work.
+Mac *Start Service* or *Restart Service*, which wait until it answers); Connection and Downloads still work. The menu bar
+panel, Home and the Studio window have the same *Start Service*. On a Mac where the service was never installed none of
+them offers it: they lead to *Connection settings…*, to use another Mac's.
 
 ## Where things live
 

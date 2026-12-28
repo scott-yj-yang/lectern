@@ -25,11 +25,11 @@ import Testing
         let state = PreviewData.appState(status: nil, connection: .unreachable("down"))
         for category in [SettingsCategory.voice, .library, .performance] {
             let tree = tree(state, category)
-            #expect(await says(tree, "Start the service"), "\(category)")
+            #expect(await tree.find("Start Service") != nil, "\(category)")
         }
         let connection = tree(state, .connection)
         #expect(await connection.find("Connect") != nil)
-        #expect(connection.element("Start") != nil)
+        #expect(connection.element("Start Service") != nil)
     }
 
     private func press(_ element: NSObject?) { _ = element?.perform(NSSelectorFromString("accessibilityPerformPress")) }
@@ -37,13 +37,13 @@ import Testing
     /// Start is this Mac's: under the other Mac's address it would look like the Studio's.
     @Test func startIsOfferedOnlyWithThisMacChosen() async {
         let tree = tree(PreviewData.appState(status: nil, connection: .unreachable("down")), .connection)
-        #expect(await tree.find("Start") != nil)
+        #expect(await tree.find("Start Service") != nil)
         #expect(tree.says("Not running on this Mac"))
         press(tree.element("Another Mac"))
         #expect(await says(tree, "Remote key"))
-        #expect(tree.element("Start") == nil && tree.says("Not running on this Mac"))
+        #expect(tree.element("Start Service") == nil && tree.says("Not running on this Mac"))
         press(tree.element("This Mac"))
-        #expect(await tree.find("Start") != nil)
+        #expect(await tree.find("Start Service") != nil)
     }
 
     /// The first launch on a MacBook.
@@ -54,10 +54,10 @@ import Testing
         #expect(await says(connection, "Lectern's service isn't installed on this Mac"))
         press(connection.element("This Mac"))
         #expect(await says(connection, "Service address"))
-        #expect(!connection.says("installed here") && connection.element("Start") == nil)
+        #expect(!connection.says("installed here") && connection.element("Start Service") == nil)
         let voice = tree(state, .voice)
         #expect(await voice.find("Open Connection") != nil)
-        #expect(voice.element("Start the service") == nil)
+        #expect(voice.element("Start Service") == nil)
     }
 
     @Test func theChosenMacIsStillChosenAfterALookAtAnotherCategory() async {
@@ -135,6 +135,19 @@ import Testing
         #expect(await says(tree, "Choose a folder."))
         state.settingsCategory = .voice
         #expect(await says(tree, "Type the model's name."))
+    }
+
+    /// From another Mac there is no button to choose one with.
+    @Test func aBlankFolderOfTheStudiosIsChosenThere() async {
+        let state = PreviewData.appState(remote: true)
+        state.prefs?.outputDir = ""
+        state.prefs?.appleBooksDir = " "
+        state.prefs?.llmModel = ""
+        let tree = tree(state, .library)
+        #expect(await says(tree, "No folder is chosen. Choose it on the Studio."))
+        #expect(!tree.says("Choose a folder."))
+        state.settingsCategory = .voice
+        #expect(await says(tree, "Type the model's name."))   // this one can be typed here
     }
 
     /// Settings may have been changed on another Mac since they were read.
@@ -248,7 +261,7 @@ import Testing
         #expect(await state.scanAppleBooks()?.isEmpty == false && state.alert == nil)
         #expect(await state.showRemovedListed()?.isEmpty == false && state.alert == nil)
         await server.failAll(URLError(.cannotConnectToHost))
-        #expect(await state.scanAppleBooks() == ConnectionCopy.unreachable(remote: false) && !state.connection.isReachable)
+        #expect(await state.scanAppleBooks() == "The service didn't answer. Try again." && !state.connection.isReachable)
     }
 
     /// The window keeps it, as there is no alert: a look at another category loses neither that a scan runs nor why it failed.
@@ -306,7 +319,7 @@ import Testing
     // MARK: Starting the service
 
     /// An app whose `lectern` command is a stand-in: `answering` looks later the service answers, never with nil.
-    private func stopped(answering: Int?) async throws -> (AppState, StubServer) {
+    private func stopped(answering: Int?) async throws -> (AppState, StubServer) {   // a look is a request
         let server = StubServer()
         try await server.on("GET /studio/status", fixture: "status")
         await server.failAll(URLError(.cannotConnectToHost))
@@ -326,10 +339,23 @@ import Testing
         #expect(await server.requests.count == 4)
     }
 
+    /// It may still be on its way, so nothing says that it failed.
     @Test func aServiceThatNeverAnswersLeadsToItsLog() async throws {
-        let (state, _) = try await stopped(answering: nil)
-        #expect(await state.runService(.start) == "The service didn't start. Its log says why.")
+        let (state, server) = try await stopped(answering: nil)
+        #expect(await state.runService(.start) == "The service still isn't answering. Its log may say why.")
         #expect(state.actionNote == nil)
+        #expect(await server.requests.count == 8)   // 16 s
+    }
+
+    /// The old one is given 30 s to end what it was doing before the new one starts.
+    @Test func restartWaitsForTheOldServiceToEnd() async throws {
+        let (state, server) = try await stopped(answering: 20)
+        #expect(await state.runService(.restart) == nil)
+        #expect(state.serviceUp)
+        #expect(await server.requests.count == 20)
+        let (stuck, silent) = try await stopped(answering: nil)
+        #expect(await stuck.runService(.restart) == "The service still isn't answering. Its log may say why.")
+        #expect(await silent.requests.count == 23)   // 46 s
     }
 
     @Test func aRefusedCommandIsSaidAtOnce() async throws {
@@ -344,8 +370,21 @@ import Testing
         let state = PreviewData.appState()
         state.handle(.problem("Internal server error"))
         let tree = tree(state, .connection)
-        #expect(await tree.find("Restart") != nil)
-        #expect(tree.element("Start") == nil)
+        #expect(await tree.find("Restart Service") != nil)
+        #expect(tree.element("Start Service") == nil)
+    }
+
+    /// Open Log then stands beside it, and the row is full: the status goes on a second line, the button keeps its words.
+    @Test func afterAFailedStartTheButtonIsStillWhole() async {
+        let state = PreviewData.appState(status: nil, connection: .unreachable("down"))
+        state.serviceCommand = { _ in throw ServiceControlError(message: "Bootstrap failed: 5") }
+        state.serviceStartTime = 0.01
+        let tree = tree(state, .connection)
+        func width() -> CGFloat? { tree.controls.first { $0.label == "Start Service" }?.size.width }
+        let button = await tree.find("Start Service"), whole = width()
+        press(button)
+        #expect(await tree.find("Open Log") != nil && tree.says("Bootstrap failed: 5"))
+        #expect(whole != nil && width() == whole)
     }
 
     // MARK: From the keyboard

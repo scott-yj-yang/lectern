@@ -129,21 +129,7 @@ public struct StudioWindow: View {
             case .render: if state.isOffline { NeedsStudioView() } else { RenderView(book: book) }
             }
         } else if !state.serviceUp {
-            let remote = state.isRemote
-            ContentUnavailableView {
-                Label(ConnectionCopy.serviceDownTitle(remote: remote), systemImage: remote ? "network.slash" : "power.circle")
-            } description: {
-                Text(remote ? ConnectionCopy.serviceDownDetail(remote: true, host: state.client.baseURL.host)
-                            : "The Studio talks to the Lectern service on this Mac.")
-            } actions: {
-                if remote {
-                    Button("Retry") { Task { await state.refreshStatus() } }
-                    Button("Work Offline") { state.setWorkOffline(true) }
-                } else {
-                    Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                        .disabled(state.actionNote != nil)
-                }
-            }
+            ServiceDownPage()
         } else if state.status?.isLegacy == true {
             ContentUnavailableView("The Studio needs Lectern 0.2", systemImage: "arrow.triangle.2.circlepath",
                                    description: Text("The running service predates the Audiobook Studio. Update Lectern and restart the service from the menu bar."))

@@ -37,7 +37,7 @@ struct ConnectionSettingsView: View {
     @Bindable var draft: ConnectionDraft
 
     @Environment(AppState.self) private var state
-    /// Why Start didn't start the service.
+    /// Why it doesn't answer after Start Service or Restart Service.
     @State private var serviceFailure: String?
     @FocusState private var focus: Field?
 
@@ -77,7 +77,7 @@ struct ConnectionSettingsView: View {
                         error: command == nil ? nil : serviceFailure) {
                 ConnectionStatus(line: state.connectionLine)
                 if let command {
-                    ServiceButton(command: command, title: command == .start ? "Start" : "Restart", failure: $serviceFailure)
+                    ServiceButton(command: command, failure: $serviceFailure)
                         .buttonStyle(SecondaryActionStyle())
                 }
             }
@@ -126,7 +126,7 @@ private struct ConnectionStatus: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: symbol).foregroundStyle(color).accessibilityHidden(true)
-            Text(line.text).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            Text(line.text).lineLimit(5).fixedSize(horizontal: false, vertical: true)
         }
         .font(.system(size: 13))
         .padding(.vertical, 8)
