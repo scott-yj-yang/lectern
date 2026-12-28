@@ -224,6 +224,7 @@ extension AppState {
             startedPlaying(item, marksReading: marksReading)
             player.seek(to: seconds)
             if autoplay { player.play() }
+            reloadToPlay()
             return
         }
         let title = book(id: document.bookID)?.sections.first { $0.id == document.sectionID }?.shortTitle
@@ -296,27 +297,42 @@ extension AppState {
     /// A chapter re-rendered (or repackaged) while it streamed: its new reading, and the new file from the sentence that
     /// was playing at `seconds` in the old one (`from`: the document that played; default the chapter's reading now).
     /// The old audio sounds on until the reading is here, so what you do meanwhile counts: paused it stays paused, and
-    /// moved it goes on from there. Returns where it goes on from; nil when the chapter no longer plays, or you played
-    /// something else meanwhile.
+    /// moved it goes on from there. Over by then, or with something else on its way, it is left as it is until you play it
+    /// (`reloadToPlay`). Returns where it goes on from; nil when it doesn't.
     @discardableResult
     public func reloadChangedChapter(bookID: String, sectionID: String, at seconds: Double,
                                      from played: ReaderDocument? = nil) async -> Double? {
         let key = Self.readingKey(bookID, sectionID)
-        guard pendingPlayback == nil,   // something else was asked for: it comes instead
-              let old = played ?? readings[key].map({ ReaderDocument(bookID: bookID, reading: $0) }) else { return nil }
-        let (playing, request, jumps) = (player.item, playbackRequest, player.jumps)
+        guard let old = played ?? readings[key].map({ ReaderDocument(bookID: bookID, reading: $0) }) else { return nil }
+        let (playing, jumps) = (player.item, player.jumps)
+        staleRender = (old, isReloading: true)
         readings[key] = nil
         await loadReading(bookID: bookID, sectionID: sectionID)
-        guard player.item == playing, request == playbackRequest, pendingPlayback == nil else { return nil }
+        guard player.item == playing, staleRender != nil else { return nil }   // something else is loaded, or its new render
+        guard pendingPlayback == nil, readerEnded != key else {
+            staleRender?.isReloading = false
+            return nil
+        }
         let place = player.jumps == jumps ? seconds : player.playbackTime()
-        let autoplay = playing == nil || player.isMeantToPlay   // a stream the change cut off wasn't paused
+        let autoplay = playing == nil || player.goesOn
         player.stop()   // so `playReader` loads the new file rather than seeking in the one that failed
-        guard let reading = readings[key], reading.isPlayable else { return nil }
+        guard let reading = readings[key], reading.isPlayable else {
+            if isOffline { alert = Self.notDownloaded }
+            return nil
+        }
         let new = ReaderDocument(bookID: bookID, reading: reading)
         let time = new.resumeTime(after: old, at: place)
         // Following the voice or not, as you were; the same listening, so it marks as it did.
         await playReader(new, at: time, follow: false, autoplay: autoplay, marksReading: playingMarksReading)
         return player.item == new.item ? time : nil
+    }
+
+    /// After Play: a stale chapter whose reload was called off is loaded again, from where it plays.
+    func reloadToPlay() {
+        guard player.isMeantToPlay, let (stale, isReloading) = staleRender, !isReloading, player.item == stale.item else { return }
+        Task.immediate {
+            await reloadChangedChapter(bookID: stale.bookID, sectionID: stale.sectionID, at: player.playbackTime(), from: stale)
+        }
     }
 
     /// Whether a click can play it now.

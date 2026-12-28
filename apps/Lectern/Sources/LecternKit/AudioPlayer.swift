@@ -43,6 +43,15 @@ public final class AudioPlayer {
     /// Play was asked for last, not a pause, and the audio hasn't come to its end. What AVPlayer says of itself comes late
     /// (`tick`), and audio that fails stops without a pause.
     @ObservationIgnored private(set) var isMeantToPlay = false
+    /// Where it was when it was last told to play.
+    @ObservationIgnored private var playedFrom = 0.0
+    /// Meant to play, and not stopped by AVPlayer itself (as when the output device goes): what replaces this audio plays
+    /// on. A rate of 0 is no stop while the clock is still where Play was pressed (AVPlayer says it late), nor when the item
+    /// failed (its watch is over): that one was cut off.
+    var goesOn: Bool {
+        guard isMeantToPlay else { return false }
+        return player.rate != 0 || ranOut || failureWatch == nil || abs(playbackTime() - playedFrom) < 0.1
+    }
     public private(set) var currentTime: Double = 0 { didSet { noticeEnd() } }
     public private(set) var duration: Double = 0 { didSet { noticeEnd() } }
     /// In the last 20 s of a file or stream. It changes only when the answer does, so a view can ask without being drawn
@@ -75,7 +84,8 @@ public final class AudioPlayer {
     /// Live: everything queued has been played; the next piece hasn't come yet.
     public private(set) var isStarved = false
 
-    @ObservationIgnored private let player = AVQueuePlayer()
+    /// (Tests stop it as macOS would, and read its rate.)
+    @ObservationIgnored let player = AVQueuePlayer()
     /// A stream's resource loader: its asset holds it weakly, so it is kept here until `stop()` or the next load.
     @ObservationIgnored private var streamLoader: AnyObject?
     /// Watches the loaded take or chapter for a failure (until `stop()` or the next load).
@@ -135,7 +145,7 @@ public final class AudioPlayer {
         title = take.displayName
         duration = take.durationS ?? 0
         currentTime = time
-        isPlaying = playing
+        (isPlaying, isMeantToPlay) = (playing, playing)
         waveform = (0..<96).map { i in
             let x = Double(i)
             return Float(0.35 + 0.45 * abs(sin(x * 0.37) * cos(x * 0.11)) + 0.15 * abs(sin(x * 1.7)))
@@ -153,7 +163,7 @@ public final class AudioPlayer {
         self.title = title
         self.duration = duration
         currentTime = time
-        isPlaying = playing
+        (isPlaying, isMeantToPlay) = (playing, playing)
         waveform = []
         previewPiece = piece
         self.piece = piece
@@ -215,6 +225,7 @@ public final class AudioPlayer {
         }
         guard player.currentItem != nil else { return }
         if isAtEnd(currentTime) { seek(to: 0) }
+        playedFrom = playbackTime()
         player.playImmediately(atRate: rate)
         (isPlaying, isMeantToPlay) = (true, true)
     }
@@ -311,6 +322,7 @@ public final class AudioPlayer {
         if seekTarget == nil { currentTime = seconds }  // mid-seek the clock still reads the old time
         // Paused while it starts, AVPlayer goes back to its rate for a moment: only what is meant to play does.
         isPlaying = isMeantToPlay && (rate != 0 || ranOut)   // run out under the thumb it goes on when the thumb moves back
+        if isPlaying, rate != 0, rate != self.rate { player.rate = self.rate }   // chosen while it still said it was paused
     }
 
     /// The clock stood still while the audio waited, so whoever counted on is ahead of it.
@@ -465,6 +477,7 @@ public final class AudioPlayer {
 
     func didEnd() {
         guard isMeantToPlay else { return }   // paused in its last moment: the news comes after
+        if player.currentTime().seconds < duration - 1 { return playOn() }   // and so it does when it was played again
         currentTime = duration
         if isHeld {
             ranOut = true

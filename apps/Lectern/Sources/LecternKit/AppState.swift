@@ -252,7 +252,10 @@ public final class AppState {
     @ObservationIgnored var readerMarksReading = true
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
     /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking.
-    @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio)?
+    @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio)? { didSet { staleRender = nil } }
+    /// The chapter loaded, once the Studio was seen to have another render of it: a stream then has no more than its buffer.
+    /// Its reload is on its way, or was called off and comes when it is to play again (`reloadToPlay`).
+    @ObservationIgnored var staleRender: (document: ReaderDocument, isReloading: Bool)?
     /// At a chapter's end, go on into the next one (the reader's ⋯ menu; saved in `readerMemory`).
     public internal(set) var readerContinues = true
     /// The chapter ("book/section") that played to its end, until another one starts or it plays again: Play starts it
