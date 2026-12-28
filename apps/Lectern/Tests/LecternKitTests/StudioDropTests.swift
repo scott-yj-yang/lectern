@@ -45,18 +45,20 @@ private let fileTypes: Set<NSPasteboard.PasteboardType> = [.fileURL, .URL, .init
         #expect(hosted.views(NSView.self).flatMap(\.registeredDraggedTypes).isEmpty)
     }
 
-    @Test func theDirectionFieldTakesTextButNoFiles() async throws {
+    /// Once it has settled: a text view that is there from the start registers its file types again half a second after
+    /// it appears, so nothing earlier than that counts.
+    @Test func theDirectionBoxTakesNoFilesAtRest() async throws {
         let hosted = Hosted(InspectorView(book: PreviewData.book).environment(PreviewData.appState()))
-        let field = try #require(await hosted.first(NSTextView.self))
-        #expect(await eventually { !field.registeredDraggedTypes.isEmpty })
-        #expect(await eventually(within: 5) { field.registeredDraggedTypes == [.string] })
-        #expect(fileTypes.isDisjoint(with: field.registeredDraggedTypes))
-        // It does not last: AppKit registers the file types again (measured 0.5 s after the field appears, with no layout
-        // after it to ask the probe again).
-        withKnownIssue("The Direction field takes files again once AppKit re-registers it") {
-            field.updateDragTypeRegistration()
-            #expect(field.registeredDraggedTypes == [.string])
-        }
+        func taking() -> [NSView] { hosted.views(NSView.self).filter { !fileTypes.isDisjoint(with: $0.registeredDraggedTypes) } }
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(taking().isEmpty)
+        // And again once it has had the focus and lost it.
+        let field = try #require(hosted.views(NSTextField.self).first { $0.acceptsFirstResponder })
+        try #require(hosted.window.makeFirstResponder(field))
+        try await Task.sleep(for: .milliseconds(100))
+        hosted.window.makeFirstResponder(nil)
+        try await Task.sleep(for: .milliseconds(1500))
+        #expect(taking().isEmpty)
     }
 }
 
@@ -232,85 +234,5 @@ private final class Drag: NSObject, NSDraggingInfo {
         s.books = []
         #expect(try await offers(NoBooksView(importAction: {}), "Import…", s).enabled)
         #expect(try await offers(ImportToolbarButton(state: s, action: {}), "Import", s).enabled)
-    }
-}
-
-/// Counts how often its subviews are read: once for every visit of a search.
-private final class CountedView: NSView {
-    @MainActor static var reads = 0
-    override var subviews: [NSView] {
-        get {
-            Self.reads += 1
-            return super.subviews
-        }
-        set { super.subviews = newValue }
-    }
-}
-
-/// The search for the Direction field's text view runs on the main thread, in a hierarchy as deep as a window's.
-@Suite @MainActor struct TextViewSearchTests {
-    private static let depth = 16
-    private static let frame = NSRect(x: 0, y: 0, width: 100, height: 100)
-
-    /// A chain of views, the first the outermost.
-    private func chain() -> [NSView] {
-        let views = (0..<Self.depth).map { _ in CountedView(frame: Self.frame) }
-        for (outer, inner) in zip(views, views.dropFirst()) { outer.addSubview(inner) }
-        return views
-    }
-
-    private func search(_ probe: TextDropsOnly.Probe) -> (found: NSTextView?, reads: Int) {
-        CountedView.reads = 0
-        let found = probe.textView()
-        return (found, CountedView.reads)
-    }
-
-    @Test func aTextViewFarDownIsFoundVisitingEachViewOnce() {
-        let views = chain()
-        let text = NSTextView(frame: Self.frame)
-        views.last!.addSubview(text)
-        let probe = TextDropsOnly.Probe(frame: Self.frame)
-        views.first!.addSubview(probe)
-        let result = search(probe)
-        #expect(result.found === text)
-        #expect(result.reads <= Self.depth)
-    }
-
-    /// The probe sits deep and the text view hangs off the root: what was searched one level lower isn't searched again.
-    @Test func walkingOutwardsSearchesNothingTwice() {
-        let views = chain()
-        let probe = TextDropsOnly.Probe(frame: Self.frame)
-        views.last!.addSubview(probe)
-        let text = NSTextView(frame: Self.frame)
-        views.first!.addSubview(text)
-        let result = search(probe)
-        #expect(result.found === text)
-        #expect(result.reads <= Self.depth)
-    }
-
-    /// Every layout and SwiftUI update asks again.
-    @Test func onceTheTextViewTakesTextAloneNothingIsSearchedAgain() async {
-        let window = CoverableWindow.make()
-        let root = NSView(frame: Self.frame)
-        window.contentView = root
-        let text = NSTextView(frame: Self.frame)
-        let probe = TextDropsOnly.Probe(frame: Self.frame)
-        root.addSubview(text)
-        root.addSubview(probe)
-        probe.apply()
-        #expect(await eventually(within: 5) { text.registeredDraggedTypes == [.string] })
-        let searches = probe.searches
-        for _ in 0..<20 { probe.apply() }
-        try? await Task.sleep(for: .milliseconds(100))
-        #expect(probe.searches == searches)
-    }
-
-    @Test func noTextViewAnywhere() {
-        let views = chain()
-        let probe = TextDropsOnly.Probe(frame: Self.frame)
-        views.last!.addSubview(probe)
-        let result = search(probe)
-        #expect(result.found == nil)
-        #expect(result.reads <= Self.depth)
     }
 }

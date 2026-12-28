@@ -98,65 +98,6 @@ extension View {
     func queueDrop(_ state: AppState, id: String, before: String?, showsLine: Binding<Bool>) -> some View {
         modifier(StudioDrop(state: state, id: "queue-\(id)", queue: .init(before: before, showsLine: showsLine)))
     }
-
-    /// For a text view inside a page: AppKit gives a drag to the deepest view registered for it, and a text view takes
-    /// files to paste their paths. This one keeps taking text.
-    func takesNoFileDrops() -> some View {
-        background(TextDropsOnly())
-    }
-}
-
-/// Behind a `TextEditor`: registers the text view over it for text alone.
-struct TextDropsOnly: NSViewRepresentable {
-    final class Probe: NSView {
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func layout() {
-            super.layout()
-            apply()
-        }
-
-        /// The text view already seen to: asked again at every layout, `apply` then costs one comparison.
-        private weak var settled: NSTextView?
-        private(set) var searches = 0
-
-        private var isSettled: Bool {
-            guard let settled, settled.window === window else { return false }
-            return settled.registeredDraggedTypes == [.string]
-        }
-
-        /// After this turn of the loop, when the text view is there and has registered.
-        func apply() {
-            if isSettled { return }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.isSettled, let text = self.textView() else { return }
-                text.unregisterDraggedTypes()
-                text.registerForDraggedTypes([.string])
-                self.settled = text
-            }
-        }
-
-        /// The nearest text view this one lies over. Each view is visited once: under the superview first, then under
-        /// each view further out, leaving out what was just searched. (A recursive search in a lazy chain doubles its
-        /// work at every level, and froze the app for minutes.)
-        func textView() -> NSTextView? {
-            searches += 1
-            let frame = convert(bounds, to: nil)
-            var searched: NSView = self
-            while let outer = searched.superview {
-                var left = [outer]
-                while let view = left.popLast() {
-                    if let text = view as? NSTextView, text.convert(text.bounds, to: nil).intersects(frame) { return text }
-                    left += view.subviews.reversed().filter { $0 !== searched }
-                }
-                searched = outer
-            }
-            return nil
-        }
-    }
-
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) { view.apply() }
 }
 
 /// Over the pages while books are dragged over the window. It lets the drop through to what is under it.

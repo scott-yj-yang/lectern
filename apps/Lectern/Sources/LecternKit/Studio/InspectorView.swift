@@ -172,21 +172,7 @@ struct StyleControls: View {
             }
             VStack(alignment: .leading, spacing: 5) {
                 InspectorLabel("Your direction")
-                TextEditor(text: $settings.direction)
-                    .takesNoFileDrops()
-                    .font(.system(size: 12.5))
-                    .scrollContentBackground(.hidden)
-                    .padding(5)
-                    .frame(minHeight: 70, maxHeight: 110)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.06)))
-                    .overlay(alignment: .topLeading) {
-                        if settings.direction.isEmpty {
-                            Text("e.g. Calm and unhurried, like a ranger telling a story by the fire.")
-                                .font(.system(size: 12.5)).foregroundStyle(.tertiary)
-                                .padding(.horizontal, 10).padding(.vertical, 5)
-                                .allowsHitTesting(false)
-                        }
-                    }
+                DirectionField(text: $settings.direction)
                 Text("Plain English; the LLM follows it along with the slider.")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
             }
