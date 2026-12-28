@@ -130,9 +130,9 @@ public final class AppState {
     private var customStyles: [String: StyleSettings] = [:]
     /// The jobs have been read from this service (a style depends on the renders among them).
     public internal(set) var jobsLoaded = false
-    /// Failed reads a style waits for, shown until one works or the connection comes back.
-    var takesFailed: Set<String> = []
-    private var jobsFailed = false
+    enum StyleRead: Hashable { case jobs, takes(String) }
+    /// Failed reads a style waits for, and what each said last: shown until one works or the connection comes back.
+    var failedReads: [StyleRead: String] = [:]
     private var prefsFailed = false
     /// What to read again with each status; unlike the marks, kept until it is read.
     private var takesToRetry: Set<String> = []
@@ -146,10 +146,10 @@ public final class AppState {
     public var renderSelections: [String: SectionSelection] = [:]
     /// Per book: what its Render tab shows (`.automatic` when not set).
     public var renderPages: [String: RenderPage] = [:]
-    /// The Render page: books where "Choose chapters" is on (picked, or a box ticked), the list's
-    /// search, and whether the sections left out on Chapters are shown.
+    /// The Render page: books where "Choose chapters" is on (picked, or a box ticked), what each book's list is
+    /// searched for, and whether the sections left out on Chapters are shown.
     public var renderChoosing: Set<String> = []
-    public var chapterSearch = ""
+    var chapterSearches: [String: String] = [:]
     public var renderLeftOutExpanded = false
 
     // Queue
@@ -325,6 +325,8 @@ public final class AppState {
     /// The live updates `start()` listens to: the service's events (tests give a stream that touches no network).
     @ObservationIgnored var liveUpdates: (APIClient) -> AsyncStream<StreamUpdate> = { EventStream(client: $0).updates() }
     @ObservationIgnored var loadedStudioData = false
+    /// How often that was undone: a load that began before the last time may have missed something.
+    @ObservationIgnored private var studioDataLosses = 0
     @ObservationIgnored var studioDataTask: Task<Void, Never>?
     @ObservationIgnored var takesRetryTask: Task<Void, Never>?
     /// Takes' audio downloaded to temp files, by take id.
@@ -433,8 +435,7 @@ public final class AppState {
         customStyles = [:]
         styleEdit = nil
         jobsLoaded = false
-        takesFailed = []
-        jobsFailed = false
+        failedReads = [:]
         prefsFailed = false
         takesToRetry = []
         jobsToRetry = false
@@ -444,6 +445,7 @@ public final class AppState {
         renderSelections = [:]
         renderPages = [:]
         renderChoosing = []
+        chapterSearches = [:]
 
         jobs = [:]
         queue = nil
@@ -538,15 +540,14 @@ public final class AppState {
         switch update {
         case .connection(let state):
             if case .unreachable = connection, state.isReachable {
-                takesFailed = []
-                jobsFailed = false
+                failedReads = [:]
                 prefsFailed = false
             }
             connection = state
             if case .unreachable = state {
                 status = nil
                 statusGPU.update(nil)
-                loadedStudioData = false  // reload books and jobs once it is back
+                forgetStudioData()        // reload books and jobs once it is back
             }
             if isOffline, !offlineShown {
                 enterOffline()            // a remote app without its Studio: the stored books
@@ -562,7 +563,7 @@ public final class AppState {
         case .event(.status(let s)):
             if case .unreachable = connection { handle(.connection(.polling)) }   // it answered
             if !isOffline { downloads?.retryStalled() }   // the stream may stay up while one download request failed
-            if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { loadedStudioData = false }  // restarted
+            if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { forgetStudioData() }  // restarted
             status = s
             statusGPU.update(s.gpuPercent)
             if let job = s.job { merge(job) }
@@ -571,16 +572,25 @@ public final class AppState {
                 // Retried on every status until it succeeds (the service may still be starting). With the library
                 // read, only the jobs and settings are asked for again.
                 studioDataTask = Task {
-                    var loaded = loadedStudioData
-                    if loaded { await loadJobsAndPrefs() } else { loaded = await loadStudioData() }
+                    let losses = studioDataLosses
+                    if loadedStudioData {
+                        await loadJobsAndPrefs()
+                    } else if await loadStudioData(), losses == studioDataLosses, !Task.isCancelled {
+                        loadedStudioData = true   // a connection lost on the way may have cost the palette or the voices
+                    }
                     guard !Task.isCancelled else { return }   // `adopt` moved on to another service
-                    loadedStudioData = loaded
                     studioDataTask = nil
                 }
             }
         case .event(.job(let job)):
             merge(job)
         }
+    }
+
+    /// Everything is read again with the next status, whatever a load under way brings.
+    private func forgetStudioData() {
+        loadedStudioData = false
+        studioDataLosses += 1
     }
 
     public func merge(_ job: JobSummary) {
@@ -669,20 +679,21 @@ public final class AppState {
             // cancelled or re-saved while the app wasn't listening).
             for job in list where !deletedJobs.contains(job.id) { jobs[job.id] = job }
             jobsLoaded = true
-            jobsFailed = false
+            failedReads[.jobs] = nil
             jobsToRetry = false
         } catch {
             guard generation == connectionGeneration, !Task.isCancelled else { return }
-            let first = !jobsFailed
-            jobsFailed = true
             jobsToRetry = true
-            reportRead(error, first: first)
+            reportRead(error, of: .jobs)
         }
     }
 
-    /// A read that goes on being retried says what is wrong once. An unreachable service is always passed on.
-    private func reportRead(_ error: any Error, first: Bool) {
-        if case APIClientError.unreachable? = error as? APIClientError { report(error) } else if first { report(error) }
+    /// A read that goes on being retried says what is wrong once, and again when it is something else. An unreachable
+    /// service is always passed on.
+    private func reportRead(_ error: any Error, of read: StyleRead) {
+        let why = message(error)
+        let isNew = failedReads.updateValue(why, forKey: read) != why
+        if case APIClientError.unreachable? = error as? APIClientError { report(error) } else if isNew { report(error) }
     }
 
     public func refreshStatus() async {
@@ -1245,11 +1256,12 @@ public final class AppState {
             books.removeAll { $0.id == id }
             takes[id] = nil
             renderSelections[id] = nil
+            chapterSearches[id] = nil
             tuneDrafts[id] = nil
             bookStyles[id] = nil
             customStyles[id] = nil
             if styleEdit?.bookID == id { styleEdit = nil }
-            takesFailed.remove(id)
+            failedReads[.takes(id)] = nil
             takesToRetry.remove(id)
             deletedJobs.formUnion(jobs.values.filter { $0.bookId == id }.map(\.id))
             deletedJobs.formUnion(queue?.jobs.filter { $0.job.bookId == id }.map(\.id) ?? [])
@@ -1341,7 +1353,7 @@ public final class AppState {
         do {
             let list = try await fromService { try await $0.takes(bookID: bookID) }.sorted { $0.number > $1.number }
             takes[bookID] = list
-            takesFailed.remove(bookID)
+            failedReads[.takes(bookID)] = nil
             takesToRetry.remove(bookID)
             if bookID == selectedBookID {
                 if selectedTakeID == nil { selectedTakeID = list.first { $0.isPlayable }?.id }
@@ -1353,7 +1365,7 @@ public final class AppState {
         } catch {
             guard !Task.isCancelled else { return }
             takesToRetry.insert(bookID)
-            reportRead(error, first: takesFailed.insert(bookID).inserted)
+            reportRead(error, of: .takes(bookID))
         }
     }
 
@@ -1562,7 +1574,7 @@ public final class AppState {
         return BookStyleState(bookID: bookID, style: style, takes: takes(for: bookID),
                               isKnown: isKnown(bookID, style: style, initial: initial),
                               custom: BookStyle.customSettings(kept: customStyles[bookID], initial: initial, current: style),
-                              failure: styleFailure(bookID))
+                              kept: customStyles[bookID], failure: styleFailure(bookID))
     }
 
     /// Your own settings are also what Custom comes back to once the style is a take's.
@@ -1571,10 +1583,16 @@ public final class AppState {
         if style.source == .custom { customStyles[bookID] = style.settings }
     }
 
+    /// What the style editor hands back. What was set under Custom is kept also when a take is used after it.
+    func use(_ draft: StyleDraft, bookID: String) {
+        if let typed = draft.typed { customStyles[bookID] = typed }
+        if let new = draft.result(takes: takes(for: bookID)) { setBookStyle(new, bookID: bookID) }
+    }
+
     /// Something an unknown style waits for couldn't be read.
     func styleFailure(_ bookID: String) -> StyleFailure? {
         if prefs == nil && prefsFailed { return .settings }
-        return jobsFailed || takesFailed.contains(bookID) ? .style : nil
+        return failedReads[.jobs] ?? failedReads[.takes(bookID)] == nil ? nil : .style
     }
 
     /// The Studio's default style, for you to choose instead of waiting for the book's. It needs the settings' voice.
@@ -1611,9 +1629,10 @@ public final class AppState {
 
     // MARK: - Playback
 
-    public func play(take: Take, at seconds: Double = 0, autoplay: Bool = true) async {
+    /// `selects`: the take is also the one Tune shows, with its passage; not where one only listens (Render, Add to Queue).
+    public func play(take: Take, at seconds: Double = 0, autoplay: Bool = true, selects: Bool = true) async {
         guard let path = take.audioUrl else { return }
-        selectTake(take)
+        if selects { selectTake(take) }
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
         if isPreview {
@@ -1716,6 +1735,7 @@ public final class AppState {
 
     /// The render whose progress the Render tab shows (nil: the setup page).
     public func renderProgressJob(bookID: String) -> JobSummary? {
+        guard styleEdit?.bookID != bookID else { return nil }   // the setup page has the style editor open
         switch renderPage(bookID: bookID) {
         case .automatic:
             guard let job = renderJob(bookID: bookID), job.status.isActive else { return nil }

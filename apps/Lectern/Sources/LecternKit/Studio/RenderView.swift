@@ -50,9 +50,8 @@ private struct RenderSetup: View {
         }
         .sheet(item: $state.styleEdit) { edit in
             if let book = state.book(id: edit.bookID) {
-                let style = state.styleState(book.id)
-                StyleEditor(book: book, draft: StyleDraft(style: style.style, custom: style.custom, choosingVoice: edit.choosingVoice)) { draft, _ in
-                    if let new = draft.result(takes: state.takes(for: book.id)) { state.setBookStyle(new, bookID: book.id) }
+                StyleEditor(book: book, draft: StyleDraft(state.styleState(book.id), choosingVoice: edit.choosingVoice)) { draft, _ in
+                    state.use(draft, bookID: book.id)
                 }
             }
         }

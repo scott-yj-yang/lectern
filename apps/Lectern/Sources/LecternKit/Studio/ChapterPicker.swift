@@ -34,13 +34,13 @@ struct ChapterPicker: View {
                     .padding(.bottom, 10)
             }
             Divider()
-            chapterList(model.list(search: state.chapterSearch), selection: selection)
+            chapterList(model.list(search: chapterSearch), selection: selection)
         }
-        .onChange(of: book.id) {
-            state.chapterSearch = ""
-            focusedRow = nil
-        }
+        .onChange(of: book.id) { focusedRow = nil }
     }
+
+    /// The book's own: another one, which may have no field to clear it with, isn't searched.
+    private var chapterSearch: String { state.chapterSearches[book.id, default: ""] }
 
     private func pick(_ option: RenderScopeOption) {
         switch option.scope {
@@ -54,15 +54,15 @@ struct ChapterPicker: View {
 
     /// In a long book only.
     private func search(canClear: Bool) -> some View {
-        @Bindable var state = state
+        let id = book.id
         return HStack(spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 12)).accessibilityHidden(true)
-                TextField("Find a chapter", text: $state.chapterSearch)
+                TextField("Find a chapter", text: Binding { state.chapterSearches[id, default: ""] } set: { state.chapterSearches[id] = $0 })
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
-                if !state.chapterSearch.isEmpty {
-                    Button { state.chapterSearch = "" } label: { Label("Clear the search", systemImage: "xmark.circle.fill") }
+                if !chapterSearch.isEmpty {
+                    Button { state.chapterSearches[id] = nil } label: { Label("Clear the search", systemImage: "xmark.circle.fill") }
                         .buttonStyle(IconActionStyle(size: 28))
                 }
             }
@@ -80,24 +80,24 @@ struct ChapterPicker: View {
 
     private func chapterList(_ list: (included: [BookSection], leftOut: [BookSection]), selection: SectionSelection) -> some View {
         @Bindable var state = state
-        let expanded = state.renderLeftOutExpanded || !state.chapterSearch.isEmpty
+        let expanded = state.renderLeftOutExpanded || !chapterSearch.isEmpty
         let visibleIDs = list.included.map(\.id) + (expanded ? list.leftOut.map(\.id) : [])
         return ScrollViewReader { proxy in
             ScrollView {
                 if list.included.isEmpty && list.leftOut.isEmpty {
-                    Text("No chapter matches “\(state.chapterSearch)”.")
+                    Text("No chapter matches “\(chapterSearch)”.")
                         .font(.system(size: 13)).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.vertical, 30)
                 }
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(list.included) { row($0, selection: selection) }
+                    ForEach(list.included) { row($0, selection: selection, shown: visibleIDs) }
                     if !list.leftOut.isEmpty {
                         DisclosureRow("Left out on the Chapters tab", count: list.leftOut.count,
                                       isOpen: Binding(get: { expanded }, set: { state.renderLeftOutExpanded = $0 }))
                             .padding(.horizontal, Self.inset)
                             .padding(.vertical, 4)
                         if expanded {
-                            ForEach(list.leftOut) { row($0, selection: selection) }
+                            ForEach(list.leftOut) { row($0, selection: selection, shown: visibleIDs) }
                         }
                     }
                 }
@@ -118,8 +118,8 @@ struct ChapterPicker: View {
         }
     }
 
-    private func row(_ section: BookSection, selection: SectionSelection) -> some View {
-        ChapterRow(book: book, section: section, chapterState: liveState(section),
+    private func row(_ section: BookSection, selection: SectionSelection, shown: [String]) -> some View {
+        ChapterRow(book: book, section: section, shown: shown, chapterState: liveState(section),
                    isTicked: selection.contains(section.id), isFocused: listFocused && focusedRow == section.id) {
             focusedRow = section.id
             listFocused = true
@@ -179,6 +179,8 @@ private struct ChapterRow: View {
     @Environment(AppState.self) private var state
     var book: Book
     var section: BookSection
+    /// The rows of the list as it is now, which a ⇧-click ranges over.
+    var shown: [String]
     var chapterState: ChapterState
     var isTicked: Bool
     var isFocused: Bool
@@ -293,7 +295,7 @@ private struct ChapterRow: View {
         let flags = NSEvent.modifierFlags
         let kind: ClickKind = flags.contains(.shift) ? .shift : (flags.contains(.command) ? .command : .plain)
         state.renderChoosing.insert(book.id)   // ticking a box is choosing
-        state.changeRenderSelection(for: book) { $0.click(section.id, kind) }
+        state.changeRenderSelection(for: book) { $0.click(section.id, kind, among: shown) }
     }
 
     private struct RowStyle: ButtonStyle {

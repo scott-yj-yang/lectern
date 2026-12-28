@@ -156,6 +156,19 @@ struct RenderSentenceTests {
                 == [nil, "Replaces the file of 1 chapter.", "Replaces the files of 5 chapters."])
     }
 
+    /// Why Add to Queue is off, for rows that may be out of sight.
+    @Test func whatHoldsTheButtonBack() {
+        func held(_ noVoice: [String] = [], _ reading: [String] = [], _ failed: [String] = []) -> [String] {
+            RenderSentence.held(noVoice: noVoice, reading: reading, failed: failed)
+        }
+        #expect(held() == [])
+        #expect(held(["Steep Trails"]) == ["Choose a voice for Steep Trails."])
+        #expect(held(["a", "b"], ["c", "d"], ["e", "f"])
+                == ["Choose a voice for 2 books.", "Still reading the style of 2 books.", "Couldn't read the style of 2 books."])
+        #expect(held([], ["Stickeen"], ["Travels in Alaska"])
+                == ["Still reading the style of Stickeen.", "Couldn't read the style of Travels in Alaska."])
+    }
+
     @Test func whatTheButtonDoes() {
         #expect(RenderAction(voiceIsGone: false, queueIsEmpty: true) == .renderNow)
         #expect(RenderAction(voiceIsGone: false, queueIsEmpty: false) == .addToQueue)

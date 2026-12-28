@@ -664,7 +664,7 @@ public enum PreviewData {
         state.selectedBookID = walkBook.id
         state.takes[walkBook.id] = nil
         state.jobs = state.jobs.filter { $0.value.bookId != walkBook.id }
-        state.takesFailed = [walkBook.id]
+        state.failedReads[.takes(walkBook.id)] = "The takes could not be read."
         state.queue = RenderQueue()
         return state
     }

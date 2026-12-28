@@ -324,6 +324,9 @@ enum Snapshot {
         let style = state.bookStyle(book.id)
         defer { state.setBookStyle(style, bookID: book.id) }
         state.setRenderPage(.setup, bookID: book.id)
+        var before = style.settings
+        (before.expressiveness, before.direction) = (75, "A little faster, with a smile.")
+        state.setBookStyle(.custom(before), bookID: book.id)
         if let take = state.takes(for: book.id).first(where: { $0.id == "t_0004" }) { state.useForWholeBook(take) }
         // Something to replace: chapter 3 (paragraphs failed).
         state.changeRenderSelection(for: book) { $0.add(["s05"]) }
@@ -332,7 +335,7 @@ enum Snapshot {
         window.setContentSize(NSSize(width: 1000, height: 600))
         await shot("studio-render-small", 1.2)
         window.setContentSize(size)
-        // Behind Change…: the takes, and your own settings.
+        // Behind Change…: the takes, and your own settings (with those from before the take).
         for (name, choosingVoice) in [("studio-render-takes", false), ("studio-render-custom", true)] {
             state.styleEdit = StyleEdit(bookID: book.id, choosingVoice: choosingVoice)
             await sheetShot(of: window, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
@@ -363,6 +366,10 @@ enum Snapshot {
         let unread = PreviewData.unreadStyleState()
         host(RenderView(book: unread.selectedBook ?? book).environment(unread), size: small,
              to: dir.appendingPathComponent("studio-render-unread-\(suffix).png"))
+        // Add to Queue held back by two of its books, and why.
+        unread.setBookStyle(.custom(.defaults(voice: "drama3-grandfather")), bookID: book.id)
+        host(AddToQueueSheet(bookIDs: [book.id, unread.selectedBook?.id ?? ""]).environment(unread),
+             to: dir.appendingPathComponent("library-add-to-queue-held-\(suffix).png"))
         let gone = PreviewData.appState(tab: .render)
         gone.setRenderPage(.setup, bookID: book.id)
         gone.setBookStyle(.custom(.defaults(voice: "drama3-grandfather")), bookID: book.id)

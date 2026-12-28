@@ -42,11 +42,12 @@ public struct SectionSelection: Equatable, Sendable {
     public func contains(_ id: String) -> Bool { selected.contains(id) }
     public func isLocked(_ id: String) -> Bool { locked.contains(id) }
 
-    public mutating func click(_ id: String, _ kind: ClickKind) {
+    /// `shown`: the rows of the list as it is on screen, for a range (nil: all of them, in the book's order).
+    public mutating func click(_ id: String, _ kind: ClickKind, among shown: [String]? = nil) {
         guard order.contains(id), !locked.contains(id) else { return }
         switch kind {
         case .plain, .command: toggle(id)
-        case .shift: extend(to: id)
+        case .shift: extend(to: id, among: shown ?? order)
         }
     }
 
@@ -56,14 +57,14 @@ public struct SectionSelection: Equatable, Sendable {
         anchor = id
     }
 
-    /// The rows from the anchor to `id` take the anchor's state (locked rows stay out); without
-    /// an anchor it toggles.
-    public mutating func extend(to id: String) {
-        guard let anchor, let from = order.firstIndex(of: anchor), let to = order.firstIndex(of: id) else {
+    /// The rows `shown` from the anchor to `id` take the anchor's state (locked rows stay out); without
+    /// an anchor among them it toggles.
+    private mutating func extend(to id: String, among shown: [String]) {
+        guard let anchor, let from = shown.firstIndex(of: anchor), let to = shown.firstIndex(of: id) else {
             toggle(id)
             return
         }
-        let range = Set(order[min(from, to)...max(from, to)]).subtracting(locked)
+        let range = Set(shown[min(from, to)...max(from, to)]).intersection(order).subtracting(locked)
         if selected.contains(anchor) { selected.formUnion(range) } else { selected.subtract(range) }
     }
 

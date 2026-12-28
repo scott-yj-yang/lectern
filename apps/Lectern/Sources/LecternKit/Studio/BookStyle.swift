@@ -94,14 +94,18 @@ public struct BookStyleState: Equatable, Sendable {
     public var isKnown: Bool
     /// What Custom starts from while the style is a take's (`BookStyle.customSettings`).
     public var custom: StyleSettings
+    /// The settings you set yourself before, if you did.
+    public var kept: StyleSettings?
     public var failure: StyleFailure?
 
-    public init(bookID: String, style: BookStyle, takes: [Take], isKnown: Bool, custom: StyleSettings, failure: StyleFailure? = nil) {
+    public init(bookID: String, style: BookStyle, takes: [Take], isKnown: Bool, custom: StyleSettings, kept: StyleSettings? = nil,
+                failure: StyleFailure? = nil) {
         self.bookID = bookID
         self.style = style
         self.takes = takes
         self.isKnown = isKnown
         self.custom = custom
+        self.kept = kept
         self.failure = failure
     }
 
@@ -109,7 +113,7 @@ public struct BookStyleState: Equatable, Sendable {
     /// gone counts as nothing picked. `custom`: your own settings, if some were picked before.
     public func picking(_ picked: BookStyle?, custom: StyleSettings? = nil) -> BookStyleState {
         var copy = self
-        if let custom { copy.custom = custom }
+        if let custom { (copy.custom, copy.kept) = (custom, custom) }
         guard let picked else { return copy }
         if case .take(let id) = picked.source, !takes.contains(where: { $0.id == id && $0.isPlayable }) { return copy }
         copy.style = picked

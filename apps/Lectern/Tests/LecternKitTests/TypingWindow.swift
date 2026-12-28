@@ -83,10 +83,11 @@ final class TypingWindow {
     /// The text being edited in the field that has the focus.
     var editor: NSText? { window.firstResponder as? NSText }
 
-    /// The focus in the text field, all of its text selected.
-    func edit() async -> Bool {
+    /// The focus in the text field (the one that says `text`, among several), all of its text selected.
+    func edit(_ text: String? = nil) async -> Bool {
         await eventually {
-            guard let field = self.window.contentView.map(self.views)?.compactMap({ $0 as? NSTextField }).first(where: \.acceptsFirstResponder),
+            guard let field = self.window.contentView.map(self.views)?.compactMap({ $0 as? NSTextField })
+                .first(where: { $0.acceptsFirstResponder && text.map($0.stringValue.contains) ?? true }),
                   self.window.makeFirstResponder(field) else { return false }
             self.settle()
             return self.editor != nil

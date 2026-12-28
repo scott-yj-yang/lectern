@@ -228,6 +228,80 @@ struct BookStyleLoadingTests {
         #expect(state.jobs["j_1"] != nil)
     }
 
+    /// The connection drops while the first load still waits for the palette. Back again, or back before that load is over:
+    /// what it didn't get is read then.
+    @Test(arguments: [false, true])
+    func aLoadCutShortIsDoneAgain(_ backBeforeItEnds: Bool) async throws {
+        let server = await server(), gate = Gate()
+        try await server.on("GET /studio/palette", fixture: "palette")
+        try await server.on("GET /v1/audio/voices", fixture: "voices")
+        let state = app(server, holding: "/studio/palette", at: gate)
+        state.handle(.event(.status(PreviewData.status)))
+        let load = try #require(state.studioDataTask)
+        try await until { state.jobsLoaded && !state.books.isEmpty }
+        state.handle(.connection(.unreachable("gone")))
+        await server.failAll(URLError(.networkConnectionLost))
+        if backBeforeItEnds { state.handle(.event(.status(PreviewData.status))) }
+        await gate.open()
+        await load.value
+        #expect(state.palette == nil)
+        await server.recover()
+        for _ in 0..<3 { await status(state) }
+        #expect(state.palette != nil && !state.voices.isEmpty)
+        #expect(await server.calls("GET /studio/books") == 2)
+    }
+
+    /// The service restarts while the first load is under way: what was read before counts for nothing.
+    @Test func aRestartDuringALoadReadsItAllAgain() async throws {
+        let server = await server(), gate = Gate()
+        let state = app(server, holding: "/studio/palette", at: gate)
+        state.handle(.event(.status(PreviewData.status)))
+        let load = try #require(state.studioDataTask)
+        try await until { state.jobsLoaded && !state.books.isEmpty }
+        var restarted = PreviewData.status
+        restarted.service.uptimeS = 0
+        state.handle(.event(.status(restarted)))
+        await gate.open()
+        await load.value
+        #expect(!state.loadedStudioData)
+        state.handle(.event(.status(restarted)))
+        await state.studioDataTask?.value
+        #expect(state.loadedStudioData)
+        #expect(await server.calls("GET /studio/books") == 2)
+    }
+
+    /// What is wrong is said once while the read is tried again, and again when it is something else.
+    @Test func anotherErrorIsSaidToo() async throws {
+        let server = await server()
+        await server.on("GET /studio/books/b_1", json: String(Self.books.dropFirst(#"{"books":["#.count).dropLast(2)))
+        let state = app(server)
+        await state.refreshBooks()
+        let reads: [(String, () async -> Void)] = [
+            ("GET /studio/books/b_1/takes", { await state.loadTakes(bookID: "b_1") }),
+            ("GET /studio/jobs", { await state.loadStudioData() }),
+        ]
+        for (route, read) in reads {
+            var said: [String?] = []
+            for (code, why) in [(500, "first"), (500, "first"), (507, "disk full"), (507, "disk full"), (500, "first")] {
+                await server.on(route, status: code, json: #"{"detail":"\#(why)"}"#)
+                state.alert = nil
+                await read()
+                said.append(state.alert.map { $0.contains("first") ? "first" : $0.contains("disk full") ? "disk full" : $0 })
+            }
+            #expect(said == ["first", nil, "disk full", nil, "first"], "\(route)")
+            // It works, then fails as before: that is news again.
+            let works = route.hasSuffix("jobs") ? Self.renderJobs : Self.starredTake
+            await server.on(route, json: works)
+            await read()
+            await server.on(route, status: 500, json: #"{"detail":"first"}"#)
+            state.alert = nil
+            await read()
+            #expect(state.alert?.contains("first") == true, "\(route)")
+            await server.on(route, json: works)
+            await read()
+        }
+    }
+
     /// The last event of a deleted book's render can arrive after the delete's answer.
     @Test func aDeletedBooksJobsStayGone() async throws {
         let server = await server()

@@ -56,6 +56,12 @@ final class AccessibilityTree {
         return found
     }
 
+    /// Whether some text there contains this now.
+    func says(_ text: String) -> Bool {
+        host.layoutSubtreeIfNeeded()
+        return all(under: host).contains { Self.label($0).contains(text) || Self.value($0)?.contains(text) == true }
+    }
+
     /// Whether an element held from before is still there, and says this now. Another one may have the label too, so
     /// looking for the label again doesn't tell.
     func holds(_ element: NSObject, _ label: String) async -> Bool {

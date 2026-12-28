@@ -16,6 +16,7 @@ struct QueuePicks: Equatable {
     /// What the editor hands back for a book: its style, and the `others'` when it is for every book in the list. A take
     /// is its own book's, so the others get its settings.
     mutating func use(_ draft: StyleDraft, takes: [Take], for id: String, others: [String] = []) {
+        if let typed = draft.typed { customs[id] = typed }   // kept also when a take is used after it
         if let new = draft.result(takes: takes) { pick(new, for: id) }
         guard let settings = draft.settings(takes: takes) else { return }
         for other in others { pick(.custom(settings), for: other) }
@@ -40,7 +41,7 @@ public struct AddToQueueSheet: View {
 
     public var body: some View {
         let books = bookIDs.compactMap { state.book(id: $0) }
-        let entries = books.map { entry($0, scope: scope) }
+        let entries = books.map(entry)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 Text(books.count == 1 ? "Add “\(books[0].title)” to the Render Queue" : "Add \(books.count) Books to the Render Queue")
@@ -48,7 +49,7 @@ public struct AddToQueueSheet: View {
                     .lineLimit(2)
                 HStack(spacing: 10) {
                     ForEach(QueueScope.allCases) { option in
-                        ChoiceCard(title: option.title, detail: Self.detail(books.map { entry($0, scope: option) }),
+                        ChoiceCard(title: option.title, detail: Self.detail(books.flatMap { Self.sections(of: $0, option) }),
                                    isSelected: option == scope) { scope = option }
                             .help(option.help)
                     }
@@ -74,7 +75,7 @@ public struct AddToQueueSheet: View {
         }
         .frame(width: 640)
         .sheet(item: $editing) { entry in
-            StyleEditor(book: entry.book, draft: StyleDraft(style: entry.style.style, custom: entry.style.custom, choosingVoice: entry.voiceIsGone(state.voices)),
+            StyleEditor(book: entry.book, draft: StyleDraft(entry.style, choosingVoice: entry.voiceIsGone(state.voices)),
                         hasOthers: books.count > 1) { draft, forEveryBook in
                 picks.use(draft, takes: state.takes(for: entry.id), for: entry.id, others: forEveryBook ? bookIDs.filter { $0 != entry.id } : [])
             }
@@ -94,21 +95,27 @@ public struct AddToQueueSheet: View {
         }
     }
 
-    private func entry(_ book: Book, scope: QueueScope) -> Entry {
-        let ids = Set(LibraryQueuePlan.sections(for: book, scope: scope))
-        return Entry(book: book, sections: book.sections.filter { ids.contains($0.id) },
-                     style: picks.applied(to: state.styleState(book.id)))
+    /// A book's style takes a while to work out with many renders: once per redraw.
+    private func entry(_ book: Book) -> Entry {
+        Entry(book: book, sections: Self.sections(of: book, scope), style: picks.applied(to: state.styleState(book.id)))
     }
 
-    private static func detail(_ entries: [Entry]) -> String {
-        let sections = entries.flatMap(\.sections)
-        return sections.isEmpty ? "None left" : RenderScopeModel.detail(sections)
+    private static func sections(of book: Book, _ scope: QueueScope) -> [BookSection] {
+        let ids = Set(LibraryQueuePlan.sections(for: book, scope: scope))
+        return book.sections.filter { ids.contains($0.id) }
+    }
+
+    private static func detail(_ sections: [BookSection]) -> String {
+        sections.isEmpty ? "None left" : RenderScopeModel.detail(sections)
     }
 
     private func footer(_ entries: [Entry]) -> some View {
         let chosen = entries.filter { !$0.sections.isEmpty }
-        let isKnown = chosen.allSatisfy(\.style.isKnown)
-        let missing = chosen.contains { $0.voiceIsGone(state.voices) }
+        let unknown = chosen.filter { !$0.style.isKnown }
+        // The rows that hold the button back may be out of sight.
+        let held = RenderSentence.held(noVoice: chosen.filter { $0.voiceIsGone(state.voices) }.map(\.book.title),
+                                       reading: unknown.filter { $0.style.failure == nil }.map(\.book.title),
+                                       failed: unknown.filter { $0.style.failure != nil }.map(\.book.title))
         // The LLM's time only for the books whose style has cues.
         let cueWords = chosen.filter { $0.style.style.settings.usesLLM(palette: state.palette) }.reduce(0) { $0 + $1.words }
         let placement = QueuePlacement.estimate(queue: state.liveQueue, words: chosen.reduce(0) { $0 + $1.words },
@@ -118,8 +125,9 @@ public struct AddToQueueSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 RenderSentenceView(lines: chosen.isEmpty ? ["Nothing to add with these chapters."]
                     : RenderSentence.lines(chapters: chosen.reduce(0) { $0 + $1.sections.count }, audioS: chosen.reduce(0) { $0 + $1.audioS },
-                                           books: chosen.count, placement: isKnown && !missing ? placement : nil, now: state.now))
+                                           books: chosen.count, placement: held.isEmpty && state.serviceUp ? placement : nil, now: state.now))
                 if let replaces = RenderSentence.replaces(count: chosen.flatMap(\.sections).count { $0.rendered != nil }) { WarningLine(replaces) }
+                ForEach(held, id: \.self) { WarningLine($0) }
                 if !state.serviceUp { WarningLine("\(ConnectionCopy.serviceDownTitle(remote: state.isRemote)).") }
             }
             Spacer(minLength: 8)
@@ -129,7 +137,7 @@ public struct AddToQueueSheet: View {
             Button(adding ? "Adding…" : RenderAction.addToQueue.title) { add(chosen) }
                 .buttonStyle(PrimaryActionStyle())
                 .keyboardShortcut(.defaultAction)
-                .disabled(chosen.isEmpty || !isKnown || missing || adding || !state.serviceUp)
+                .disabled(chosen.isEmpty || !held.isEmpty || adding || !state.serviceUp)
         }
     }
 

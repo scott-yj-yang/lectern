@@ -54,6 +54,15 @@ struct StyleCardTests {
         #expect(StyleText.missingVoice("drama3-gone", in: []) == nil)
     }
 
+    /// Two voices of one name need the rest of it, wherever a voice is named.
+    @Test func voicesOfOneNameAreToldApart() {
+        func name(_ id: String, _ voices: [Voice]) -> String { StyleText.voice(id, in: voices) }
+        let narrators = PreviewData.voices.filter { $0.shortName == "Narrator" }
+        #expect(narrators.map { name($0.id, PreviewData.voices) } == ["Narrator (BF16)", "Narrator (8-bit, faster)"])
+        #expect(name("drama3-2008", PreviewData.voices) == "Voice 2008")
+        #expect(name("drama3-narrator", Self.voices) == "Narrator" && name("drama3-gone", Self.voices) == "Gone")
+    }
+
     @Test func aStyleOnOneLine() {
         let style = BookStyle(source: .take(id: "t4"), settings: Self.settings(55, voice: "my-voice"))
         #expect(StyleText.line(style, takes: [Self.take("t4", 4)], voices: Self.voices) == "Scott · Natural, 55 · From take 4")
@@ -114,8 +123,8 @@ struct StyleCardTests {
                         take("t6", 6, voice: "drama3-gone")]
 
     static func draft(_ source: BookStyle.Source, _ settings: StyleSettings = settings(direction: "now"),
-                      custom: StyleSettings = settings(direction: "typed earlier")) -> StyleDraft {
-        StyleDraft(style: BookStyle(source: source, settings: settings), custom: custom)
+                      custom: StyleSettings = settings(direction: "typed earlier"), kept: StyleSettings? = nil) -> StyleDraft {
+        StyleDraft(style: BookStyle(source: source, settings: settings), custom: custom, kept: kept)
     }
 
     @Test func theEditorOpensOnWhatTheStyleIs() {
@@ -169,6 +178,32 @@ struct StyleCardTests {
         let style = BookStyle(source: .take(id: "t6"), settings: Self.takes[2].settings)
         let draft = StyleDraft(style: style, custom: Self.settings(direction: "typed earlier"), choosingVoice: true)
         #expect(draft.kind == .custom && draft.custom == style.settings)
+    }
+
+    /// Whatever the style is now, what was typed before is offered, not put in its place.
+    @Test func whatWasTypedBeforeIsOffered() {
+        let typed = Self.settings(direction: "typed earlier"), take = Self.takes[0]
+        let gone = Self.draft(.lastRender(jobID: "j"), kept: typed)   // the book's take was deleted
+        #expect(gone.earlier == typed && gone.custom.direction == "now")
+        let noVoice = StyleDraft(style: BookStyle(source: .take(id: "t6"), settings: Self.takes[2].settings), custom: typed, kept: typed,
+                                 choosingVoice: true)
+        #expect(noVoice.earlier == typed && noVoice.custom == Self.takes[2].settings)
+        var used = gone
+        used.useEarlier()
+        #expect(used.custom == typed && used.earlier == nil)
+        #expect(used.result(takes: Self.takes) == .custom(typed))
+        // Custom has it already, or there is none.
+        #expect(Self.draft(.take(id: take.id), take.settings, kept: typed).earlier == nil)
+        #expect(Self.draft(.custom, typed, kept: typed).earlier == nil)
+        #expect(Self.draft(.lastRender(jobID: "j")).earlier == nil)
+    }
+
+    @Test func whatIsTypedIsKnownAsTyped() {
+        var draft = Self.draft(.take(id: "t4"))
+        #expect(draft.typed == nil)
+        draft.custom.direction = "typed now"
+        draft.kind = .take
+        #expect(draft.typed?.direction == "typed now")
     }
 
     @Test func takesAreListedStarredFirst() {

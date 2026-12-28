@@ -11,17 +11,36 @@ public struct StyleDraft: Equatable, Sendable {
     public var kind: Kind
     public var takeID: String?
     public var custom: StyleSettings
+    /// What Custom started from.
+    private let start: StyleSettings
+    /// Your own settings from before, where Custom doesn't start from them: offered there until they are used.
+    public private(set) var earlier: StyleSettings?
 
-    /// `custom`: what Custom starts from while the style is a take's (`BookStyle.customSettings`). `choosingVoice`: opened
-    /// to replace a voice that is gone, which a take's settings can't; Custom starts from the style itself then.
-    public init(style: BookStyle, custom: StyleSettings, choosingVoice: Bool = false) {
+    /// `custom`: what Custom starts from while the style is a take's (`BookStyle.customSettings`). `kept`: your own settings
+    /// from before, if there are any. `choosingVoice`: opened to replace a voice that is gone, which a take's settings
+    /// can't; Custom starts from the style itself then.
+    public init(style: BookStyle, custom: StyleSettings, kept: StyleSettings? = nil, choosingVoice: Bool = false) {
         self.style = style
         if case .take(let id) = style.source, !choosingVoice {
-            (kind, takeID, self.custom) = (.take, id, custom)
+            (kind, takeID, start) = (.take, id, custom)
         } else {
-            (kind, takeID, self.custom) = (.custom, nil, style.settings)
+            (kind, takeID, start) = (.custom, nil, style.settings)
         }
+        self.custom = start
+        earlier = kept == start ? nil : kept
     }
+
+    init(_ own: BookStyleState, choosingVoice: Bool = false) {
+        self.init(style: own.style, custom: own.custom, kept: own.kept, choosingVoice: choosingVoice)
+    }
+
+    mutating func useEarlier() {
+        if let earlier { custom = earlier }
+        earlier = nil
+    }
+
+    /// What was set under Custom here, also when a take is used in the end; nil when nothing was.
+    var typed: StyleSettings? { custom == start ? nil : custom }
 
     /// The settings as chosen now; nil without a take.
     public func settings(takes: [Take]) -> StyleSettings? { chosen(takes)?.settings }
@@ -114,9 +133,17 @@ struct StyleEditor: View {
             ScrollView {
                 Group {
                     switch draft.kind {
-                    case .take: StyleTakes(takes: takes, isRead: state.takes[book.id] != nil, chosen: $draft.takeID)
+                    case .take: StyleTakes(takes: takes, empty: noTakes, chosen: $draft.takeID)
                     case .custom:
-                        StyleControls(settings: $draft.custom, voices: state.voices, palette: state.palette, detailsExpanded: $detailsExpanded)
+                        VStack(alignment: .leading, spacing: 18) {
+                            if let earlier = draft.earlier {
+                                EarlierSettings(settings: earlier) {
+                                    TypedNumber.take()   // of the settings that go
+                                    draft.useEarlier()
+                                }
+                            }
+                            StyleControls(settings: $draft.custom, voices: state.voices, palette: state.palette, detailsExpanded: $detailsExpanded)
+                        }
                     }
                 }
                 .padding(20)
@@ -149,19 +176,54 @@ struct StyleEditor: View {
         // the direction.
         .background { WindowReader { window in Task { window?.makeFirstResponder(nil) } } }
     }
+
+    /// What stands where there are no takes.
+    private var noTakes: String {
+        if state.takes[book.id] != nil {
+            "No finished takes yet. Make a few in Tune and compare them, or set the style yourself under Custom."
+        } else if state.failedReads[.takes(book.id)] != nil {
+            "Couldn't read this book's takes. You can set the style yourself under Custom."
+        } else {
+            "Reading this book's takes…"
+        }
+    }
+}
+
+/// Your own settings from before, one click away while Custom shows the style as it is.
+private struct EarlierSettings: View {
+    @Environment(AppState.self) private var state
+    var settings: StyleSettings
+    var use: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Your own settings from before").font(.system(size: 13, weight: .semibold))
+                Text("\(StyleText.level(settings)) · \(state.voiceName(settings.voice))").font(.system(size: 12))
+                Text(StyleText.direction(settings)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            Button("Use These", action: use)
+                .buttonStyle(SecondaryActionStyle())
+                .fixedSize()
+                .accessibilityLabel("Use your own settings from before")
+        }
+        .styleCardSurface()
+    }
 }
 
 /// The takes to choose from, starred first.
 private struct StyleTakes: View {
     var takes: [Take]
-    var isRead: Bool
+    /// Said when there are none.
+    var empty: String
     @Binding var chosen: String?
 
     var body: some View {
         let groups = StyleDraft.groups(takes)
         if groups.isEmpty {
-            Text(isRead ? "No finished takes yet. Make a few in Tune and compare them, or set the style yourself under Custom."
-                        : "Reading this book's takes…")
+            Text(empty)
                 .font(.system(size: 13)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } else {

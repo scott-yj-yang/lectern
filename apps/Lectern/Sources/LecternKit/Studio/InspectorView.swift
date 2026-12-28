@@ -23,11 +23,12 @@ public struct InspectorView: View {
             switch state.inspectorTab {
             case .style:
                 ScrollView {
+                    // A half-typed number arrives as the controls go: of a book that went too, it is nobody's style.
                     StyleControls(settings: Binding(get: { state.tuneDraft(book.id) },
-                                                    set: { state.setTuneDraft($0, bookID: book.id) }),
+                                                    set: { if state.tuneDraftIsKnown(book.id) { state.setTuneDraft($0, bookID: book.id) } }),
                                   voices: state.voices, palette: state.palette,
                                   detailsExpanded: $state.tuneDetailsExpanded)
-                        .id(book.id)  // a half-typed direction stays with its book
+                        .id(book.id)  // what is half typed stays with its book
                         .disabled(!state.tuneDraftIsKnown(book.id))
                         .padding(.horizontal, 14)
                         .padding(.bottom, 14)
@@ -38,11 +39,14 @@ public struct InspectorView: View {
                 TakesLibraryView(book: book)
                     .background {
                         // ⌘↩ generates on this tab too (the Generate button lives on Style).
-                        Button("Generate Take") { Task { await state.generateTake() } }
-                            .keyboardShortcut(.return, modifiers: .command)
-                            .disabled(runningJob != nil || !canGenerate)
-                            .opacity(0)
-                            .accessibilityHidden(true)
+                        Button("Generate Take") {
+                            TypedNumber.take()
+                            Task { await state.generateTake() }
+                        }
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(runningJob != nil || !canGenerate)
+                        .opacity(0)
+                        .accessibilityHidden(true)
                     }
                 if let take = useTake {
                     Divider()

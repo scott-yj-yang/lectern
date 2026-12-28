@@ -176,6 +176,33 @@ struct BookStyleTests {
         #expect(state.styleState("c").custom.direction == "")                // another book has its own
     }
 
+    /// Typed under Custom, then a take used in the same sitting: Custom comes back to what was typed.
+    @Test func whatIsTypedBeforeATakeIsUsedIsKept() {
+        let state = AppState(preview: true), chosen = Self.take("t", created: 1, direction: "chosen")
+        state.jobsLoaded = true
+        state.takes["b"] = [chosen]
+        func draft() -> StyleDraft {
+            let own = state.styleState("b")
+            return StyleDraft(style: own.style, custom: own.custom, kept: own.kept)
+        }
+        #expect(state.styleState("b").kept == nil)
+        var edit = draft()
+        edit.kind = .custom
+        edit.custom.direction = "typed"
+        (edit.kind, edit.takeID) = (.take, "t")
+        state.use(edit, bookID: "b")
+        #expect(state.bookStyle("b") == BookStyle(source: .take(id: "t"), settings: chosen.settings))
+        #expect(state.styleState("b").custom.direction == "typed")
+        // The same take again, typed anew.
+        edit = draft()
+        edit.custom.direction = "typed anew"
+        state.use(edit, bookID: "b")
+        #expect(state.styleState("b").custom.direction == "typed anew" && state.styleState("b").kept?.direction == "typed anew")
+        // The take is deleted: the style is another one, and what was typed is still there to be offered.
+        state.takes["b"] = []
+        #expect(state.styleState("b").style.source == .standard && draft().earlier?.direction == "typed anew")
+    }
+
     // MARK: Add to Queue rows
 
     /// A row's own pick is for its render: the book's style stays, also once the picked take is gone.
@@ -216,6 +243,12 @@ struct BookStyleTests {
         draft.kind = .take
         picks.use(draft, takes: [star], for: "b")
         #expect(picks.applied(to: b).custom == Self.settings("mine"))
+        // Typed and then a take used, in one sitting.
+        picks = QueuePicks()
+        (draft.kind, draft.custom) = (.take, Self.settings("in passing"))
+        picks.use(draft, takes: [star], for: "b")
+        #expect(picks.applied(to: b).style.source == .take(id: "star"))
+        #expect(picks.applied(to: b).custom == Self.settings("in passing") && picks.applied(to: b).kept == Self.settings("in passing"))
         // Left as it is, but for every book.
         picks = QueuePicks()
         picks.use(StyleDraft(style: b.style, custom: b.custom), takes: [star], for: "b", others: ["c"])

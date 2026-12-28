@@ -42,6 +42,16 @@ extension RenderSentence {
     }
 }
 
+extension RenderSentence {
+    /// Why Add to Queue is off, by the titles of the books it waits for: "Choose a voice for Steep Trails.",
+    /// "Still reading the style of 2 books."
+    static func held(noVoice: [String], reading: [String], failed: [String]) -> [String] {
+        [("Choose a voice for", noVoice), ("Still reading the style of", reading), ("Couldn't read the style of", failed)]
+            .filter { !$0.1.isEmpty }
+            .map { what, books in "\(what) \(books.count == 1 ? books[0] : "\(books.count) books")." }
+    }
+}
+
 /// What the button does, and says.
 public enum RenderAction: Equatable, Sendable {
     /// The style's voice is gone: opens the style editor.
@@ -87,9 +97,10 @@ struct RenderSummary: View {
         let voiceIsGone = style.isKnown && StyleText.missingVoice(style.style.settings.voice, in: state.voices) != nil
         let action = RenderAction(voiceIsGone: voiceIsGone, queueIsEmpty: queue.jobs.isEmpty)
         let placement = QueuePlacement.estimate(queue: queue, words: plan.words, extraS: plan.enrichS, now: state.now.timeIntervalSince1970)
+        let canStart = state.serviceUp && style.isKnown && !voiceIsGone
         VStack(alignment: .leading, spacing: 10) {
             RenderSentenceView(lines: RenderSentence.lines(chapters: plan.sections.count, audioS: plan.audioS,
-                                                           placement: style.isKnown && !voiceIsGone ? placement : nil, now: state.now))
+                                                           placement: canStart ? placement : nil, now: state.now))
             if let replaces = RenderSentence.replaces(plan.replaced) { WarningLine(replaces) }
             if !state.serviceUp { WarningLine("\(ConnectionCopy.serviceDownTitle(remote: state.isRemote)).") }
             Button {

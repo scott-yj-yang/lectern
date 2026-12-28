@@ -32,9 +32,18 @@ public enum StyleText {
         [voice(style.settings.voice, in: voices), level(style.settings), source(style, takes: takes)].joined(separator: " · ")
     }
 
-    /// "Narrator" for "drama3-narrator", also when it isn't in the list.
+    /// "Scott" for "my-voice"; two of one name need the rest of it to be told apart: "Narrator (BF16)". "Narrator" for
+    /// "drama3-narrator" when it isn't in the list.
     public static func voice(_ id: String, in voices: [Voice]) -> String {
-        voices.first { $0.id == id }?.shortName ?? id.replacingOccurrences(of: "drama3-", with: "").capitalizedFirst
+        guard let voice = voices.first(where: { $0.id == id }) else {
+            return id.replacingOccurrences(of: "drama3-", with: "").capitalizedFirst
+        }
+        return voices.count { $0.shortName == voice.shortName } > 1 ? whole(voice) : voice.shortName
+    }
+
+    /// "Narrator (BF16)" for "Drama 3 · Narrator (BF16)"
+    private static func whole(_ voice: Voice) -> String {
+        voice.name.range(of: " · ").map { String(voice.name[$0.upperBound...]) } ?? voice.name
     }
 
     /// Said of a voice that isn't in the list, once there is a list.
@@ -47,13 +56,10 @@ public enum StyleText {
     /// a list without it doesn't offer.
     static func voiceItems(_ voices: [Voice], current: String) -> [MenuFieldItem<String>] {
         guard !voices.isEmpty else { return [MenuFieldItem(value: current, title: voice(current, in: []))] }
-        let names = Dictionary(grouping: voices, by: \.shortName)
         return voices.map { voice in
-            let whole = voice.name.range(of: " · ").map { String(voice.name[$0.upperBound...]) } ?? voice.name
-            // Two of one name need the rest of it to be told apart in the field, too.
-            if names[voice.shortName, default: []].count > 1 { return MenuFieldItem(value: voice.id, title: whole) }
-            let rest = whole.dropFirst(voice.shortName.count).trimmingCharacters(in: CharacterSet(charactersIn: " ()"))
-            return MenuFieldItem(value: voice.id, title: voice.shortName, detail: rest.nilIfEmpty)
+            let title = self.voice(voice.id, in: voices)
+            let rest = whole(voice).dropFirst(title.count).trimmingCharacters(in: CharacterSet(charactersIn: " ()"))
+            return MenuFieldItem(value: voice.id, title: title, detail: rest.nilIfEmpty)
         }
     }
 
@@ -126,7 +132,7 @@ extension View {
     }
 }
 
-/// ▶ for a take, in the Studio's player: pause while it plays.
+/// ▶ for a take, in the Studio's player: pause while it plays. Listening leaves what Tune shows as it is.
 struct PlayTakeButton: View {
     @Environment(AppState.self) private var state
     var take: Take
@@ -135,7 +141,7 @@ struct PlayTakeButton: View {
 
     var body: some View {
         let playing = state.player.takeID == take.id && state.player.isPlaying
-        let button = Button { Task { await state.toggleTake(take) } } label: {
+        let button = Button { Task { await state.toggleTake(take, selects: false) } } label: {
             Label(playing ? "Pause \(take.displayName)" : "Play \(take.displayName)", systemImage: playing ? "pause.fill" : "play.fill")
         }
         .help(playing ? "Pause" : "Play \(take.displayName)")

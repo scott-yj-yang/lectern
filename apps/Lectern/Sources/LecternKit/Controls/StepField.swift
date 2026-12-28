@@ -150,8 +150,9 @@ enum TypedNumber {
     }
 }
 
-/// Give it an `.id` where the same field goes on to show another thing's value (another book's). What is half typed is
-/// dropped then; without one it would go along whenever both values are the same.
+/// What is half typed is taken when the field goes. Give it an `.id` where the same field goes on to show another thing's
+/// value (another book's), and a binding that keeps writing to its own: the number stays with what it was typed for.
+/// Without the `.id` it would go along whenever both values are the same.
 public struct StepField: View {
     private static let height: CGFloat = 32
 
@@ -191,7 +192,10 @@ public struct StepField: View {
         .onChange(of: isEditing) { if !isEditing { commit() } }
         .onChange(of: value) { draft = nil }
         .onChange(of: draft) { if draft == nil { TypedNumber.isDone(in: id) } else { TypedNumber.isTyped(in: id, commit: commit) } }
-        .onDisappear { TypedNumber.isDone(in: id) }
+        .onDisappear {
+            commit()
+            TypedNumber.isDone(in: id)
+        }
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(format.text(value))

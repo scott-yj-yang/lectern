@@ -71,9 +71,10 @@ Studio's; offline, importing is off.
 3. **Render** — choose the chapters, hear *How it will sound* (the voice, the expressiveness, your direction
    and where they come from; ▶ plays the take they are from) and press *Render Now*, or *Add to Queue* when
    something else is queued. **Change…** opens the style: *From a take* or *Custom*; nothing changes before
-   *Use This Style*. Each book keeps its own style, starting from its last render, else its newest starred take,
-   else the default voice; if that can't be read, nothing is guessed, and *Use the default style* is yours to
-   press. A style whose voice is gone says so, and the button becomes *Choose a voice*. Phases: Extract →
+   *Use This Style*, and what you once set under *Custom* is offered there again. Each book keeps its own
+   style, starting from its last render, else its newest starred take, else the default voice; if that can't
+   be read, nothing is guessed, and *Use the default style* is yours to press. A style whose voice is gone
+   says so, and the button becomes *Choose a voice*. Phases: Extract →
    Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words)
    → Package. Finished chapters can be played immediately; the rest keeps going in the background.
    Each chapter is packaged in the background while the next one is narrated, and the `.m4b` is
@@ -95,12 +96,12 @@ Studio's; offline, importing is off.
    | Not rendered | to do |
 
    Clicking a chapter ticks it, switches to *Choose chapters* and keeps what was ticked (⇧-click ticks a
-   range; ↑↓ and space work too). Sections left out on the Chapters tab are folded away at the end; books
-   of more than 12 sections get a search field and *Untick All*. The ⓘ on a chapter that needs attention lists the failed
-   paragraphs (¶ number, what was wrong, word-error rate) and ticks it to render again. The
-   lines above the button say how many chapters, how much audio, when it will be ready behind what is
-   already queued, and which rendered chapters will be replaced; *Details* has the time each step
-   takes, the pauses and the output folder.
+   range of the rows shown; ↑↓ and space work too). Sections left out on the Chapters tab are folded away
+   at the end; books of more than 12 sections get a search field and *Untick All*. The ⓘ on a chapter that
+   needs attention lists the failed paragraphs (¶ number, what was wrong, word-error rate) and ticks it to
+   render again. The lines above the button say how many chapters, how much audio, when it will be ready
+   behind what is already queued, and which rendered chapters will be replaced; *Details* has the time each
+   step takes, the pauses and the output folder.
 
 ## The render queue and the Rendering page
 

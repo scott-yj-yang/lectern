@@ -225,7 +225,8 @@ import Testing
         var hasID: Bool
 
         var body: some View {
-            let field = StepField("Pause", value: Binding { shelf.pauses[shelf.book]! } set: { shelf.pauses[shelf.book] = $0 },
+            let book = shelf.book
+            let field = StepField("Pause", value: Binding { shelf.pauses[book]! } set: { shelf.pauses[book] = $0 },
                                   in: 0.2...3, step: 0.25, format: .seconds)
             if hasID { field.id(shelf.book) } else { field }
         }
@@ -233,9 +234,9 @@ import Testing
 
     private let shelf = Shelf()
 
-    /// Whether the other book's value is the same or not.
+    /// With an id the number lands on the book it was typed for, whether the other book's value is the same or not.
     @Test(arguments: [0.75, 1.5])
-    func withAnIDNothingGoesAlong(_ other: Double) async {
+    func withAnIDItStaysWithItsBook(_ other: Double) async {
         shelf.pauses["B"] = other
         let window = TypingWindow(Page(shelf: shelf, hasID: true))
         #expect(await window.edit())
@@ -243,7 +244,7 @@ import Testing
         shelf.book = "B"
         window.settle()
         window.leave()
-        #expect(shelf.pauses == ["A": 0.75, "B": other])
+        #expect(shelf.pauses == ["A": 2, "B": other])
     }
 
     @Test func withoutAnIDAnotherValueDropsIt() async {
@@ -270,6 +271,7 @@ import Testing
 }
 
 @MainActor @Observable private final class Model {
+    var isOpen = true
     var pause = 0.75
     var writes = 0
 }
@@ -382,16 +384,94 @@ import Testing
         #expect(model.pause == 1.5 && model.writes == 1)
     }
 
-    @Test func nothingIsTakenOfAFieldThatIsGone() async {
-        let window = window
+    private struct Details: View {
+        var model: Model
+
+        var body: some View {
+            if model.isOpen {
+                StepField("Paragraph pause", value: Binding { model.pause } set: { model.pause = $0; model.writes += 1 },
+                          in: 0.2...3, step: 0.05, format: .seconds)
+            }
+        }
+    }
+
+    /// Details closed, another tab: the number is taken once, and not again by the next button.
+    @Test func aFieldThatGoesTakesItsNumberAlong() async {
+        let window = TypingWindow(Details(model: model))
         #expect(await window.edit())
-        window.type("2")
-        window.window.contentView = NSView()
+        window.type("1.5")
+        model.isOpen = false
+        window.settle()
+        #expect(model.pause == 1.5 && model.writes == 1)
+        TypedNumber.take()
+        #expect(model.pause == 1.5 && model.writes == 1)
+    }
+
+    @Test(arguments: ["soon", ""])
+    func aFieldThatGoesWithoutANumberWritesNothing(_ text: String) async {
+        let window = TypingWindow(Details(model: model))
+        #expect(await window.edit())
+        window.type(text)
+        model.isOpen = false
         window.settle()
         TypedNumber.take()
-        #expect(model.pause == 0.75 || model.writes == 1)
-        let writes = model.writes
-        TypedNumber.take()
-        #expect(model.writes == writes)
+        #expect(model.pause == 0.75 && model.writes == 0)
+    }
+}
+
+/// The same in Tune, whose numbers belong to a book.
+@Suite("A number half typed in Tune", .typing) @MainActor struct TuneTypedNumberTests {
+    private let state = PreviewData.appState(tab: .tune)
+    private let book = PreviewData.book
+
+    private struct Page: View {
+        var state: AppState
+
+        var body: some View {
+            if let book = state.selectedBook { InspectorView(book: book).environment(state) }
+        }
+    }
+
+    private func pause(_ id: String) -> Double { state.tuneDraft(id).advanced.paragraphPauseS }
+
+    /// Typed 1.5 as the paragraph pause.
+    private func typed() async -> TypingWindow {
+        state.tuneDetailsExpanded = true
+        let window = TypingWindow(Page(state: state))
+        #expect(await window.edit("0.75 s"))
+        window.type("1.5")
+        #expect(window.editor?.string == "1.5" && pause(book.id) == 0.75)
+        return window
+    }
+
+    @Test func theTakesTabUsesIt() async {
+        let window = await typed()
+        state.inspectorTab = .takes   // ⌘↩ generates there too
+        window.settle()
+        #expect(pause(book.id) == 1.5)
+    }
+
+    @Test func closingDetailsKeepsIt() async {
+        let window = await typed()
+        state.tuneDetailsExpanded = false
+        window.settle()
+        #expect(pause(book.id) == 1.5)
+    }
+
+    @Test func anotherBookDoesNotGetIt() async {
+        let other = PreviewData.secondBook.id, before = state.tuneDraft(other)
+        let window = await typed()
+        state.selectedBookID = other
+        window.settle()
+        #expect(pause(book.id) == 1.5)
+        #expect(state.tuneDraft(other) == before)
+    }
+
+    /// Deleted, or another service's now: its style isn't known any more, and a number doesn't make it so.
+    @Test func aBookThatIsGoneIsLeftAlone() async {
+        let window = await typed()
+        state.adopt(state.client)
+        window.settle()
+        #expect(!state.tuneDraftIsKnown(book.id) && pause(book.id) == 0.75)
     }
 }
