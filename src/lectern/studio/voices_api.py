@@ -1,5 +1,6 @@
-"""/studio/voices: the HTTP side of the voice library (`voices.VoiceLibrary`). Listing and hearing voices, samples
-included, work from another Mac; what changes the library is for this Mac only (`local_only`, asked first).
+"""/studio/voices: the HTTP side of the voice library (`voices.VoiceLibrary`) and of the job that makes voices
+(`voice_job.make_voices`). Listing and hearing voices, samples included, work from another Mac; what makes voices or
+changes the library is for this Mac only (`local_only`, asked first).
 
 The router has no prefix: `build_router` includes it, so it inherits `/studio` and the token check."""
 
@@ -8,13 +9,14 @@ from __future__ import annotations
 import asyncio
 import mimetypes
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, QueueFull
+from .voice_job import make_voices
 from .voices import VoiceError
 
 Language = Literal["english", "chinese"]
@@ -28,6 +30,16 @@ class SampleBody(BaseModel):
 class NameBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str
+
+
+class MakeBody(BaseModel):
+    """`count`: how many voices in all; the descriptions (Qwen's method only) are used in turn."""
+    model_config = ConfigDict(extra="forbid")
+    language: Language
+    method: Literal["drama", "qwen"]
+    count: int = Field(ge=1, le=12)
+    descriptions: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]] | None = (
+        Field(default=None, min_length=1, max_length=6))
 
 
 def build_voices_router(services, api_error, local_only) -> APIRouter:
@@ -54,6 +66,11 @@ def build_voices_router(services, api_error, local_only) -> APIRouter:
     @router.get("")
     async def voices():
         return await call(library().view)
+
+    @router.post("/make", dependencies=here)
+    async def make(body: MakeBody):
+        """A job (kind `voices`) that makes candidates: its summary."""
+        return (await call(make_voices, services, body.language, body.method, body.count, body.descriptions)).to_summary()
 
     @router.get("/{voice_id}/sample")
     async def sample(voice_id: str, language: Language | None = None):

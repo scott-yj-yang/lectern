@@ -33,6 +33,7 @@ from .config import Settings, VoiceSpec, expand_path, load_settings
 from .normalize import NORMALIZER_VERSION, normalize
 from .remote import KeyFile, is_remote, log_refusal
 from .runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, QueueFull, Runtime
+from .voicemaking import TAKE_PAD_MS
 
 log = logging.getLogger("lectern.app")
 CACHE_SCHEMA = 1
@@ -525,7 +526,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
         except TimeoutError:   # still waiting behind OpenReader: say so, so `lectern voices` can ask again
             raise APIError(504, "The take is still waiting for the service; try again.", type_="server_error",
                            code="timeout")
-        audio = audiolib.trim_silence(audio, sr, 60, 250)
+        audio = audiolib.trim_silence(audio, sr, *TAKE_PAD_MS)
         data = await asyncio.to_thread(audiolib.encode, audio, sr, "wav")
         return Response(data, media_type="audio/wav", headers={"X-ATTS-Audio-Seconds": f"{len(audio) / sr:.3f}", "X-ATTS-Sample-Rate": str(sr)})
 
@@ -576,6 +577,7 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict, cache: 
     from .studio.pipelines import (AlignPipeline, CalibratePipeline, RenderPipeline, RepackagePipeline, StudioServices,
                                    TakePipeline)
     from .studio.store import Store
+    from .studio.voice_job import VoicePipeline
     from .studio.voices import VoiceLibrary
 
     store = Store(expand_path(settings.studio["data_dir"]))
@@ -594,7 +596,8 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict, cache: 
     services.manager = JobManager(store, runtime, settings, llm,
                                   {"take": TakePipeline(services), "render": RenderPipeline(services),
                                    "repackage": RepackagePipeline(services),
-                                   "calibrate": CalibratePipeline(services), "align": AlignPipeline(services)},
+                                   "calibrate": CalibratePipeline(services), "align": AlignPipeline(services),
+                                   "voices": VoicePipeline(services)},
                                   keep_awake=overrides.get("keep_awake", True))
     services.live = LiveReader(services, cache)
     services.gpu = overrides.get("gpu") or GPUSampler()

@@ -1,6 +1,6 @@
-"""Studio jobs: takes (samples), renders (whole books) and cue calibration.
+"""Studio jobs: takes (samples), new voices, renders (whole books) and cue calibration.
 
-One job runs at a time, chosen by priority (take > render > calibrate). A job is a
+One job runs at a time, chosen by priority (take > voices > render > calibrate). A job is a
 pipeline of *steps*, each with a stable key; finished keys are persisted, so a job resumed
 after a pause, a priority switch or a crash skips them. Between steps the manager
 honours cancel / pause / a higher-priority job. Before a step that needs a model it waits
@@ -27,10 +27,12 @@ from .llm import LLMError
 
 log = logging.getLogger("lectern.studio.jobs")
 
-# Takes, then a chapter's word timings for the reader (a render waits for them at a unit boundary,
-# as for a take), then renders and calibration (the render queue).
-KIND_PRIORITY = {"take": 0, "align": 0.5, "render": 1, "calibrate": 2}
-RESUMABLE_KINDS = ("render", "align")  # queued again by themselves after a restart
+# Takes, then a chapter's word timings for the reader and new voices (a render waits for them at a unit
+# boundary, as for a take), then renders and calibration (the render queue).
+KIND_PRIORITY = {"take": 0, "align": 0.5, "voices": 0.6, "render": 1, "calibrate": 2}
+RESUMABLE_KINDS = ("render", "align", "voices")  # queued again by themselves after a restart
+# What a job that stepped aside waits for, by the kind of the job that goes first (any other: a sample).
+WAITS_FOR = {"align": "Paused while a chapter is timed for the reader", "voices": "Paused while new voices are made"}
 QUEUE_KINDS = ("render", "calibrate")   # the render queue; takes always go first and are not queued
 PHASE_WEIGHT = {"extract": 0.01, "enrich": 0.15, "narrate": 0.80, "package": 0.04}
 TERMINAL = ("done", "failed", "cancelled")
@@ -219,11 +221,14 @@ class JobManager:
     # ---- public API ----------------------------------------------------------------
 
     def submit(self, kind: str, book_id: str | None, payload: dict, *, take_id: str | None = None,
-               book_title: str = "", author: str = "") -> JobRecord:
+               book_title: str = "", author: str = "", phases: dict[str, int] | None = None) -> JobRecord:
+        """`phases`: what the job will count (phase: total), for one that can say so before it starts."""
         if kind not in self.pipelines:
             raise ValueError(f"unknown job kind {kind!r}")
         job = JobRecord(id=f"j_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(2)}", kind=kind, book_id=book_id,
                         payload=payload, take_id=take_id, book_title=book_title, author=author, queue_pos=time.time())
+        if phases:
+            job.phase, job.phases = next(iter(phases)), {p: {"done": 0, "total": n} for p, n in phases.items()}
         with self._cv:
             self._jobs[job.id] = job
             self._save(job)
@@ -398,8 +403,7 @@ class JobManager:
             job.status, job.pause_reason = "paused", "take"
             with self._cv:
                 first = self._pick()
-            self._event(job, "Paused while a chapter is timed for the reader" if first is not None and first.kind == "align"
-                        else "Paused while a sample is made in Tune")
+            self._event(job, WAITS_FOR.get(first.kind if first is not None else "", "Paused while a sample is made in Tune"))
         elif reason == "held":
             job.status, job.pause_reason = "queued", "held"
             self._event(job, "Queue paused")

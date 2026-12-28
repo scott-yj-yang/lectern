@@ -8,6 +8,7 @@ import threading
 import time
 
 import pytest
+from conftest import FakeEngine
 
 from lectern import runtime as runtime_mod
 from lectern.runtime import MemoryBudgetExceeded, Preempted, QueueFull, Runtime
@@ -152,6 +153,35 @@ def test_design_jobs_wait_for_interactive_work(rt, tmp_path):
     release.set()
     d.future.result(10), v.future.result(10), b.future.result(10)
     assert order == ["B", "design", "revoice"]
+
+
+def test_a_take_can_be_told_to_stop_for_openreader(rt, tmp_path, monkeypatch):
+    """What a Studio job asks for: the take ends within a frame when a request arrives, and is made again later. (Over
+    HTTP, for `lectern voices`, a take that has started is finished.)"""
+    started = threading.Event()
+
+    def frames(self, text, voice):
+        started.set()
+        while not self.stop():
+            time.sleep(0.005)
+        raise Preempted("an interactive request is waiting")
+
+    def keep_stop(name):
+        def call(self, *a, should_stop=None, **kw):
+            self.stop = should_stop
+            return self.synthesize(a[0], None)
+        monkeypatch.setattr(FakeEngine, name, call)
+    monkeypatch.setattr(FakeEngine, "synthesize", frames)
+    keep_stop("design"), keep_stop("clone")
+    text = "A calm reading of a short passage."
+    for make in (lambda: rt.design_voice("drama3-bf16", text, 3, should_stop=rt.preempt_requested),
+                 lambda: rt.revoice("drama3-bf16", tmp_path / "x.wav", text, text, 4, should_stop=rt.preempt_requested)):
+        started.clear()
+        job = make()
+        assert started.wait(5)
+        assert rt.submit("B", lambda: "read").future.result(5) == "read"
+        with pytest.raises(Preempted):
+            job.future.result(5)
 
 
 def test_a_job_cancelled_from_outside_never_stops_the_worker(rt):

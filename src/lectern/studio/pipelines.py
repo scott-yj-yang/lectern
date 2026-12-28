@@ -37,7 +37,7 @@ from .checks import compare, speech_failed, word_error_rate
 from .cues import Cue, Palette, escape_book_text, load_palette, normalize_protected, render_tts_text
 from .enrich import Enricher, cue_density, make_windows
 from .packaging import PackagePool
-from .jobs import TERMINAL, JobContext, JobRecord, Step, StepInterrupted
+from .jobs import TERMINAL, WAITS_FOR, JobContext, JobRecord, Step, StepInterrupted
 from .synth import Turn
 from .textmodel import WORDS_PER_MINUTE, Paragraph, Section
 from .textmodel import sentence_spans as _sentence_spans
@@ -676,8 +676,7 @@ class StudioServices:
         if job.status == "paused":
             first = self.manager.active()
             reasons = {"user": "Paused", "held": "Queue paused",
-                       "take": "Paused while a chapter is timed for the reader" if first is not None and first.kind == "align"
-                       else "Paused while a sample is made"}
+                       "take": WAITS_FOR.get(first.kind if first is not None else "", "Paused while a sample is made")}
             return {**state, "state": "paused", "message": reasons.get(job.pause_reason or "", job.message or "Paused")}
         held = job.pause_reason == "held" or self.manager.held
         return {**state, "state": "queued", "message": "Queue paused" if held else None}

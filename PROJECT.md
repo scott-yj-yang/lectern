@@ -61,6 +61,7 @@ take/render job (jobs.py JobManager, one at a time, resumable steps) runs a pipe
 repackage job (RepackagePipeline) ─ a rendered book's chapter files and .m4b laid out again from the
             stored units with the current pauses, in place; nothing narrated
 align job (AlignPipeline) ─ align.py over a rendered chapter's stored units, on demand from the Read page
+voices job (VoicePipeline) ─ new candidate voices, one a step: voicemaking.py with the models of this process
 reading ─ render_units + unit_layout (the chapter's package record, else the old layout) + take_segments:
           a rendered chapter's text timed on its .m4a
 live ─ live.py: sentences of any chapter read now by Drama 3 on the interactive lane (no LLM, no job),
@@ -71,7 +72,7 @@ api.py ─ /studio/* routes (local, or remote with the remote key; the endpoints
 
 | Module | Role |
 |---|---|
-| `jobs.py` | `JobManager`: picks the next job (takes > chapter align > renders > calibration; renders by `queue_pos`), waits for Zotero, swaps LLM ↔ Drama 3, pause/resume/cancel, queue hold, resume after restart |
+| `jobs.py` | `JobManager`: picks the next job (takes > chapter align > new voices > renders > calibration; renders by `queue_pos`), waits for Zotero, swaps LLM ↔ Drama 3, pause/resume/cancel, queue hold, resume after restart |
 | `pipelines.py` | `TakePipeline`, `RenderPipeline`, `CalibratePipeline`, `AlignPipeline`, `RepackagePipeline`; `StudioServices` (what the API calls: takes, renders, repackaging, queue view, section states, reading); `plan_units` (units and the pauses between them, `GAP_*`), `render_units`, `narrate_unit`, `chapter_gaps` / `legacy_gaps` (a chapter file's layout now / before 2026-12-09), `unit_layout`, `take_segments` |
 | `pages.py` | original EPUB pages for the Read page: `data-pid` on the elements ingest read, cleaning, manifest-only resources; `section_breaks` (paragraphs after an ornament or `<hr>`, for the pauses) |
 | `discover.py` | Apple Books discovery: `scan` lists the iCloud folder from metadata alone (incremental, read-only; `FolderPackage` + the OPF helpers in `ingest.py`), links entries to books; `Discovery` runs it in its own thread (`studio-discovery`) and keeps `discovery.json` |
@@ -85,6 +86,7 @@ api.py ─ /studio/* routes (local, or remote with the remote key; the endpoints
 | `synth.py` | Drama 3 unit generation (mirrors mlx-audio 0.6.9 `Model.generate`) + `join_chunks`; `pieces` (one chunk run per sentence, with their spans) for live reading |
 | `live.py` | `LiveReader`: the Read page's live pieces (plan, book voice, cache key, interactive-lane synthesis, trim/level/pad/encode, in-flight dedupe, dropped when the app leaves) |
 | `voices.py` | `VoiceLibrary`: voices and candidates listed, samples (interactive lane, one at a time), pitch, names, keeping and removing without a restart; `default_voice_for` a language, `book_language` from the text |
+| `voice_job.py` | `make_voices` (what `voices/make` calls: the seeds, the job) and `VoicePipeline`: candidates made on the batch lane, checked with Whisper, stopped for OpenReader |
 | `voices_api.py` | `/studio/voices/*`; included by `api.py`'s router |
 | `checks.py` / `align.py` | Whisper word-error check / Qwen3-ForcedAligner word timings |
 | `assemble.py` | ffmpeg plumbing: one-pass chapter decode, BS.1770 loudness, AAC, m4b |
@@ -100,7 +102,7 @@ queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover, voice
 files (Browse on Studio: a folder of the audiobooks folder), files/content (one of its files)` ·
 `POST books ({path}: local only), books/upload, books/{id}/reingest, books/{id}/repackage, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/sections/{sid}/live, books/{id}/renders, queue/order, queue/hold,
 queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy, library/batch, library/tags/rename, discovery/scan,
-discovered/{id}/import, discovered/{id}/download, discovered/unhide, voices/{id}/sample, voices/candidates/{id}/{keep|discard} (local only)` ·
+discovered/{id}/import, discovered/{id}/download, discovered/unhide, voices/{id}/sample, voices/make and voices/candidates/{id}/{keep|discard} (local only)` ·
 `PATCH books/{id}/sections, takes/{id}, settings, library/{key}, voices/{id} (local only)` ·
 `DELETE books/{id}, takes/{id}, library/tags/{name}, discovered/{id}, voices/{id} (local only)`
 

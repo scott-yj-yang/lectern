@@ -51,14 +51,14 @@ class FakeEngine(Engine):
 
     design_calls: list = []
 
-    def design(self, text, seed, instruct=None, language="english"):
+    def design(self, text, seed, instruct=None, language="english", should_stop=None):
         FakeEngine.design_calls.append({"model": self.spec.key, "text": text, "seed": seed, "instruct": instruct,
                                         "language": language})
         return self.synthesize(text, None)
 
     clone_calls: list = []
 
-    def clone(self, text, ref_audio, ref_text, seed):
+    def clone(self, text, ref_audio, ref_text, seed, should_stop=None):
         FakeEngine.clone_calls.append({"model": self.spec.key, "text": text, "ref_audio": ref_audio,
                                        "ref_text": ref_text, "seed": seed})
         return self.synthesize(text, None)

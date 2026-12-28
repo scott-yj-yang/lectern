@@ -5,7 +5,9 @@ from __future__ import annotations
 import gc
 import logging
 import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Callable
 
 import mlx.core as mx
 import numpy as np
@@ -40,6 +42,8 @@ def _concat(results) -> np.ndarray:
 
 
 class Engine:
+    EACH_FRAME = ""   # the method that mlx-audio's `generate` calls (at least) once for every frame of audio
+
     def __init__(self, spec: ModelSpec, path: Path):
         self.spec = spec
         self.path = path
@@ -68,6 +72,29 @@ class Engine:
     def forget(self, ref_audio: Path) -> None:
         """Drop what is remembered of a reference recording: its voice was removed, or the file is another one now."""
 
+    @contextmanager
+    def _stoppable(self, should_stop: Callable[[], bool] | None):
+        """While inside, `generate` raises runtime.Preempted before the next frame once `should_stop()` is true:
+        mlx-audio has no way to stop it. What it generates is the same."""
+        if should_stop is None:
+            yield
+            return
+        from .runtime import Preempted
+
+        frame = getattr(self.model, self.EACH_FRAME)
+
+        def watched(*args, **kwargs):
+            if should_stop():
+                raise Preempted("an interactive request is waiting")
+            return frame(*args, **kwargs)
+
+        setattr(self.model, self.EACH_FRAME, watched)
+        try:
+            yield
+        finally:
+            delattr(self.model, self.EACH_FRAME)   # the class's own again
+            mx.clear_cache()
+
     def synthesize(self, text: str, voice: VoiceSpec) -> np.ndarray:
         raise NotImplementedError
 
@@ -83,6 +110,8 @@ def _edges_trimmed(audio: np.ndarray, sr: int) -> np.ndarray:
 
 
 class QwenEngine(Engine):
+    EACH_FRAME = "_sample_token"
+
     def synthesize(self, text: str, voice: VoiceSpec) -> np.ndarray:
         # Qwen3-TTS generates a whole input in one autoregressive pass. Measured
         # here: a ~4,000-character input stayed faithful for about 10 sentences and
@@ -120,7 +149,8 @@ class QwenEngine(Engine):
         return audio
 
 
-    def design(self, text: str, seed: int, instruct: str | None = None, language: str = "english") -> np.ndarray:
+    def design(self, text: str, seed: int, instruct: str | None = None, language: str = "english",
+               should_stop: Callable[[], bool] | None = None) -> np.ndarray:
         """Speech in a voice written as a description (Qwen3-TTS VoiceDesign), at the model's 24 kHz. Used only to
         make new reference voices, which Drama 3 then re-voices at 44.1 kHz; never used for reading."""
         if self.spec.variant != "voicedesign":
@@ -128,12 +158,15 @@ class QwenEngine(Engine):
         if not instruct:
             raise ValueError("a VoiceDesign take needs a description of the voice")
         mx.random.seed(seed)
-        audio = _concat(self.model.generate(text=text, instruct=instruct, lang_code=language))
+        with self._stoppable(should_stop):
+            audio = _concat(self.model.generate(text=text, instruct=instruct, lang_code=language))
         mx.clear_cache()
         return audio
 
 
 class Drama3Engine(Engine):
+    EACH_FRAME = "_step"
+
     def __init__(self, spec: ModelSpec, path: Path):
         super().__init__(spec, path)
         self._refs: dict[Path, np.ndarray] = {}
@@ -192,7 +225,8 @@ class Drama3Engine(Engine):
                              previous=None, should_stop=lambda: False, max_frames=max_frames,
                              sentence_pause_s=sentence_pause_s, pieces=pieces, **kw)
 
-    def design(self, text: str, seed: int, instruct: str | None = None, language: str = "english") -> np.ndarray:
+    def design(self, text: str, seed: int, instruct: str | None = None, language: str = "english",
+               should_stop: Callable[[], bool] | None = None) -> np.ndarray:
         """Speech with no reference: Drama 3 picks a voice itself (a different one per
         seed). Used once to create new synthetic reference voices at the codec's full
         44.1 kHz bandwidth; never used for reading (the voice would change per sentence).
@@ -201,11 +235,13 @@ class Drama3Engine(Engine):
         if instruct:
             raise ValueError(f"{self.spec.key} takes no description of the voice: it picks one per seed")
         mx.random.seed(seed)
-        audio = _concat(self.model.generate(text=text))
+        with self._stoppable(should_stop):
+            audio = _concat(self.model.generate(text=text))
         mx.clear_cache()
         return audio
 
-    def clone(self, text: str, ref_audio: Path, ref_text: str, seed: int) -> np.ndarray:
+    def clone(self, text: str, ref_audio: Path, ref_text: str, seed: int,
+              should_stop: Callable[[], bool] | None = None) -> np.ndarray:
         """`text` read in the voice of a candidate take (`ref_audio`, saying `ref_text`), at 44.1 kHz: how a voice
         designed elsewhere (Qwen VoiceDesign, 24 kHz) gets a full-band reference. Not for reading a book."""
         voice = VoiceSpec(id="revoice", model=self.spec.key, label="revoice", ref_audio=Path(ref_audio),
@@ -215,7 +251,8 @@ class Drama3Engine(Engine):
         # keyed by the samples, so a changed file is encoded again.)
         samples = _read_reference(voice.ref_audio, self.sample_rate)
         mx.random.seed(seed)
-        audio = _concat(self.model.generate(text=text, ref_audio=samples, ref_text=ref_text, **_sampling(voice)))
+        with self._stoppable(should_stop):
+            audio = _concat(self.model.generate(text=text, ref_audio=samples, ref_text=ref_text, **_sampling(voice)))
         mx.clear_cache()
         return audio
 

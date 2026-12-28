@@ -187,7 +187,7 @@ TOOLS = [
     Tool("lectern_list_jobs", "List jobs",
          "Jobs, newest first: id, kind, status, book, phase, progress, current step, ETA seconds, output.",
          {"book": BOOK, "status": _a("queued, running, waiting, paused, done, failed, cancelled, or unfinished."),
-          "kind": _a("render, take, align, calibrate."), "limit": {"type": "integer", "minimum": 1}},
+          "kind": _a("render, take, align, voices, calibrate, repackage."), "limit": {"type": "integer", "minimum": 1}},
          lambda s, a: control.list_jobs(s.api, a.get("book"), a.get("status"), a.get("kind"), a.get("limit")),
          read_only=True),
     Tool("lectern_get_job", "Job details",

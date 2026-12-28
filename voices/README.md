@@ -38,7 +38,7 @@ Two ways to make a voice, both ending in a 44.1 kHz Drama 3 reference of the nar
 Every take must transcribe exactly (the Studio's Whisper), read at 120–185 words a minute (Mandarin: 160–300 characters;
 simplified or traditional characters both count as exact) and not clip; its pitch,
 pace, level and 12–16 kHz energy are recorded in `candidates/candidates.json`. The tool refuses while the Studio is
-rendering (hold the queue, or wait). Its takes are batch work: they wait for Zotero's requests and the hold-off after
+rendering or making voices (hold the queue, or wait). Its takes are batch work: they wait for Zotero's requests and the hold-off after
 them, though a take already under way finishes first.
 
 Then `lectern voices page` writes `candidates/index.html`: the usable takes grouped by measured pitch (lower, middle,
@@ -47,8 +47,8 @@ higher — only a guide; voice 2005, heard as male, measures about 159 Hz). Keep
 `designed/` and a `[voices.drama3-d3012]` block to `config/voices.local.toml`, which is git-ignored, so new voices stay on
 this Mac. `lectern restart`, and it is in the voice menus. `lectern voices import` brings in the first round's takes (not the ones already kept as voices).
 
-The running service can also keep a candidate, with no restart, and remove a voice made here (`/studio/voices`, see
-docs/AUDIOBOOKS.md): a removed voice's files move to `designed/_removed/`.
+The running service can also make candidates, as a job that goes before renders, keep one with no restart, and remove a
+voice made here (`/studio/voices`, see docs/AUDIOBOOKS.md): a removed voice's files move to `designed/_removed/`.
 
 ## Using your own voice
 The Fish Audio Community License (§IV(b)) forbids imitating an identifiable person without

@@ -130,8 +130,9 @@ def test_design_qwen_in_mandarin(store):
 
 
 def test_unusable_takes_are_kept_as_rejected(store):
-    vc.design_drama(FakeService(), store, Transcripts(WRONG), PASSAGE, [3000])
+    vc.design_drama(FakeService(), store, Transcripts(WRONG, None), PASSAGE, [3000, 3001])
     assert store.records["d3000"]["status"] == "rejected" and not store.records["d3000"]["usable"]
+    assert store.records["d3000"]["reason"] == "said a word wrong" and "reason" not in store.records["d3001"]
 
 
 def test_a_second_run_skips_seeds_it_already_has(store):
@@ -162,6 +163,7 @@ def test_design_qwen_revoices_and_retries(store):
     # three failed re-voices drop the candidate
     vc.design_qwen(FakeService(), store, Transcripts(None, WRONG, WRONG, WRONG), PASSAGE, ["A bright voice"], seeds_per=1)
     assert store.records["q0002"]["status"] == "revoice_failed" and not store.records["q0002"]["usable"]
+    assert store.records["q0002"]["reason"] == "said a word wrong" and "reason" not in rec
 
 
 def test_a_qwen_take_that_fails_is_not_revoiced(store):
@@ -210,6 +212,16 @@ def test_a_held_queue_lets_voices_be_made(settings, tmp_path):
     assert vc.run(_args(), settings=settings, service=take, transcribe=Transcripts()) == 1
     running = FakeService(jobs=[{"kind": "render", "status": "running", "pause_reason": None}], held=True)
     assert vc.run(_args(), settings=settings, service=running, transcribe=Transcripts()) == 1
+
+
+def test_design_refuses_while_voices_are_being_made(settings, tmp_path, capsys):
+    """Both would choose the same seeds. Holding the render queue doesn't hold that job."""
+    settings.studio["voice_candidates_dir"] = str(tmp_path / "candidates")
+    for status in ("queued", "running", "waiting"):
+        service = FakeService(jobs=[{"kind": "voices", "status": status, "pause_reason": None}], held=True)
+        assert vc.run(_args(), settings=settings, service=service, transcribe=Transcripts()) == 1
+        assert not [c for c in service.calls if c[0] == "POST"]
+    assert "making voices" in capsys.readouterr().err
 
 
 def test_an_unreachable_service_says_so(settings, tmp_path, capsys):

@@ -176,6 +176,53 @@ def test_drama_clone_reads_in_a_candidates_voice(monkeypatch, tmp_path):
     assert eng._refs == {}   # candidates are never kept in the readers' reference cache
 
 
+@pytest.mark.parametrize("engine, frame", [(_qwen, "_sample_token"), (_drama, "_step")])
+def test_a_take_stops_between_two_frames(engine, frame, monkeypatch, tmp_path):
+    """mlx-audio's `generate` can't be told to stop: the engine looks before every frame, and leaves the model as it
+    was, stopped or not."""
+    import mlx.nn as nn
+
+    from lectern.runtime import Preempted
+
+    _fake_mx(monkeypatch)
+    monkeypatch.setattr(engines_mod, "_read_reference", lambda path, sr: np.zeros(4, np.float32))
+    frames: list = []
+
+    class Model(nn.Module):
+        def generate(self, **kw):
+            for i in range(6):
+                getattr(self, frame)(i)
+            yield SimpleNamespace(audio=np.zeros(6, dtype=np.float32))
+    setattr(Model, frame, lambda self, i: frames.append(i))
+    eng = engine()
+    eng.model, eng.sample_rate = Model(), 24000
+    describe = {"instruct": "A calm voice"} if engine is _qwen else {}
+    takes = [lambda stop: eng.design("A short passage to read.", 7, **describe, should_stop=stop)]
+    if engine is _drama:
+        takes.append(lambda stop: eng.clone("Read this.", tmp_path / "x.wav", "What it says.", 8, should_stop=stop))
+    for take in takes:
+        frames.clear()
+        with pytest.raises(Preempted):
+            take(lambda: len(frames) == 3)
+        assert frames == [0, 1, 2]
+        assert len(take(lambda: False)) == 6 and len(take(None)) == 6
+        assert frame not in vars(eng.model)
+
+
+def test_mlx_audio_calls_what_the_engines_watch_once_a_frame():
+    """Private names of the pinned mlx-audio: an upgrade that renames them must not make takes unstoppable."""
+    import inspect
+
+    from mlx_audio.tts.models.fish_drama3 import drama3
+    from mlx_audio.tts.models.qwen3_tts import qwen3_tts
+
+    def loop(function) -> str:
+        source = inspect.getsource(function)
+        return source[source.index("\n        for "):]
+    assert f"self.{Drama3Engine.EACH_FRAME}(" in loop(drama3.Model._frames)
+    assert f"self.{QwenEngine.EACH_FRAME}(" in loop(qwen3_tts.Model._generate_with_instruct)
+
+
 def test_the_runtime_forgets_a_reference_on_its_own_thread(settings, tmp_path, monkeypatch):
     """A removed voice's file name may come back with another recording: the engine must read it again."""
     import threading

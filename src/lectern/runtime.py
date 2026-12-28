@@ -360,25 +360,27 @@ class Runtime:
         return self.submit(f"warmup:{voice.id}", run)
 
     def design_voice(self, key: str, text: str, seed: int, instruct: str | None = None,
-                     language: str = "english") -> Job:
+                     language: str = "english", *, should_stop: Callable[[], bool] | None = None) -> Job:
         """A take in a voice the model picks (Drama 3, by seed) or is told (Qwen VoiceDesign, `instruct`), to make a
-        new reference voice. Batch work: OpenReader requests always go first."""
+        new reference voice. Batch work: OpenReader requests always go first. A take that has started is finished,
+        unless `should_stop` (`preempt_requested`) ends it: Preempted, for whoever makes it again later."""
         def run():
             engine = self.engine(key)
             if not hasattr(engine, "design"):
                 raise ValueError(f"{key} cannot design voices")
-            return engine.design(text, seed, instruct, language), engine.sample_rate
+            return engine.design(text, seed, instruct, language, should_stop=should_stop), engine.sample_rate
 
         return self.submit(f"design:{key}:{seed}", run, lane="batch", priority=DESIGN_PRIORITY)
 
-    def revoice(self, key: str, ref_audio: Path, ref_text: str, text: str, seed: int) -> Job:
+    def revoice(self, key: str, ref_audio: Path, ref_text: str, text: str, seed: int, *,
+                should_stop: Callable[[], bool] | None = None) -> Job:
         """`text` read by Drama 3 in the voice of a candidate take, at 44.1 kHz (a designed voice's full-band
         reference). Batch work, as `design_voice`."""
         def run():
             engine = self.engine(key)
             if not hasattr(engine, "clone"):
                 raise ValueError(f"{key} cannot re-voice")
-            return engine.clone(text, ref_audio, ref_text, seed), engine.sample_rate
+            return engine.clone(text, ref_audio, ref_text, seed, should_stop=should_stop), engine.sample_rate
 
         return self.submit(f"revoice:{key}:{seed}", run, lane="batch", priority=DESIGN_PRIORITY)
 

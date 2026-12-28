@@ -550,6 +550,7 @@ All under `/studio`. Listing and hearing voices work from another Mac; the rows 
 | `GET /voices` | `{voices, candidates, defaults: {english, chinese}, languages, can_design: {drama, qwen}}` |
 | `GET /voices/{id}/sample?language=english\|chinese` | the audio: the reference recording itself in the voice's own language, else its stored sample; 404 `sample_missing` |
 | `POST /voices/{id}/sample` `{language}` | makes that sample unless it is there → the voice. Two short sentences, on the same lane as Zotero's requests, one sample at a time. It never unloads a model that is read with: 409 `model_in_use` when the voice's own model has no room beside it |
+| `POST /voices/make` `{language, method: "drama"\|"qwen", count, descriptions?}` | *this Mac*: queues a job that makes candidates → its summary (below); 409 `model_missing` when a model of that method isn't installed |
 | `GET /voices/candidates/{id}/audio` | a candidate take |
 | `POST /voices/candidates/{id}/keep` `{name}` | *this Mac*: makes it a voice → the voice; 409 `already_kept`, `candidate_not_usable` |
 | `POST /voices/candidates/{id}/discard` | *this Mac*: marks it → the candidate (its file stays in the candidates folder) |
@@ -561,6 +562,20 @@ description, default_for: [language], removable, used_by: ["render"|"default"], 
 "ready"|"missing"}}`. The pitch is measured once, in the background: until then `f0_hz` is null and the band `unknown`.
 A candidate is `{id, language, method, seed, description, band, f0_hz, pace, pace_unit: "wpm"|"cpm", seconds, status:
 "candidate"|"rejected"|"revoice_failed"|"kept"|"discarded", reason, made_at}`.
+
+**Making voices** is a job of kind `voices`. `count` (1–12) is how many candidates in all. `drama`: Drama 3 picks a voice
+for each seed and takes no description (400 `description_not_used`). `qwen`: 1–6 `descriptions` of at most 500 characters
+(none: 400 `description_missing`), used in turn, so no more of them than voices (400 `too_few_voices`); Drama 3 reads each
+of Qwen's voices again at 44.1 kHz. The first seeds that no take, voice or other job in that language has are chosen when
+the job is made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3 of 12".
+
+* It runs after takes and chapter timings and before renders: a render steps aside at a paragraph, with `pause_reason:
+  "take"` as for a take. Holding the render queue doesn't hold it.
+* When Zotero asks for speech, the take under way stops before its next frame and is made again after the hold-off.
+* Every take is checked with the Studio's Whisper, also when the check of rendered paragraphs is off. One that can't be a
+  reference is listed with its `reason`: "said a word wrong", "too slow", "too fast", "clipped".
+* Pause, cancel and a restart keep the finished candidates. After a restart it goes on by itself. While it runs or waits
+  to run, `lectern voices design` refuses: both would choose the same seeds.
 
 `GET/PATCH /settings` also carry `default_voice_chinese`: the voice for books whose text is Chinese and that have none
 yet (`""`: the default voice). What a book is in is worked out from its text, not from its language tag, and sent as

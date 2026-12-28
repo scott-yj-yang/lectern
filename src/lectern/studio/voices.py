@@ -27,8 +27,8 @@ from .. import audio as audiolib
 from ..config import Settings, VoiceSpec, expand_path, voice_spec
 from ..text_units import mostly_chinese
 from ..voicelab import median_f0, pitch_band
-from ..voicemaking import (DRAMA, QWEN, CandidateStore, add_voice, decode_wav, local_voices, pace, rejection, remove_voice, voice_id,
-                           write_private)
+from ..voicemaking import (MODELS, CandidateStore, add_voice, decode_wav, local_voices, pace, rejection, remove_voice,
+                           voice_id, write_private)
 from ..runtime import Job, ModelInUse
 from .jobs import TERMINAL
 
@@ -160,17 +160,16 @@ class VoiceLibrary:
         candidates = sorted(now.records.items(), key=lambda kv: -(kv[1].get("made_at") or 0))   # the newest first
         return {"voices": listed, "candidates": [self._candidate_json(cid, rec, now) for cid, rec in candidates],
                 "defaults": now.defaults, "languages": list(LANGUAGES),
-                # a described voice is made by Qwen, then read again by Drama 3
-                "can_design": {"drama": self.installed(DRAMA), "qwen": self.installed(QWEN) and self.installed(DRAMA)}}
+                "can_design": {method: all(map(self.installed, models)) for method, models in MODELS.items()}}
 
     def voice_json(self, vid: str) -> dict:
         return self._voice_json(self.voice(vid), self._now())
 
     def _now(self) -> _Now:
         try:
-            records = self._candidates().records
-        except ValueError as exc:   # edited by hand, or cut short: the voices are still there to hear
-            log.warning("voices: the candidates file can't be read (%s)", type(exc).__name__)
+            records = self.candidates().records
+        except VoiceError:   # edited by hand, or cut short: the voices are still there to hear
+            log.warning("voices: the candidates file can't be read")
             records = {}
         try:
             local = set(local_voices(self._local_toml))
@@ -330,16 +329,16 @@ class VoiceLibrary:
     def _local_toml(self) -> Path:
         return self.settings.config_dir / "voices.local.toml"
 
-    def _candidates(self) -> CandidateStore:
+    def candidates(self) -> CandidateStore:
         """Read again each time: `lectern voices` and a job write it too."""
-        return CandidateStore(expand_path(str(self.settings.studio["voice_candidates_dir"])))
-
-    def _candidate(self, cid: str) -> tuple[CandidateStore, dict]:
         try:
-            store = self._candidates()
+            return CandidateStore(expand_path(str(self.settings.studio["voice_candidates_dir"])))
         except ValueError:
             raise VoiceError(409, "candidates_unreadable", "The list of takes (candidates.json) can't be read: correct "
                                                            "it, then try again.") from None
+
+    def _candidate(self, cid: str) -> tuple[CandidateStore, dict]:
+        store = self.candidates()
         if cid not in store.records:
             raise VoiceError(404, "candidate_not_found", "No such take. It may have been cleared away.")
         return store, store.records[cid]
@@ -411,8 +410,8 @@ class VoiceLibrary:
             self._name(vid, None)
             self._forget(voice)
             if kept := _KEPT.fullmatch(vid):   # else its take would come back as one to keep
-                with suppress(ValueError):     # a candidates file that can't be read: the voice is gone all the same
-                    store = self._candidates()
+                with suppress(VoiceError):     # a candidates file that can't be read: the voice is gone all the same
+                    store = self.candidates()
                     if kept[1] in store.records:
                         store.put({**store.records[kept[1]], "status": "discarded"})
 

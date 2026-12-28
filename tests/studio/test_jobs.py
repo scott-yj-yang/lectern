@@ -530,3 +530,63 @@ def test_summary_reports_queue_position_eta_time_and_speed(tmp_path):
         assert s["queue_pos"] > 0 and "eta_at" in s and set(s["stats"]) >= {"narrate_s", "narrate_words"}
     finally:
         m.stop()
+
+
+# ---- making voices ------------------------------------------------------------------------------
+
+def test_voices_go_after_takes_and_timings_and_before_renders(tmp_path):
+    log, gate = [], threading.Event()
+    kinds = ("calibrate", "render", "voices", "align")
+    m = manager(tmp_path, {"take": FakePipeline(n=1, log=log, name="take", block=gate),
+                           **{k: FakePipeline(n=1, log=log, name=k) for k in kinds}})
+    try:
+        m.submit("take", "b_a", {})
+        assert wait_for(lambda: m.active() is not None and m.active().status == "running")
+        waiting = [m.submit(k, None, {}) for k in kinds]                 # asked for in the opposite order
+        gate.set()
+        assert wait_for(lambda: all(m.job(j.id).status == "done" for j in waiting))
+        assert log == ["take0", "align0", "voices0", "render0", "calibrate0"]
+    finally:
+        gate.set()
+        m.stop()
+
+
+def test_a_render_steps_aside_for_voices_and_says_so(tmp_path):
+    log, gate = [], threading.Event()
+    m = manager(tmp_path, {"render": FakePipeline(n=10, delay=0.02, log=log, name="r"),
+                           "voices": FakePipeline(n=2, log=log, name="v", block=gate)})
+    try:
+        render = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: len(log) >= 2)
+        voices = m.submit("voices", None, {})
+        assert wait_for(lambda: m.job(render.id).status == "paused")
+        assert (m.job(render.id).pause_reason, m.job(render.id).events[-1]["text"]) == ("take", "Paused while new voices are made")
+        assert m.active().id == voices.id
+        gate.set()
+        assert wait_for(lambda: m.job(render.id).status == "done")
+        assert log.index("v1") - log.index("v0") == 1 and log[-1] == "r9"
+        assert sorted(x for x in log if x[0] == "r") == [f"r{i}" for i in range(10)]   # nothing read twice
+    finally:
+        gate.set()
+        m.stop()
+
+
+def test_a_held_queue_doesnt_hold_voices(tmp_path):
+    m = manager(tmp_path, {"render": FakePipeline(n=1), "voices": FakePipeline(n=2)})
+    try:
+        m.hold()
+        render, voices = m.submit("render", "b_1", {"settings": {}}), m.submit("voices", None, {})
+        assert wait_for(lambda: m.job(voices.id).status == "done")
+        assert m.job(render.id).status == "queued" and [j.id for j in m.queue_order()] == [render.id]
+        other = m.submit("voices", None, {})
+        with pytest.raises(ValueError):
+            m.reorder([other.id])                                        # not in the render queue
+    finally:
+        m.stop()
+
+
+def test_a_job_can_say_what_it_counts_before_it_starts(tmp_path):
+    m = manager(tmp_path, {"render": FakePipeline(n=1), "voices": FakePipeline(n=3)})
+    m.stop()                                                             # nothing runs
+    s = m.submit("voices", None, {}, phases={"voices": 3}).to_summary()
+    assert (s["phase"], s["phases"], s["progress"]) == ("voices", {"voices": {"done": 0, "total": 3}}, 0.0)

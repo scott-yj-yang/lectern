@@ -33,7 +33,10 @@ log = logging.getLogger("lectern.voices")
 
 DRAMA = "drama3-bf16"
 QWEN = "qwen3-voicedesign"
+MODELS = {"drama": (DRAMA,), "qwen": (QWEN, DRAMA)}   # what each method needs: Drama 3 reads Qwen's voice again
 REVOICE_TRIES = 3
+FIRST_SEED = 3000             # Drama 3's: the seeds below made the first voices
+TAKE_PAD_MS = (60, 250)       # the silence a take keeps before and after its words
 GROUPS = ("male", "female", "non-binary")
 
 PASSAGE_FILES = {"english": PROJECT_ROOT / "voices" / "narrator.txt",
@@ -176,6 +179,12 @@ def rejection(rec: dict) -> str | None:
     return ", ".join(words for words, so in why if so) or "not usable"
 
 
+def _with_reason(rec: dict) -> dict:
+    """A take's record as it is stored: one that can't be a reference says why."""
+    why = rejection(rec)
+    return {**rec, "reason": why} if why else rec
+
+
 def candidate_line(rec: dict) -> str:
     f0 = f"{rec['f0_hz']:.0f} Hz" if rec.get("f0_hz") else "  ? Hz"
     speed, unit = pace(rec)
@@ -193,8 +202,9 @@ def make_drama(service: Service, store: CandidateStore, transcribe: Transcribe, 
     write_private(path, data)
     audio, sr = decode_wav(data)
     m = measured(audio, sr, text, transcribe, language)
-    rec = {"id": cid, "method": "drama", "language": language, "seed": seed, "file": path.name, "sample_rate": sr, **m,
-           "status": "candidate" if m["usable"] else "rejected", "made_at": round(time.time())}
+    rec = _with_reason({"id": cid, "method": "drama", "language": language, "seed": seed, "file": path.name,
+                        "sample_rate": sr, **m, "status": "candidate" if m["usable"] else "rejected",
+                        "made_at": round(time.time())})
     store.put(rec)
     return rec
 
@@ -232,6 +242,7 @@ def make_qwen(service: Service, store: CandidateStore, transcribe: Transcribe, t
                 break
         if rec["status"] != "candidate":
             rec.update(status="revoice_failed", usable=False)
+    rec = _with_reason(rec)
     store.put(rec)
     return rec
 

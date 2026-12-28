@@ -20,9 +20,9 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from .config import PROJECT_ROOT, Settings, expand_path, load_settings
-from .voicemaking import (GROUPS, PASSAGE_FILES, CandidateStore, Service, ServiceError, Transcribe, add_voice,
-                          candidate_id, candidate_line, decode_wav, design_drama, design_qwen, measured, pace, passage,
-                          write_private)
+from .voicemaking import (FIRST_SEED, GROUPS, PASSAGE_FILES, CandidateStore, Service, ServiceError, Transcribe,
+                          add_voice, candidate_id, candidate_line, decode_wav, design_drama, design_qwen, measured, pace,
+                          passage, write_private)
 
 HTTP_TIMEOUT_S = 1900          # the service waits up to 1800 s for batch work (it waits out OpenReader's hold-off)
 BUSY = ("running", "waiting")
@@ -98,13 +98,14 @@ def import_old(store: CandidateStore, transcribe: Transcribe, folder: Path, text
     return made
 
 
-QUEUE_KINDS = ("render", "calibrate")   # what holding the queue stops (studio.jobs.QUEUE_KINDS); takes still run
+# What holding the queue stops (studio.jobs.QUEUE_KINDS); takes, and voices made in the app, still run.
+QUEUE_KINDS = ("render", "calibrate")
 
 
 def studio_busy(service: Service) -> bool:
-    """A Studio render or take is running or would run: making voices then would wait behind it, or meet the LLM's
-    phase (invariant 2). A held queue's renders don't count: only the one that was running says "held", so the
-    queue's own `held` flag decides for the rest."""
+    """A Studio job is running or would run: making voices then would wait behind it, meet a render's LLM phase
+    (invariant 2), or choose the seeds of a job that makes voices. A held queue's renders don't count: only the one that
+    was running says "held", so the queue's own `held` flag decides for the rest."""
     held = bool(service.get_json("/studio/queue").get("held"))
     for job in service.get_json("/studio/jobs").get("jobs", []):
         status = job.get("status")
@@ -163,7 +164,7 @@ def add_parsers(sp) -> None:
     d.add_argument("--language", choices=tuple(PASSAGE_FILES), default="english",
                    help="what the voice reads: chinese is the Mandarin passage")
     d.add_argument("--count", type=int, default=12, help="drama: how many seeds")
-    d.add_argument("--first-seed", type=int, default=3000, help="drama: the first seed")
+    d.add_argument("--first-seed", type=int, default=FIRST_SEED, help="drama: the first seed")
     d.add_argument("--describe", help="qwen: one voice, described in English")
     d.add_argument("--descriptions", type=Path, help='qwen: a TOML file with descriptions = ["…", "…"]')
     d.add_argument("--seeds", type=int, default=1, help="qwen: takes per description")
@@ -234,7 +235,7 @@ def run(a, *, settings: Settings | None = None, service: Service | None = None,
         service = service or HttpService(settings)
         try:
             if studio_busy(service):
-                return _err("The Studio is rendering or has work queued: pause or wait for it first "
+                return _err("The Studio is rendering, making voices or has work queued: pause or wait for it first "
                             "(`lectern studio jobs`), then make voices.")
         except ServiceError as e:
             return _err(f"The Lectern service isn't answering ({e.message}): `lectern status`, `lectern start`.")
