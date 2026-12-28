@@ -112,10 +112,27 @@ struct AdvanceModeTests {
         #expect(try await page.settles { try page.shows(far) })
     }
 
+    /// Paused, a click far off in the scrubber: the word there is in the window, wherever it is in its paragraph, and though
+    /// that one isn't built yet.
+    @Test(arguments: [AdvanceMode.scrollWithVoice, .scrollByScreen])
+    func aJumpWhilePausedShowsTheWord(_ advance: AdvanceMode) async throws {
+        let page = try await ScrollPage(still: true) { start in
+            start.state.changeReaderPlace(bookID: PreviewData.bookID) { $0.advance = advance; $0.textSize = 30 }
+            await start.reads(Word(segment: 1, word: 0))
+        }
+        #expect(try await page.opens { try page.shows(Word(segment: 1, word: 0)) })
+        // From paragraph 3 back to 1 the page before once came back: a scroll asked for again after the jump.
+        for (segment, part) in [(6, 0.97), (1, 0.97), (3, 0.6), (1, 0.03), (6, 0)] {
+            let word = Word(segment: segment, word: Int(Double(page.document.segments[segment].words.count) * part))
+            page.voice(at: word)
+            #expect(try await page.settles { try page.shows(word) }, "\(part) of paragraph \(segment)")
+        }
+    }
+
     // MARK: Opening
 
     /// Chapter 3's first paragraph is taller than the window: the page opens at the word, not at the paragraph.
-    @Test(arguments: [AdvanceMode.scrollWithVoice, .scrollByScreen], [0.75, 0.1])
+    @Test(arguments: [AdvanceMode.scrollWithVoice, .scrollByScreen], [0.75, 0])
     func aChapterOpensAtTheVoiceInATallParagraph(_ advance: AdvanceMode, _ part: Double) async throws {
         var word = Word(segment: 1, word: 0)
         let page = try await ScrollPage { start in
@@ -126,21 +143,42 @@ struct AdvanceModeTests {
         #expect(try await page.settles { try page.shows(word) })
     }
 
-    /// Mid-way through a tall paragraph, nothing playing: Pages open at the line on top, and Scroll goes back to it.
-    @Test func anotherModeKeepsYourPlace() async throws {
-        let page = try await ScrollPage()
-        try await page.scroll(to: 1, down: 0.6)
+    /// While the app is too busy to lay the page out, it moves for no scroll: the page asks again.
+    @Test(arguments: [nil, .scrollWithVoice, .scrollByScreen] as [AdvanceMode?])
+    func aPageLaidOutLateStillGetsToItsPlace(voice: AdvanceMode?) async throws {
+        let word = voice == nil ? Word(segment: 3, word: 0) : Word(segment: 1, word: 450)
+        let page = try await ScrollPage { start in
+            guard let voice else { return start.state.rememberReaderParagraph(start.document.segments[3].paragraphId, bookID: PreviewData.bookID) }
+            start.state.changeReaderPlace(bookID: PreviewData.bookID) { $0.advance = voice }
+            await start.reads(word)
+        }
+        for _ in 0..<4 {
+            await Task.yield()
+            usleep(130_000)
+        }
+        #expect(try await page.settles { try voice == nil ? page.line(of: word) != nil && page.top() == word : page.shows(word) })
+    }
+
+    /// Part-way through a tall paragraph, nothing playing: Pages open at the line on top, and Scroll goes back to it. Also
+    /// where little of the paragraph is left, and in one more than ten windows tall.
+    @Test(arguments: [(17, .normal, 0.6), (30, .normal, 0.93), (30, .loose, 0.5)] as [(Double, ReaderSpacing, Double)])
+    func anotherModeKeepsYourPlace(size: Double, spacing: ReaderSpacing, down: Double) async throws {
+        let page = try await ScrollPage { start in
+            start.state.changeReaderPlace(bookID: PreviewData.bookID) {
+                $0.textSize = size
+                $0.spacing = spacing
+                if spacing == .loose { $0.width = .narrow }
+            }
+        }
+        try await page.scroll(to: 1, down: down)
         let start = try page.top()
         page.change { $0.advance = .scrollByScreen }
         #expect(try await page.staysPut())
-        // A few words on, for the page may break within the line on top.
-        let words = page.document.segments[1].words
-        let near = ScalarOffsets.substring(page.document.segments[1].text, words[start.word + 15].start, words[start.word + 18].end)
         for advance in [AdvanceMode.pagesAtOnce, .pagesSlide] {
             page.change { $0.advance = advance }
-            #expect(try await page.settles { page.pages?.contains(near) == true }, "\(advance)")
+            #expect(try await page.settles { page.pagesShow(start) }, "\(advance)")
             page.change { $0.columns = .one }
-            #expect(try await page.settles { page.pages?.contains(near) == true }, "\(advance)")
+            #expect(try await page.settles { page.pagesShow(start) }, "\(advance)")
         }
         page.change { $0.advance = .scrollWithVoice }
         #expect(try await page.settles { try page.pages == nil && abs(page.lines(to: start)) <= 1 })
@@ -204,11 +242,10 @@ struct AdvanceModeTests {
         #expect(await eventually { window.firstResponder is ScrollKeysView })
         let before = try page.offset()
         window.sendEvent(try #require(.key(121, [.function, .numericPad], in: window)))
-        #expect(await eventually { _ = page.tree.views; return (try? page.offset()) != before })
-        let there = try page.offset()
-        #expect(there - before > 300)
+        #expect(await eventually { _ = page.tree.views; return ((try? page.offset()) ?? 0) - before > 300 })
+        let there = try page.top()
         for _ in 0..<4 { _ = try await page.staysPut() }
-        #expect(try abs(page.offset() - there) < 25)   // a few points as the paragraphs above are measured
+        #expect(try abs(page.lines(to: there)) <= 1)   // not by the offset: the paragraphs above are measured meanwhile
     }
 
     @Test func aClickInTheTextBringsTheKeysBack() async throws {
@@ -358,6 +395,15 @@ extension NSEvent {
 
 extension ScrollPage {
     func window() throws -> NSWindow { try #require(tree.views.first?.window) }
+
+    /// Whether the pages show a word: with some before it or after it, for a page may break there.
+    func pagesShow(_ word: Word) -> Bool {
+        let segment = document.segments[word.segment], words = segment.words
+        return [(word.word - 4, word.word), (word.word, word.word + 4)].contains { first, last in
+            words.indices.contains(first) && words.indices.contains(last)
+                && pages?.contains(ScalarOffsets.substring(segment.text, words[first].start, words[last].end)) == true
+        }
+    }
 
     /// The Pages view, when it shows, and its text.
     var canvas: PagedTextCanvas? { tree.views.compactMap { $0 as? PagedTextCanvas }.first }

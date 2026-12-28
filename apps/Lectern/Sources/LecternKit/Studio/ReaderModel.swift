@@ -105,8 +105,9 @@ public final class ReaderMemory {
     /// nil: kept in memory only (previews, `--demo`, tests).
     private let defaults: UserDefaults?
     private var volatile: [String: Any] = [:]
-    /// The last place to the line. Not stored: it changes with every scroll, and a book opens at a paragraph's start.
-    private var spot: (bookID: String, spot: ReaderSpot)?
+    /// The last place to the line, and the paragraph stored with it. Not stored itself: it changes with every scroll, and a
+    /// book opens at a paragraph's start.
+    private var spot: (bookID: String, spot: ReaderSpot, paragraphID: String)?
 
     public init(defaults: UserDefaults?) {
         self.defaults = defaults
@@ -144,18 +145,25 @@ public final class ReaderMemory {
     }
 
     public func saveParagraph(_ paragraphID: String, bookID: String) {
+        // The page went to another paragraph since: the line isn't your place any more.
+        if let spot, spot.bookID == bookID, spot.paragraphID != paragraphID { self.spot = nil }
         guard paragraph(bookID: bookID) != paragraphID else { return }
         set(paragraphID, Self.paragraphPrefix + bookID)
     }
 
-    /// Where in its paragraph the page is, so Scroll and Pages open where the other one was.
-    public func saveSpot(_ spot: ReaderSpot, bookID: String) { self.spot = (bookID, spot) }
+    /// Your place to the line, so Scroll and Pages open where the other one was. `reading`: the paragraph you are reading
+    /// there, when that isn't the one the line is in.
+    public func saveSpot(_ spot: ReaderSpot, reading paragraphID: String? = nil, bookID: String) {
+        let paragraphID = paragraphID ?? spot.paragraphID
+        self.spot = (bookID, spot, paragraphID)
+        saveParagraph(paragraphID, bookID: bookID)
+    }
 
-    /// The remembered paragraph when it is in this chapter, and how far into it the page was.
+    /// Where to open this chapter: the line you were at, else the start of the remembered paragraph; nil: neither is in it.
     public func opening(bookID: String, sectionID: String) -> ReaderSpot? {
-        guard let id = ReaderNavigation.openingParagraph(remembered: paragraph(bookID: bookID), sectionID: sectionID) else { return nil }
-        if let spot, spot.bookID == bookID, spot.spot.paragraphID == id { return spot.spot }
-        return ReaderSpot(paragraphID: id)
+        func isHere(_ id: String?) -> Bool { ReaderNavigation.openingParagraph(remembered: id, sectionID: sectionID) != nil }
+        if let spot, spot.bookID == bookID, isHere(spot.spot.paragraphID) { return spot.spot }
+        return paragraph(bookID: bookID).flatMap { isHere($0) ? ReaderSpot(paragraphID: $0) : nil }
     }
 
     /// At a chapter's end, go on into the next one (on unless you turned it off).
@@ -177,6 +185,7 @@ public final class ReaderMemory {
     public func forget(bookID: String) {
         set(nil, Self.placePrefix + bookID)
         set(nil, Self.paragraphPrefix + bookID)
+        if spot?.bookID == bookID { spot = nil }
     }
 }
 

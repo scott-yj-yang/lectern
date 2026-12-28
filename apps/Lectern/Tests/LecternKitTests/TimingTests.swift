@@ -178,6 +178,13 @@ struct TimingTests {
         let tall = try #require(TextFollow.move(for: c, in: segments[0], height: 900, viewport: 600, newParagraph: false))
         let fraction = Double(segments[0].words[14].start) / Double(segments[0].text.unicodeScalars.count)
         #expect(abs(tall.anchor.y - fraction) < 1e-9)
+        // Its first and last words too are in the window, however tall it is.
+        for (word, y) in [(0, 72), (segments[0].words.count - 1, 540)] as [(Int, CGFloat)] {
+            let cursor = PlaybackCursor(segment: 0, highlight: .word(word, sentence: nil))
+            let anchor = try #require(TextFollow.move(for: cursor, in: segments[0], height: 9000, viewport: 600, newParagraph: false)).anchor.y
+            let down = CGFloat(segments[0].words[word].start) / CGFloat(segments[0].text.unicodeScalars.count) * 9000
+            #expect(abs(down - anchor * (9000 - 600) - y) < 0.01)
+        }
         #expect(TextFollow.Key(c) == TextFollow.Key(try #require(PlaybackCursor(segments: segments, time: 6.6))))
     }
 

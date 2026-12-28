@@ -35,10 +35,7 @@ struct ReaderPagesView: View {
                     tap: { i, target in click(segment: i, target: target) },
                     turned: { state.readerFollow.userScrolled() },
                     edge: { step in edge(step) },
-                    top: { spot in
-                        state.rememberReaderParagraph(spot.paragraphID, bookID: book.id)
-                        state.readerMemory.saveSpot(spot, bookID: book.id)
-                    },
+                    top: { state.readerMemory.saveSpot($0, bookID: book.id) },
                     pages: { info = $0; if state.readerOpensAtEnd != nil { state.readerOpensAtEnd = nil } }),
                 slides: place.advance == .pagesSlide && !reduceMotion)
                 .clipped()   // the pages that slide out don't go over what is beside them
@@ -413,7 +410,8 @@ final class PagedTextCanvas: NSView {
 
     private func report() {
         let info = PagesInfo(pages: turner.pages, count: turner.pageCount, isLast: turner.isLastSpread)
-        let spot = place.flatMap { map?.spot(at: $0) }
+        // Where they opened, as it was given: Scroll goes back to the very line.
+        let spot = place.flatMap { $0 == startCharacter() ? pendingStart.paragraph : map?.spot(at: $0) }
         DispatchQueue.main.async { [weak self] in
             guard let events = self?.events else { return }
             events.pages(info)

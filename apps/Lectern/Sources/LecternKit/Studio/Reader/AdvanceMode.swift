@@ -54,10 +54,13 @@ extension ReaderPlace {
 public struct ReaderSpot: Equatable, Sendable {
     public var paragraphID: String
     public var fraction: Double
+    /// Its first character in the paragraph, where that is known: `fraction` is only near it, for lines hold more or less.
+    public var character: Int?
 
-    public init(paragraphID: String, fraction: Double = 0) {
+    public init(paragraphID: String, fraction: Double = 0, character: Int? = nil) {
         self.paragraphID = paragraphID
         self.fraction = min(1, max(0, fraction))
+        self.character = character
     }
 }
 

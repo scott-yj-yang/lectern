@@ -114,6 +114,8 @@ struct PaginationTests {
         #expect(map.spot(at: 2) == ReaderSpot(paragraphID: "s05.title"))   // the label over the title
         #expect(map.character(at: ReaderSpot(paragraphID: "s05.p002", fraction: 1)) == text.length - 1)
         #expect(map.character(at: ReaderSpot(paragraphID: "s06.p001")) == nil)
+        let start = try #require(map.character(at: ReaderSpot(paragraphID: "s05.p002")))
+        #expect(map.character(at: ReaderSpot(paragraphID: "s05.p002", fraction: 1, character: 3)) == start + 3)   // the line's own
         // A heading that isn't read: what comes under it.
         let unread = PagedTextMap(segments: Array(Self.segments.dropFirst()), titleIndex: nil, label: "", title: "Snow-Storms")
         #expect(unread.spot(at: 3) == ReaderSpot(paragraphID: "s05.p001"))

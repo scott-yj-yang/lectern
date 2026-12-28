@@ -56,6 +56,63 @@ struct ReaderScrollTests {
         // The window's top, where SwiftUI puts it for this anchor.
         let (frame, height) = (try #require(layout.frames[move.segment]), try #require(layout.heights[move.segment]))
         #expect(abs(frame.maxY - height + move.anchor.y * (height - 500) - 350) < 0.01)
+        #expect(layout.isDone(move, viewport: 500))
+        layout.top = 340
+        #expect(!layout.isDone(move, viewport: 500))
+        // By the nearest one that will do, not by a taller one far off; and once that is gone, so is the window.
+        layout.frames[3] = CGRect(x: 0, y: 5000, width: 600, height: 3000)
+        layout.heights[3] = 3000
+        #expect(layout.move(toTop: 350, viewport: 500)?.segment == 2 && layout.move(toTop: 6000, viewport: 500)?.segment == 3)
+        layout.frames[2] = nil
+        #expect(layout.isDone(move, viewport: 500))
+        // At the text's end a line further down can't get on top.
+        #expect(layout.isOnTop(line, end: 340) && !layout.isOnTop(line, end: 400))
+    }
+
+    /// Which line and paragraph the page remembers, by how much of the first one is left in the window.
+    @Test func theParagraphReadIsTheFirstWithMoreThanABitLeft() throws {
+        let layout = ChapterTextLayout(), look = ReaderLook(theme: .white)
+        layout.frames = [1: CGRect(x: 0, y: 100, width: 600, height: 6000), 2: CGRect(x: 0, y: 6120, width: 600, height: 80)]
+        layout.viewport = 500
+        layout.settled = look.layoutKey
+        var seen: [Int] = []
+        layout.moved = { seen += [$0.segment, $1] }
+        // Over it; in the middle of more than ten windows of text; its last lines; its last few points; the next one.
+        for top in [40, 3100, 6000, 6080, 6110] as [CGFloat] {
+            layout.top = top
+            layout.findLine(in: look)
+        }
+        #expect(seen == [1, 1, 1, 1, 1, 1, 1, 2, 2, 2])
+    }
+
+    @Test func thePlaceIsTheLineOnTopUntilThePageGoesElsewhere() throws {
+        let memory = ReaderMemory(defaults: nil), line = ReaderSpot(paragraphID: "s05.p001", fraction: 0.97)
+        memory.saveSpot(line, reading: "s05.p002", bookID: "a")
+        #expect(memory.opening(bookID: "a", sectionID: "s05") == line)          // Scroll and Pages open there
+        #expect(memory.paragraph(bookID: "a") == "s05.p002")                    // Play starts there
+        memory.saveParagraph("s05.p002", bookID: "a")
+        #expect(memory.opening(bookID: "a", sectionID: "s05") == line)
+        #expect(memory.opening(bookID: "a", sectionID: "s07") == nil && memory.opening(bookID: "b", sectionID: "s05") == nil)
+        memory.saveParagraph("s05.p004", bookID: "a")                           // say in the Original view
+        #expect(memory.opening(bookID: "a", sectionID: "s05") == ReaderSpot(paragraphID: "s05.p004"))
+        memory.saveSpot(line, bookID: "a")
+        memory.forget(bookID: "a")
+        #expect(memory.opening(bookID: "a", sectionID: "s05") == nil)
+    }
+
+    /// With the heading in view the place is the chapter's start: Play begins with the title, and the page opens on it.
+    @Test func theHeadingIsAPlaceToo() async throws {
+        let state = PreviewData.appState(tab: .read)
+        await state.loadReader(bookID: PreviewData.bookID, sectionID: "s05")
+        let document = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s05"))
+        func place(_ segment: Int, _ fraction: CGFloat, word: Int? = nil) -> ReaderSpot? {
+            document.place(at: .init(segment: segment, fraction: fraction), word: word, reading: segment)?.spot
+        }
+        #expect(document.place(at: .init(segment: 1, fraction: -0.1), word: 0, reading: 1)?.paragraphID == "s05.title")
+        #expect(place(1, -0.1) == ReaderSpot(paragraphID: "s05.title"))
+        #expect(place(2, -0.1) == ReaderSpot(paragraphID: "s05.p002"))
+        #expect(place(1, 0.5, word: 300) == ReaderSpot(paragraphID: "s05.p001", fraction: 0.5, character: document.segments[1].words[300].start))
+        #expect(place(99, 0) == nil)
     }
 }
 
@@ -146,7 +203,8 @@ final class ScrollPage {
             }
             let by = frame.minY + frame.height * fraction
             if abs(by) >= 1 { try scroll(by: by); return false }
-            if state.readerMemory.paragraph(bookID: bookID) == segments[segment].paragraphId { return true }
+            if let seen = state.readerMemory.opening(bookID: bookID, sectionID: document.sectionID),
+               seen.paragraphID == segments[segment].paragraphId, abs(seen.fraction - fraction) * frame.height < 2 { return true }
             try scroll(by: -offset())
             return false
         }

@@ -260,6 +260,7 @@ public struct PagedTextMap: Equatable, Sendable {
     /// The character at a place; nil: its paragraph isn't in this text.
     func character(at spot: ReaderSpot) -> Int? {
         guard let i = segments.firstIndex(where: { $0.paragraphId == spot.paragraphID }), let line = paragraphRange(segment: i) else { return nil }
+        if let first = spot.character, let range = range(segment: i, start: first, end: first) { return range.location }
         return line.location + min(Int((spot.fraction * Double(line.length)).rounded()), max(0, line.length - 1))
     }
 
