@@ -117,6 +117,7 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 | `…/AudioPlayer.swift` | playback (word highlighting polls it at ~30 Hz while playing); an `AVQueuePlayer`, so live pieces queue back to back |
 | `…/GPUMonitor.swift` | GPU utilization from IOKit (`IOAccelerator` → `PerformanceStatistics`), sampled every 2 s, 10-minute history |
 | `…/Panel/` | menu bar panel cards and the menu bar icon (`MenuBarIcon` draws a template image) |
+| `…/Controls/` | the Studio's own controls: `ChoiceBar` (segmented choice, ← →; `ChoiceStep` is the pure part) and the button styles `PrimaryActionStyle`, `SecondaryActionStyle`, `IconActionStyle`; every state is in the `controls-*` snapshot |
 | `…/Studio/` | Home, Rendering (queue + status), Library, Chapters, Tune (enriched text, timing, player), takes library, Render (chapter picker, plan), settings, commands |
 | `…/Studio/RenderingView.swift`, `QueueModel.swift` | the Rendering page: now rendering, System (GPU, memory, models), Up Next (reorder, hold), History; queue order, start/finish times, speed |
 | `…/Studio/ChapterPicker.swift`, `RenderScope.swift`, `ChapterStates.swift` | the Render page's *What to render* (still to do / needs attention / choose) and chapter list: per-chapter state, search, keyboard; why a chapter needs attention |

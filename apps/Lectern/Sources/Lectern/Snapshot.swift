@@ -62,6 +62,7 @@ enum Snapshot {
             NSApp.appearance = NSAppearance(named: appearance)
             let suffix = appearance == .darkAqua ? "dark" : "light"
             panel(state: state, to: dir.appendingPathComponent("panel-\(suffix).png"))
+            host(ControlsGallery(), to: dir.appendingPathComponent("controls-\(suffix).png"))
             host(menuBarStates, to: dir.appendingPathComponent("menubar-icons-\(suffix).png"))
             // The window's sidebar is vibrant and doesn't draw into a bitmap; draw it alone too
             // (on Home, where the Studio opens).
@@ -441,5 +442,67 @@ enum Snapshot {
 
     private static func webViews(in view: NSView) -> [WKWebView] {
         (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap(webViews(in:))
+    }
+}
+
+/// Every shared control in every state (`controls-{light,dark}.png`); hover, press and focus are posed.
+private struct ControlsGallery: View {
+    private static let steps = [
+        ChoiceItem(value: 0, title: "Chapters", symbol: "list.bullet"),
+        ChoiceItem(value: 1, title: "Read", symbol: "book"),
+        ChoiceItem(value: 2, title: "Tune", symbol: "slider.horizontal.3"),
+        ChoiceItem(value: 3, title: "Render", symbol: "waveform"),
+    ]
+    private static let mixed = [
+        ChoiceItem(value: 0, title: "Monotone"), ChoiceItem(value: 1, title: "Natural"),
+        ChoiceItem(value: 2, title: "Slightly lively", isEnabled: false),
+    ]
+    private static let poses: [(String, ControlPose)] = [
+        ("Normal", ControlPose()), ("Hover", ControlPose(hovered: true)), ("Pressed", ControlPose(pressed: true)),
+        ("Focused", ControlPose(focused: true)), ("Disabled", ControlPose()),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            heading("Choice bar, regular and compact")
+            row("Selected") { ChoiceBar("Step", selection: .constant(2), items: Self.steps) }
+            row("Hover") { bar(ControlPose(hovered: true, segment: "Read")) }
+            row("Pressed") { bar(ControlPose(pressed: true, segment: "Read")) }
+            row("Focused") { bar(ControlPose(focused: true)) }
+            row("Disabled") { ChoiceBar("Step", selection: .constant(2), items: Self.steps).disabled(true) }
+            row("Compact") { ChoiceBar("Step", selection: .constant(0), items: Self.steps, size: .compact) }
+            row("One off") { ChoiceBar("Level", selection: .constant(1), items: Self.mixed) }
+            heading("Actions: primary, secondary, icon (32 and 40)")
+            ForEach(Self.poses, id: \.0) { name, pose in
+                row(name) {
+                    HStack(spacing: 14) {
+                        Button("Render 3 Chapters", systemImage: "waveform") {}.buttonStyle(PrimaryActionStyle())
+                        Button("Change…") {}.buttonStyle(SecondaryActionStyle())
+                        Button("Play sample", systemImage: "play.fill") {}.buttonStyle(SecondaryActionStyle())
+                        Button("Back 15 seconds", systemImage: "gobackward.15") {}.buttonStyle(IconActionStyle())
+                        Button("Play", systemImage: "play.fill") {}.buttonStyle(IconActionStyle(size: 40))
+                    }
+                    .environment(\.controlPose, pose)
+                    .disabled(name == "Disabled")
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 700, alignment: .leading)
+    }
+
+    private func bar(_ pose: ControlPose) -> some View {
+        ChoiceBar("Step", selection: .constant(2), items: Self.steps).environment(\.controlPose, pose)
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text).font(.headline)
+    }
+
+    private func row(_ name: String, @ViewBuilder content: () -> some View) -> some View {
+        HStack(spacing: 16) {
+            Text(name).font(.caption).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+            content()
+        }
     }
 }

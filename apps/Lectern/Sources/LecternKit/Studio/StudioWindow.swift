@@ -32,15 +32,11 @@ public struct StudioWindow: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if showsBook {
-                    Picker("Step", selection: $state.tab) {
-                        ForEach(StudioTab.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .help("Chapters ⌘1 · Read ⌘2 · Tune ⌘3 · Render ⌘4 · Home ⇧⌘H")
+                    ChoiceBar("Step", selection: $state.tab, items: StudioTab.choices, size: .compact)
+                        .help("Chapters ⌘1 · Read ⌘2 · Tune ⌘3 · Render ⌘4 · Home ⇧⌘H")
                 }
             }
+            .sharedBackgroundVisibility(.hidden)  // the bar has its own track; no glass capsule around it
             ToolbarItemGroup(placement: .primaryAction) {
                 if showsBook, state.libraryInfo != nil, let id = state.selectedBookID {
                     // The book's reading status and tags.
@@ -171,6 +167,22 @@ public struct StudioWindow: View {
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
         Task { for url in urls { await state.importBook(at: url) } }
+    }
+}
+
+extension StudioTab {
+    /// The toolbar's segments.
+    static var choices: [ChoiceItem<StudioTab>] {
+        allCases.map { ChoiceItem(value: $0, title: $0.rawValue, symbol: $0.symbol) }
+    }
+
+    private var symbol: String {
+        switch self {
+        case .chapters: "list.bullet"
+        case .read: "book"
+        case .tune: "slider.horizontal.3"
+        case .render: "waveform"
+        }
     }
 }
 
