@@ -123,7 +123,7 @@ struct SystemPlaybackTests {
     func aStreamThatWaitedIsOneUpdateAsItGoesOn(held: Bool) async throws {
         let (state, center, _) = watched()
         let (path, server, gate) = ("/studio/books/b_1/chapters/s01/audio", StubServer(), RequestGate())
-        let (bytes, piece) = (noiseThenSilence, Int(RangePlan.streamChunk))
+        let (bytes, piece) = (await Task.detached { noiseThenSilence }.value, Int(RangePlan.streamChunk))   // half a second to write
         await server.on("GET \(path)", ranged: bytes, contentType: "audio/mp4")
         let client = APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()), transport: { request in
             let from = request.value(forHTTPHeaderField: "Range").flatMap { Int($0.split(whereSeparator: { "=-".contains($0) })[1]) } ?? 0

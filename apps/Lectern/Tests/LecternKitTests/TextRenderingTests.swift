@@ -86,7 +86,7 @@ struct TextRenderingTests {
             renderer.scale = 4
             let image = try #require(renderer.cgImage)
             let box = try #require(recorder.map.boxes.first { $0.word == 1 })
-            let painted = try #require(markerWidth(NSBitmapImageRep(cgImage: image))) / 4
+            let painted = try #require(try markerWidth(image)) / 4
             #expect(abs(painted - (box.rect.width + 2 * padding)) < 0.8, "\(text): \(painted) for \(box.rect.width)")
         }
     }
@@ -115,8 +115,8 @@ struct TextRenderingTests {
             .background(.white)
         let renderer = ImageRenderer(content: scroll)
         renderer.scale = 4
-        let image = NSBitmapImageRep(cgImage: try #require(renderer.cgImage))
-        #expect(abs(try #require(markerWidth(image, yellow: 0.08)) / 4 - (advance + 3.5)) < 0.8, "Scroll")
+        let image = try #require(renderer.cgImage)
+        #expect(abs(try #require(try markerWidth(image, yellow: 0.08)) / 4 - (advance + 3.5)) < 0.8, "Scroll")
     }
 
     /// How wide (in points) Pages draws the marker of a word of the text.
@@ -135,7 +135,8 @@ struct TextRenderingTests {
             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         image.size = canvas.bounds.size
         canvas.cacheDisplay(in: canvas.bounds, to: image)
-        return try #require(markerWidth(image, yellow: yellow)) * canvas.bounds.width / CGFloat(image.pixelsWide)
+        let drawn = try #require(image.cgImage)
+        return try #require(try markerWidth(drawn, yellow: yellow)) * canvas.bounds.width / CGFloat(image.pixelsWide)
     }
 
     /// A Chinese comma or full stop takes one character's room beside every Latin face (macOS gives it one and a half
@@ -161,16 +162,21 @@ struct TextRenderingTests {
     }
 
     /// How wide (in pixels) the yellow marker of the spoken word is, or a wash, which is less `yellow`.
-    private func markerWidth(_ image: NSBitmapImageRep, yellow: CGFloat = 0.4) -> CGFloat? {
+    private func markerWidth(_ image: CGImage, yellow: CGFloat = 0.4) throws -> CGFloat? {
+        // Copied to sRGB as a whole: asked for one at a time, a million colours took two seconds of the main thread.
+        let (width, height) = (image.width, image.height)
+        let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let copy = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        copy.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = try #require(copy.data).bindMemory(to: UInt8.self, capacity: width * height * 4)
+        let least = Int(yellow * 255)
         var lo = Int.max, hi = Int.min
-        for x in 0..<image.pixelsWide {
-            for y in 0..<image.pixelsHigh {
-                guard let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-                      c.redComponent > 0.85, c.greenComponent > 0.7, c.redComponent - c.blueComponent > yellow else { continue }
-                lo = min(lo, x)
-                hi = max(hi, x)
-                break
-            }
+        for at in stride(from: 0, to: width * height * 4, by: 4)
+        where pixels[at] > 216 && pixels[at + 1] > 178 && Int(pixels[at]) - Int(pixels[at + 2]) > least {
+            let x = at / 4 % width
+            lo = min(lo, x)
+            hi = max(hi, x)
         }
         return lo <= hi ? CGFloat(hi - lo + 1) : nil
     }
