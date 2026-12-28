@@ -588,7 +588,7 @@ private struct SidebarFooterGallery: View {
         var reading = quiet
         reading.zotero.active = true
         let importing = PreviewData.appState()
-        importing.importing = true
+        importing.runningImports = 1
         let offline = PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true)
         offline.workOffline = true
         return [("Ready", PreviewData.appState(status: quiet)), ("Rendering", PreviewData.appState()),

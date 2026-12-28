@@ -18,7 +18,7 @@ import Testing
         return s
     }
 
-    @Test func ready_() {
+    @Test func readyWithAModelAndIdleWithoutOne() {
         #expect(line(ready) == ("Drama 3 in memory", .ready))
         #expect(line(PreviewData.idleStatus) == ("Nothing in memory", .off))
     }

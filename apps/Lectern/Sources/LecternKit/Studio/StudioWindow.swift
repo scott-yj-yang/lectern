@@ -7,9 +7,6 @@ import UniformTypeIdentifiers
 public struct StudioWindow: View {
     @Environment(AppState.self) private var state
     private let opensOnHome: Bool
-    /// Books dragged over the sidebar, or over the page and the player.
-    @State private var dragOverSidebar = false
-    @State private var dragOverDetail = false
 
     /// `opensOnHome: false` keeps the state's book view (previews).
     public init(opensOnHome: Bool = true) {
@@ -21,7 +18,7 @@ public struct StudioWindow: View {
         NavigationSplitView {
             LibrarySidebar(importAction: importWithPanel)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 300)
-                .bookDrop(state, targeted: $dragOverSidebar)
+                .bookDrop(state, id: "sidebar")
         } detail: {
             // Stacked, not a bottom safe-area inset: Tune's inspector doesn't pass one on, so the bar would cover the
             // text's last lines and the Generate button.
@@ -34,10 +31,10 @@ public struct StudioWindow: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay { if dragOverSidebar || dragOverDetail { DropOverlay() } }
+                    .overlay { if !state.bookDrags.isEmpty { DropOverlay() } }
                 PlaybackBar()
             }
-            .bookDrop(state, targeted: $dragOverDetail)
+            .bookDrop(state, id: "detail")
         }
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
@@ -55,9 +52,7 @@ public struct StudioWindow: View {
                     ReadingStatusMenu(keys: [id], showsStatus: true)
                     TagsMenu(keys: [id])
                 }
-                Button(action: importWithPanel) { Label("Import", systemImage: "plus") }
-                    .keyboardShortcut("o", modifiers: .command)
-                    .help("Import an EPUB or PDF (⌘O)")
+                ImportToolbarButton(state: state, action: importWithPanel)
                 if state.controls.finderActions { ExportMenu(book: showsBook ? state.selectedBook : nil) }
             }
         }
@@ -150,13 +145,7 @@ public struct StudioWindow: View {
             ContentUnavailableView("The Studio needs Lectern 0.2", systemImage: "arrow.triangle.2.circlepath",
                                    description: Text("The running service predates the Audiobook Studio. Update Lectern and restart the service from the menu bar."))
         } else {
-            ContentUnavailableView {
-                Label("No books yet", systemImage: "books.vertical")
-            } description: {
-                Text("Drop an EPUB or PDF here, or import one. The Studio finds the chapters, you tune a short sample, then render the whole book.")
-            } actions: {
-                Button("Import…", action: importWithPanel)
-            }
+            NoBooksView(importAction: importWithPanel)
         }
     }
 
@@ -181,6 +170,44 @@ public struct StudioWindow: View {
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
         Task { for url in urls { await state.importBook(at: url) } }
+    }
+}
+
+/// The toolbar's Import, and ⌘O.
+struct ImportToolbarButton: View {
+    var state: AppState
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Label("Import", systemImage: "plus") }
+            .keyboardShortcut("o", modifiers: .command)
+            .offersImport(state, help: "Import an EPUB or PDF (⌘O)")
+    }
+}
+
+/// A book's page with no book to show.
+struct NoBooksView: View {
+    @Environment(AppState.self) private var state
+    var importAction: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("No books yet", systemImage: "books.vertical")
+        } description: {
+            Text(state.canImport
+                 ? "Drop an EPUB or PDF here, or import one. The Studio finds the chapters, you tune a short sample, then render the whole book."
+                 : AppState.importNeedsStudio)
+        } actions: {
+            Button("Import…", action: importAction)
+                .offersImport(state, help: "Import an EPUB or PDF (⌘O)")
+        }
+    }
+}
+
+extension View {
+    /// A control that imports: off while the Studio can't be reached, saying why.
+    func offersImport(_ state: AppState, help: String) -> some View {
+        disabled(!state.canImport).help(state.canImport ? help : AppState.importNeedsStudio)
     }
 }
 

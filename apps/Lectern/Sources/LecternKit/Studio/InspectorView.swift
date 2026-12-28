@@ -173,6 +173,7 @@ struct StyleControls: View {
             VStack(alignment: .leading, spacing: 5) {
                 InspectorLabel("Your direction")
                 TextEditor(text: $settings.direction)
+                    .takesNoFileDrops()
                     .font(.system(size: 12.5))
                     .scrollContentBackground(.hidden)
                     .padding(5)

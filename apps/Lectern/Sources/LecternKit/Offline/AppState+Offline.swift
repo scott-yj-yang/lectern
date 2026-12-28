@@ -22,6 +22,11 @@ extension AppState {
     public nonisolated static let notDownloaded = "This chapter isn't downloaded."
     static let offlineLog = Logger(subsystem: "local.lectern.app", category: "offline")
 
+    /// The one rule for everything that offers an import: the Studio does the importing.
+    var canImport: Bool { !isOffline }
+    /// Why not, as a tooltip and as the words in a drop box's place.
+    static let importNeedsStudio = "Importing needs the Studio"
+
     /// The Library and the Read page work from the store: a remote app with a store (or the demo, which sets this state
     /// itself) whose Studio can't be reached, or that works offline.
     public var isOffline: Bool {

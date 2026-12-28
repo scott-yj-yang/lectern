@@ -105,8 +105,7 @@ package struct SidebarFooter: View {
         }
         .buttonStyle(SecondaryActionStyle(padding: 6))
         .accessibilityLabel("Import book…")
-        .disabled(state.isOffline)
-        .help(state.isOffline ? "Importing needs the Studio" : "Import an EPUB or PDF (⌘O)")
+        .offersImport(state, help: "Import an EPUB or PDF (⌘O)")
     }
 
     private struct TightLabel: LabelStyle {

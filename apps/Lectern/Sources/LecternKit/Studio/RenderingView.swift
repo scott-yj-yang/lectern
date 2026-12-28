@@ -576,11 +576,7 @@ private struct QueueCard: View {
                                 if dropTarget == entry.id { Rectangle().fill(Tint.blue).frame(height: 2).offset(y: -3) }
                             }
                             .draggable(entry.id) { dragPreview(entry) }
-                            .dropDestination(for: String.self) { ids, _ in
-                                guard let id = ids.first, id != entry.id else { return false }
-                                Task { await state.move(id, .before(entry.id)) }
-                                return true
-                            } isTargeted: { dropTarget = $0 ? entry.id : (dropTarget == entry.id ? nil : dropTarget) }
+                            .queueDrop(state, id: entry.id, before: entry.id, showsLine: line(entry.id))
                     }
                     Text("Drag rows to change the order (drop here for last), or use the arrows. The render that is running always finishes first.")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -589,11 +585,7 @@ private struct QueueCard: View {
                         .overlay(alignment: .top) {
                             if dropTarget == Self.endTarget { Rectangle().fill(Tint.blue).frame(height: 2) }
                         }
-                        .dropDestination(for: String.self) { ids, _ in
-                            guard let id = ids.first else { return false }
-                            Task { await state.move(id, .before(nil)) }
-                            return true
-                        } isTargeted: { dropTarget = $0 ? Self.endTarget : (dropTarget == Self.endTarget ? nil : dropTarget) }
+                        .queueDrop(state, id: Self.endTarget, before: nil, showsLine: line(Self.endTarget))
                 }
             }
         }
@@ -607,6 +599,11 @@ private struct QueueCard: View {
         } message: {
             Text("The render is cancelled. Chapters it already finished stay on disk.")
         }
+    }
+
+    /// Whether the insertion line shows at `id`, as a `queueDrop` sets it.
+    private func line(_ id: String) -> Binding<Bool> {
+        Binding(get: { dropTarget == id }, set: { dropTarget = $0 ? id : (dropTarget == id ? nil : dropTarget) })
     }
 
     private func detail(_ upNext: [QueuedJob]) -> String {

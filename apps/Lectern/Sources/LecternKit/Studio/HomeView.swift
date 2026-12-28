@@ -440,11 +440,12 @@ private struct ImportDropZone: View {
                 Text("Importing… finding the chapters").font(.system(size: 12)).foregroundStyle(.secondary)
             } else {
                 Image(systemName: "arrow.down.doc").font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
-                Text("Drop an EPUB or PDF here").font(.system(size: 15, weight: .medium))
+                Text(state.canImport ? "Drop an EPUB or PDF here" : AppState.importNeedsStudio)
+                    .font(.system(size: 15, weight: .medium))
                 Button("Choose a Book…", action: importAction)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .help("Choose an EPUB or PDF (⌘O)")
+                    .offersImport(state, help: "Choose an EPUB or PDF (⌘O)")
             }
         }
         .frame(maxWidth: .infinity)
@@ -452,7 +453,7 @@ private struct ImportDropZone: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
             .strokeBorder(.secondary.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Import a book: drop an EPUB or PDF, or choose a file")
+        .accessibilityLabel(state.canImport ? "Import a book: drop an EPUB or PDF, or choose a file" : AppState.importNeedsStudio)
     }
 }
 

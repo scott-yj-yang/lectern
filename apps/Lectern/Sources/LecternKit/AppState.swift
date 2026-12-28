@@ -97,7 +97,11 @@ public final class AppState {
         set { page = newValue ? .home : .book }
     }
     public var tab: StudioTab = .chapters
-    public var importing = false
+    /// How many books are being imported now (one can be dropped while another imports).
+    public var runningImports = 0
+    public var importing: Bool { runningImports > 0 }
+    /// The drop targets that books are dragged over: the window shows its overlay while there is one.
+    var bookDrags: Set<String> = []
     /// The book list has been read from the service at least once since it was reachable (Home
     /// shows "loading" rather than the first-launch page until then).
     public internal(set) var libraryLoaded = false
@@ -1165,8 +1169,8 @@ public final class AppState {
             alert = "Only EPUB and PDF files can be imported."
             return
         }
-        importing = true
-        defer { importing = false }
+        runningImports += 1
+        defer { runningImports -= 1 }
         let generation = connectionGeneration
         do {
             // From another Mac the Studio can't read this Mac's files: the book is sent instead.
