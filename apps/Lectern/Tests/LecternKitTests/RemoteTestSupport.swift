@@ -5,11 +5,28 @@ import Foundation
 /// Shared helpers for the remote-access suites. Every key store here lives in a temp folder: tests never
 /// touch the real ~/Library/Application Support/Lectern/remote.key.
 
-/// A new, created folder `lectern-test-<UUID>` under the temporary directory.
+/// Where this run's tests keep their files: one folder in the temporary directory, removed when the run ends.
+enum TestFolder {
+    static let url: URL = {
+        atexit { try? FileManager.default.removeItem(at: TestFolder.url) }
+        return FileManager.default.temporaryDirectory.appending(path: "lectern-tests-\(UUID().uuidString)")
+    }()
+}
+
+/// A new, created folder in the run's own. A test needn't remove it.
 func tempDir() -> URL {
-    let url = FileManager.default.temporaryDirectory.appending(path: "lectern-test-\(UUID().uuidString)")
+    let url = TestFolder.url.appending(path: UUID().uuidString)
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+/// The `lectern-upload-*` zips named `name` in the temporary directory (the one an upload is sending). By `glob`: the
+/// directory may hold a great many folders.
+func uploadZips(named name: String) -> [URL] {
+    var found = glob_t()
+    defer { globfree(&found) }
+    glob(FileManager.default.temporaryDirectory.appending(path: "lectern-upload-*").appending(path: name).path, 0, nil, &found)
+    return (0..<Int(found.gl_pathc)).compactMap { found.gl_pathv[$0].map { URL(filePath: String(cString: $0)) } }
 }
 
 /// Runs `body` with a fresh, empty UserDefaults suite, then deletes it. The only place a test makes a suite:
@@ -212,7 +229,10 @@ func tinyEPUB() throws -> Data {
 enum OfflineStudio {
     static func audio(_ job: String, size: Int = 300_000) -> Data {
         let seed = job.utf8.reduce(0) { $0 &+ Int($1) }
-        return Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &+ seed) })
+        let round = Data((0..<256).map { UInt8(truncatingIfNeeded: $0 &+ seed) })   // the bytes repeat after 256
+        var audio = Data(capacity: size + round.count)
+        while audio.count < size { audio.append(round) }
+        return audio.prefix(size)
     }
 }
 

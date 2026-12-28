@@ -24,8 +24,8 @@ final class CoverableWindow: NSWindow {
 
     /// Without its turn it would take the focus from another test, and that one would fail.
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
-        if !mayType, (responder as? NSTextField)?.isEditable == true {
-            Issue.record("\(test ?? "A test") has the focus in a text field: it needs `.typing`")
+        if !mayType, !Typing.isMyTurn, (responder as? NSTextField)?.isEditable == true {
+            Issue.record("\(test ?? "A test") has the focus in a text field: it needs `.typing`, or a `Typing.turn`")
         }
         return super.makeFirstResponder(responder)
     }

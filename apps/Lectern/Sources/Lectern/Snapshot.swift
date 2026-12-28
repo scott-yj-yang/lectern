@@ -5,13 +5,37 @@ import WebKit
 
 /// Development aid: `Lectern --snapshot DIR [--demo]` writes PNGs of the menu bar panel, the
 /// sidebar, the inspector and takes library, and the Studio screens (light and dark) by drawing
-/// the app's own views — no screen-recording permission needed — then quits.
+/// the app's own views — no screen-recording permission needed — then quits. `--only read,settings`
+/// and `--appearance light` draw some of them, `--demo --snapshot --list` prints their names (`SnapshotOptions`).
+/// The run passes through every state whatever it draws, so a picture is the same alone as in the full set.
 @MainActor
 enum Snapshot {
-    static var directory: URL? {
-        let args = CommandLine.arguments
-        guard let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count else { return nil }
-        return URL(fileURLWithPath: args[i + 1], isDirectory: true)
+    /// nil: an ordinary launch.
+    static let options: SnapshotOptions? = {
+        do throws(SnapshotOptions.Mistake) {
+            return try SnapshotOptions(arguments: CommandLine.arguments)
+        } catch {
+            fail(error.message)
+        }
+    }()
+
+    /// The names of the pictures come by so far, drawn or not, with their appearance.
+    private static var files: [String] = []
+
+    /// Whether this run draws the picture. Ask before any waiting for it.
+    static func draws(_ url: URL) -> Bool {
+        let file = url.deletingPathExtension().lastPathComponent
+        if !files.contains(file) { files.append(file) }
+        return options?.draws(file) == true
+    }
+
+    private static func warn(_ message: String) {
+        FileHandle.standardError.write(Data("snapshot: \(message)\n".utf8))
+    }
+
+    private static func fail(_ message: String) -> Never {
+        warn(message)
+        exit(1)
     }
 
     /// The snapshot run's Studio window: the same view as the app's "Audiobook Studio" window,
@@ -19,21 +43,41 @@ enum Snapshot {
     /// scene from).
     private static var studioWindow: NSWindow?
 
+    /// Off every screen, where it is in nobody's way, and drawn all the same: what a window shows isn't updated while
+    /// it can't be seen, so it says it can. It stays there with a sheet, which AppKit would bring into view.
+    private final class UnseenWindow: NSWindow {
+        override var occlusionState: NSWindow.OcclusionState { .visible }
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+        override func setFrameOrigin(_ point: NSPoint) { super.setFrameOrigin(unseen(NSRect(origin: point, size: frame.size)).origin) }
+        override func setFrame(_ frameRect: NSRect, display flag: Bool) { super.setFrame(unseen(frameRect), display: flag) }
+
+        private func unseen(_ rect: NSRect) -> NSRect {
+            NSScreen.screens.contains { $0.frame.intersects(rect) } ? NSRect(origin: frame.origin, size: rect.size) : rect
+        }
+    }
+
     static func openWindow(state: AppState) {
+        AppActivation.staysBehind = true
+        // Scroll bars that take room, as with a mouse connected: the first scrolling view is drawn before AppKit has looked.
+        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["AppleShowScrollBars"] = "Always"
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+        // Before the window is there: its title keeps the tint of what it was made in for a while.
+        if let first = options?.appearances.first { NSApp.appearance = NSAppearance(named: first.name) }
         let controller = NSHostingController(rootView: StudioWindow().environment(state))
         controller.sceneBridgingOptions = [.toolbars, .title]
         controller.sizingOptions = []
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 740),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
+        let window = UnseenWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 740),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
         window.identifier = NSUserInterfaceItemIdentifier("studio-snapshot")
         window.contentViewController = controller
         window.toolbarStyle = .unified
         window.isReleasedWhenClosed = false
         window.setContentSize(NSSize(width: 1240, height: 740))
-        window.center()
-        AppActivation.bringToFront()
-        window.makeKeyAndOrderFront(nil)
+        // Away before it shows, but made on a screen: one that never was on any draws its toolbar with other lines and tints.
+        window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
+        window.orderBack(nil)
         studioWindow = window
     }
 
@@ -54,11 +98,17 @@ enum Snapshot {
             NSApp.terminate(nil)
             return
         }
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let demo = LaunchIntent.usesDemoData(arguments: CommandLine.arguments)
+        if options?.lists == false { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
         // The library shots switch Grid/List: a run on your own data (no --demo) mustn't remember that as your choice.
         state.keepLibraryViewInMemory()
-        try? await Task.sleep(for: .seconds(2.5))  // first status / books
-        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+        if !demo { try? await Task.sleep(for: .seconds(5.5)) }  // first status / books
+        // Dark and light at once, each in a run of its own that starts from the same state.
+        var appearances = options?.appearances ?? []
+        let light = demo && options?.lists == false && appearances.count > 1
+            ? again(SnapshotOptions.lightHalf(of: CommandLine.arguments)) : nil
+        if light != nil { appearances = [.dark] }
+        for appearance in appearances.map(\.name) {
             NSApp.appearance = NSAppearance(named: appearance)
             let suffix = appearance == .darkAqua ? "dark" : "light"
             panel(state: state, to: dir.appendingPathComponent("panel-\(suffix).png"))
@@ -109,15 +159,15 @@ enum Snapshot {
                 state.takesFilter = .thisPassage
             }
             if let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("studio") == true && $0.isVisible }) {
-                window.orderFrontRegardless()  // occluded windows don't redraw updates
+                /// `wait`: seconds, at most.
                 func shot(_ name: String, wait: Double = 1.2) async {
-                    try? await Task.sleep(for: .seconds(wait))
-                    let view = window.contentView?.superview ?? window.contentView
-                    view?.layoutSubtreeIfNeeded()
-                    view?.display()
-                    await write(view, withWebViews: true, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
+                    let url = dir.appendingPathComponent("\(name)-\(suffix).png")
+                    if draws(url) {
+                        await write(window, within: wait, to: url)
+                    } else if options?.rests(at: name) == true {
+                        await settled(window, within: wait)
+                    }
                 }
-                let demo = CommandLine.arguments.contains("--demo")
                 state.goHome()
                 await shot("studio-home")
                 // Rendering: where the Studio opens while a render runs; tall enough for the
@@ -231,7 +281,36 @@ enum Snapshot {
                 }
             }
         }
+        if let light { files += light() }
+        if options?.isHalf == true {
+            print(files.joined(separator: "\n"))
+        } else if let options {
+            if options.lists { print(SnapshotOptions.names(of: files).joined(separator: "\n")) }
+            let unknown = options.unknown(among: files)
+            if !unknown.isEmpty {
+                // The names this run didn't come by: the other appearance's, and on your own books the demo's of both.
+                for other in SnapshotOptions.Appearance.allCases where !demo || !options.appearances.contains(other) {
+                    files += again(SnapshotOptions.listing(other))?() ?? []
+                }
+                fail(SnapshotOptions.message(about: unknown, files: files, onOwnData: demo ? [] : options.appearances))
+            }
+        }
         NSApp.terminate(nil)
+    }
+
+    /// This app again, for the other appearance's pictures or names: gives the names it came by, once it has ended.
+    private static func again(_ arguments: [String]) -> (() -> [String])? {
+        let (half, output) = (Process(), Pipe())
+        half.executableURL = Bundle.main.executableURL
+        half.arguments = arguments
+        half.standardOutput = output
+        guard (try? half.run()) != nil else { return nil }
+        return {
+            let names = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            half.waitUntilExit()
+            if half.terminationStatus != 0 { fail("the run for the other appearance failed") }
+            return names.split(separator: "\n").map(String.init)
+        }
     }
 
     /// Every menu bar icon state, tinted the way the menu bar tints template images.
@@ -292,12 +371,14 @@ enum Snapshot {
              to: dir.appendingPathComponent("browse-on-studio-off-light.png"))
     }
 
-    private static func host(_ view: some View, size fixed: CGSize? = nil, to url: URL) {
+    static func host(_ view: some View, size fixed: CGSize? = nil, to url: URL) {
+        guard draws(url) else { return }
         write(hosted(view, size: fixed).view, to: url)
     }
 
     /// `host`, with the view's list scrolled to its last row first (a list builds its rows over a few turns of the loop).
-    private static func hostScrolledToEnd(_ view: some View, size: CGSize, to url: URL) async {
+    static func hostScrolledToEnd(_ view: some View, size: CGSize, to url: URL) async {
+        guard draws(url) else { return }
         let (host, window) = hosted(view, size: size)
         for _ in 0..<3 {
             try? await Task.sleep(for: .seconds(0.3))
@@ -370,7 +451,7 @@ enum Snapshot {
             state.styleEdit = StyleEdit(bookID: book.id, choosingVoice: choosingVoice)
             await sheetShot(of: window, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
             state.styleEdit = nil
-            try? await Task.sleep(for: .seconds(0.8))
+            await sheetCloses(on: window)
         }
         if light {
             // The chapters that need attention, with the details open.
@@ -413,18 +494,18 @@ enum Snapshot {
 
     /// Add to Render Queue over the Library, and one of its books' Change… over that.
     private static func queueStyleShot(state: AppState, window: NSWindow, bookIDs: [String], to url: URL) async {
-        guard let book = bookIDs.first.flatMap({ state.book(id: $0) }) else { return }
+        guard draws(url), let book = bookIDs.first.flatMap({ state.book(id: $0) }) else { return }
         // SwiftUI builds its accessibility elements once something asks for them as VoiceOver does.
         let ask = NSSelectorFromString("accessibilitySetValue:forAttribute:")
         if NSApp.responds(to: ask) { _ = NSApp.perform(ask, with: NSNumber(value: true), with: "AXEnhancedUserInterface") }
         state.queueSheetBookIDs = bookIDs
-        try? await Task.sleep(for: .seconds(1.4))
-        if let sheet = window.attachedSheet {
+        if let sheet = await sheet(over: window) {
+            await settled(sheet, within: 1.4)
             press("Change how \(book.title) will sound", in: sheet.contentView)
             await sheetShot(of: sheet, to: url)
         }
         state.queueSheetBookIDs = nil
-        try? await Task.sleep(for: .seconds(0.8))
+        await sheetCloses(on: window)
     }
 
     /// Presses the control with this label, as VoiceOver does.
@@ -448,15 +529,28 @@ enum Snapshot {
     }
 
     /// The sheet over a window (or over another sheet).
-    private static func sheetShot(of window: NSWindow, to url: URL) async {
-        try? await Task.sleep(for: .seconds(1.4))
-        guard let sheet = window.attachedSheet else {
+    static func sheetShot(of window: NSWindow, to url: URL) async {
+        guard draws(url) else { return }
+        guard let sheet = await sheet(over: window) else {
             return FileHandle.standardError.write(Data("snapshot: no sheet for \(url.lastPathComponent)\n".utf8))
         }
-        let view = sheet.contentView?.superview ?? sheet.contentView
-        view?.layoutSubtreeIfNeeded()
-        view?.display()
-        await write(view, withWebViews: false, to: url)
+        await write(sheet, within: 1.4, to: url)
+    }
+
+    /// The window's sheet once it is there.
+    private static func sheet(over window: NSWindow) async -> NSWindow? {
+        await turns(within: 1.4) { window.attachedSheet != nil }
+        return window.attachedSheet
+    }
+
+    static func sheetCloses(on window: NSWindow) async {
+        await turns(within: 0.8) { window.attachedSheet == nil }
+    }
+
+    /// Waits until this is so, `seconds` at most.
+    private static func turns(within seconds: Double, _ isSo: () -> Bool) async {
+        let end = ContinuousClock.now + .seconds(seconds)
+        while !isSo(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// The passage picker (Choose… on Tune) as the sheet it is: searching "valley" with two
@@ -467,26 +561,24 @@ enum Snapshot {
               let section = book.sections.first(where: { $0.id == "s05" }) else { return }
         let (passage, search) = (state.passages[book.id], state.pickerSearch)
         func open(_ range: SentenceRange, search: String, name: String) async {
+            let url = dir.appendingPathComponent("\(name)-\(suffix).png")
+            guard draws(url) else { return }
             state.passages[book.id] = PassageBuilder.passage(range, in: text, section: section)
             state.pickerSearch = search
             state.choosingPassage = true
-            try? await Task.sleep(for: .seconds(1.8))
-            guard let sheet = window.attachedSheet else {
+            guard let sheet = await sheet(over: window) else {
                 FileHandle.standardError.write(Data("snapshot: no passage picker sheet\n".utf8))
                 return
             }
             FileHandle.standardError.write(Data("snapshot: picker sheet \(sheet.frame.size) resizable=\(sheet.styleMask.contains(.resizable)) min=\(sheet.contentMinSize) max=\(sheet.contentMaxSize)\n".utf8))
-            let view = sheet.contentView?.superview ?? sheet.contentView
-            view?.layoutSubtreeIfNeeded()
-            view?.display()
-            await write(view, withWebViews: false, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
+            await write(sheet, within: 1.8, to: url)
             // Resized by you, it keeps its size while what it shows changes.
             sheet.setContentSize(NSSize(width: 1240, height: 820))
             state.pickerSearch = search.isEmpty ? "snow" : ""
-            try? await Task.sleep(for: .seconds(0.8))
+            await settled(sheet, within: 0.8)
             FileHandle.standardError.write(Data("snapshot: picker sheet after resizing and searching \(sheet.contentLayoutRect.size)\n".utf8))
             state.choosingPassage = false
-            try? await Task.sleep(for: .seconds(0.8))
+            await sheetCloses(on: window)
         }
         // ¶ 6, the sentence "…above the Valley" and the next one.
         let ride = SentenceRef(segment: 5, sentence: 2)
@@ -581,6 +673,7 @@ enum Snapshot {
             state.player.seek(to: 256)
         }
         state.tab = .read
+        state.rememberReaderParagraph("s05.p001", bookID: bookID)   // where the Read page's pictures leave it, drawn or not
         await state.openReaderSection("s05", bookID: bookID)
         await shot("player-ready", 1.6)
         await playChapter()
@@ -651,26 +744,61 @@ enum Snapshot {
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
 
-    /// Like `write`, with each web view's own snapshot drawn over its place (a web view draws in
-    /// another process, so `cacheDisplay` leaves it blank).
-    private static func write(_ view: NSView?, withWebViews: Bool, to url: URL) async {
-        guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        for web in webViews(in: view) where !web.isHiddenOrHasHiddenAncestor {
-            guard let image = try? await web.takeSnapshot(configuration: nil) else { continue }
-            var frame = web.convert(web.bounds, to: view)
-            if view.isFlipped { frame.origin.y = view.bounds.height - frame.maxY }
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-            image.draw(in: frame)
-            NSGraphicsContext.restoreGraphicsState()
-        }
-        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    /// The window, with its toolbar and title, once it stops changing or after `limit` seconds.
+    static func write(_ window: NSWindow, within limit: Double, to url: URL) async {
+        let drawing = await settled(window, within: limit)
+        if drawing.isLoading { warn("\(url.lastPathComponent): its page wasn't there after \(limit) s, so it may be blank") }
+        try? drawing.pixels?.representation(using: .png, properties: [:])?.write(to: url)
     }
 
-    private static func webViews(in view: NSView) -> [WKWebView] {
-        (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap(webViews(in:))
+    @discardableResult
+    private static func settled(_ window: NSWindow, within limit: Double) async -> Drawing {
+        await Settling.drawing(within: .seconds(limit), quiet: .milliseconds(300), every: .milliseconds(50), isLoading: \.isLoading) {
+            await Drawing(window)
+        }
     }
+
+    /// A window's pixels, with each web view's own snapshot drawn over its place (a web view draws in
+    /// another process, so `cacheDisplay` leaves it blank). Equal when every pixel is.
+    private struct Drawing: Equatable {
+        var pixels: NSBitmapImageRep?
+        /// Whether a book's page wasn't there yet as the drawing began.
+        var isLoading = false
+
+        @MainActor init(_ window: NSWindow) async {
+            guard let view = window.contentView?.superview ?? window.contentView else { return }
+            view.layoutSubtreeIfNeeded()
+            let pages = Snapshot.webViews(in: view).filter { !$0.isHiddenOrHasHiddenAncestor }
+            isLoading = pages.contains(where: \.isLoadingPage)
+            view.display()
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            for web in pages {
+                guard let image = try? await web.takeSnapshot(configuration: nil) else { continue }
+                var frame = web.convert(web.bounds, to: view)
+                if view.isFlipped { frame.origin.y = view.bounds.height - frame.maxY }
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                image.draw(in: frame)
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            pixels = rep
+        }
+
+        static func == (a: Drawing, b: Drawing) -> Bool {
+            guard let a = a.pixels, let b = b.pixels, a.size == b.size, a.bytesPerPlane == b.bytesPerPlane,
+                  let one = a.bitmapData, let other = b.bitmapData else { return false }
+            return memcmp(one, other, a.bytesPerPlane) == 0
+        }
+    }
+
+    private static func webViews(in view: NSView) -> [BookWebView] {
+        (view as? BookWebView).map { [$0] } ?? view.subviews.flatMap(webViews(in:))
+    }
+}
+
+private extension SnapshotOptions.Appearance {
+    var name: NSAppearance.Name { self == .dark ? .darkAqua : .aqua }
 }
 
 /// The player in every state and at the widths where what fits changes (`player-gallery-{light,dark}.png`).

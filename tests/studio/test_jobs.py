@@ -298,7 +298,7 @@ def test_zotero_during_llm_load_still_gets_the_memory(tmp_path):
     class SlowLLM(FakeLLM):
         def load(self):
             loading.set()
-            time.sleep(0.4)
+            time.sleep(0 if self.loads else 0.4)       # only the load Zotero interrupts has to be slow
             return super().load()
 
     llm = SlowLLM()
@@ -485,8 +485,8 @@ def test_reorder_rejects_unknown_or_finished_jobs(tmp_path):
 
 def test_held_queue_stops_after_the_current_step_and_lets_takes_run(tmp_path):
     log = []
-    m = manager(tmp_path, {"render": FakePipeline(n=40, delay=0.02, log=log, name="r"),
-                           "take": FakePipeline(n=2, log=log, name="t")})
+    render = FakePipeline(n=40, delay=0.02, log=log, name="r")      # slow enough to be held in the middle
+    m = manager(tmp_path, {"render": render, "take": FakePipeline(n=2, log=log, name="t")})
     try:
         r = m.submit("render", "b_a", {"settings": {}})
         assert wait_for(lambda: len(log) >= 2)
@@ -498,6 +498,7 @@ def test_held_queue_stops_after_the_current_step_and_lets_takes_run(tmp_path):
         assert wait_for(lambda: m.job(t.id).status == "done")          # takes still run
         time.sleep(0.15)
         assert m.job(r2.id).status == "queued" and len([x for x in log if x.startswith("r")]) == stopped_at
+        render.delay = 0
         m.release()
         assert wait_for(lambda: m.job(r.id).status == "done", timeout=10)
         assert m.job(r.id).pause_reason is None

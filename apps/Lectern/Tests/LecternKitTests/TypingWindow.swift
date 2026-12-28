@@ -11,28 +11,38 @@ struct Typing: SuiteTrait, TestTrait, TestScoping {
     let isRecursive = true
 
     func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
-        await Turns.typing.take()
+        try await Self.turn(ahead: false, function)
+    }
+
+    /// For a part of a test, in place of the trait, when the rest of it waits long for something else: the other tests that
+    /// type wait too while it has its turn. It goes ahead of whole tests, as the rest of this one is still to come. In a
+    /// test that has its turn already, it is part of that turn.
+    nonisolated(nonsending) static func turn<R>(ahead: Bool = true, _ part: nonisolated(nonsending) () async throws -> R) async rethrows -> R {
+        if isMyTurn { return try await part() }
+        await Turns.typing.take(ahead: ahead)
         do {
-            try await Self.$isMyTurn.withValue(true, operation: function)
+            let result = try await $isMyTurn.withValue(true, operation: part)
+            await Turns.typing.pass()
+            return result
         } catch {
             await Turns.typing.pass()
             throw error
         }
-        await Turns.typing.pass()
     }
 
-    private actor Turns {
+    /// The line: one has its turn, the others wait.
+    actor Turns {
         static let typing = Turns()
 
         private var isTaken = false
-        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private(set) var waiting: [CheckedContinuation<Void, Never>] = []
 
-        func take() async {
-            if isTaken { await withCheckedContinuation { waiting.append($0) } }
+        func take(ahead: Bool) async {
+            if isTaken { await withCheckedContinuation { waiting.insert($0, at: ahead ? 0 : waiting.count) } }
             isTaken = true
         }
 
-        /// To the one that has waited longest.
+        /// To the first in the line.
         func pass() {
             if waiting.isEmpty { isTaken = false } else { waiting.removeFirst().resume() }
         }
@@ -109,10 +119,12 @@ final class TypingWindow {
         settle()
     }
 
-    /// Lets the view take the change in, without giving way to other tests.
+    /// Lets the view take the change in, without giving way to other tests: until the run loop has had nothing to do for a
+    /// millisecond, 10 at most. The whole run stands still meanwhile, and there are hundreds of these.
     func settle() {
         window.contentView?.layoutSubtreeIfNeeded()
-        CFRunLoopRunInMode(.defaultMode, 0.01, false)
+        let latest = ContinuousClock.now + .milliseconds(10)
+        while CFRunLoopRunInMode(.defaultMode, 0.001, true) == .handledSource, ContinuousClock.now < latest {}
         window.contentView?.layoutSubtreeIfNeeded()
     }
 

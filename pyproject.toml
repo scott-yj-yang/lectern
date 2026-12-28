@@ -33,3 +33,7 @@ packages = ["src/lectern"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 filterwarnings = ["ignore:builtin type .* has no __module__ attribute:DeprecationWarning"]
+markers = [
+    "slow: starts many real ffmpeg processes (0.3-1.4 s a test); a focused run leaves them out with -m 'not slow'",
+    "real_ffmpeg: about ffmpeg itself, so every command is run (others: tests/ffmpeg_replay.py); counts as slow",
+]
