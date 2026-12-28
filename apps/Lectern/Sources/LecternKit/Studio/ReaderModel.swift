@@ -251,6 +251,25 @@ public struct ReaderDocument: Equatable, Sendable {
         return SentenceRef(segment: segment, sentence: s)
     }
 
+    /// Where `cursor`, a place in `other`, is in this text of the same chapter (the render that came while it was read
+    /// live, or a new one): found by its paragraph's id and the offset in it, as finely as this text has words and
+    /// sentences. nil when the paragraph isn't here or says something else.
+    func cursor(_ cursor: PlaybackCursor, of other: ReaderDocument) -> PlaybackCursor? {
+        let read = other.segments[cursor.segment]
+        guard let i = index(ofParagraph: read.paragraphId), segments[i].text == read.text else { return nil }
+        let offset: Int
+        switch cursor.highlight {
+        case .none, .paragraph: return PlaybackCursor(segment: i, highlight: cursor.highlight)
+        case .sentence(let s): offset = read.sentences[s].start
+        case .word(let w, _): offset = read.words[w].start
+        }
+        let sentence = TimingLookup.containing(offset: offset, in: segments[i].sentences)
+        if case .word = cursor.highlight, let word = TimingLookup.containing(offset: offset, in: segments[i].words) {
+            return PlaybackCursor(segment: i, highlight: .word(word, sentence: sentence))
+        }
+        return PlaybackCursor(segment: i, highlight: sentence.map { .sentence($0) } ?? .paragraph)
+    }
+
     /// The paragraph playing at a time (your place moves with the voice while you listen).
     public func paragraphID(at time: Double) -> String? {
         guard isRendered, let i = CueLayout.segmentIndex(at: time, in: segments) else { return nil }

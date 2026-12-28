@@ -154,17 +154,43 @@ struct RenderingStateTests {
         try await server.on("POST /studio/books/b1/renders", fixture: "job")
         try await server.on("POST /studio/books/b2/renders", fixture: "job_report")
         let state = stubState(server)
-        let n = await state.queueRenders([
+        let done = await state.queueRenders([
             RenderRequest(bookID: "b1", sections: ["s03", "s04"], settings: nil, fromTake: "t_0006"),
             RenderRequest(bookID: "b2", sections: ["s02"], settings: .defaults(), fromTake: nil),
             RenderRequest(bookID: "b3", sections: [], settings: .defaults(), fromTake: nil),  // nothing to render: skipped
         ])
-        #expect(n == 2)
+        #expect(done.queued == ["b1", "b2"] && !done.isCutShort)
         let posts = await server.requests.filter { $0.httpMethod == "POST" }
         #expect(posts.map { $0.url?.path } == ["/studio/books/b1/renders", "/studio/books/b2/renders"])
         let first = try #require(posts[0].httpBody.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
         #expect(first["sections"] as? [String] == ["s03", "s04"])
         #expect(first["from_take"] as? String == "t_0006")
+    }
+
+    /// The Studio is lost on the way, with a render's request or with what is read after one: no other render is asked for.
+    @Test(arguments: [("POST /studio/books/b2/renders", 2, ["b1"]), ("GET /studio/books/b1", 1, ["b1"]),
+                      ("GET /studio/books/b3", 3, ["b1", "b2", "b3"])])
+    func aListStopsAtTheFirstRequestWithoutAnAnswer(_ lost: String, asked: Int, queued: [String]) async throws {
+        let server = StubServer(), ids = ["b1", "b2", "b3"]
+        for id in ids {
+            try await server.on("POST /studio/books/\(id)/renders", fixture: "job")
+            await server.on("GET /studio/books/\(id)", json: try jsonText(offlineBook(id: id, rendered: [:])))
+        }
+        await server.onRequest { server, request in if StubServer.key(of: request) == lost { server.failAll(URLError(.cannotConnectToHost)) } }
+        let state = stubState(server)
+        let done = await state.queueRenders(ids.map { RenderRequest(bookID: $0, sections: ["s01"], settings: .defaults(), fromTake: nil) })
+        #expect(done.queued == queued && done.isCutShort == (queued != ids))
+        #expect(await server.requests.filter { $0.httpMethod == "POST" }.count == asked)
+    }
+
+    /// A book the service refuses is no reason to stop.
+    @Test func aListGoesOnAfterARefusal() async throws {
+        let server = StubServer()
+        await server.on("POST /studio/books/b1/renders", status: 409, json: #"{"error": {"message": "It is in the queue."}}"#)
+        try await server.on("POST /studio/books/b2/renders", fixture: "job")
+        let state = stubState(server)
+        let done = await state.queueRenders(["b1", "b2"].map { RenderRequest(bookID: $0, sections: ["s01"], settings: .defaults(), fromTake: nil) })
+        #expect(done.queued == ["b2"] && !done.isCutShort && state.alert != nil)
     }
 
     @Test func demoHasEveryChapterState() {
