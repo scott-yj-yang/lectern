@@ -6,6 +6,7 @@ __pycache__/
 *.token
 config/local.toml
 config/voices.local.toml
+config/*.part
 # Voice references: personal recordings stay private; the synthetic narrator is tracked
 voices/**
 !voices/README.md

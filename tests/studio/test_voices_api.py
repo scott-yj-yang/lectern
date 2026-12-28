@@ -481,7 +481,7 @@ def test_keeping_twice_or_an_unusable_take_is_refused(lib, settings):
 
 
 def test_a_name_is_1_to_60_characters(lib, settings):
-    for name in ("", "   ", "\n\t", "x" * 61, "\x00\x7f"):
+    for name in ("", "   ", "\n\t", "x" * 61, "\x00\x7f", "\u200b", "\u2060 \u200d"):
         assert _error(_keep(lib, "d3000", name)) == (400, "invalid_name"), name
         assert _error(lib.patch("/studio/voices/drama3-2008", json={"name": name})) == (400, "invalid_name"), name
     assert not _local_toml(settings).exists()
@@ -512,10 +512,10 @@ def test_a_voice_list_edited_by_hand_keeps_everything_in_it(lib, settings):
     assert _keep(lib, "d3000", "Alder").status_code == 200 and _keep(lib, "q0001", "Birch").status_code == 200
     assert local.read_text().startswith(BY_HAND + "\n")
     with local.open("a") as fh:
-        fh.write('\n# about the next one\n[voices.drama3-other]\nmodel = "drama3-bf16"\nlabel = "Other"\n')
+        fh.write('# about the next one\n[voices.drama3-other]\nmodel = "drama3-bf16"\nlabel = "Other"\n')
     for vid in ("drama3-q0001", "drama3-d3000"):
         assert lib.delete(f"/studio/voices/{vid}").status_code == 200
-    assert local.read_text() == BY_HAND + '\n\n# about the next one\n[voices.drama3-other]\nmodel = "drama3-bf16"\nlabel = "Other"\n'
+    assert local.read_text() == BY_HAND + '\n# about the next one\n[voices.drama3-other]\nmodel = "drama3-bf16"\nlabel = "Other"\n'
 
 
 def test_a_voice_list_that_cant_be_read_is_left_as_it_was(lib, settings, tmp_path):
@@ -820,7 +820,11 @@ def test_a_chinese_book_tagged_english_gets_the_mandarin_default(lib, tmp_path):
     assert _all(lib)["defaults"]["chinese"] == "drama3-narrator"
 
 
-def test_a_default_must_be_a_voice(lib):
+def test_a_default_must_be_a_voice(lib, settings):
+    settings.studio["default_voice_chinese"] = "drama3-gone"        # removed by hand since it was chosen
+    form = {k: v for k, v in lib.get("/studio/settings").json().items() if k in ("default_voice", "default_voice_chinese", "asr_check")}
+    assert lib.patch("/studio/settings", json=form).status_code == 200   # the app sends its whole form: that is no change
+    settings.studio["default_voice_chinese"] = ""
     r = lib.patch("/studio/settings", json={"default_voice_chinese": "nobody"})
     assert r.status_code == 400 and r.json()["error"]["param"] == "default_voice_chinese"
     assert lib.get("/studio/settings").json()["default_voice_chinese"] == ""
@@ -843,3 +847,43 @@ def test_a_books_language_is_what_most_of_its_text_is_in(epub_factory):
     assert book_language(book) == "english"
     book.sections[1].include = False                                  # not read, so it doesn't count
     assert book_language(book) == "chinese"
+
+
+def test_a_removed_voices_samples_go_with_it(lib, settings):
+    assert _keep(lib, "d3000").status_code == 200
+    assert lib.post("/studio/voices/drama3-d3000/sample", json={"language": "chinese"}).status_code == 200
+    samples = lib.app.state.studio.store.path("voices/samples")
+    assert len(list(samples.glob("*.wav"))) == 1
+    assert lib.delete("/studio/voices/drama3-d3000").status_code == 200
+    assert list(samples.glob("*.wav")) == []
+
+
+def test_a_sample_that_breaks_off_says_so(lib, monkeypatch):
+    """As when its voice is removed while it is made: an answer the app can show, not a bare 500."""
+    def broken(self, text, voice):
+        raise FileNotFoundError("the recording is gone")
+    monkeypatch.setattr(FakeEngine, "synthesize", broken)
+    assert _error(_ask_sample(lib, "drama3-2008")) == (503, "sample_failed")
+
+
+def test_a_voice_that_is_gone_is_said_in_words(lib, tmp_path):
+    """Rendering with a take whose voice was removed, or reading live with one."""
+    book = _import(lib, tmp_path)
+    r = lib.post(f"/studio/books/{book['id']}/renders", json={"settings": {"voice": "drama3-gone", "expressiveness": 0}})
+    assert r.status_code == 400 and r.json()["error"]["message"] == "The voice 'drama3-gone' isn't there any more. Choose another one."
+
+
+def test_the_shelf_reads_each_books_text_for_its_language_once(lib, tmp_path, monkeypatch):
+    """OpenReader is answered by the same process: listing the books may not scan them all each time."""
+    from lectern.studio import voices
+    scans, real = [], voices.mostly_chinese
+    monkeypatch.setattr(voices, "mostly_chinese", lambda text: scans.append(1) or real(text))
+    book = _import(lib, tmp_path)
+    scans.clear()
+    voices._LANGUAGES.clear()
+    for _ in range(3):
+        assert lib.get("/studio/books").json()["books"][0]["text_language"] == "english"
+    assert len(scans) == 1
+    lib.patch(f"/studio/books/{book['id']}/sections", json={"include": {"s02": False}})   # another text to read
+    lib.get("/studio/books")
+    assert len(scans) == 2

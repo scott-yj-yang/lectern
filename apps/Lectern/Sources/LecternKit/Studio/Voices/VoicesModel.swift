@@ -9,6 +9,8 @@ public struct VoicesPageState: Equatable, Sendable {
     package var ticks = VoiceTicks()
     /// What is typed in Find a voice; gone with the page.
     package var query = ""
+    /// Jobs that broke off and that you are done with.
+    var dismissedJobs: Set<String> = []
     public var sheet: VoiceSheet?
 
     public init() {}
@@ -68,14 +70,18 @@ enum VoiceText {
         }
     }
 
-    /// What the job that makes voices is at: "Voice 3 of 12".
-    static func progress(_ job: JobSummary) -> String {
+    /// What the job that makes voices is at: "Voice 3 of 12". `isBehind`: another one goes first.
+    static func progress(_ job: JobSummary, isBehind: Bool = false) -> String {
         switch job.status {
         case .running: job.current ?? ""
-        case .queued: "Starts in a moment"
+        case .queued: isBehind ? "After the voices above" : "Starts in a moment"
+        case .failed: "Stopped with an error" + made(job)
         default: PauseText.describe(job)
         }
     }
+
+    /// ", 4 of 12 made"
+    static func made(_ job: JobSummary) -> String { job.phases["voices"].map { ", \($0.done) of \($0.total) made" } ?? "" }
 
     /// Why Remove is off; empty when it isn't.
     static func reasonsToStay(_ voice: StudioVoice) -> [String] {
@@ -173,7 +179,7 @@ struct NewVoiceList: Equatable {
 
     /// Those of `fresh` and `earlier` with this in their name or in the line under it.
     func matching(_ query: String) -> [VoiceCandidate] {
-        (fresh + earlier).filter { VoiceSearch.has(query, in: [$0.title, VoiceText.line($0)]) }
+        (fresh + earlier).filter { VoiceSearch.has(query, in: [$0.title, VoiceText.line($0)] + $0.language.otherNames) }
     }
 
     /// "3 weren't usable"
@@ -214,8 +220,9 @@ enum VoiceEstimate {
 package struct VoiceTicks: Equatable, Sendable {
     private var ids: [String] = []
 
-    /// A third takes the place of the one ticked first.
-    package mutating func toggle(_ id: String) {
+    /// A third takes the place of the one ticked first. `among`: the voices there are; one that was removed keeps no place.
+    package mutating func toggle(_ id: String, among voices: [StudioVoice]? = nil) {
+        if let voices { ids.removeAll { id in !voices.contains { $0.id == id } } }
         ids = contains(id) ? ids.filter { $0 != id } : (ids + [id]).suffix(2)
     }
 
@@ -242,6 +249,11 @@ enum VoiceCompare {
     }
 }
 
+extension VoiceLanguage {
+    /// What else one may look for it by: the page itself says 中文, and Chinese.
+    var otherNames: [String] { self == .chinese ? ["Chinese", "中文"] : [] }
+}
+
 /// Find a voice: looks through the voices and the new ones.
 enum VoiceSearch {
     /// More voices than this, or as many made earlier, get the field.
@@ -254,9 +266,9 @@ enum VoiceSearch {
 }
 
 extension VoiceLibrary {
-    /// Those with this in their name or in the line under it.
+    /// Those with this in their name or in the line under it, or that speak it.
     func voices(matching query: String) -> [StudioVoice] {
-        voices.filter { VoiceSearch.has(query, in: [name(of: $0.id) ?? $0.name, VoiceText.line($0)]) }
+        voices.filter { VoiceSearch.has(query, in: [name(of: $0.id) ?? $0.name, VoiceText.line($0)] + $0.language.otherNames) }
     }
 
     /// Every voice's name as it is shown, except this one's.

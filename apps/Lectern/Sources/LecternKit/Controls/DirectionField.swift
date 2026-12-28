@@ -7,6 +7,8 @@ import SwiftUI
 struct DirectionField: View {
     var label = "Your direction"
     var example = "Calm and unhurried, like a ranger telling a story by the fire."
+    /// Whatever gives it the focus, the cursor goes after the text that is there: one goes on in it.
+    var goesOn = false
     @Binding var text: String
     @FocusState private var focused: Bool
     @State private var box = DirectionBox()
@@ -44,7 +46,7 @@ struct DirectionField: View {
 
     /// Once such a click has given the field the focus: taking it selects everything, and the next key would replace it.
     private func cursorToEnd() {
-        guard focused, clickedBeside else { return }
+        guard focused, clickedBeside || goesOn else { return }
         clickedBeside = false
         guard let editor else { return }
         editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))

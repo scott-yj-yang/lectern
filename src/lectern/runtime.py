@@ -282,8 +282,10 @@ class Runtime:
             (k for k in self.engines if k != key and k not in spared),
             key=lambda k: (self.settings.models[k].pinned, self.last_used.get(k, 0.0)),
         )
+        released = False
         while self._resident_estimate() + spec.est_memory_gb > budget and victims:
             self._unload(victims.pop(0), f"making room for {key}")
+            released = True
         if self._resident_estimate() + spec.est_memory_gb > budget:
             raise MemoryBudgetExceeded(
                 f"{key} needs ~{spec.est_memory_gb:.0f} GB; budget is {budget:.0f} GB"
@@ -296,12 +298,15 @@ class Runtime:
             for hook in list(self._yield_hooks):
                 try:
                     if hook(need - now_available):
+                        released = True
                         log.info("a memory-yield hook released memory for %s", key)
                 except Exception:
                     log.exception("memory-yield hook failed")
-        wait_s = 0.0 if spared else 15.0   # a sample doesn't hold up whoever reads with those
+        # A sample doesn't hold up whoever reads with those: it waits only for what was freed for it just now, and briefly.
+        wait_s = 15.0 if not spared else 2.0 if released else 0.0
         while self._available_after_release(need, wait_s) < need and victims:
             self._unload(victims.pop(0), f"making room for {key}")
+            wait_s = max(wait_s, 2.0)
         available = self._available_after_release(need, wait_s)
         if available < need:
             raise MemoryBudgetExceeded(

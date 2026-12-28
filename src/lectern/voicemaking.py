@@ -211,11 +211,16 @@ def candidate_line(rec: dict) -> str:
 
 # ---- the two methods ---------------------------------------------------------------------
 
+def _spoken(language: str) -> dict:
+    """The field for a design request: none for English, which a service from before Mandarin would refuse it for."""
+    return {} if language == "english" else {"language": language}
+
+
 def make_drama(service: Service, store: CandidateStore, transcribe: Transcribe, text: str, seed: int,
                language: str = "english") -> dict:
     """One no-reference Drama 3 take: made, checked, measured and recorded. Returns its record."""
     cid = candidate_id("drama", seed, language)
-    data = post_wav(service, "/admin/design-voice", {"text": text, "seed": seed, "model": DRAMA, "language": language})
+    data = post_wav(service, "/admin/design-voice", {"text": text, "seed": seed, "model": DRAMA, **_spoken(language)})
     path = store.wav(cid)
     write_private(path, data)
     audio, sr = decode_wav(data)
@@ -234,7 +239,7 @@ def make_qwen(service: Service, store: CandidateStore, transcribe: Transcribe, t
     cid = candidate_id("qwen", n, language)
     src = store.folder / f"{cid}-src.wav"
     data = post_wav(service, "/admin/design-voice", {"text": text, "seed": n, "model": QWEN, "instruct": description,
-                                                     "language": language})
+                                                     **_spoken(language)})
     write_private(src, data)
     audio, sr = decode_wav(data)
     source = measured(audio, sr, text, transcribe, language)
@@ -389,8 +394,8 @@ def add_voice(store: CandidateStore, cid: str, group: str | None, label: str | N
 
 
 def _without_block(text: str, vid: str) -> str:
-    """The voice list without one voice's block: its header, its keys, the comments right under them and the empty line
-    `add_voice` put above. Everything else stays as it is, a comment above the next header too."""
+    """The voice list without one voice's block: its header, its keys, and the empty line above and the comment below that
+    `add_voice` wrote. Everything else stays as it is, a comment of the owner's above the next header too."""
     lines = text.split("\n")
     name = re.escape(vid)
     header = re.compile(rf"""\s*\[\s*voices\s*\.\s*(?:{name}|"{name}"|'{name}')\s*\]""")
@@ -399,7 +404,7 @@ def _without_block(text: str, vid: str) -> str:
         return text
     end = next((i for i in range(start + 1, len(lines)) if lines[i].lstrip().startswith("[")), len(lines))
     last = max((i for i in range(start, end) if lines[i].strip() and not lines[i].lstrip().startswith("#")))
-    while last + 1 < end and lines[last + 1].lstrip().startswith("#"):
+    if last + 1 < end and re.match(rf"# (?:drama|qwen) {re.escape(vid.removeprefix('drama3-'))}: ", lines[last + 1]):
         last += 1
     if start and not lines[start - 1].strip():
         start -= 1

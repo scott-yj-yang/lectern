@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from concurrent.futures import wait
 from itertools import count as count_from
 from itertools import cycle, islice
 from typing import Iterator, Sequence
@@ -16,7 +17,7 @@ from typing import Iterator, Sequence
 import numpy as np
 
 from .. import audio as audiolib
-from ..runtime import DESIGN_PRIORITY
+from ..runtime import DESIGN_PRIORITY, Job
 from ..voicemaking import (FIRST_SEED, MODELS, QWEN, TAKE_PAD_MS, CandidateStore, candidate_id, make_drama, make_qwen,
                            passage, voice_id)
 from .jobs import JobContext, JobRecord, Step, StepInterrupted
@@ -74,24 +75,36 @@ class _Here:
         self.services, self.ctx, self.store = services, ctx, store
 
     def post_wav(self, path: str, body: dict) -> bytes:
-        """A take as a WAV. Preempted when OpenReader needs the GPU; StepInterrupted when the job was paused or
-        cancelled, or a sample waits, since the take before."""
+        """A take as a WAV. Preempted when OpenReader needs the GPU, or the job is paused or cancelled meanwhile;
+        StepInterrupted when that came, or a sample waits, since the take before."""
         if self.ctx.should_stop():
             raise StepInterrupted("the job stops here")
         runtime, model, text, seed = self.services.runtime, body["model"], body["text"], body["seed"]
+        record = self.ctx.job
+
+        def should_stop() -> bool:   # a take in Tune waits for the end of this one, which is soon; you don't
+            return runtime.preempt_requested() or record.cancel_requested or record.user_paused
         if path == "/admin/design-voice":
-            job = runtime.design_voice(model, text, seed, body.get("instruct"), body["language"],
-                                       should_stop=runtime.preempt_requested)
+            job = runtime.design_voice(model, text, seed, body.get("instruct"), body.get("language", "english"),
+                                       should_stop=should_stop)
         else:
             job = runtime.revoice(model, self.store.folder / body["candidate"], body["ref_text"], text, seed,
-                                  should_stop=runtime.preempt_requested)
-        audio, sr = job.future.result()
+                                  should_stop=should_stop)
+        audio, sr = self._answer(job)
         return audiolib.encode(audiolib.trim_silence(audio, sr, *TAKE_PAD_MS), sr, "wav")
 
     def transcribe(self, audio: np.ndarray, sr: int, *, language: str) -> str:
         checker = self.services.checker
-        return self.services.runtime.submit("studio:asr", lambda: checker.transcribe(audio, sr, language=language),
-                                            lane="batch", priority=DESIGN_PRIORITY).future.result()
+        return self._answer(self.services.runtime.submit(
+            "studio:asr", lambda: checker.transcribe(audio, sr, language=language), lane="batch", priority=DESIGN_PRIORITY))
+
+    def _answer(self, job: Job):
+        """What the GPU worker answers. While somebody reads in Zotero the work isn't begun, for a minute or for an hour:
+        a job that is to stop takes it back then."""
+        while not wait([job.future], timeout=0.2).done:
+            if self.ctx.should_stop() and job.future.cancel():
+                raise StepInterrupted("the job stops here")
+        return job.future.result()
 
 
 class VoicePipeline:

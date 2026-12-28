@@ -110,6 +110,7 @@ class Unit:
     part: int = 0
     cues: list[Cue] = field(default_factory=list)
     char_start: int = 0    # where plain_text starts in the paragraph's text
+    chinese: bool | None = None   # whether its whole paragraph is Chinese (None: not a part of one)
 
     @property
     def file_stem(self) -> str:
@@ -182,11 +183,12 @@ def plan_units(section: Section, cues: dict[str, list[Cue]], *, read_titles: boo
         pieces: list[tuple[int, int]] = []
         for a, b in ranges:
             pieces += _word_chunks(p.text, a, b, max_bytes) if len(p.text[a:b].encode()) > max_bytes else [(a, b)]
+        chinese = mostly_chinese(p.text)
         for i, (a, b) in enumerate(pieces):
             part = _part_cues(pc, a, b)
             last = i == len(pieces) - 1
             units.append(Unit(f"{p.id}#{i}", p.id, "text", render_tts_text(p.text[a:b], part), p.text[a:b],
-                              paragraph_pause_s if last else GAP_PART, i, part, char_start=a))
+                              paragraph_pause_s if last else GAP_PART, i, part, char_start=a, chinese=chinese))
     if units:
         units[-1].gap_after_s = GAP_CHAPTER_END
     return units
@@ -286,7 +288,7 @@ class StudioServices:
         """The voice asked for; without one, the default for the language of the book's text."""
         vid = voice_id or default_voice_for(self.settings, "english" if book is None else book_language(book))
         if vid not in self.settings.voices:
-            raise ValueError(f"unknown voice {vid!r}")
+            raise ValueError(f"The voice {vid!r} isn't there any more. Choose another one.")
         return self.settings.voices[vid]
 
     def package_pool(self) -> PackagePool:
@@ -894,14 +896,19 @@ def _safe_name(name: str) -> str:
 
 # ---- narration ------------------------------------------------------------------------
 
-def _normalizer(settings, text: str):
+_ENGLISH_WORD = re.compile(r"[A-Za-z]{2,}")
+
+
+def _normalizer(settings, text: str, chinese: bool | None = None):
     """The normalizer for the pieces of `text` (cues and sentences split it): whether it is Chinese is decided from the
-    whole, since a piece can be only "37°C"."""
+    whole, since a piece can be only "37°C" (`chinese`: when that is known already). A sentence that is English by itself,
+    as a quotation, is read as English."""
     if not settings.normalization.get("enabled", False):
         return lambda s: s
     pron = expand_path(settings.normalization["pronunciation_file"])
-    chinese = mostly_chinese(text)
-    return lambda s: normalize(s, settings.normalization, pron, chinese=chinese)
+    chinese = mostly_chinese(text) if chinese is None else chinese
+    return lambda s: normalize(s, settings.normalization, pron, chinese=chinese and (
+        HAN.search(s) is not None or len(_ENGLISH_WORD.findall(s)) < 4))
 
 
 def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], index: int, units_dir: Path,
@@ -922,7 +929,7 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
     if first_text is not None and index > first_text:
         pin_path = units_dir / f"{units[first_text].file_stem}.first.npz"
         pinned = Turn.from_npz(pin_path) if pin_path.exists() else None
-    text = normalize_protected(unit.tts_text, _normalizer(services.settings, unit.plain_text))
+    text = normalize_protected(unit.tts_text, _normalizer(services.settings, unit.plain_text, unit.chinese))
     asr = bool(services.studio.get("asr_check", True)) and services.checker is not None
     threshold = float(services.studio.get("asr_wer_threshold", 0.12))
 

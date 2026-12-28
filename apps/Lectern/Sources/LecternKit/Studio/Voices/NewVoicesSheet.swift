@@ -38,7 +38,10 @@ package struct NewVoicesSheet: View {
             HStack(spacing: 16) {
                 Text("New voices").font(.system(size: 16, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                ChoiceBar("Language", selection: $language, items: VoiceLanguage.choices)
+                HStack(spacing: 8) {
+                    Text("Speaks").font(.system(size: 12.5)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    ChoiceBar("Speaks", selection: $language, items: VoiceLanguage.choices)
+                }
             }
             HStack(spacing: 10) {
                 ChoiceCard(title: "Surprise me", detail: can.drama ? "Drama 3 makes up a different voice each time." : Self.missing("Drama 3"),
@@ -84,7 +87,7 @@ package struct NewVoicesSheet: View {
     private var describe: some View {
         VStack(alignment: .leading, spacing: 8) {
             InspectorLabel("What it should sound like")
-            DirectionField(label: "What it should sound like", example: "Warm and unhurried, in their sixties, a little husky.", text: $description)
+            DirectionField(label: "What it should sound like", example: "Warm and unhurried, in their sixties, a little husky.", goesOn: true, text: $description)
                 .focused($isDescribing)
                 .task(id: describes) {
                     // Asked for as the field comes in, the focus can go to the number beside it: asked until it is here.
@@ -179,7 +182,9 @@ package struct VoiceNameSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.system(size: 16, weight: .semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
                     if let candidate {
-                        Text(VoiceText.line(candidate)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(VoiceText.line(candidate)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .help(VoiceText.line(candidate))
                     }
                 }
             }

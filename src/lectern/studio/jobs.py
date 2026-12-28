@@ -300,8 +300,8 @@ class JobManager:
         with self._cv:
             if job.status not in TERMINAL:
                 job.user_paused = True
-                if job.id != self._active:
-                    job.status, job.pause_reason = "paused", "user"
+                if job.id != self._active:   # `message`: what it stepped aside for
+                    job.status, job.pause_reason, job.message = "paused", "user", None
                 self._save(job)
                 self._cv.notify_all()
         return job
@@ -322,7 +322,7 @@ class JobManager:
             if job.status not in TERMINAL:
                 job.cancel_requested = True
                 if job.id != self._active:
-                    job.status, job.finished_at = "cancelled", time.time()
+                    job.status, job.finished_at, job.message = "cancelled", time.time(), None
                 self._save(job)
                 self._cv.notify_all()
         return job

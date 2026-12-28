@@ -106,7 +106,7 @@ def test_design_drama_in_mandarin(store):
     vm.design_drama(service, store, heard, PASSAGE, [3000])
     made = vm.design_drama(service, store, heard, MANDARIN, [3000, 3001], language="chinese")
     assert made == ["zh-d3000", "zh-d3001"] and heard.languages == ["en", "zh", "zh"]
-    assert [(c[2]["text"], c[2]["language"]) for c in service.calls] == [(PASSAGE, "english")] + [(MANDARIN, "chinese")] * 2
+    assert [(c[2]["text"], c[2].get("language")) for c in service.calls] == [(PASSAGE, None)] + [(MANDARIN, "chinese")] * 2
     en, zh = store.records["d3000"], store.records["zh-d3000"]
     assert (en["language"], zh["language"], zh["status"]) == ("english", "chinese", "candidate")
     assert en["wpm"] == 150 and zh["cpm"] == 200 and "wpm" not in zh

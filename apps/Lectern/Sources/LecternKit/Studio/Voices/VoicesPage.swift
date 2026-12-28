@@ -291,6 +291,12 @@ extension AppState {
         jobs.values.filter { $0.kind == .voices && $0.status.isActive }.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
     }
 
+    /// The last job making voices, when it broke off: the Studio goes on with it if you like.
+    var failedVoicesJob: JobSummary? {
+        let last = jobs.values.filter { $0.kind == .voices }.max { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        return last.flatMap { $0.status == .failed && !voicesPage.dismissedJobs.contains($0.id) ? $0 : nil }
+    }
+
     /// The voice a book is rendered with; nil while its style isn't known.
     func voice(ofBook bookID: String) -> String? { styleIsKnown(bookID) ? bookStyle(bookID).settings.voice : nil }
 

@@ -57,6 +57,16 @@ extension Snapshot {
         many.voicesPage.language = .chinese
         for id in ["drama3-chinese-linden", "drama3-narrator"] { many.voicesPage.ticks.toggle(id) }
         host(VoicesPage().environment(many), size: small, to: dir.appendingPathComponent("voices-compare-\(suffix).png"))
+        // A job that broke off, and one that waits; the menu bar panel while voices are made.
+        let broken = PreviewData.appState()
+        var failed = PreviewData.voicesJob
+        (failed.status, failed.message) = (.failed, "RuntimeError: the model gave no audio")
+        broken.jobs[failed.id] = failed
+        host(VoicesPage().environment(broken), size: small, to: dir.appendingPathComponent("voices-failed-\(suffix).png"))
+        let making = PreviewData.appState()
+        making.jobs = [PreviewData.voicesJob.id: PreviewData.voicesJob]
+        making.status?.job = PreviewData.voicesJob
+        host(PanelView().environment(making), to: dir.appendingPathComponent("voices-panel-\(suffix).png"))
         // A search with a batch under way: what it finds comes first.
         many.jobs[PreviewData.voicesJob.id] = PreviewData.voicesJob
         many.voicesPage.query = "Linden"

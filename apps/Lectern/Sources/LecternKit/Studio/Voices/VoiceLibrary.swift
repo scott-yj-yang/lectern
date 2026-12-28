@@ -379,7 +379,9 @@ extension AppState {
 
     /// A job that makes voices moved on. Each voice it counts is stored, so it is listed at once.
     func voicesJobChanged(_ job: JobSummary, from previous: JobSummary?) {
-        if job.status == .failed, previous?.status.isActive == true { alert = job.message ?? "The new voices couldn't be made." }
+        if job.status == .failed, previous?.status.isActive == true {
+            alert = "Making voices stopped with an error\(VoiceText.made(job)). You can resume it on the Voices page."
+        }
         guard !isPreview, voiceRefreshTask == nil,
               previous?.status != job.status || previous?.phases["voices"]?.done != job.phases["voices"]?.done else { return }
         voiceRefreshTask = Task {
@@ -534,6 +536,7 @@ extension AppState {
 
     /// The voice or candidate `id` is gone: so is its sample, loading or loaded.
     private func stopListening(to id: String) {
+        if sampleToFollow?.sample.voice.id == id { sampleToFollow = nil }
         if case .sample(let playing, _, _)? = pendingPlayback?.item, playing == id { supersedePlayback() }
         if case .sample(let playing, _, _)? = player.item, playing == id { unloadPlayer() }
     }

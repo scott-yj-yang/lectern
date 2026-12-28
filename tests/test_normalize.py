@@ -102,6 +102,13 @@ def test_plain_text_unchanged():
     ("神经元间距5 μm，电阻3 kΩ，见图Fig. 3，等等 e.g. 如此", "神经元间距5 μm，电阻3 kΩ，见图Fig. 3，等等 e.g. 如此"),
     ("歼-20和2019-2020年", "歼-20和2019-2020年"),
     ("他住在××路", "他住在××路"),
+    # a range below zero, and signs after a word
+    ("气温−5～−3°C，夜里-10～-5度，从2～-1度", "气温负5到负3摄氏度，夜里负10到负5度，从2到负1度"),
+    ("温度降到-5度，最低为-10度", "温度降到负5度，最低为负10度"),
+    ("极限是−∞，也就是-∞", "极限是负无穷大，也就是负无穷大"),
+    # × is a times sign beside a number, a letter or a bracket, else it is as written: a cross, or a name left out
+    ("长×宽×高，某×先生，答错画×", "长×宽×高，某×先生，答错画×"),
+    ("面积是3×高，体积是(甲)×2，写作a×b", "面积是3乘以高，体积是(甲)乘以2，写作a乘以b"),
 ])
 def test_chinese_text_gets_chinese_readings(src, expected):
     out = n(src)
@@ -115,6 +122,8 @@ def test_what_counts_as_chinese_text():
     assert n("误差 ab ±3") == "误差 ab 正负3"                          # 2 of 4
     assert n("误差 ab cd ±3") == "误差 ab cd plus or minus 3"          # 2 of 5
     assert n("±3 °C") == "plus or minus 3 degrees Celsius"
+    assert n("気温は±3 です。水温は低い。") == "気温は plus or minus 3 です。水温は低い。"   # Japanese isn't Chinese
+    assert n("他买了优の良品，误差±3") == "他买了优の良品，误差正负3"                  # a brand's one kana changes nothing
     assert normalize("±3 °C", OPTS, DICT, chinese=True) == "正负3 摄氏度"   # a piece of a Chinese paragraph
 
 

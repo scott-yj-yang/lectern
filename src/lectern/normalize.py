@@ -51,9 +51,13 @@ MATH_CHINESE = str.maketrans({
     "≤": "小于等于", "⩽": "小于等于", "≥": "大于等于", "⩾": "大于等于", "≠": "不等于", "≈": "约等于", "±": "正负",
     "÷": "除以", "∞": "无穷大", "→": "到",
 })
-_CHINESE_RANGE = re.compile(r"(?:(?<=[\d%％°℃℉])|(?<=°[CF]))\s*[–~～∼〜]\s*(?=\d)")
-_CHINESE_TIMES = re.compile(r"(?<!×)×(?!×)")   # not ××, which stands for a name left out
-_MINUS_OR_HYPHEN = re.compile(r"−|-(?=\d)")
+_DASH = "[–~～∼〜]"
+_CHINESE_RANGE = re.compile(rf"(?:(?<=[\d%％°℃℉])|(?<=°[CF]))\s*{_DASH}\s*(?=[-−]?\d)")
+_BELOW_ZERO = re.compile(rf"(?<![A-Za-z\d)）\]%％°℃℉])-(?=\d+(?:\.\d+)?\s*(?:°\s*[CF]|[%％°℃℉])?\s*{_DASH}\s*[-−]?\d)")   # -10～-5
+# Beside a number, a letter or a bracket. Else it is a cross, or stands for a name left out, as ×× does.
+_CHINESE_TIMES = re.compile(r"(?<!×)×(?!×)(?:(?<=[\dA-Za-z)）\]]×)|(?<=[\dA-Za-z)）\]]\s×)|(?=\s?[\dA-Za-z(（\[]))")
+_SIGN_FOLLOWS = "为是于到至"                  # 降到-5度
+_MINUS_OR_HYPHEN = re.compile(r"−|-(?=[\d∞])")
 _EXPONENT_BEFORE = re.compile(r"(?:\^[(（]?|\d[eE])$")   # 10^−4, 3e−4
 _AFTER_A_VALUE = ")）]%％°℃℉"
 
@@ -170,15 +174,17 @@ def _chinese_minus(m: re.Match) -> str:
     before, after = t[start - 1: start] or " ", t[end: end + 1] or " "
     word = HAN.match(before) is not None
     value = before in _AFTER_A_VALUE or (before.isalnum() and not word)
+    if before in _SIGN_FOLLOWS:
+        return "负"
     if m.group() == "-":
         return "-" if word or value else "负"
     if word:                                     # 气温是−3度, but 收入−成本
-        return "负" if after.isdigit() else "减"
+        return "负" if after.isdigit() or after == "∞" else "减"
     return "减" if value or after.isspace() else "负"
 
 
 def _chinese_math(t: str) -> str:
-    t = _CHINESE_RANGE.sub("到", t)
+    t = _CHINESE_RANGE.sub("到", _BELOW_ZERO.sub("负", t))
     t = _MINUS_OR_HYPHEN.sub(_chinese_minus, t)
     t = re.sub(r"(?<=[\w)\]）%％])(\s*)[=＝](?=\s*[\w(（.])", r"\1等于", t)
     number_or_letter = r"(?=\s*(?:负?[\d.(（]|[A-Za-z](?![A-Za-z>＞])))"

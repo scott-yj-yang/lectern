@@ -612,6 +612,22 @@ def test_a_render_steps_aside_for_voices_and_says_so(tmp_path):
         m.stop()
 
 
+@pytest.mark.parametrize("action, status", [("pause", "paused"), ("cancel", "cancelled")])
+def test_a_render_that_stepped_aside_forgets_why_once_you_stop_it(tmp_path, action, status):
+    block = threading.Event()
+    m = manager(tmp_path, {"render": FakePipeline(n=50, delay=0.01), "voices": FakePipeline(n=1, block=block, name="v")})
+    try:
+        render = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(render.id).status == "running")
+        m.submit("voices", None, {})
+        assert wait_for(lambda: m.job(render.id).message == "Paused while new voices are made")
+        getattr(m, action)(render.id)
+        assert (m.job(render.id).status, m.job(render.id).message) == (status, None)
+    finally:
+        block.set()
+        m.stop()
+
+
 def test_a_held_queue_doesnt_hold_voices(tmp_path):
     m = manager(tmp_path, {"render": FakePipeline(n=1), "voices": FakePipeline(n=2)})
     try:

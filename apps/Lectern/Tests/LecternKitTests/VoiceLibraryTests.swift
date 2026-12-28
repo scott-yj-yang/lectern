@@ -470,6 +470,20 @@ struct VoiceLibraryTests {
         #expect(state.nowPlaying?.kind == .sample(id: "drama3-2008", language: .english))
     }
 
+    /// Compare: the second voice is removed while the first one plays. Nothing follows then, and nothing is said.
+    @Test func aRemovedVoiceNoLongerFollows() async throws {
+        let server = try await Self.studio()
+        let state = await Self.state(localClient(server))
+        defer { state.stopPlayback() }
+        await server.on("DELETE /studio/voices/drama3-q0001", json: #"{"deleted":"drama3-q0001"}"#)
+        let first = AudioPlayer.Item.sample(id: "drama3-2008", language: .english)
+        state.player.showPreview(item: first, title: "", duration: 9, at: 0, playing: true)
+        state.sampleToFollow = (first, VoiceSample(try Self.voice(state, "drama3-q0001"), .english))
+        await state.removeVoice(try Self.voice(state, "drama3-q0001"))
+        state.playbackFinished(first)
+        #expect(state.sampleToFollow == nil && state.pendingPlayback == nil && state.alert == nil)
+    }
+
     @Test func renaming() async throws {
         let server = try await Self.studio()
         let state = await Self.state(localClient(server))
@@ -594,7 +608,7 @@ struct VoiceLibraryTests {
         job.status = .failed
         job.message = "Drama 3 ran out of memory."
         state.merge(job)
-        #expect(state.alert == "Drama 3 ran out of memory.")
+        #expect(state.alert == "Making voices stopped with an error, 3 of 12 made. You can resume it on the Voices page.")
         #expect(await eventually { await server.calls(Self.list) == 4 })
     }
 }

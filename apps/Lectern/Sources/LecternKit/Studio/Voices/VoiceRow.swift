@@ -19,9 +19,14 @@ struct VoiceRow: View {
             SampleButton(.voice(voice, language))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(name).font(.system(size: 13, weight: .semibold))
+                    Text(name).font(.system(size: 13, weight: .semibold)).layoutPriority(1).help(name)
                     if let defaults { VoiceBadge(defaults) }
-                    if let book { VoiceBadge(book.title, symbol: "book").frame(maxWidth: 200, alignment: .leading) }
+                    if let book {
+                        VoiceBadge(book.title, symbol: "book").frame(maxWidth: 200, alignment: .leading)
+                            .help("“\(book.title)” is read with this voice")
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("“\(book.title)” is read with this voice")
+                    }
                 }
                 Text(VoiceText.line(voice)).font(.system(size: 12)).foregroundStyle(.secondary).help(VoiceText.line(voice))
             }
@@ -34,7 +39,7 @@ struct VoiceRow: View {
                 .menuIndicator(.hidden)
                 .buttonStyle(IconActionStyle(size: 32))
                 .fixedSize()
-                .help("Use it, rename it or remove it")
+                .help(state.controls.voiceChanges ? "Use it, rename it or remove it" : "Use it for a book or as a default")
         }
         .padding(.horizontal, 10)
         .frame(height: Self.height)
@@ -44,7 +49,7 @@ struct VoiceRow: View {
 
     private var tick: some View {
         let isTicked = state.voicesPage.ticks.contains(voice.id)
-        return Button { state.voicesPage.ticks.toggle(voice.id) } label: {
+        return Button { state.voicesPage.ticks.toggle(voice.id, among: state.voiceLibrary?.voices) } label: {
             Label {
                 Text("Compare \(name)")
             } icon: {

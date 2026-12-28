@@ -208,6 +208,19 @@ def test_a_sample_never_unloads_a_model_for_want_of_free_memory(rt, settings, mo
     assert list(rt.engines) == ["drama3-bf16"]
 
 
+def test_a_sample_gives_memory_it_just_freed_a_moment(rt, settings, monkeypatch):
+    """macOS reports what was freed a little later: without waiting for that, a sample would be refused for want of room
+    that is there."""
+    settings.runtime["memory_budget_gb"] = 200
+    rt.load("drama3-bf16").future.result(10)
+    freed = []
+    monkeypatch.setattr(runtime_mod.psutil, "virtual_memory", lambda: type("VM", (), {
+        "available": (200e9 if freed and time.monotonic() - freed[0] > 0.3 else 10e9), "total": 137e9})())
+    rt.add_memory_yield_hook(lambda missing_gb: not freed and (freed.append(time.monotonic()) or True))
+    rt.synth(settings.voices["drama3-narrator-int8"], "A sample.", None, for_sample=True).future.result(5)
+    assert set(rt.engines) == {"drama3-bf16", "drama3-int8"}
+
+
 def test_a_sample_is_told_apart_from_reading(rt, settings):
     """Both go first, and batch work waits a moment after either; only reading earns a render's long hold-off."""
     seen = []

@@ -85,6 +85,12 @@ struct VoicesModelTests {
         #expect(VoiceText.languageNote(voice: .unknown, book: .chinese) == nil)   // nothing is claimed of it
     }
 
+    @Test func aSecondJobWaitsForTheFirst() {
+        let job = Self.job("b", .queued, created: 20)
+        #expect(VoiceText.progress(job) == "Starts in a moment")
+        #expect(VoiceText.progress(job, isBehind: true) == "After the voices above")
+    }
+
     // MARK: Names
 
     @Test func aNewVoiceIsOfferedANameNobodyHas() {
@@ -200,7 +206,11 @@ struct VoicesModelTests {
         ticks.toggle("b")
         #expect(ticks.voices(in: voices).map(\.id) == ["c"])
         ticks.toggle("a")
-        #expect(ticks.voices(in: Array(voices.dropLast())).map(\.id) == ["a"])   // c was removed from the Studio
+        // c was removed from the Studio: it takes nobody's place any more.
+        let left = Array(voices.dropLast())
+        #expect(ticks.voices(in: left).map(\.id) == ["a"])
+        ticks.toggle("b", among: left)
+        #expect(ticks.voices(in: left).map(\.id) == ["a", "b"])
     }
 
     @Test func theFilterFindsNamesLanguagesPitchesAndDescriptions() {
@@ -210,7 +220,7 @@ struct VoicesModelTests {
         func found(_ query: String) -> [String] { library.voices(matching: query).map(\.id) }
         #expect(found("") == ["linden", "harbour", "fern"] && found("  ") == found(""))
         #expect(found("LIND") == ["linden"])
-        #expect(found("mandarin") == ["linden", "fern"])
+        #expect(found("mandarin") == ["linden", "fern"] && found("chinese") == found("mandarin") && found("中文") == found("mandarin"))
         #expect(found("higher") == ["fern"])
         #expect(found("story") == ["harbour"])
         #expect(found("nothing").isEmpty)
@@ -531,6 +541,36 @@ struct VoicesPageTests {
         #expect(AccessibilityTree.value(row) == "Voice 3 of 12, 16%" && tree.element("Cancel making voices") != nil)
     }
 
+    /// The service keeps the numbers of a job that broke off, to go on with: it is there to resume until you are done with it.
+    @Test func aJobThatBrokeOffCanGoOn() async throws {
+        let state = PreviewData.appState()
+        state.voiceLibrary?.candidates = []
+        var job = PreviewData.voicesJob
+        (job.status, job.message) = (.failed, "RuntimeError: the model gave no audio")
+        state.jobs[job.id] = job
+        let tree = page(state)
+        #expect(await tree.find("Resume making voices") != nil && tree.says("Stopped with an error, 3 of 9 made"))
+        #expect(!tree.says("RuntimeError"))   // behind ⓘ
+        // A newer job is what counts then.
+        var next = PreviewData.voicesJob
+        (next.id, next.status, next.createdAt) = ("later", .done, job.createdAt + 1)
+        state.jobs[next.id] = next
+        #expect(await eventually { tree.element("Resume making voices") == nil })
+        state.jobs[next.id] = nil
+        try press(await tree.find("Dismiss"))
+        #expect(await eventually { tree.element("Resume making voices") == nil })
+    }
+
+    /// The menu bar panel shows whatever job runs: new voices are no book, and have no chapter to play.
+    @Test func thePanelShowsNewVoicesAsNoBook() async throws {
+        let state = PreviewData.appState()
+        state.jobs = [PreviewData.voicesJob.id: PreviewData.voicesJob]
+        state.status?.job = PreviewData.voicesJob
+        let tree = AccessibilityTree(AudiobookCard {}.environment(state), width: 340)
+        #expect(await tree.find("Open Studio") != nil && tree.says("Voice 4 of 9"))
+        #expect(tree.element("▶ Play") == nil)
+    }
+
     // MARK: Ways to it
 
     @Test func theSidebarAndThePlayerLeadThere() async {
@@ -740,8 +780,14 @@ struct VoicesPageTypingTests {
             window.type("Warm")
             #expect(window.editor?.string == "Warm")
             #expect(tree.element("Make 6 voices") != nil)
+            // Back from another field, one goes on after what is there.
+            #expect(await window.edit("6"))
+            try #require(await tree.find("Describe a voice")).perform(NSSelectorFromString("accessibilityPerformPress"))
+            try #require(await eventually(within: 5) { window.settle(); return window.editor?.string == "Warm" })
+            window.type("th")
+            #expect(window.editor?.string == "Warmth")
             window.editor?.selectAll(nil)
-            window.type(" ")
+            window.editor?.deleteBackward(nil)
             #expect(await window.edit("6"))
             window.editor?.selectAll(nil)
         }

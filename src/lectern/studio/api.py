@@ -255,7 +255,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
 
     @router.get("/books")
     async def books():
-        return {"books": [book_json(b) for b in await asyncio.to_thread(store.books)]}
+        return {"books": await asyncio.to_thread(lambda: [book_json(b) for b in store.books()])}
 
     @router.post("/books")
     async def import_book(body: ImportBody, request: Request):
@@ -667,10 +667,9 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             target = Path(changes["apple_books_dir"]).expanduser().resolve()
             if not target.is_relative_to(Path.home().resolve()):
                 raise api_error(400, "The Apple Books folder must be inside your home folder.", param="apple_books_dir")
-        if "default_voice" in changes and changes["default_voice"] not in settings.voices:
-            raise api_error(400, f"Unknown voice '{changes['default_voice']}'.", param="default_voice")
-        if changes.get("default_voice_chinese") and changes["default_voice_chinese"] not in settings.voices:
-            raise api_error(400, f"Unknown voice '{changes['default_voice_chinese']}'.", param="default_voice_chinese")
+        for key, known in (("default_voice", settings.voices), ("default_voice_chinese", {"", *settings.voices})):
+            if key in changes and changes[key] not in known and changes[key] != settings.studio.get(key):   # one that is gone may stay
+                raise api_error(400, f"Unknown voice '{changes[key]}'.", param=key)
         woke = any(k in changes and changes[k] != settings.studio.get(k) for k in DISCOVERY_KEYS)
         settings.studio.update(changes)
         if "batch_holdoff_s" in changes:

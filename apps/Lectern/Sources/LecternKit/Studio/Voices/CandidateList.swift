@@ -9,14 +9,15 @@ struct CandidateList: View {
     @State private var showsRejected = false
 
     var body: some View {
-        let running = state.voicesJobs
-        if !list.isEmpty || !running.isEmpty {
+        let running = state.voicesJobs, failed = state.failedVoicesJob
+        if !list.isEmpty || !running.isEmpty || failed != nil {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     VoicesHeading("New voices")
                     ChangedOnTheStudio()
                 }
-                ForEach(running) { VoicesJobRow(job: $0) }
+                if let failed { FailedVoicesRow(job: failed) }
+                ForEach(running) { VoicesJobRow(job: $0, isBehind: $0.id != running.first?.id) }
                 if !list.fresh.isEmpty { VoicesCard(list.fresh) { CandidateRow(candidate: $0) } }
                 if !list.rejected.isEmpty {
                     DisclosureRow(list.rejectedTitle, isOpen: $showsRejected)
@@ -119,13 +120,15 @@ private struct ChangedOnTheStudio: View {
 private struct VoicesJobRow: View {
     @Environment(AppState.self) private var state
     var job: JobSummary
+    /// Another one goes first.
+    var isBehind: Bool
 
     var body: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Making voices").font(.system(size: 13, weight: .semibold))
-                    Text(VoiceText.progress(job)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(VoiceText.progress(job, isBehind: isBehind)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 0)
                     if job.status == .running { Text(Format.eta(job.etaS)).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize() }
                 }
@@ -133,7 +136,7 @@ private struct VoicesJobRow: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Making voices")
-            .accessibilityValue("\(VoiceText.progress(job)), \(Format.percent(job.progress))")
+            .accessibilityValue("\(VoiceText.progress(job, isBehind: isBehind)), \(Format.percent(job.progress))")
             if job.status == .paused {
                 Button("Resume") { Task { await state.resume(job) } }.buttonStyle(SecondaryActionStyle())
             }
@@ -141,6 +144,27 @@ private struct VoicesJobRow: View {
                 .buttonStyle(SecondaryActionStyle())
                 .help("Stop here. The voices made so far stay.")
                 .accessibilityLabel("Cancel making voices")
+        }
+        .styleCardSurface()
+    }
+}
+
+/// A job that broke off. The voices it made are listed; it can go on with the others.
+private struct FailedVoicesRow: View {
+    @Environment(AppState.self) private var state
+    var job: JobSummary
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tint.orange).accessibilityHidden(true)
+            Text(VoiceText.progress(job)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            if let message = job.message { InfoButton(text: message, about: "what went wrong") }
+            Spacer(minLength: 8)
+            Button("Resume") { Task { await state.resume(job) } }
+                .buttonStyle(SecondaryActionStyle())
+                .accessibilityLabel("Resume making voices")
+            Button("Dismiss") { state.voicesPage.dismissedJobs.insert(job.id) }
+                .buttonStyle(SecondaryActionStyle())
         }
         .styleCardSurface()
     }
@@ -176,6 +200,7 @@ private struct CandidateRow: View {
                 }
                 .buttonStyle(SecondaryActionStyle())
                 .disabled(isGoing)
+                .help("Takes it off the list. Its recording stays on the Studio.")
                 .accessibilityLabel("Discard \(candidate.title)")
             }
         }

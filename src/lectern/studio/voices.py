@@ -29,7 +29,7 @@ from ..text_units import mostly_chinese
 from ..voicelab import median_f0, pitch_band
 from ..voicemaking import (MODELS, CandidateStore, add_voice, decode_wav, local_voices, pace, rejection, remove_voice,
                            voice_id, write_private)
-from ..runtime import Job, ModelInUse
+from ..runtime import Job, JobCancelled, MemoryBudgetExceeded, ModelInUse, ModelUnavailable, QueueFull
 from .jobs import TERMINAL
 
 log = logging.getLogger("lectern.studio.voices")
@@ -41,7 +41,7 @@ SAMPLES = {"english": "The rain stopped just before sunrise. Shall we walk down 
 SAMPLE_REV = 1        # in the samples' file names: raise it when SAMPLES change
 NAME_MAX = 60
 # Why a voice can't go, by the reason `VoiceLibrary._used` found.
-IN_USE = {"render": "A render or sample that isn't finished uses this voice: let it finish, or cancel it.",
+IN_USE = {"render": "A render or take that isn't finished uses this voice: let it finish, or cancel it.",
           "failed": "A render that stopped with an error still has chapters to read in this voice: resume it, or render "
                     "those chapters again, first.",
           "default": "This is a default voice: choose another default first."}
@@ -67,17 +67,25 @@ def default_voice_for(settings: Settings, language: str = "english") -> str:
     return next((vid for vid in wanted if vid in settings.voices), settings.server["default_voice"])
 
 
+_LANGUAGES: dict[str, tuple[tuple, str]] = {}   # book id -> what it was worked out from, and the answer
+
+
 def book_language(book) -> str:
     """"chinese" when at least half of what the book reads is Han characters, else "english". Its own language tag is
-    often wrong, so it isn't asked."""
+    often wrong, so it isn't asked. The text is read once: the app asks with every listing of the books."""
     sections = [s for s in book.sections if s.include] or book.sections
-    return "chinese" if mostly_chinese("\n".join(p.text for s in sections for p in s.paragraphs)) else "english"
+    of = tuple((s.id, sum(len(p.text) for p in s.paragraphs)) for s in sections)
+    known = _LANGUAGES.get(book.id)
+    if known is None or known[0] != of:
+        chinese = mostly_chinese("\n".join(p.text for s in sections for p in s.paragraphs))
+        known = _LANGUAGES[book.id] = (of, "chinese" if chinese else "english")
+    return known[1]
 
 
 def clean_name(name: str) -> str:
-    """One line, trimmed, no control characters (or halves of a character, which no file can hold)."""
+    """One line, trimmed, no control characters (or halves of a character, which no file can hold), something to see."""
     name = "".join(c for c in " ".join(name.split()) if unicodedata.category(c) not in ("Cc", "Cs")).strip()
-    if not 1 <= len(name) <= NAME_MAX:
+    if not any(unicodedata.category(c)[0] in "LNPS" for c in name) or len(name) > NAME_MAX:
         raise VoiceError(400, "invalid_name", f"Give the voice a name of 1 to {NAME_MAX} characters.")
     return name
 
@@ -311,6 +319,11 @@ class VoiceLibrary:
                     raise VoiceError(409, "model_in_use", "This voice uses another model, and there is no room for it "
                                      "beside the one that is loaded for reading. Unload that one first, or try again "
                                      "once it has been unloaded.") from None
+                except (QueueFull, MemoryBudgetExceeded, ModelUnavailable, JobCancelled):
+                    raise
+                except Exception as exc:  # noqa: BLE001 - its voice may have been removed meanwhile
+                    log.warning("voices: a sample of %s broke off (%s)", voice.id, type(exc).__name__)
+                    raise VoiceError(503, "sample_failed", "The sample couldn't be made. Try again.") from None
                 problem = audiolib.plausibility(audio, sr, text)
                 if problem is None:
                     break
@@ -336,19 +349,19 @@ class VoiceLibrary:
         try:
             return CandidateStore(expand_path(str(self.settings.studio["voice_candidates_dir"])))
         except ValueError:
-            raise VoiceError(409, "candidates_unreadable", "The list of takes (candidates.json) can't be read: correct "
+            raise VoiceError(409, "candidates_unreadable", "The list of new voices (candidates.json) can't be read: correct "
                                                            "it, then try again.") from None
 
     def _candidate(self, cid: str) -> tuple[CandidateStore, dict]:
         store = self.candidates()
         if cid not in store.records:
-            raise VoiceError(404, "candidate_not_found", "No such take. It may have been cleared away.")
+            raise VoiceError(404, "candidate_not_found", "No such new voice. It may have been cleared away.")
         return store, store.records[cid]
 
     def candidate_audio(self, cid: str) -> Path:
         path = self._candidate(cid)[0].audio(cid)
         if path is None:
-            raise VoiceError(404, "candidate_audio_missing", "This take's recording is gone.")
+            raise VoiceError(404, "candidate_audio_missing", "This new voice's recording is gone.")
         return path
 
     def discard(self, cid: str) -> dict:
@@ -357,7 +370,7 @@ class VoiceLibrary:
             store, rec = self._candidate(cid)
             now = self._now()
             if voice_id(cid) in now.local:
-                raise VoiceError(409, "already_kept", "This take is kept as a voice. Remove the voice instead.")
+                raise VoiceError(409, "already_kept", "This new voice is kept already. Remove the voice instead.")
             store.put(rec := {**rec, "status": "discarded"})
         log.info("voices: discarded %s", cid)
         return self._candidate_json(cid, rec, now)
@@ -371,10 +384,10 @@ class VoiceLibrary:
             store, rec = self._candidate(cid)
             try:
                 if vid in settings.voices or vid in local_voices(self._local_toml):
-                    raise VoiceError(409, "already_kept", "This take is already kept as a voice. If it isn't in the "
-                                                          "list, restart Lectern.")
+                    raise VoiceError(409, "already_kept", "This new voice is kept already. If it isn't in the list, "
+                                                          "restart the service (`lectern restart`).")
                 if rec.get("status") != "candidate":
-                    raise VoiceError(409, "candidate_not_usable", "Only a take that passed its checks can be kept.")
+                    raise VoiceError(409, "candidate_not_usable", "Only a new voice that passed its checks can be kept.")
                 self.candidate_audio(cid)
                 add_voice(store, cid, None, name, designed_dir=self._designed, local_toml=self._local_toml,
                           in_use=settings.voices)
@@ -410,6 +423,8 @@ class VoiceLibrary:
                 raise VoiceError(409, "voice_list_unreadable", f"The voice wasn't removed: {exc}.") from None
             settings.voices = {k: v for k, v in settings.voices.items() if k != vid}
             self._name(vid, None)
+            for language in LANGUAGES:   # they can be made again, and nothing would ever list them
+                self._sample_path(voice, language).unlink(missing_ok=True)
             self._forget(voice)
             if kept := _KEPT.fullmatch(vid):   # else its take would come back as one to keep
                 with suppress(VoiceError):     # a candidates file that can't be read: the voice is gone all the same

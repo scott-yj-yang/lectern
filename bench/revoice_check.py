@@ -48,13 +48,13 @@ def main() -> None:
     ids = a.ids or [r["id"] for r in sorted(qwen, key=lambda r: r["id"])[:3]]
     if len(ids) < 3 and not a.ids:
         raise SystemExit(f"need 3 usable re-voiced Qwen candidates, have {len(ids)}")
-    service, passage = HttpService(settings), vm.passage("english")
+    service = HttpService(settings)
     out = store.folder / "revoice-check"
     out.mkdir(mode=0o700, exist_ok=True)
     rows = []
     for cid in ids:
         rec = store.records[cid]
-        src_f0 = rec["source_measures"]["f0_hz"]
+        src_f0, passage = rec["source_measures"]["f0_hz"], vm.passage(rec.get("language", "english"))
         for side, ref in (("a", rec["source"]), ("b", rec["file"])):
             for ti, text in enumerate(TEXTS):
                 for seed in SEEDS:

@@ -387,12 +387,12 @@ def test_openreader_stops_a_take_which_is_made_again(studio, settings, gate):
 
 
 def test_cancel_keeps_the_finished_voices(studio, settings, gate):
+    gate.free = 1
     job = _make(studio, "drama", 3)
-    _until(lambda: gate.started)
+    _until(lambda: len(gate.started) == 2)
     studio.post(f"/studio/jobs/{job['id']}/cancel")
-    gate.open.set()                                              # the one under way is finished, and kept
-    assert _wait_job(studio, job["id"])["status"] == "cancelled"
-    assert _takes(studio) == {"d3000": "candidate"} and gate.started == [("drama3-bf16", 3000)]
+    assert _wait_job(studio, job["id"])["status"] == "cancelled"     # at once: the one under way isn't read to its end
+    assert _takes(studio) == {"d3000": "candidate"} and gate.started == [("drama3-bf16", 3000), ("drama3-bf16", 3001)]
     assert studio.get("/studio/voices/candidates/d3000/audio").status_code == 200
 
 
@@ -411,6 +411,23 @@ def test_a_pause_doesnt_wait_for_all_of_a_described_voice(studio, gate):
     assert gate.started == [("qwen3-voicedesign", 1), ("qwen3-voicedesign", 1), ("drama3-bf16", 100),
                             ("qwen3-voicedesign", 2), ("drama3-bf16", 200)]
     assert _takes(studio) == {"q0001": "candidate", "q0002": "candidate"}
+
+
+def test_cancel_works_while_the_job_waits_for_openreader(studio, gate):
+    """Between Qwen's take and Drama 3's somebody starts reading: the next piece waits for a quiet minute, Cancel doesn't."""
+    runtime = studio.app.state.runtime
+    job = _make(studio, "qwen", 1, descriptions=[CALM])
+    _until(lambda: gate.started)
+    runtime.batch_holdoff_s = 3600
+    runtime.last_interactive = time.monotonic()
+    gate.open.set()
+    _until(lambda: runtime.status()["batch_depth"])
+    studio.post(f"/studio/jobs/{job['id']}/cancel")
+    try:
+        assert _wait_job(studio, job["id"], timeout=5)["status"] == "cancelled"
+        assert _takes(studio) == {} and gate.started == [("qwen3-voicedesign", 1)]
+    finally:
+        runtime.batch_holdoff_s = 0
 
 
 def test_a_restart_goes_on_where_it_stopped(settings, tmp_path, gate):

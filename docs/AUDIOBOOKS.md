@@ -297,6 +297,7 @@ pitch and pace:
 * One that said a word wrong, was too slow or too fast, or was clipped can't be kept. It is under *3 weren't usable*, with the
   reason.
 * **Cancel** stops the job; the voices made so far stay.
+* If making them breaks off, the page says how many were made. **Resume** makes the rest, **Dismiss** leaves it.
 
 New voices from before the last batch, and those made with `lectern voices`, stand under your voices as *New voices made
 earlier*, by language and pitch. **Discard all…** takes them off the list together; their recordings stay on the Studio.
@@ -635,11 +636,14 @@ isn't used again when its voice was never made. Its phase is `voices` (`{done, t
 
 * It runs after takes and chapter timings and before renders: a render steps aside at a paragraph, with `pause_reason:
   "take"` as for a take and the `message` "Paused while new voices are made". Holding the render queue doesn't hold it.
+* A render that waits after a voice's sample has `pause_reason: "zotero"` with a `message` that says so; without a
+  `message` it is Zotero.
 * When Zotero asks for speech, the take under way stops before its next frame and is made again after the hold-off.
 * Every take is checked with the Studio's Whisper, also when the check of rendered paragraphs is off. One that can't be a
   reference is listed with its `reason`: "said a word wrong", "too slow", "too fast", "clipped".
 * Pause, cancel and a restart keep the finished candidates. After a restart it goes on by itself. While it runs or waits
-  to run, `lectern voices design` refuses: both would make the same Drama 3 seeds. Pause it to use the command first.
+  to run, `lectern voices design` refuses: both would make the same Drama 3 seeds. Pause it to use the command first, and
+  give the command another `--first-seed`, or it makes the seeds the job has left.
 
 `GET/PATCH /settings` also carry `default_voice_chinese`: the voice for books whose text is Chinese and that have none
 yet (`""`: the default voice). What a book is in is worked out from its text, not from its language tag, and sent as

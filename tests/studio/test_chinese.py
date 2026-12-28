@@ -66,6 +66,21 @@ def test_chinese_speech_checks():
     assert plausibility(np.ones(30000), 1000, "x" * 100) is not None
 
 
+def test_a_paragraph_decides_for_all_its_parts(studio):
+    """A long one is read in parts, and the last can be little but numbers."""
+    from lectern.studio.pipelines import _normalizer, plan_units
+    from lectern.studio.textmodel import Section
+    services = studio[0]
+    p = Paragraph("s01.p001", "text", "窗外下雨了。" * 200 + "GDP 3.5–4.5 USD。")
+    last = plan_units(Section("s01", 1, "", "", "chapter", True, None, [p]), {}, read_titles=False)[-1]
+    assert last.part > 0
+    last.plain_text = last.tts_text = "GDP 3.5–4.5 USD。"
+    assert _normalizer(services.settings, last.plain_text, last.chinese)(last.tts_text) == "GDP 3.5到4.5 USD。"
+    # A whole English sentence quoted there is read as English all the same.
+    quoted = "The rate rose by 5 ± 2 percent that year."
+    assert _normalizer(services.settings, p.text)(quoted) == "The rate rose by 5 plus or minus 2 percent that year."
+
+
 def test_resume_pre_tokenizer_job(studio):
     services, manager, tmp = studio
     book = book_with(tmp, services.store)
