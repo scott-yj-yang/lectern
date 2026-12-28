@@ -63,6 +63,8 @@ enum Snapshot {
             let suffix = appearance == .darkAqua ? "dark" : "light"
             panel(state: state, to: dir.appendingPathComponent("panel-\(suffix).png"))
             host(ControlsGallery(), to: dir.appendingPathComponent("controls-\(suffix).png"))
+            host(CardsGallery(), to: dir.appendingPathComponent("controls-cards-\(suffix).png"))
+            host(FieldsGallery(), to: dir.appendingPathComponent("controls-fields-\(suffix).png"))
             host(PlayerGallery(samples: await PreviewData.playerSamples()), to: dir.appendingPathComponent("player-gallery-\(suffix).png"))
             host(menuBarStates, to: dir.appendingPathComponent("menubar-icons-\(suffix).png"))
             // The window's sidebar is vibrant and doesn't draw into a bitmap; draw it alone too
@@ -543,7 +545,32 @@ private struct PlayerGallery: View {
     }
 }
 
-/// Every shared control in every state (`controls-{light,dark}.png`); hover, press and focus are posed.
+/// Every state a control has in the galleries; hover, press and focus are posed.
+private enum Pose: String, CaseIterable, Identifiable {
+    case normal = "Normal", hover = "Hover", pressed = "Pressed", focused = "Focused", disabled = "Disabled"
+
+    var id: Self { self }
+
+    /// `segment`: the part of the control that is hovered or pressed.
+    func pose(segment: Int? = nil) -> ControlPose {
+        ControlPose(hovered: self == .hover, pressed: self == .pressed, focused: self == .focused, segment: segment)
+    }
+}
+
+/// A name, and what it names beside it.
+private struct GalleryRow<Content: View>: View {
+    var name: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(name).font(.caption).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+            content
+        }
+    }
+}
+
+/// The choice bar and the button styles (`controls-{light,dark}.png`).
 private struct ControlsGallery: View {
     private static let steps = [
         ChoiceItem(value: 0, title: "Chapters", symbol: "list.bullet"),
@@ -555,24 +582,20 @@ private struct ControlsGallery: View {
         ChoiceItem(value: 0, title: "Monotone"), ChoiceItem(value: 1, title: "Natural"),
         ChoiceItem(value: 2, title: "Slightly lively", isEnabled: false),
     ]
-    private static let poses: [(String, ControlPose)] = [
-        ("Normal", ControlPose()), ("Hover", ControlPose(hovered: true)), ("Pressed", ControlPose(pressed: true)),
-        ("Focused", ControlPose(focused: true)), ("Disabled", ControlPose()),
-    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            heading("Choice bar, regular and compact")
-            row("Selected") { ChoiceBar("Step", selection: .constant(2), items: Self.steps) }
-            row("Hover") { bar(ControlPose(hovered: true, segment: 1)) }
-            row("Pressed") { bar(ControlPose(pressed: true, segment: 1)) }
-            row("Focused") { bar(ControlPose(focused: true)) }
-            row("Disabled") { ChoiceBar("Step", selection: .constant(2), items: Self.steps).disabled(true) }
-            row("Compact") { ChoiceBar("Step", selection: .constant(0), items: Self.steps, size: .compact) }
-            row("One off") { ChoiceBar("Level", selection: .constant(1), items: Self.mixed) }
-            heading("Actions: primary, secondary, icon (32 and 40), play")
-            ForEach(Self.poses, id: \.0) { name, pose in
-                row(name) {
+            Text("Choice bar, regular and compact").font(.headline)
+            GalleryRow(name: "Selected") { ChoiceBar("Step", selection: .constant(2), items: Self.steps) }
+            GalleryRow(name: "Hover") { bar(ControlPose(hovered: true, segment: 1)) }
+            GalleryRow(name: "Pressed") { bar(ControlPose(pressed: true, segment: 1)) }
+            GalleryRow(name: "Focused") { bar(ControlPose(focused: true)) }
+            GalleryRow(name: "Disabled") { ChoiceBar("Step", selection: .constant(2), items: Self.steps).disabled(true) }
+            GalleryRow(name: "Compact") { ChoiceBar("Step", selection: .constant(0), items: Self.steps, size: .compact) }
+            GalleryRow(name: "One off") { ChoiceBar("Level", selection: .constant(1), items: Self.mixed) }
+            Text("Actions: primary, secondary, icon (32 and 40), play").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
                     HStack(spacing: 14) {
                         Button("Render 3 Chapters", systemImage: "waveform") {}.buttonStyle(PrimaryActionStyle())
                         Button("Change…") {}.buttonStyle(SecondaryActionStyle())
@@ -581,8 +604,8 @@ private struct ControlsGallery: View {
                         Button("Next", systemImage: "forward.end.fill") {}.buttonStyle(IconActionStyle(size: 40))
                         Button("Play", systemImage: "play.fill") {}.buttonStyle(PlayActionStyle())
                     }
-                    .environment(\.controlPose, pose)
-                    .disabled(name == "Disabled")
+                    .environment(\.controlPose, pose.pose())
+                    .disabled(pose == .disabled)
                 }
             }
         }
@@ -593,15 +616,174 @@ private struct ControlsGallery: View {
     private func bar(_ pose: ControlPose) -> some View {
         ChoiceBar("Step", selection: .constant(2), items: Self.steps).environment(\.controlPose, pose)
     }
+}
 
-    private func heading(_ text: String) -> some View {
-        Text(text).font(.headline)
+/// Cards, pills, rows with a switch and the ⓘ (`controls-cards-{light,dark}.png`).
+private struct CardsGallery: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Choice cards: the first is chosen").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
+                    cards.environment(\.controlPose, pose.pose()).disabled(pose == .disabled)
+                }
+            }
+            GalleryRow(name: "Column") {
+                VStack(spacing: 8) {
+                    ChoiceCard(title: "Scroll with the voice", isSelected: false) {}
+                    ChoiceCard(title: "Turn the pages", isSelected: true) {}
+                }
+                .choiceCards("Advance")
+                .frame(width: 280)
+            }
+            Text("Toggle pills: on, off, with a symbol").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
+                    HStack(spacing: 8) {
+                        TogglePill(title: "Pauses", isOn: .constant(true))
+                        TogglePill(title: "Pace", isOn: .constant(false))
+                        TogglePill(title: "Breaths", symbol: "wind", isOn: .constant(true))
+                        TogglePill(title: "Breaths", symbol: "wind", isOn: .constant(false))
+                    }
+                    .environment(\.controlPose, pose.pose())
+                    .disabled(pose == .disabled)
+                }
+            }
+            Text("Switch rows and the ⓘ").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
+                    HStack(alignment: .top, spacing: 44) {
+                        VStack(spacing: 4) {
+                            SwitchRow(title: "Read chapter titles", isOn: .constant(true))
+                            SwitchRow(title: "Browse on Studio", isOn: .constant(false))
+                        }
+                        SwitchRow(title: "Check with Whisper", detail: "Redoes a paragraph once if words are wrong",
+                                  info: "Whisper listens to each paragraph.", isOn: .constant(true))
+                    }
+                    .environment(\.controlPose, pose.pose())
+                    .disabled(pose == .disabled)
+                }
+            }
+            GalleryRow(name: "Popover") {
+                InfoText(text: "Whisper listens to each paragraph after it is read. When words are missing or wrong, the paragraph is read once more.")
+                    .popoverLook()
+            }
+        }
+        .padding(24)
+        .frame(width: 760, alignment: .leading)
     }
 
-    private func row(_ name: String, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 16) {
-            Text(name).font(.caption).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
-            content()
+    private var cards: some View {
+        HStack(spacing: 10) {
+            ChoiceCard(title: "Still to do", detail: "12 chapters", symbol: "circle.dotted", isSelected: true) {}
+            ChoiceCard(title: "Need attention", detail: "2 chapters with words that may be wrong", symbol: "exclamationmark.triangle",
+                       isSelected: false) {}
+            ChoiceCard(title: "Choose chapters", isSelected: false) {}
         }
+        .choiceCards("What to render")
+    }
+}
+
+/// Menu fields with their open lists, and step fields (`controls-fields-{light,dark}.png`).
+private struct FieldsGallery: View {
+    private static let levels = [
+        MenuFieldItem(value: 0, title: "Monotone", detail: "A flat, even read"),
+        MenuFieldItem(value: 1, title: "Natural", detail: "Pauses where the thought turns"),
+        MenuFieldItem(value: 2, title: "Slightly lively", detail: "More pauses, a slower pace", isEnabled: false),
+    ]
+    private static let voices: [MenuFieldItem<Int>] = [
+        MenuFieldItem(value: 0, title: "The book's voice", symbol: "book"),
+    ] + ["Cedar", "Birch", "Ash", "Rowan", "Hazel", "Juniper", "Maple", "Alder"].enumerated().map { i, name in
+        MenuFieldItem(value: i + 1, title: "Drama 3 · \(name)", section: i < 5 ? "English" : "中文", isEnabled: i != 2)
+    }
+
+    private static let many = (0..<45).map {
+        MenuFieldItem(value: $0, title: "Voice \($0)", detail: "Drama 3, made on this Mac", section: $0 < 28 ? "English" : "中文")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Menu field").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
+                    HStack(spacing: 14) {
+                        MenuField("Level", selection: .constant(1), items: Self.levels).frame(width: 180)
+                        MenuField("Voice", selection: .constant(0), items: Self.voices).frame(width: 220)
+                        MenuField("Voice", selection: .constant(99), items: Self.voices, placeholder: "Choose a voice").frame(width: 180)
+                    }
+                    .environment(\.controlPose, pose.pose())
+                    .disabled(pose == .disabled)
+                }
+            }
+            Text("Its list: as it opens, after ↑ and pressed; with a search field; with 45 voices").font(.headline)
+            HStack(alignment: .top, spacing: 18) {
+                VStack(spacing: 18) {
+                    list(Self.levels, selection: 1)
+                    list(Self.levels, selection: 1) { $0.move(-1) }
+                    list(Self.levels, selection: 1) { $0.move(-1) }.environment(\.controlPose, ControlPose(pressed: true))
+                }
+                list(Self.voices, selection: 5)
+                list(Self.many, selection: 30)
+            }
+            Text("Searched, no match, with an accessory").font(.headline)
+            HStack(alignment: .top, spacing: 18) {
+                list(Self.voices, selection: 5) { $0.search("a") }
+                list(Self.voices, selection: 5) { $0.search("willow") }
+                list(Self.voices, selection: 2, accessory: true)
+            }
+            Text("Step field: −, value and + (hover and press on +)").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
+                    steps.environment(\.controlPose, pose.pose(segment: 2)).disabled(pose == .disabled)
+                }
+            }
+            GalleryRow(name: "Typing") {
+                StepField("Pause", value: .constant(0.75), in: 0.2...3, step: 0.05, format: .seconds)
+                    .environment(\.controlPose, ControlPose(focused: true, text: "1,2"))
+            }
+            GalleryRow(name: "At an end") {
+                HStack(spacing: 14) {
+                    StepField("Pause", value: .constant(0.2), in: 0.2...3, step: 0.05, format: .seconds)
+                    StepField("Pause", value: .constant(3), in: 0.2...3, step: 0.05, format: .seconds)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 860, alignment: .leading)
+    }
+
+    private var steps: some View {
+        HStack(spacing: 14) {
+            StepField("Pause", value: .constant(0.75), in: 0.2...3, step: 0.05, format: .seconds)
+            StepField("Hold-off", value: .constant(90), in: 0...3_600, step: 15, format: .minutes)
+            StepField("Text size", value: .constant(18), in: 10...40, step: 1, format: .points)
+            StepField("Line spacing", value: .constant(1.4), in: 1...2, step: 0.1, format: .plain)
+        }
+    }
+
+    private func list(_ items: [MenuFieldItem<Int>], selection: Int, accessory: Bool = false,
+                      _ change: (inout MenuFieldList<Int>) -> Void = { _ in }) -> some View {
+        var list = MenuFieldList(items: items, selection: selection)
+        change(&list)
+        return Group {
+            if accessory {
+                MenuFieldPopover("Voice", list: list, items: items, width: 220, choose: { _ in }, close: {}) { _ in
+                    Button("Play sample", systemImage: "play.fill") {}.buttonStyle(IconActionStyle(size: 28))
+                }
+            } else {
+                MenuFieldPopover("Voice", list: list, items: items, width: 220, choose: { _ in }, close: {}) { _ in EmptyView() }
+            }
+        }
+        .popoverLook()
+    }
+}
+
+private extension View {
+    /// Roughly what the system draws round a popover's content.
+    func popoverLook() -> some View {
+        background(Color(nsColor: .windowBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.18), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
     }
 }

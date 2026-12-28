@@ -54,6 +54,13 @@ final class AccessibilityTree {
         element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) && element.value(forKey: "accessibilityEnabled") as? Bool == true
     }
 
+    static func isSelected(_ element: NSObject) -> Bool {
+        element.responds(to: NSSelectorFromString("isAccessibilitySelected")) && element.value(forKey: "accessibilitySelected") as? Bool == true
+    }
+
+    /// How many elements there are.
+    var count: Int { all(under: host).count }
+
     private static func text(_ element: NSObject, _ name: String) -> String? {
         let selector = NSSelectorFromString(name)
         guard element.responds(to: selector), let value = element.perform(selector)?.takeUnretainedValue() else { return nil }

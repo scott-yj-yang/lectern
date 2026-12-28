@@ -105,3 +105,94 @@ private func items(_ values: [Int], disabled: Set<Int> = []) -> [ChoiceItem<Int>
         #expect(choices.filter { !$0.isEnabled }.isEmpty)
     }
 }
+
+@Suite struct ChosenLookTests {
+    @Test func aChosenCardOrPillIsToldApartWithoutItsColour() {
+        let chosen = ChosenLook(chosen: true, look: .normal), other = ChosenLook(chosen: false, look: .normal)
+        #expect(chosen.showsTick && !other.showsTick)
+        #expect(chosen.weight == .semibold && other.weight != .semibold)
+        #expect(chosen.accent > 0 && other.accent == 0)
+    }
+
+    @Test(arguments: [true, false]) func everyStateLooksDifferent(chosen: Bool) {
+        let shades = [ActionLook.normal, .hover, .pressed].map { ChosenLook(chosen: chosen, look: $0).shade }
+        #expect(shades[0] < shades[1] && shades[1] < shades[2])
+    }
+}
+
+@MainActor @Observable private final class Model {
+    var isOn = false
+    var scope = "Still to do"
+}
+
+/// What VoiceOver finds in the cards, pills and rows.
+@Suite @MainActor struct ControlsAccessibilityTests {
+    private let model = Model()
+
+    private func press(_ element: NSObject) { element.perform(NSSelectorFromString("accessibilityPerformPress")) }
+
+    private struct Cards: View {
+        @Bindable var model: Model
+
+        var body: some View {
+            HStack {
+                ForEach(["Still to do", "Need attention", "Choose chapters"], id: \.self) { title in
+                    ChoiceCard(title: title, detail: "3 chapters", isSelected: model.scope == title) { model.scope = title }
+                }
+            }
+            .choiceCards("What to render")
+        }
+    }
+
+    @Test func aGroupOfCardsSaysWhichOneIsChosen() async throws {
+        let tree = AccessibilityTree(Cards(model: model))
+        let group = try #require(await tree.find("What to render"))
+        #expect(await eventually { AccessibilityTree.value(group) == "Still to do" })
+        let other = try #require(tree.element("Need attention"))
+        #expect(AccessibilityTree.value(other) == "3 chapters")
+        #expect(!AccessibilityTree.isSelected(other))
+        #expect(AccessibilityTree.isSelected(try #require(tree.element("Still to do"))))
+        press(other)
+        #expect(model.scope == "Need attention")
+        #expect(await eventually {
+            tree.element("What to render").flatMap(AccessibilityTree.value) == "Need attention"
+                && tree.element("Need attention").map(AccessibilityTree.isSelected) == true
+                && tree.element("Still to do").map(AccessibilityTree.isSelected) == false
+        })
+    }
+
+    private struct Switches: View {
+        @Bindable var model: Model
+
+        var body: some View {
+            VStack {
+                TogglePill(title: "Pauses", isOn: $model.isOn, help: "Short and long pauses")
+                SwitchRow(title: "Read chapter titles", detail: "Before each chapter", info: "The title is read first.", isOn: $model.isOn)
+            }
+        }
+    }
+
+    @Test func aPillAndARowSayWhetherTheyAreOn() async throws {
+        let tree = AccessibilityTree(Switches(model: model))
+        let pill = try #require(await tree.find("Pauses"))
+        let row = try #require(tree.element("Read chapter titles"))
+        #expect(AccessibilityTree.value(pill) == "Off")
+        #expect(AccessibilityTree.value(row) == "Off")
+        #expect(AccessibilityTree.help(pill) == "Short and long pauses")
+        #expect(AccessibilityTree.help(row) == "Before each chapter")
+        press(pill)
+        #expect(model.isOn)
+        #expect(await eventually { tree.element("Read chapter titles").flatMap(AccessibilityTree.value) == "On" })
+        press(try #require(tree.element("Read chapter titles")))
+        #expect(!model.isOn)
+    }
+
+    /// The ⓘ in a row is a button of its own, named after the row.
+    @Test func theInfoButtonIsNotPartOfTheRow() async throws {
+        let tree = AccessibilityTree(Switches(model: model))
+        #expect(await tree.find("About Read chapter titles") != nil)
+        #expect(tree.count == 3)
+        let plain = AccessibilityTree(InfoButton(text: "Drama 3 stays in memory."))
+        #expect(await plain.find("More information") != nil)
+    }
+}

@@ -10,15 +10,19 @@ package struct ControlPose: Sendable, Equatable {
     package var focused: Bool
     /// As under Reduce Motion, which the gallery can't turn on.
     package var still: Bool
-    /// In a `ChoiceBar`, the index of the item that is hovered or pressed.
+    /// In a `ChoiceBar` or a `StepField` (−, value, +), the index of the part that is hovered or pressed.
     package var segment: Int?
+    /// In a `StepField`, what is being typed.
+    package var text: String?
 
-    package init(hovered: Bool = false, pressed: Bool = false, focused: Bool = false, still: Bool = false, segment: Int? = nil) {
+    package init(hovered: Bool = false, pressed: Bool = false, focused: Bool = false, still: Bool = false, segment: Int? = nil,
+                 text: String? = nil) {
         self.hovered = hovered
         self.pressed = pressed
         self.focused = focused
         self.still = still
         self.segment = segment
+        self.text = text
     }
 }
 
@@ -144,8 +148,8 @@ public struct PlayActionStyle: ButtonStyle {
 
 enum ActionLook: Equatable { case normal, hover, pressed }
 
-/// What the styles share: hover, press, disabled, focus and the whole shape as the target.
-private struct ActionBody<S: InsettableShape, Content: View>: View {
+/// What the button styles share: hover, press, disabled, focus and the whole shape as the target.
+struct ActionBody<S: InsettableShape, Content: View>: View {
     var configuration: ButtonStyleConfiguration
     var shape: S
     @ViewBuilder var content: (ActionLook) -> Content
