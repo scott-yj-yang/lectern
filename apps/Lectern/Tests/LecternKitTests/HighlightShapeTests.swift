@@ -21,4 +21,9 @@ struct HighlightShapeTests {
         #expect(HighlightShape.wordPadding("月。") == 2.5)
         #expect(HighlightShape.wordPadding("かな") == 2.5)
     }
+
+    @Test func aViewKeepsItsOwnUsualBox() {
+        #expect(HighlightShape.wordPadding("moon", usual: 3) == 3)
+        #expect(HighlightShape.wordPadding("月", usual: 3) == 0.5)
+    }
 }

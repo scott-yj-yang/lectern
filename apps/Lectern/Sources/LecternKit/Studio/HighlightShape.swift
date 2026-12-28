@@ -3,9 +3,9 @@ import CoreGraphics
 /// The shape of the box drawn behind the spoken word.
 enum HighlightShape {
     /// How far the box reaches past each side of the word. Han characters are timed one by one and
-    /// set solid, so their box stays off the neighbours.
-    static func wordPadding(_ text: some StringProtocol) -> CGFloat {
-        !text.isEmpty && text.allSatisfy(\.isHan) ? 0.5 : 2.5
+    /// set solid, so their box stays off the neighbours. Other words get the view's `usual` reach.
+    static func wordPadding(_ text: some StringProtocol, usual: CGFloat = 2.5) -> CGFloat {
+        !text.isEmpty && text.allSatisfy(\.isHan) ? 0.5 : usual
     }
 }
 

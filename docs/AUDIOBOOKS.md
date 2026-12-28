@@ -129,10 +129,10 @@ toolbar:
   off; only the book's own files load). PDF books have Text only.
 
 In a rendered chapter, click a sentence (a ▶ shows beside the one under the pointer) to play the
-chapter's `.m4a` from there. The sentence being read is highlighted — and the word, once the
-chapter is timed (Chinese character by character) — and the page follows the voice; scroll away
-and it stops following until you click **Back to playing**. It remembers, per book, the chapter and paragraph you were at, the
-view, the layout, the look and the text size.
+chapter's `.m4a` from there. The sentence being read is highlighted — and the word, once the chapter
+is timed (Chinese character by character) — and the page follows the voice; scroll away and it stops
+following until you click **Back to playing**. It remembers, per book, the chapter and paragraph you
+were at, the view, the layout, the look and the text size.
 
 **Scroll or Pages.** The toolbar's second switch lays the Text view out as one long column
 (**Scroll**) or in **Pages** the size of the window, like Books: two side by side when the window is

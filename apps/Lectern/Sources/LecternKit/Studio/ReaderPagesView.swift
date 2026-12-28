@@ -494,7 +494,7 @@ final class PagedTextCanvas: NSView {
             }
             if let word {
                 fill(word, color: NSColor(look.palette.word), in: container, at: rect.origin, glyphs: glyphs,
-                     padding: HighlightShape.wordPadding((storage.string as NSString).substring(with: word)))
+                     padding: HighlightShape.wordPadding((storage.string as NSString).substring(with: word), usual: 3))
             }
             layoutManager.drawGlyphs(forGlyphRange: glyphs, at: rect.origin)
         }

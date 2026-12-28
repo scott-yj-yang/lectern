@@ -66,7 +66,6 @@ struct TextRenderingTests {
         let elapsed = ContinuousClock().measure {
             _ = CueText.text(CueLayout.attributed(segment: segment, index: 0, mode: .cues, highlighted: false))
         }
-        print("3,000-character paragraph timed per character built in \(elapsed)")
         #expect(elapsed < .milliseconds(250))
     }
 
@@ -92,22 +91,26 @@ struct TextRenderingTests {
     }
 
     @Test func pagesBoxAHanCharacterTightly() throws {
-        for (text, range, padding) in [("月亮升起来", (1, 2), 0.5), ("a moon rose", (2, 6), 2.5)] {
+        for (text, range, padding) in [("月亮升起来", (1, 2), 0.5), ("a moon rose", (2, 6), 3.0)] {
             let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 3, text: text, cues: [],
                                       words: [TextTiming(start: range.0, end: range.1, t0: 0, t1: 3)], sentences: [])
             let look = ReaderLook(theme: .light, size: 20)
-            let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
+            let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
             canvas.update(PagedTextRepresentable(
                 content: PagedContent(documentID: "d", segments: [segment], titleIndex: nil, label: "", title: "",
                                       look: look, playable: true),
                 cursor: PlaybackCursor(segments: [segment], time: 1), following: true, startParagraph: nil, startAtEnd: false,
                 events: PagedEvents(tap: { _, _ in }, turned: {}, edge: { _ in }, top: { _ in }, pages: { _ in })))
-            let image = try #require(canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds))
+            // 4 pixels a point, so half a point of padding shows.
+            let image = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 800, bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            image.size = canvas.bounds.size
             canvas.cacheDisplay(in: canvas.bounds, to: image)
             let advance = (String(ScalarOffsets.substring(text, range.0, range.1)) as NSString)
                 .size(withAttributes: [.font: PagedTextCanvas.serif(20, bold: false)]).width
             let painted = try #require(markerWidth(image)) * canvas.bounds.width / CGFloat(image.pixelsWide)
-            #expect(abs(painted - (advance + 2 * padding)) < 1.2, "\(text): \(painted) for \(advance)")
+            #expect(abs(painted - (advance + 2 * padding)) < 0.4, "\(text): \(painted) for \(advance)")
         }
     }
 
