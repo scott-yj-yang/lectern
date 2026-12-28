@@ -53,7 +53,7 @@ package struct PlaybackBar: View {
     private func bar(_ content: PlaybackBarModel.Content, page: ReadPage?) -> some View {
         let look = page.map { PlaybackLook($0.look) } ?? PlaybackLook(barInDark: appScheme == .dark)
         let now: NowPlaying? = if case .playing(let now) = content { now } else { nil }
-        let offered: ReaderDocument? = if case .ready(_, canPlay: true, _) = content { page?.document } else { nil }
+        let offered = state.offeredPage
         let isLive = now?.isLive ?? (page?.document?.isLive == true)
         return GeometryReader { geo in
             let parts = PlaybackBarModel.parts(width: geo.size.width)

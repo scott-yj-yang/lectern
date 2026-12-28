@@ -144,6 +144,7 @@ struct PlaybackKeysTests {
         #expect(keys.space() == 1)   // the list, with no chapter to tick yet
         keys.window.sendEvent(Keys.event("\u{F701}", code: 125, in: keys.window, [.function, .numericPad]))
         let ticked = state.renderSelection(for: book)
+        #expect(!keys.taken(at: 1))   // nor before the window
         #expect(keys.space() == 0)
         #expect(state.renderSelection(for: book) != ticked)
     }
@@ -232,7 +233,7 @@ struct PlaybackKeysTests {
     /// A popover hands the keys it has no use for to the window under it; and while it shows, that window's are not ours.
     @Test func underAPopoverSpaceIsNotOurs() {
         let keys = Keys(Text("Page"))
-        let popover = CoverableWindow.make()
+        let popover = PopoverWindow()
         popover.nextResponder = keys.window
         popover.sendEvent(Keys.event(in: popover))
         #expect(!keys.key.passOver(Keys.event(in: popover)))
@@ -242,6 +243,27 @@ struct PlaybackKeysTests {
         #expect(keys.space() == 0)
         popover.shows = false
         #expect(keys.space() == 1)
+    }
+
+    /// In full screen AppKit moves the toolbar into a window of its own, over the window's: visible, and it can have the
+    /// keys, but it is a part of the window and hides nothing.
+    @Test func inFullScreenSpaceStillPlays() throws {
+        let keys = Keys(sidebar())
+        let toolbar = CoverableWindow.make()
+        toolbar.shows = true
+        keys.window.over = [toolbar]
+        #expect(toolbar.isVisible && toolbar.canBecomeKey)
+        #expect(!SpaceBar.isCovered(keys.window))
+        #expect(keys.window.makeFirstResponder(keys.window) && keys.space() == 1)
+        _ = try #require(keys.focus(NSTableView.self))
+        #expect(keys.taken(at: 1) && keys.plays == 2)
+    }
+
+    /// How a popover is told from that toolbar. Both are private to AppKit, so an update may change them.
+    @Test func ofAppKitsWindowsThePopoversIsAPanel() throws {
+        #expect(try #require(NSClassFromString("_NSPopoverWindow")) is NSPanel.Type)
+        let toolbar: AnyClass = try #require(NSClassFromString("NSToolbarFullScreenWindow"))
+        #expect(toolbar is NSWindow.Type && !(toolbar is NSPanel.Type))
     }
 
     @Test func leavingTheWindowGivesItsKeysBack() {
@@ -300,26 +322,5 @@ struct PlaybackKeysTests {
         #expect(state.offeredPage == nil && !state.hasSomethingToPlay)
         await state.playOrPause()
         #expect(state.player.item == nil)
-    }
-}
-
-/// A window that is never on screen, and says it has the sheet and the windows over it that a test gives it: real ones
-/// would show and animate.
-final class CoverableWindow: NSWindow {
-    var sheetOver: NSWindow?
-    var over: [NSWindow] = []
-    var parentOfSheet: NSWindow?
-    var shows = false
-
-    override var attachedSheet: NSWindow? { sheetOver }
-    override var childWindows: [NSWindow]? { over }
-    override var sheetParent: NSWindow? { parentOfSheet }
-    override var isVisible: Bool { shows }
-
-    static func make(width: CGFloat = 300, height: CGFloat = 200) -> CoverableWindow {
-        let window = CoverableWindow(contentRect: NSRect(x: -5000, y: -5000, width: width, height: height), styleMask: [.titled],
-                                     backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        return window
     }
 }

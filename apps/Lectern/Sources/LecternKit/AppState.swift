@@ -1383,14 +1383,9 @@ public final class AppState {
     }
 
     /// Plays side A or B at the same place in the text as the take playing now (same word when
-    /// both have word timings); keeps playing or paused as it was. The sides are takes of the playing take's book (the
-    /// selected one while no take plays).
+    /// both have word timings); keeps playing or paused as it was. Over anything else the side plays from its start.
     public func switchAB(to side: ABSide) async {
-        let playingID = comparedTakeID
-        let bookID = playingID.flatMap { take(id: $0)?.bookId } ?? selectedBookID
-        guard let id = comparison.id(for: side),
-              let target = takes(for: bookID).first(where: { $0.id == id }), target.isPlayable,
-              playingID != target.id else { return }
+        guard let target = comparison.id(for: side).flatMap(take(id:)), target.isPlayable, comparedTakeID != target.id else { return }
         let source = player.takeID.flatMap { current in takes(for: target.bookId).first { $0.id == current } }
         let sameText = source?.passage.key == target.passage.key
         let position = sameText ? source.map { ABMapping.time(in: target, from: $0, at: player.playbackTime()) } ?? 0 : 0
@@ -1398,8 +1393,11 @@ public final class AppState {
         await play(take: target, at: position, autoplay: playing || source == nil || !sameText)
     }
 
-    /// Whether ⌘B can do anything: two takes are compared, of the book `switchAB` looks in.
-    var canSwitchAB: Bool { comparedTakes(bookID: comparedTakeID.flatMap { take(id: $0)?.bookId } ?? selectedBookID) != nil }
+    /// Whether ⌘B switches: one of the two compared takes is in the player, or both are in sight, on their book's Tune page.
+    var canSwitchAB: Bool {
+        if let now = nowPlaying, comparedPair(for: now) != nil { return true }
+        return page == .book && tab == .tune && !isOffline && comparedTakes(bookID: selectedBookID) != nil
+    }
 
     /// ⌘B: to the other side of the one playing (A when neither is).
     public func toggleABSide() async {

@@ -46,6 +46,21 @@ func m4a(seconds: Double = 2, amplitude: Float = 0.2) throws -> Data {
     return try Data(contentsOf: url)
 }
 
+/// Noise nobody hears (-72 dB), stored whole: about 270 kB a second, so one piece of a stream is two seconds.
+func faintNoise(seconds: Int) throws -> Data {
+    let url = tempDir().appending(path: "noise.m4a")
+    do {
+        let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: 96_000,
+                                                              AVNumberOfChannelsKey: 2, AVEncoderBitDepthHintKey: 24])
+        let second = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 96_000)!
+        second.frameLength = 96_000
+        for channel in 0..<2 { for i in 0..<96_000 { second.floatChannelData![channel][i] = .random(in: -1...1) / 4096 } }
+        for _ in 0..<seconds { try file.write(from: second) }
+        file.close()
+    }
+    return try Data(contentsOf: url)
+}
+
 func remoteClient(_ server: StubServer, key: String = "k-123",
                   base: String = "https://studio.example.ts.net") -> APIClient {
     APIClient(baseURL: URL(string: base)!, token: .remoteKey(remoteKeyStore(key)),

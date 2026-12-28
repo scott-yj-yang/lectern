@@ -73,23 +73,62 @@ struct PlaybackMenuTests {
 
     // MARK: On and off
 
-    @Test func withNothingPlayingAllIsOffButTheComparedTakes() {
-        #expect(enabled(PreviewData.appState(tab: .chapters)) == [.switchAB])
+    @Test func withNothingPlayingAllIsOff() {
+        #expect(enabled(PreviewData.appState(tab: .chapters)).isEmpty)
+    }
+
+    /// The compared takes are in sight on their book's Tune page, whatever plays.
+    @Test func onTheTunePageOfTheComparedTakesOneCanSwitch() async {
+        let state = PreviewData.appState(tab: .tune)
+        #expect(enabled(state) == [.switchAB])
+        state.player.showPreview(take: PreviewData.takes[0], at: 3, playing: true)
+        #expect(enabled(state).contains(.switchAB))
+        await state.playChapter(bookID: PreviewData.bookID, sectionID: "s05", title: "")
+        #expect(enabled(state).contains(.switchAB))
+    }
+
+    @Test(arguments: ["another tab", "Library", "another book", "offline", "nothing compared"])
+    func whereTheComparedTakesAreOutOfSightTheKeyDoesNothing(_ place: String) async {
+        let state = PreviewData.appState(tab: .tune, remote: place == "offline")
+        switch place {
+        case "another tab": state.tab = .chapters
+        case "Library": state.page = .library
+        case "another book": state.selectedBookID = PreviewData.secondBook.id
+        case "offline": state.workOffline = true
+        default: state.comparison = TakeComparison()
+        }
+        #expect(!enabled(state).contains(.switchAB))
+        state.player.showPreview(take: PreviewData.takes[0], at: 3, playing: true)   // not one of the two
+        #expect(!enabled(state).contains(.switchAB))
+        await state.playChapter(bookID: PreviewData.bookID, sectionID: "s05", title: "")
+        #expect(!enabled(state).contains(.switchAB))
+    }
+
+    /// The player shows the switch then, on every page.
+    @Test func withAComparedTakeInThePlayerOneCanSwitchAnywhere() {
         let state = PreviewData.appState(tab: .chapters)
-        state.comparison = TakeComparison()
-        #expect(enabled(state).isEmpty)
+        state.page = .library
+        for take in PreviewData.takes[2...3] {
+            state.player.showPreview(take: take, at: 3, playing: true)
+            #expect(enabled(state).contains(.switchAB))
+        }
+        state.player.stop()
+        #expect(!enabled(state).contains(.switchAB))
+        state.pendingPlayback = PendingPlayback(item: .take(PreviewData.takes[2].id), title: "", bookID: PreviewData.bookID, autoplay: true,
+                                                marksReading: false)
+        #expect(enabled(state).contains(.switchAB))
     }
 
     @Test func onTheReadPageItsChapterCanPlay() async {
         let state = PreviewData.appState(tab: .read)
         await state.loadReader(bookID: PreviewData.bookID, sectionID: "s05")
-        #expect(enabled(state) == [.play, .slower, .faster, .switchAB])
+        #expect(enabled(state) == [.play, .slower, .faster])
         await perform(.play, state)
         #expect(state.player.item == .chapter(bookID: PreviewData.bookID, sectionID: "s05") && state.player.isPlaying)
     }
 
-    @Test func aChapterCanAll() async {
-        #expect(enabled(await chapter()) == Set(Self.all))
+    @Test func aChapterCanAllButSwitch() async {
+        #expect(enabled(await chapter()) == Set(Self.all).subtracting([.switchAB]))
     }
 
     @Test func aTakeHasNoChapters() {
@@ -102,7 +141,7 @@ struct PlaybackMenuTests {
     @Test func whileLoadingNothingSeeks() {
         let state = PreviewData.appState(tab: .chapters)
         PreviewData.showLoading("s05", on: state)
-        #expect(enabled(state) == Set(Self.all).subtracting([.back, .ahead]))
+        #expect(enabled(state) == Set(Self.all).subtracting([.back, .ahead, .switchAB]))
     }
 
     @Test func whatHasNoBookLeftCannotBeGoneTo() async {
@@ -178,8 +217,18 @@ struct PlaybackMenuTests {
         #expect(state.player.takeID == state.comparison.a)
         await perform(.switchAB, state)
         #expect(state.player.takeID == state.comparison.b)
-        state.comparison = TakeComparison()
-        #expect(!PlaybackCommand.switchAB.isEnabled(in: state))
+    }
+
+    /// The item is on where the compared takes show, so the key plays them, though another book's take plays.
+    @Test func overAnotherBooksTakeItPlaysTheFirstOfTheTwoInSight() async {
+        let state = PreviewData.appState(tab: .tune)
+        var other = PreviewData.takes[0]
+        (other.id, other.bookId) = ("t_other", PreviewData.secondBook.id)
+        state.takes[other.bookId] = [other]
+        state.player.showPreview(take: other, at: 3, playing: true)
+        #expect(enabled(state).contains(.switchAB))
+        await perform(.switchAB, state)
+        #expect(state.player.takeID == state.comparison.a && state.player.currentTime == 0 && state.player.isPlaying)
     }
 
     @Test func goToOpensTheStudioAtWhatPlays() async {
@@ -212,7 +261,7 @@ struct PlaybackMenuTests {
     }
 
     @Test func whichWindowsStandAlone() {
-        let studio = CoverableWindow.make(), sheet = CoverableWindow.make(), popover = CoverableWindow.make()
+        let studio = CoverableWindow.make(), sheet = CoverableWindow.make(), popover = PopoverWindow()
         #expect(KeyWindow.standsAlone(nil))
         #expect(KeyWindow.standsAlone(studio))
         #expect(!KeyWindow.standsAlone(NSPanel()))
@@ -221,9 +270,20 @@ struct PlaybackMenuTests {
         studio.sheetOver = nil
         sheet.parentOfSheet = studio
         #expect(!KeyWindow.standsAlone(sheet))
-        studio.addChildWindow(popover, ordered: .above)
         #expect(!KeyWindow.standsAlone(popover))
-        studio.removeChildWindow(popover)
+        popover.shows = true
+        studio.over = [popover]
+        #expect(!KeyWindow.standsAlone(studio))
+    }
+
+    /// The toolbar's own window over the Studio's, and the keys in it: a click in its search field.
+    @Test func aFullScreenWindowAndItsToolbarStandAlone() {
+        let studio = CoverableWindow.make(), toolbar = CoverableWindow.make()
+        toolbar.shows = true
+        studio.over = [toolbar]
+        toolbar.below = studio
+        #expect(KeyWindow.standsAlone(studio))
+        #expect(KeyWindow.standsAlone(toolbar))
     }
 
     @Test func itFollowsTheKeyWindow() async {
@@ -240,40 +300,5 @@ struct PlaybackMenuTests {
         key.window = studio
         center.post(name: NSWindow.didBecomeKeyNotification, object: studio)
         #expect(await eventually { watch.standsAlone })
-    }
-}
-
-/// SwiftUI fills a menu's items in as the menu opens; a key must find them as they are now.
-@Suite("Menu keys")
-@MainActor
-struct MenuKeysTests {
-    private final class Filler: NSObject, NSMenuDelegate {
-        var fills = 0
-        func menuNeedsUpdate(_ menu: NSMenu) { fills += 1 }
-    }
-
-    @Test func aCommandKeyBringsTheMenusUpToDate() {
-        let (bar, menu, filler) = (NSMenu(), NSMenu(title: "Playback"), Filler())
-        menu.delegate = filler
-        let item = NSMenuItem()
-        item.submenu = menu
-        bar.items = [NSMenuItem(), item]
-        let window = CoverableWindow.make()
-        func press(_ modifiers: NSEvent.ModifierFlags) {
-            NSApplication.shared.sendEvent(NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 1, windowNumber: window.windowNumber, context: nil,
-                characters: "p", charactersIgnoringModifiers: "p", isARepeat: false, keyCode: 35)!)
-        }
-        var keys: MenuKeys? = MenuKeys { bar }
-        press(.command)
-        #expect(filler.fills == 1)
-        press([])
-        #expect(filler.fills == 1)
-        press([.option, .command])
-        #expect(filler.fills == 2)
-        _ = keys
-        keys = nil
-        press(.command)
-        #expect(filler.fills == 2)
     }
 }

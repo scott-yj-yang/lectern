@@ -144,6 +144,6 @@ final class KeyWindow {
 
     static func standsAlone(_ window: NSWindow?) -> Bool {
         guard let window else { return true }
-        return window.sheetParent == nil && window.parent == nil && !(window is NSPanel) && !SpaceBar.isCovered(window)
+        return window.sheetParent == nil && !(window is NSPanel) && !SpaceBar.isCovered(window)
     }
 }

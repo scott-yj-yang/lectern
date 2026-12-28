@@ -24,9 +24,10 @@ enum SpaceBar {
         }
     }
 
-    /// Something over a window that Space is meant for, or that hides what it would do: a sheet, an alert, a popover.
+    /// Something over a window that Space is meant for, or that hides what it would do: a sheet, an alert, a popover. A
+    /// popover's window is a panel; in full screen the toolbar has a window of its own over it too, a plain one.
     @MainActor static func isCovered(_ window: NSWindow) -> Bool {
-        window.attachedSheet != nil || window.childWindows?.contains { $0.isVisible && $0.canBecomeKey } == true
+        window.attachedSheet != nil || window.childWindows?.contains { $0 is NSPanel && $0.isVisible && $0.canBecomeKey } == true
     }
 }
 

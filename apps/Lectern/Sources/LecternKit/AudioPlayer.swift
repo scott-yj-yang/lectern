@@ -45,8 +45,8 @@ public final class AudioPlayer {
     /// In the last 20 s of a file or stream. It changes only when the answer does, so a view can ask without being drawn
     /// again with the position.
     public private(set) var isNearEnd = false
-    /// Counts the times the audio went somewhere else than on: loaded, moved to, let go after a drag. For whoever shows
-    /// the time without watching the clock (Control Centre).
+    /// Counts the times the audio went somewhere else than on: loaded, moved to, let go after a drag, or going on after a
+    /// wait for the stream. For whoever shows the time without watching the clock (Control Centre).
     private(set) var jumps = 0
     /// Peak envelope for the scrubber (takes only; empty for long chapters).
     public private(set) var waveform: [Float] = []
@@ -78,6 +78,9 @@ public final class AudioPlayer {
     /// Watches the loaded take or chapter for a failure (until `stop()` or the next load).
     @ObservationIgnored private var failureWatch: (item: ObjectIdentifier, status: NSKeyValueObservation, failed: any NSObjectProtocol)?
     @ObservationIgnored private var timeObserver: Any?
+    /// Watches for AVPlayer waiting for its audio, and going on.
+    @ObservationIgnored private var waitWatch: NSKeyValueObservation?
+    @ObservationIgnored private var isWaiting = false
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     /// Live: the queued pieces in order (the first is playing), with their observers.
     @ObservationIgnored private var queued: [(index: Int, item: AVPlayerItem, observers: [any NSObjectProtocol], status: NSKeyValueObservation)] = []
@@ -92,6 +95,10 @@ public final class AudioPlayer {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
                                                       queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.tick(time.seconds) }
+        }
+        waitWatch = player.observe(\.timeControlStatus) { [weak self] player, _ in
+            let status = player.timeControlStatus
+            Task { @MainActor in self?.noticeWait(status) }
         }
     }
 
@@ -299,6 +306,12 @@ public final class AudioPlayer {
         guard seconds.isFinite, player.currentItem != nil else { return }
         if seekTarget == nil { currentTime = seconds }  // mid-seek the clock still reads the old time
         isPlaying = player.rate != 0 || ranOut   // run out under the thumb it goes on when the thumb moves back
+    }
+
+    /// The clock stood still while the audio waited, so whoever counted on is ahead of it.
+    private func noticeWait(_ status: AVPlayer.TimeControlStatus) {
+        if isWaiting, status == .playing, !isHeld { jumps += 1 }   // under the thumb, its release counts
+        isWaiting = status == .waitingToPlayAtSpecifiedRate
     }
 
     // MARK: Live pieces

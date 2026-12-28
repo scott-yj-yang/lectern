@@ -1,8 +1,9 @@
 import AppKit
 
-/// Keeps the keys of the app's menus true. SwiftUI (macOS 27) brings a menu's items up to date only as it opens, so a key
-/// would find an item as it was then: still off, or holding a key it has given up since. Here the menus are brought up
-/// to date as a ⌘ key goes down, before AppKit looks for its item.
+/// Keeps the keys of the app's menus true. In a scratch app on macOS 27 (never the active app, so it may not hold for
+/// one in use) SwiftUI brought a menu's items up to date only as the menu opened, and a key found an item as it was then:
+/// still off, or holding a key it had given up since. So the menus are brought up to date as a ⌘ key goes down, before
+/// AppKit looks for its item.
 @MainActor
 public final class MenuKeys {
     private var monitor: Any?
@@ -11,7 +12,8 @@ public final class MenuKeys {
 
     init(_ bar: @escaping @MainActor () -> NSMenu?) {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.modifierFlags.contains(.command) { MainActor.assumeIsolated { Self.fill(bar()) } }
+            // Held down, a key repeats many times a second: once is enough.
+            if event.modifierFlags.contains(.command), !event.isARepeat { MainActor.assumeIsolated { Self.fill(bar()) } }
             return event
         }
     }

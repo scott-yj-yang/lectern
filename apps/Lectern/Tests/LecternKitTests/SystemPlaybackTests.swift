@@ -119,6 +119,48 @@ struct SystemPlaybackTests {
         #expect(center.shown.count == shown)
     }
 
+    /// A stream whose next piece is late: the system counts on while the audio waits, and hears where it is as it goes on
+    /// (under a held thumb, once that is let go).
+    @Test(arguments: [false, true])
+    func aStreamThatWaitedIsOneUpdateAsItGoesOn(held: Bool) async throws {
+        let (state, center, _) = watched()
+        let (path, server, gate) = ("/studio/books/b_1/chapters/s01/audio", StubServer(), RequestGate())
+        let (bytes, piece) = (try faintNoise(seconds: 60), Int(RangePlan.streamChunk))
+        await server.on("GET \(path)", ranged: bytes, contentType: "audio/mp4")
+        let client = APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()), transport: { request in
+            let from = request.value(forHTTPHeaderField: "Range").flatMap { Int($0.split(whereSeparator: { "=-".contains($0) })[1]) } ?? 0
+            if (piece..<bytes.count - piece).contains(from) { await gate.hold() }   // the file's index is at its end
+            return try await server.handle(request)
+        })
+        let (asset, loader) = StreamingAudio.asset(path: path, client: client)
+        defer { state.stopPlayback() }
+        state.player.rate = 2
+        state.player.load(asset: asset, retaining: loader, source: .stream(path: path),
+                          item: .chapter(bookID: PreviewData.bookID, sectionID: "s05"), title: "")
+        try #require(await eventually { state.player.currentTime > 0.3 })
+        var stood = 0.0
+        try #require(await eventually {
+            stood = state.player.playbackTime()
+            try? await Task.sleep(for: .milliseconds(300))
+            return state.player.playbackTime() == stood
+        })
+        try #require(stood < 5 && state.player.isPlaying)
+        await settle()
+        let shown = center.shown.count
+        if held { state.player.hold() }
+        await gate.open()
+        if held {
+            #expect(await eventually { state.player.currentTime > stood + 1 })
+            #expect(center.shown.count == shown)
+            state.player.release(at: nil)
+        }
+        try #require(await eventually { center.shown.count > shown })
+        let info = try #require(center.last)
+        #expect(info.isPlaying && info.elapsed >= stood && info.elapsed <= state.player.playbackTime())
+        #expect(await eventually { state.player.currentTime > stood + 1 })
+        #expect(center.shown.count == shown + 1)
+    }
+
     @Test func eachChangeIsOneUpdate() async {
         let (state, center, _) = watched()
         await playChapter(state, at: 0)
