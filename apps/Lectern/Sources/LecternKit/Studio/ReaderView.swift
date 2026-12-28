@@ -4,12 +4,14 @@ import SwiftUI
 /// Read: the book like in Books, and its rendered chapters played from any sentence with the
 /// text following the voice (reader round). Contents on the left; the chapter in the middle,
 /// as Lectern's text or the EPUB's own page. The window's player (`PlaybackBar`) plays it.
-struct ReaderView: View {
+package struct ReaderView: View {
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var appScheme
     var book: Book
 
-    var body: some View {
+    package init(book: Book) { self.book = book }
+
+    package var body: some View {
         let place = state.readerPlace(bookID: book.id)
         let look = ReaderLook(place, appScheme: appScheme)
         let section = state.readerSection(of: book)
@@ -106,87 +108,6 @@ struct ReaderView: View {
     }
 }
 
-/// The Read page's colors, type and spacing for a theme and text size.
-struct ReaderLook: Equatable {
-    var theme: ReaderTheme
-    var size: Double
-
-    init(theme: ReaderTheme, size: Double) { (self.theme, self.size) = (theme, size) }
-
-    /// A book's look: its theme (else the app's, light or dark) and its text size, no larger than `largest`.
-    init(_ place: ReaderPlace, appScheme: ColorScheme, largest: Double = .infinity) {
-        self.init(theme: place.theme ?? .matching(dark: appScheme == .dark), size: min(place.textSize, largest))
-    }
-
-    /// The text's measure (points) and the margin left of it where ▶ shows.
-    static let measure: CGFloat = 680
-    static let gutter: CGFloat = 34
-
-    struct Colors {
-        var page: UInt32, chrome: UInt32, ink: UInt32, secondary: UInt32, link: UInt32
-    }
-
-    var colors: Colors {
-        switch theme {
-        case .light: return Colors(page: 0xFFFFFF, chrome: 0xF7F6F3, ink: 0x1D1D1F, secondary: 0x86868B, link: 0x0A6BD6)
-        case .sepia: return Colors(page: 0xF8F1E3, chrome: 0xF0E7D4, ink: 0x4E3B28, secondary: 0x927C60, link: 0x8A5A1C)
-        case .dark: return Colors(page: 0x1C1C1E, chrome: 0x242426, ink: 0xD8D8DA, secondary: 0x8E8E93, link: 0x6CB4FF)
-        }
-    }
-
-    var colorScheme: ColorScheme { theme == .dark ? .dark : .light }
-    var background: Color { Color(hex: colors.page) }
-    var chrome: Color { Color(hex: colors.chrome) }
-    var ink: Color { Color(hex: colors.ink) }
-    var secondaryInk: Color { Color(hex: colors.secondary) }
-    var hairline: Color { Color(hex: colors.ink, opacity: theme == .dark ? 0.14 : 0.1) }
-    var accent: Color { theme == .sepia ? Color(hex: 0xA86A1E) : Tint.blue }
-
-    var palette: HighlightPalette {
-        switch theme {
-        case .light: return Self.lightPalette
-        case .sepia: return Self.sepiaPalette
-        case .dark: return Self.darkPalette
-        }
-    }
-
-    static let lightPalette = HighlightPalette(
-        name: "reader-light", isDark: false, word: Color(hex: 0xFFD426, opacity: 0.9), sentence: Color(hex: 0xFFCC00, opacity: 0.2),
-        paragraph: Color(hex: 0xFFCC00, opacity: 0.13), hover: Color(hex: 0x1D1D1F, opacity: 0.06), marker: Tint.blue)
-    static let sepiaPalette = HighlightPalette(
-        name: "reader-sepia", isDark: false, word: Color(hex: 0xF0BE48, opacity: 0.9), sentence: Color(hex: 0xE2A93B, opacity: 0.22),
-        paragraph: Color(hex: 0xE2A93B, opacity: 0.15), hover: Color(hex: 0x4E3B28, opacity: 0.08), marker: Color(hex: 0xA86A1E),
-        selection: Color(hex: 0x9A6A2E, opacity: 0.2))
-    static let darkPalette = HighlightPalette(
-        name: "reader-dark", isDark: true, word: Color(hex: 0xFFD60A), sentence: Color(hex: 0xFFCC00, opacity: 0.15),
-        paragraph: Color(hex: 0xFFCC00, opacity: 0.1), hover: Color(hex: 0xFFFFFF, opacity: 0.08), marker: Tint.blue)
-
-    // MARK: Type
-
-    /// Iowan Old Style (Books' default face) when the Mac has it, else the system serif.
-    static let serifFamily: String? = NSFontManager.shared.availableFontFamilies.contains("Iowan Old Style") ? "Iowan Old Style" : nil
-
-    static func serif(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        if let family = serifFamily { return Font.custom(family, size: size).weight(weight) }
-        return .system(size: size, weight: weight, design: .serif)
-    }
-
-    var body: CGFloat { CGFloat(size) }
-    var fonts: CueLayout.Fonts { CueLayout.Fonts(body: Self.serif(body), heading: Self.serif(body * 1.08, weight: .semibold)) }
-    var titleFont: Font { Self.serif(body * 1.75) }
-    var labelFont: Font { .system(size: max(10, body * 0.66), weight: .semibold) }
-    var lineSpacing: CGFloat { (body * 0.42).rounded() }
-    var paragraphSpacing: CGFloat { (body * 0.8).rounded() }
-
-    var textStyle: TimedTextStyle {
-        TimedTextStyle(fonts: fonts, lineSpacing: lineSpacing, palette: palette, granularity: .sentence, gutter: Self.gutter,
-                       accessibilityHint: "Plays the chapter from this sentence")
-    }
-
-    /// The EPUB's own pages exist (PDF books have only Lectern's text).
-    static func hasOriginalPages(_ book: Book) -> Bool { book.source.lowercased() != "pdf" }
-}
-
 /// The book's sections in order; rendered ones carry a ▸ waveform and their length.
 private struct ReaderContents: View {
     var book: Book
@@ -265,7 +186,7 @@ struct ReaderContentsRow: View {
 }
 
 /// Contents toggle and chapter arrows · Play this chapter (while something else plays) · Tune This Passage (while
-/// sentences are selected) · Text | Original · Scroll | Pages · A− A+ · Light, Sepia, Dark · ⋯.
+/// sentences are selected) · Text | Original · Scroll | Pages · A− A+ · the theme · ⋯.
 private struct ReaderToolbar: View {
     @Environment(AppState.self) private var state
     var book: Book
@@ -321,9 +242,7 @@ private struct ReaderToolbar: View {
                         state.changeReaderPlace(bookID: book.id) { $0.textSize = ReaderTextSize.larger(than: $0.textSize) }
                     }
                 }
-                HStack(spacing: 7) {
-                    ForEach(ReaderTheme.allCases) { theme in themeSwatch(theme) }
-                }
+                themeMenu
                 optionsMenu
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -395,6 +314,29 @@ private struct ReaderToolbar: View {
         .background(RoundedRectangle(cornerRadius: 6.5, style: .continuous).strokeBorder(look.hairline))
     }
 
+    /// The six themes by name: as many swatches don't fit the smallest window.
+    private var themeMenu: some View {
+        Menu {
+            Picker("Theme", selection: Binding(get: { look.theme }, set: { theme in state.changeReaderPlace(bookID: book.id) { $0.theme = theme } })) {
+                ForEach(ReaderTheme.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "circle.lefthalf.filled")
+                .font(.system(size: 13))
+                .foregroundStyle(look.ink.opacity(0.75))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.borderless)
+        .fixedSize()
+        .help("Theme: \(look.theme.rawValue)")
+        .accessibilityLabel("Theme")
+        .accessibilityValue(look.theme.rawValue)
+    }
+
     /// ⋯: going on into the next chapter at a chapter's end.
     private var optionsMenu: some View {
         Menu {
@@ -432,25 +374,6 @@ private struct ReaderToolbar: View {
         .disabled(disabled)
         .help(help)
         .accessibilityLabel(help)
-    }
-
-    private func themeSwatch(_ theme: ReaderTheme) -> some View {
-        let selected = look.theme == theme
-        let swatch = ReaderLook(theme: theme, size: place.textSize)
-        return Button {
-            state.changeReaderPlace(bookID: book.id) { $0.theme = theme }
-        } label: {
-            Circle()
-                .fill(swatch.background)
-                .overlay(Circle().strokeBorder(Color(hex: 0x000000, opacity: 0.18), lineWidth: 0.5))
-                .frame(width: 16, height: 16)
-                .padding(2.5)
-                .overlay(Circle().strokeBorder(selected ? look.accent : .clear, lineWidth: 1.5))
-        }
-        .buttonStyle(.plain)
-        .help("\(theme.rawValue) theme")
-        .accessibilityLabel("\(theme.rawValue) theme")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

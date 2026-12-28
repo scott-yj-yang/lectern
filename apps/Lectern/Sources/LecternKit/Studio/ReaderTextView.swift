@@ -25,9 +25,9 @@ struct ReaderTextView: View {
     /// voice through tall ones (not view state: measuring a paragraph doesn't redraw the page).
     @State private var layout = ChapterTextLayout()
     @State private var viewport: CGFloat = 0
-    /// Set once the page is at the paragraph it opens at: until then what shows on top (the
-    /// heading, first) isn't where you were reading, and isn't remembered.
-    @State private var opened = false
+    /// The layout the page is at its place in: until then (it opens, or another size or font moved
+    /// the lines) what shows on top isn't where you were reading, and isn't remembered.
+    @State private var opened: ReaderLook.LayoutKey?
 
     private var text: TimedText { TimedText(id: document.id, segments: document.segments, audio: document.item) }
 
@@ -51,7 +51,7 @@ struct ReaderTextView: View {
                         footer
                     }
                     .padding(.trailing, ReaderLook.gutter)
-                    .frame(maxWidth: ReaderLook.measure + 2 * ReaderLook.gutter)
+                    .frame(maxWidth: look.measure + 2 * ReaderLook.gutter)
                     .padding(.horizontal, 28)
                     .padding(.top, 28)
                     .padding(.bottom, 80)
@@ -73,10 +73,10 @@ struct ReaderTextView: View {
                 if phase == .interacting { state.readerFollow.userScrolled() }
             }
             .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.1) { ids in
-                guard opened, let top = ids.filter({ $0 >= 0 }).min(), document.segments.indices.contains(top) else { return }
+                guard opened == look.layoutKey, let top = ids.filter({ $0 >= 0 }).min(), document.segments.indices.contains(top) else { return }
                 state.rememberReaderParagraph(document.segments[top].paragraphId, bookID: book.id)
             }
-            .task { await open(proxy: proxy) }
+            .task(id: look.layoutKey) { await open(proxy: proxy) }   // another size or font moves every line
         }
     }
 
@@ -120,18 +120,31 @@ struct ReaderTextView: View {
         TextFollow.scroll(to: cursor, in: segment, height: height, viewport: viewport, newParagraph: newParagraph, proxy: proxy)
     }
 
-    /// Opens at the voice when this chapter plays and the page follows it, else at the paragraph
-    /// you were reading.
+    /// Goes to your place once the text is laid out: when the page opens, and when another size or font moved the lines.
     private func open(proxy: ScrollViewProxy) async {
-        defer { opened = true }
-        try? await Task.sleep(for: .milliseconds(30))  // the lazy stack lays out first
+        let layout = look.layoutKey
+        // Twice: the lazy stack lays out first, and only knows the heights around the place once it has been there.
+        for wait in [30, 120] {
+            try? await Task.sleep(for: .milliseconds(wait))
+            guard !Task.isCancelled else { return }
+            goToPlace(proxy: proxy)
+        }
+        try? await Task.sleep(for: .milliseconds(200))   // the scroll settles before the top is remembered again
+        if !Task.isCancelled { opened = layout }
+    }
+
+    /// The voice when this chapter plays and the page follows it, else the paragraph you were reading.
+    private func goToPlace(proxy: ScrollViewProxy) {
         if state.readerFollow.isFollowing, let cursor = state.readerCursor(for: document) {
-            proxy.scrollTo(cursor.segment, anchor: UnitPoint(x: 0, y: 0.3))
+            if opened == nil {
+                proxy.scrollTo(cursor.segment, anchor: UnitPoint(x: 0, y: 0.3))
+            } else {
+                follow(cursor, newParagraph: true, proxy: proxy)
+            }
         } else if let id = ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id), sectionID: section.id),
                   let i = document.index(ofParagraph: id), i > 0 {
             proxy.scrollTo(i, anchor: .top)
         }
-        try? await Task.sleep(for: .milliseconds(300))   // the scroll settles before the top is remembered again
     }
 
     /// Under the heading: why there is nothing to play, or that the words are being timed.

@@ -55,6 +55,7 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
     }
 
     var body: some View {
+        let style = look.textStyle   // one for all paragraphs: its fonts are looked up each time
         LazyVStack(alignment: .leading, spacing: look.paragraphSpacing) {
             ReaderChapterHeader(section: section, look: look, playable: titlePlayable,
                                 playing: titleIndex != nil && cursor?.segment == titleIndex, play: playTitle)
@@ -62,7 +63,7 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
             notes
             ForEach(bodyIndices, id: \.self) { i in
                 let segment = segments[i]
-                TimedParagraph(sourceID: sourceID, index: i, segment: segment, mode: .plain, style: look.textStyle,
+                TimedParagraph(sourceID: sourceID, index: i, segment: segment, mode: .plain, style: style,
                                highlight: cursor?.highlight(forSegment: i) ?? .none, recorder: recorders[i], click: click,
                                selected: selection?.sentences(inSegment: i, count: segment.sentences.count)) { target in
                     tap(i, target)
@@ -100,7 +101,7 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
     private func sentence(at point: CGPoint) -> SentenceRef? {
         let first = (titleIndex ?? -1) + 1
         return SentenceHitTest.sentence(at: point, frames: layout.frames.filter { $0.key >= first && $0.key < segments.count },
-                                        inset: look.textStyle.gutter) { recorders.existing($0)?.map }
+                                        inset: ReaderLook.gutter) { recorders.existing($0)?.map }
     }
 }
 
@@ -134,6 +135,7 @@ struct ReaderChapterHeader: View {
                     .foregroundStyle(look.secondaryInk)
             }
             Text(section.title)
+                .spacedForHan(section.title)
                 .font(look.titleFont)
                 .foregroundStyle(look.ink)
                 .multilineTextAlignment(.center)

@@ -11,14 +11,6 @@ public enum ReaderViewMode: String, CaseIterable, Identifiable, Codable, Sendabl
     public var id: String { rawValue }
 }
 
-public enum ReaderTheme: String, CaseIterable, Identifiable, Codable, Sendable {
-    case light = "Light", sepia = "Sepia", dark = "Dark"
-    public var id: String { rawValue }
-
-    /// The theme that matches the app's appearance (until you pick one).
-    public static func matching(dark: Bool) -> ReaderTheme { dark ? .dark : .light }
-}
-
 /// The sizes A− / A+ step through (points of the body text).
 public enum ReaderTextSize {
     public static let steps: [Double] = [13, 14, 15, 16, 17, 18, 20, 22, 24, 27, 30]
@@ -46,15 +38,28 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
     public var liveVoice: String?
     /// Scroll or Pages (the Text view; the Original view scrolls).
     public var layout: ReaderLayout
+    /// nil: the usual serif (`ReaderFont.standard`), and the book's own fonts in the Original view.
+    public var font: ReaderFont?
+    public var chineseFont: ChineseFont
+    public var spacing: ReaderSpacing
+    public var width: ReaderWidth
 
     public init(sectionID: String? = nil, view: ReaderViewMode = .text, theme: ReaderTheme? = nil,
-                textSize: Double = ReaderTextSize.standard, liveVoice: String? = nil, layout: ReaderLayout = .scroll) {
+                textSize: Double = ReaderTextSize.standard, liveVoice: String? = nil, layout: ReaderLayout = .scroll,
+                font: ReaderFont? = nil,
+                chineseFont: ChineseFont = .automatic,
+                spacing: ReaderSpacing = .normal,
+                width: ReaderWidth = .normal) {
         self.sectionID = sectionID
         self.view = view
         self.theme = theme
         self.textSize = textSize
         self.liveVoice = liveVoice
         self.layout = layout
+        self.font = font
+        self.chineseFont = chineseFont
+        self.spacing = spacing
+        self.width = width
     }
 
     public init(from decoder: any Decoder) throws {
@@ -65,6 +70,17 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
         textSize = ReaderTextSize.clamped(((try? c.decodeIfPresent(Double.self, forKey: .textSize)) ?? nil) ?? ReaderTextSize.standard)
         liveVoice = (try? c.decodeIfPresent(String.self, forKey: .liveVoice)) ?? nil
         layout = ((try? c.decodeIfPresent(ReaderLayout.self, forKey: .layout)) ?? nil) ?? .scroll
+        font = (try? c.decodeIfPresent(ReaderFont.self, forKey: .font)) ?? nil
+        chineseFont = ((try? c.decodeIfPresent(ChineseFont.self, forKey: .chineseFont)) ?? nil) ?? .automatic
+        spacing = ((try? c.decodeIfPresent(ReaderSpacing.self, forKey: .spacing)) ?? nil) ?? .normal
+        width = ((try? c.decodeIfPresent(ReaderWidth.self, forKey: .width)) ?? nil) ?? .normal
+    }
+
+    /// How the page looks, without the chapter and the voice, which are one book's.
+    var look: ReaderPlace {
+        var look = self
+        (look.sectionID, look.liveVoice) = (nil, nil)
+        return look
     }
 }
 
@@ -101,15 +117,14 @@ public final class ReaderMemory {
             return place
         }
         guard let data = value(Self.lookKey) as? Data,
-              let look = try? JSONDecoder().decode(ReaderPlace.self, from: data) else { return ReaderPlace() }
-        return ReaderPlace(view: look.view, theme: look.theme, textSize: look.textSize, layout: look.layout)
+              let last = try? JSONDecoder().decode(ReaderPlace.self, from: data) else { return ReaderPlace() }
+        return last.look
     }
 
     public func save(_ place: ReaderPlace, bookID: String) {
         guard let data = try? JSONEncoder().encode(place) else { return }
         set(data, Self.placePrefix + bookID)
-        let look = ReaderPlace(view: place.view, theme: place.theme, textSize: place.textSize, layout: place.layout)
-        if let lookData = try? JSONEncoder().encode(look) { set(lookData, Self.lookKey) }
+        if let lookData = try? JSONEncoder().encode(place.look) { set(lookData, Self.lookKey) }
     }
 
     /// The paragraph (`sNN.pNNN`) at the top of the page when you last read the book.
@@ -187,6 +202,9 @@ public struct ReaderDocument: Equatable, Sendable {
 
     /// Played from its rendered file (times on it).
     var isRendered: Bool { audio != nil && !segments.isEmpty }
+
+    /// Whether the chapter is in Chinese, from how it opens: a book's language is often missing, and then says English.
+    var isChinese: Bool { segments.prefix(5).contains { $0.text.prefix(200).contains(where: \.isHan) } }
 
     /// The player item it plays as (nil: nothing to play).
     public var item: AudioPlayer.Item? {

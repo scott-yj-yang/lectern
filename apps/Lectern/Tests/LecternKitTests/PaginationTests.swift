@@ -19,12 +19,12 @@ struct PaginationTests {
         #expect(abs((wide.pageRects[0].minX - 0) - (990 - wide.pageRects[1].maxX)) < 1)   // centered
         let narrow = PageGeometry(viewport: CGSize(width: 700, height: 600), textSize: 17)
         #expect(narrow.columns == 1 && narrow.pageRects.count == 1)
-        #expect(narrow.pageRects[0].width <= ReaderPageLimits.measure)
+        #expect(narrow.pageRects[0].width <= ReaderWidth.normal.points)
         // Larger text needs wider pages: the same window shows one.
         #expect(PageGeometry(viewport: CGSize(width: 990, height: 600), textSize: 27).columns == 1)
         // Very wide: pages stop at the reading measure.
         let huge = PageGeometry(viewport: CGSize(width: 2400, height: 900), textSize: 17)
-        #expect(huge.columns == 2 && huge.pageRects[0].width == ReaderPageLimits.measure)
+        #expect(huge.columns == 2 && huge.pageRects[0].width == ReaderWidth.normal.points)
         #expect(huge.pageSize == huge.pageRects[0].size && huge.pageSize.height < 900)
     }
 

@@ -363,6 +363,7 @@ struct CueText: View {
 
     var body: some View {
         Self.text(attributed)
+            .spacedForHan(String(attributed.characters))
             .lineSpacing(spacing)
             .fixedSize(horizontal: false, vertical: true)
     }

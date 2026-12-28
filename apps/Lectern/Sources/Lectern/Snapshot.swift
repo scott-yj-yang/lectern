@@ -94,6 +94,7 @@ enum Snapshot {
             host(PanelView().environment(remote), to: dir.appendingPathComponent("panel-remote-\(suffix).png"))
             browseShots(remote, suffix: suffix, to: dir)
             if appearance == .aqua { offlineLibraryShots(to: dir) }
+            if appearance == .aqua { await readerShots(to: dir) }
             if let book = state.selectedBook {
                 state.inspectorTab = .style
                 state.tuneDetailsExpanded = true  // shows the paragraph and sentence pauses
@@ -305,7 +306,7 @@ enum Snapshot {
     }
 
     /// The view in a window of its own that is never shown, laid out.
-    private static func hosted(_ view: some View, size fixed: CGSize?) -> (view: NSView, window: NSWindow) {
+    static func hosted(_ view: some View, size fixed: CGSize?) -> (view: NSView, window: NSWindow) {
         // Opaque: a hosted view draws on a clear background (dark captures looked blank).
         let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
         let size = fixed ?? host.fittingSize
@@ -610,7 +611,7 @@ enum Snapshot {
         }
     }
 
-    private static func write(_ view: NSView?, to url: URL) {
+    static func write(_ view: NSView?, to url: URL) {
         guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: url)

@@ -15,13 +15,14 @@ struct ReaderOriginalView: View {
     var body: some View {
         let player = state.player
         let text = document.map { TimedText(id: $0.id, segments: $0.segments, audio: $0.item) }
+        let css = ReaderPageStyle.css(look, isChinese: document?.isChinese ?? false)
         let playing = text.map { $0.isLoaded(in: player) && player.isPlaying } ?? false
         TimelineView(.animation(minimumInterval: 1.0 / 10, paused: !playing)) { _ in
             let cursor = document.flatMap { state.readerCursor(for: $0) }
             BookPageView(
                 bookID: book.id, sectionID: section.id, sync: ReaderPageSync(document: document),
                 highlight: ReaderPageHighlight(cursor: cursor, document: document), following: state.readerFollow.isFollowing,
-                css: ReaderPageStyle.css(theme: look.theme), zoom: look.size / ReaderTextSize.standard,
+                css: css, zoom: look.size / ReaderTextSize.standard,
                 background: NSColor(look.background),
                 startParagraph: ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id),
                                                                   sectionID: section.id),

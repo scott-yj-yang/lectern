@@ -125,11 +125,11 @@ struct ReaderTests {
 
     @Test func placeSurvivesInUserDefaults() {
         withTestDefaults { defaults in
-            ReaderMemory(defaults: defaults).save(ReaderPlace(sectionID: "s07", theme: .dark, textSize: 24), bookID: "a")
+            ReaderMemory(defaults: defaults).save(ReaderPlace(sectionID: "s07", theme: .night, textSize: 24), bookID: "a")
             ReaderMemory(defaults: defaults).saveParagraph("s07.p002", bookID: "a")
             let again = ReaderMemory(defaults: defaults)
             #expect(again.place(bookID: "a").sectionID == "s07")
-            #expect(again.place(bookID: "a").theme == .dark)
+            #expect(again.place(bookID: "a").theme == .night)
             #expect(again.paragraph(bookID: "a") == "s07.p002")
             // An older or odd value: defaults, a size kept in range.
             defaults.set(Data(#"{"sectionID": "s02", "textSize": 400, "view": "pages"}"#.utf8), forKey: ReaderMemory.placePrefix + "c")

@@ -140,25 +140,29 @@ public struct ReaderPageHighlight: Equatable, Sendable {
     }
 }
 
-/// The theme on the EPUB's page: its background and ink, a reading measure (page numbers in its
-/// margin), the highlight and hover colors and the ▶; the book's own fonts and layout otherwise stay.
-public enum ReaderPageStyle {
-    public static func css(theme: ReaderTheme) -> String {
-        let (page, ink, link, sentence, hover, marker): (String, String, String, String, String, String)
-        switch theme {
-        case .light: (page, ink, link, sentence, hover, marker) = ("#ffffff", "#1d1d1f", "#0a6bd6", "rgba(255,204,0,0.26)", "rgba(29,29,31,0.07)", "#0a84ff")
-        case .sepia: (page, ink, link, sentence, hover, marker) = ("#f8f1e3", "#4e3b28", "#8a5a1c", "rgba(226,169,59,0.3)", "rgba(78,59,40,0.09)", "#a86a1e")
-        case .dark: (page, ink, link, sentence, hover, marker) = ("#1c1c1e", "#d8d8da", "#6cb4ff", "rgba(255,204,0,0.2)", "rgba(255,255,255,0.09)", "#0a84ff")
-        }
-        // Light keeps the book's colors; sepia and dark give the text the theme's ink.
-        let recolor = theme == .light ? "" : """
+/// The look on the EPUB's page: its background and ink, a reading measure (page numbers in its margin), the font you
+/// picked, the highlight and hover colours and the ▶; the book's own fonts (until you pick one) and layout stay.
+enum ReaderPageStyle {
+    /// `isChinese`: the chapter is in Chinese, so a Chinese font alone is a choice for its text too.
+    static func css(_ look: ReaderLook, isChinese: Bool) -> String {
+        func hex(_ color: UInt32) -> String { String(format: "#%06x", color) }
+        let colors = look.colors, dark = look.theme.isDark
+        let (page, ink, link, marker) = (hex(colors.page), hex(colors.ink), hex(colors.link), hex(colors.accent))
+        let sentence = look.theme == .sepia ? "rgba(226,169,59,0.3)" : dark ? "rgba(255,204,0,0.2)" : "rgba(255,204,0,0.26)"
+        let hover = dark ? "rgba(255,255,255,0.09)" : ink + "14"
+        // White keeps the book's colours; the others give the text the theme's ink.
+        let recolor = look.theme == .white ? "" : """
             body * { color: inherit !important; background-color: transparent !important; border-color: \(ink) !important; }
             a, a * { color: \(link) !important; }
             """
+        let fonts = fontFamilies(look, isChinese: isChinese)
+        let refont = fonts.isEmpty ? "" : """
+            body, body *:not(pre, pre *, code, code *, kbd, samp, tt, math, math *) { font-family: \(fonts.joined(separator: ", ")) !important; }
+            """
         return """
-            :root { color-scheme: \(theme == .dark ? "dark" : "light"); }
+            :root { color-scheme: \(dark ? "dark" : "light"); }
             html { background: \(page) !important; }
-            body { background: transparent !important; color: \(ink) !important; max-width: 680px !important;
+            body { background: transparent !important; color: \(ink) !important; max-width: \(Int(look.measure))px !important;
                    margin: 0 auto !important; padding: 36px 56px 140px !important; position: relative; }
             img, svg, video { max-width: 100% !important; height: auto; }
             /* Page numbers (Gutenberg's sit at "left: 92%", inside the narrower measure) go to the margin. */
@@ -166,6 +170,7 @@ public enum ReaderPageStyle {
                 position: absolute !important; left: auto !important; right: 6px !important; text-indent: 0 !important;
                 font-size: 11px !important; font-style: normal !important; opacity: 0.55; }
             \(recolor)
+            \(refont)
             .lectern-now { background-color: \(sentence) !important; border-radius: 3px;
                            -webkit-box-decoration-break: clone; box-decoration-break: clone; }
             .lectern-hover:not(.lectern-now) { background-color: \(hover) !important; border-radius: 3px;
@@ -176,5 +181,14 @@ public enum ReaderPageStyle {
             #lectern-play::after { content: ""; position: absolute; left: 7.5px; top: 5.5px; border-left: 7px solid #fff;
                                    border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; }
             """
+    }
+
+    /// The picked fonts as CSS names, the Latin one first as in `ReaderLook.nsFont`; empty: the book's own.
+    private static func fontFamilies(_ look: ReaderLook, isChinese: Bool) -> [String] {
+        let chinese = look.chineseFont.family.map { "\"\($0)\"" }
+        guard look.font != nil || (isChinese && chinese != nil) else { return [] }
+        let latin = look.font ?? .standard
+        let name = latin.family.map { "\"\($0)\"" } ?? (latin == .newYork ? "ui-serif" : "system-ui")
+        return [name] + [chinese].compactMap { $0 }
     }
 }

@@ -20,11 +20,6 @@ extension ReaderPlace {
     }
 }
 
-/// The reading measure the Read page keeps to (points).
-public enum ReaderPageLimits {
-    public static let measure: CGFloat = 680
-}
-
 /// Where the pages of a spread go in the view: margins, the gutter between two pages, and each
 /// page's text rect. Two pages when each can be at least `minPageWidth` wide.
 public struct PageGeometry: Equatable, Sendable {
@@ -44,12 +39,13 @@ public struct PageGeometry: Equatable, Sendable {
 
     public var pageSize: CGSize { pageRects.first?.size ?? .zero }
 
-    public init(viewport: CGSize, textSize: Double) {
+    /// `measure`: how wide a page gets at most.
+    public init(viewport: CGSize, textSize: Double, measure: CGFloat = ReaderWidth.normal.points) {
         self.viewport = viewport
         let available = max(120, viewport.width - 2 * Self.outerMargin)
         let half = (available - Self.gutter) / 2
         columns = half >= Self.minPageWidth(textSize: textSize) ? 2 : 1
-        let width = min(ReaderPageLimits.measure, columns == 2 ? half : available)
+        let width = min(measure, columns == 2 ? half : available)
         let height = max(80, viewport.height - Self.top - Self.bottom)
         let spread = CGFloat(columns) * width + CGFloat(columns - 1) * Self.gutter
         let x0 = ((viewport.width - spread) / 2).rounded()

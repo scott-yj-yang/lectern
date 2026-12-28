@@ -92,26 +92,53 @@ struct TextRenderingTests {
 
     @Test func pagesBoxAHanCharacterTightly() throws {
         for (text, range, padding) in [("月亮升起来", (1, 2), 0.5), ("a moon rose", (2, 6), 3.0)] {
-            let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 3, text: text, cues: [],
-                                      words: [TextTiming(start: range.0, end: range.1, t0: 0, t1: 3)], sentences: [])
-            let look = ReaderLook(theme: .light, size: 20)
-            let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-            canvas.update(PagedTextRepresentable(
-                content: PagedContent(documentID: "d", segments: [segment], titleIndex: nil, label: "", title: "",
-                                      look: look, playable: true),
-                cursor: PlaybackCursor(segments: [segment], time: 1), following: true, startParagraph: nil, startAtEnd: false,
-                events: PagedEvents(tap: { _, _ in }, turned: {}, edge: { _ in }, top: { _ in }, pages: { _ in })))
-            // 4 pixels a point, so half a point of padding shows.
-            let image = try #require(NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 800, bitsPerSample: 8, samplesPerPixel: 4,
-                hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-            image.size = canvas.bounds.size
-            canvas.cacheDisplay(in: canvas.bounds, to: image)
+            let look = ReaderLook(theme: .white, size: 20)
             let advance = (String(ScalarOffsets.substring(text, range.0, range.1)) as NSString)
-                .size(withAttributes: [.font: PagedTextCanvas.serif(20, bold: false)]).width
-            let painted = try #require(markerWidth(image)) * canvas.bounds.width / CGFloat(image.pixelsWide)
+                .size(withAttributes: [.font: look.nsFont(20, bold: false)]).width
+            let painted = try markerWidthInPages(text, word: range, look: look)
             #expect(abs(painted - (advance + 2 * padding)) < 0.4, "\(text): \(painted) for \(advance)")
         }
+    }
+
+    /// How wide (in points) Pages draws the marker of a word of the text.
+    private func markerWidthInPages(_ text: String, word: (Int, Int), look: ReaderLook) throws -> CGFloat {
+        let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 3, text: text, cues: [],
+                                  words: [TextTiming(start: word.0, end: word.1, t0: 0, t1: 3)], sentences: [])
+        let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        canvas.update(PagedTextRepresentable(
+            content: PagedContent(documentID: "d", segments: [segment], titleIndex: nil, label: "", title: "",
+                                  look: look, playable: true),
+            cursor: PlaybackCursor(segments: [segment], time: 1), following: true, startParagraph: nil, startAtEnd: false,
+            events: PagedEvents(tap: { _, _ in }, turned: {}, edge: { _ in }, top: { _ in }, pages: { _ in })))
+        // 4 pixels a point, so half a point of padding shows.
+        let image = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 800, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        image.size = canvas.bounds.size
+        canvas.cacheDisplay(in: canvas.bounds, to: image)
+        return try #require(markerWidth(image)) * canvas.bounds.width / CGFloat(image.pixelsWide)
+    }
+
+    /// A Chinese comma or full stop takes one character's room beside every Latin face (macOS gives it one and a half
+    /// beside its own, New York and San Francisco).
+    @Test(arguments: [ReaderFont.newYork, .sanFrancisco, .georgia], [ChineseFont.automatic, .kaiti])
+    func chinesePunctuationIsOneCharacterWide(_ font: ReaderFont, _ chinese: ChineseFont) throws {
+        let look = ReaderLook(theme: .white, size: 17, font: font, chineseFont: chinese)
+        let text = "亮，湖。阿"
+        let words = [0, 2, 4].map { TextTiming(start: $0, end: $0 + 1, t0: Double($0), t1: Double($0 + 1)) }
+        let segment = TakeSegment(paragraphId: "p", startS: 0, endS: 5, text: text, cues: [], words: words, sentences: [])
+
+        let recorder = TextHitRecorder()
+        let scroll = CueText(attributed: CueLayout.attributed(segment: segment, index: 0, mode: .plain, highlighted: false, fonts: look.fonts))
+            .textRenderer(CueTextRenderer(highlight: .word(0, sentence: nil), palette: .light, recorder: recorder))
+        #expect(ImageRenderer(content: scroll).cgImage != nil)
+        let boxes = [0, 1, 2].compactMap { word in recorder.map.boxes.first { $0.word == word }?.rect }
+        try #require(boxes.count == 3)
+        #expect(abs(boxes[1].minX - boxes[0].minX - 34) < 1 && abs(boxes[2].minX - boxes[1].minX - 34) < 1, "Scroll")
+
+        // "亮，湖" and 3 points each side.
+        #expect(abs(try markerWidthInPages(text, word: (0, 3), look: look) - 57) < 1, "Pages")
+        #expect(Han.kern(for: "a moon, a lake.") == nil)   // other text keeps the font's own spacing
     }
 
     /// How wide (in pixels) the yellow marker of the spoken word is.

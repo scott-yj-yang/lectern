@@ -87,15 +87,40 @@ struct ReaderPageTests {
         #expect(ReaderPageHighlight(cursor: nil, document: words) == nil)
     }
 
-    @Test func themesRecolorThePageButLightKeepsTheBooksColors() {
-        let light = ReaderPageStyle.css(theme: .light), sepia = ReaderPageStyle.css(theme: .sepia), dark = ReaderPageStyle.css(theme: .dark)
-        #expect(light.contains("#ffffff") && !light.contains("color: inherit"))
-        #expect(sepia.contains("#f8f1e3") && sepia.contains("color: inherit !important"))
-        #expect(dark.contains("color-scheme: dark") && dark.contains("#1c1c1e"))
-        for css in [light, sepia, dark] {
+    @Test func themesRecolorThePageButWhiteKeepsTheBooksColors() {
+        for theme in ReaderTheme.allCases {
+            let css = ReaderPageStyle.css(ReaderLook(theme: theme), isChinese: false)
+            #expect(css.contains("html { background: #\(String(format: "%06x", theme.colors.page)) !important; }"))
+            #expect(css.contains("color: #\(String(format: "%06x", theme.colors.ink)) !important"))
+            #expect(css.contains("color: inherit !important") == (theme != .white))
+            #expect(css.contains("color-scheme: \(theme.isDark ? "dark" : "light")"))
             #expect(css.contains("max-width: 680px") && css.contains(".lectern-now"))
             #expect(css.contains(#"[class~="pagenum"]"#))   // out of the text, in the margin
         }
+        #expect(ReaderPageStyle.css(ReaderLook(theme: .white, width: .wide), isChinese: false).contains("max-width: 840px"))
+    }
+
+    /// The book's own fonts stay until you pick one; a Chinese font says nothing about an English chapter.
+    @Test func theOriginalPageKeepsItsFontsUntilYouPickOne() {
+        func family(_ font: ReaderFont?, _ chinese: ChineseFont = .automatic, isChinese: Bool = false) -> String? {
+            let css = ReaderPageStyle.css(ReaderLook(theme: .sepia, font: font, chineseFont: chinese), isChinese: isChinese)
+            return css.firstMatch(of: /font-family: ([^;]*) !important;/).map { String($0.1) }
+        }
+        #expect(!ReaderPageStyle.css(ReaderLook(theme: .sepia), isChinese: true).contains("font-family"))
+        #expect(family(nil, .kaiti) == nil)
+        #expect(family(.georgia) == #""Georgia""#)
+        #expect(family(.georgia, .kaiti) == #""Georgia", "Kaiti SC""#)
+        #expect(family(.newYork) == "ui-serif" && family(.sanFrancisco) == "system-ui")
+        #expect(family(nil, .songti, isChinese: true)?.hasSuffix(#", "Songti SC""#) == true)
+    }
+
+    @MainActor
+    @Test func aChapterIsChineseWhenItOpensInChinese() throws {
+        #expect(try !ReaderDocument(bookID: book, reading: decodeFixture(SectionReading.self, "reading_words")).isChinese)
+        let state = PreviewData.appState(tab: .read)
+        PreviewData.openChineseBook(on: state)
+        let section = try #require(PreviewData.chineseBook.sections.first)
+        #expect(try #require(state.readerDocument(bookID: PreviewData.chineseBook.id, sectionID: section.id)).isChinese)
     }
 
     @Test func theDemoPageMarksTheTitleAndEveryParagraph() throws {

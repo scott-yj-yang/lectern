@@ -59,7 +59,7 @@ struct ReaderPagesView: View {
                         Label("Next: \(next.shortTitle)", systemImage: "arrow.right")
                             .labelStyle(.titleAndIcon)
                             .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(look.accent)
+                            .foregroundStyle(look.link)
                             .lineLimit(1)
                     }
                     .buttonStyle(.plain)
@@ -110,7 +110,7 @@ struct PagesInfo: Equatable {
     }
 }
 
-/// The text and look the pages are made of (a change lays them out again).
+/// The text and look the pages are made of.
 struct PagedContent: Equatable {
     var documentID: String
     var segments: [TakeSegment]
@@ -119,6 +119,14 @@ struct PagedContent: Equatable {
     var title: String
     var look: ReaderLook
     var playable: Bool
+
+    /// Whether both have the same lines in the same places: another theme is only drawn.
+    func hasSameLayout(as other: PagedContent) -> Bool {
+        var other = other
+        guard look.layoutKey == other.look.layoutKey else { return false }
+        other.look = look
+        return self == other
+    }
 }
 
 struct PagedEvents {
@@ -190,7 +198,12 @@ final class PagedTextCanvas: NSView {
         events = view.events
         let wasFollowing = following
         following = view.following
-        if content != view.content {
+        var laidOut = false
+        if let content, content != view.content, content.hasSameLayout(as: view.content) {
+            self.content = view.content
+            paint()
+            needsDisplay = true
+        } else if content != view.content {
             let keep = content?.documentID == view.content.documentID ? firstShownCharacter() : nil
             content = view.content
             if keep == nil {
@@ -199,8 +212,9 @@ final class PagedTextCanvas: NSView {
             }
             rebuild()
             relayout(keeping: keep)
+            laidOut = true
         }
-        if cursor != view.cursor || following != wasFollowing {
+        if cursor != view.cursor || following != wasFollowing || laidOut {
             cursor = view.cursor
             if following { followCursor() }
             needsDisplay = true
@@ -210,8 +224,8 @@ final class PagedTextCanvas: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         let old = frame.size
         super.setFrameSize(newSize)
-        guard newSize != old, content != nil else { return }
-        let next = PageGeometry(viewport: newSize, textSize: content?.look.size ?? ReaderTextSize.standard)
+        guard newSize != old, let content else { return }
+        let next = PageGeometry(viewport: newSize, textSize: content.look.size, measure: content.look.measure)
         if next.pageSize != geometry.pageSize || next.columns != geometry.columns || next.pageRects != geometry.pageRects {
             relayout(keeping: opened ? firstShownCharacter() : nil)
         }
@@ -230,23 +244,20 @@ final class PagedTextCanvas: NSView {
         self.map = map
         let look = content.look
         let attributed = NSMutableAttributedString(string: map.text)
-        let body = Self.serif(CGFloat(look.size), bold: false)
-        let ink = Self.color(look.colors.ink), secondary = Self.color(look.colors.secondary)
+        let body = look.nsFont(look.body, bold: false)
         for (part, range) in map.parts {
             let style = NSMutableParagraphStyle()
             var font = body
-            var color = ink
-            var kern: CGFloat = 0
+            var kern = Han.kern(for: (map.text as NSString).substring(with: range))
             switch part {
             case .label:
-                font = NSFont.systemFont(ofSize: max(10, CGFloat(look.size) * 0.66), weight: .semibold)
-                color = secondary
+                font = NSFont.systemFont(ofSize: max(10, look.body * 0.66), weight: .semibold)
                 kern = 2
                 style.alignment = .center
                 style.paragraphSpacingBefore = 12
                 style.paragraphSpacing = 10
             case .title:
-                font = Self.serif(CGFloat(look.size) * 1.75, bold: false)
+                font = look.nsFont(look.body * 1.75, bold: false)
                 style.alignment = .center
                 style.paragraphSpacingBefore = map.parts.first?.part == .title ? 12 : 0
                 style.paragraphSpacing = 34
@@ -256,24 +267,34 @@ final class PagedTextCanvas: NSView {
                 style.paragraphSpacing = look.paragraphSpacing
                 style.hyphenationFactor = 0.2
                 if kind != .text {
-                    font = Self.serif(CGFloat(look.size) * 1.08, bold: true)
+                    font = look.nsFont(look.body * 1.08, bold: true)
                     style.paragraphSpacingBefore = look.paragraphSpacing * 0.8
                 }
             }
-            var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: style]
-            if kern > 0 { attributes[.kern] = kern }
+            var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: style]
+            if let kern { attributes[.kern] = kern }
             // The paragraph's line break takes its style too.
             let styled = NSRange(location: range.location, length: min(range.length + 1, (map.text as NSString).length - range.location))
             attributed.setAttributes(attributes, range: styled)
             if part == .label { attributed.replaceCharacters(in: range, with: (map.text as NSString).substring(with: range).uppercased()) }
         }
         storage.setAttributedString(attributed)
+        paint()
+    }
+
+    /// The theme's inks: temporary attributes, which the pages are drawn with and not laid out for.
+    private func paint() {
+        guard let map, let colors = content?.look.colors else { return }
+        for (part, range) in map.parts {
+            layoutManager.addTemporaryAttribute(.foregroundColor, value: Self.color(part == .label ? colors.secondary : colors.ink),
+                                                forCharacterRange: range)
+        }
     }
 
     /// Lays the text out in pages for the current size; keeps `keeping` (a character) in view.
     private func relayout(keeping: Int?) {
         guard let content else { return }
-        geometry = PageGeometry(viewport: bounds.size, textSize: content.look.size)
+        geometry = PageGeometry(viewport: bounds.size, textSize: content.look.size, measure: content.look.measure)
         while !layoutManager.textContainers.isEmpty { layoutManager.removeTextContainer(at: layoutManager.textContainers.count - 1) }
         containers = []
         if bounds.width > 40, bounds.height > 40, storage.length > 0 {
@@ -531,15 +552,6 @@ final class PagedTextCanvas: NSView {
     }
 
     // MARK: Look
-
-    static func serif(_ size: CGFloat, bold: Bool) -> NSFont {
-        if let family = ReaderLook.serifFamily,
-           let font = NSFontManager.shared.font(withFamily: family, traits: bold ? .boldFontMask : [], weight: bold ? 9 : 5, size: size) {
-            return font
-        }
-        let base = NSFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
-        return base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: size) } ?? base
-    }
 
     static func color(_ hex: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
