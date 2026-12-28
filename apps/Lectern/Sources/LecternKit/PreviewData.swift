@@ -231,19 +231,31 @@ public enum PreviewData {
     }()
 
     private static func queuedJob(_ id: String, book: Book, status: JobStatus = .queued, reason: PauseReason? = nil,
-                                  created: Double, position: Double) -> JobSummary {
+                                  created: Double, position: Double, settings: StyleSettings, fromTake: JobTake? = nil) -> JobSummary {
         let chosen = book.sections.filter { $0.renderState?.jobId == id }
         return JobSummary(id: id, kind: .render, bookId: book.id, bookTitle: book.title, author: book.author, status: status,
                           pauseReason: reason, message: reason == .user ? "Paused by you" : nil, phase: nil, phases: [:],
                           progress: 0, createdAt: created, settings: settings,
                           chapters: chosen.map { ChapterProgress(sectionId: $0.id, title: "\($0.label). \($0.title)", status: .pending,
                                                                  progress: 0, durationS: nil) },
-                          queuePos: position)
+                          queuePos: position, fromTake: fromTake)
     }
 
-    static let sierraJob = queuedJob(sierraJobID, book: secondBook, created: started + 1_020, position: 2)
-    static let mountainsJob = queuedJob(mountainsJobID, book: mountainsBook, created: started + 1_080, position: 3)
-    static let pausedJob = queuedJob(pausedJobID, book: book, status: .paused, reason: .user, created: started + 1_140, position: 4)
+    /// Each book its own way: from a take with a long direction, plain, and with a Chinese direction.
+    static let sierraJob = queuedJob(
+        sierraJobID, book: secondBook, created: started + 1_020, position: 2,
+        settings: StyleSettings(voice: "drama3-2008", expressiveness: 75, direction: "Bright and curious, like a young shepherd "
+                                + "writing home after his first week in the mountains. Take your time over the names of the flowers, "
+                                + "and let the bears be funny.", advanced: AdvancedSettings(paragraphPauseS: 1, sentencePauseS: 0.8)),
+        fromTake: JobTake(id: "t_9f31e0c2_002", name: "Bright, by the campfire"))
+    static let mountainsJob = queuedJob(mountainsJobID, book: mountainsBook, created: started + 1_080, position: 3,
+                                        settings: StyleSettings(voice: "drama3-2009", expressiveness: 0, direction: "", advanced: AdvancedSettings()))
+    static let pausedJob = queuedJob(
+        pausedJobID, book: book, status: .paused, reason: .user, created: started + 1_140, position: 4,
+        settings: StyleSettings(voice: "drama3-narrator", expressiveness: 35,
+                                direction: "平静、不慌不忙地读，像护林人在火边讲故事。读到雪崩的时候慢慢激动起来，然后安静下来，像雪落进山谷一样，把每一处停顿都留给听的人。",
+                                advanced: AdvancedSettings(readTitles: false, allowedKinds: ["point"])),
+        fromTake: JobTake(id: "t_0003", name: "Take 3"))
 
     /// Seconds of narration a word took in the running render.
     static let secondsPerWord = 5_647.0 / 24_806
@@ -626,13 +638,14 @@ public enum PreviewData {
         state.showsHome = false  // previews show the book; the window opens on Home
         state.tab = tab
         state.takes[bookID] = takes
+        for book in books where book.id != bookID { state.takes[book.id] = [] }
+        state.jobsLoaded = true
         state.selectedTakeID = "t_0004"
         state.passages[bookID] = passage
         state.comparison.set(takes[2], as: .a)  // Take 4 "Warm, slower"
         state.comparison.set(takes[3], as: .b)  // Take 3
-        state.draft = settings
-        state.renderDraft = settings
-        state.renderFromTake = "t_0004"
+        state.setTuneDraft(settings, bookID: bookID)
+        state.setBookStyle(BookStyle(source: .custom, settings: settings), bookID: bookID)
         state.palette = palette
         state.voices = voices
         state.prefs = prefs
@@ -653,6 +666,18 @@ public enum PreviewData {
             demoDownloads(on: state)
             state.prefs?.remoteBrowse = true   // the demo Studio lets other Macs browse: the book menu offers it
         }
+        return state
+    }
+
+    /// Render for a book whose takes couldn't be read: its style stays unknown until you choose.
+    @MainActor
+    public static func unreadStyleState() -> AppState {
+        let state = appState(tab: .render)
+        state.selectedBookID = walkBook.id
+        state.takes[walkBook.id] = nil
+        state.jobs = state.jobs.filter { $0.value.bookId != walkBook.id }
+        state.failedReads[.takes(walkBook.id)] = "The takes could not be read."
+        state.queue = RenderQueue()
         return state
     }
 

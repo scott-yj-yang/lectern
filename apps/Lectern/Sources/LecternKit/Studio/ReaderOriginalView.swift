@@ -100,6 +100,13 @@ extension AppState {
     }
 }
 
+/// WebKit registers for dragged files, and AppKit gives a drag to the deepest view registered for it: a book dropped
+/// on the page would reach the web view, which opens nothing but the book's own pages. This one takes no drags, so the
+/// window gets them.
+private final class BookWebView: WKWebView {
+    override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
+}
+
 /// A `WKWebView` showing one book page.
 struct BookPageView: NSViewRepresentable {
     enum Event {
@@ -132,7 +139,7 @@ struct BookPageView: NSViewRepresentable {
         config.userContentController.addUserScript(WKUserScript(source: ReaderPageScript.source, injectionTime: .atDocumentEnd,
                                                                 forMainFrameOnly: true, in: world))
         config.userContentController.add(context.coordinator, contentWorld: world, name: ReaderPageScript.handlerName)
-        let web = WKWebView(frame: .zero, configuration: config)
+        let web = BookWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         web.allowsBackForwardNavigationGestures = false
         web.allowsLinkPreview = false

@@ -202,6 +202,22 @@ struct NowPlayingTests {
         #expect(state.nowPlaying?.isLoading == false && state.nowPlaying?.canSeek == true)
     }
 
+    /// Asked for just after Play, when AVPlayer hasn't said yet that it plays: what plays is silent all the same.
+    @Test func nothingSoundsWhileTheNextChapterLoads() async throws {
+        let server = try await Self.studio()
+        let gate = RequestGate()
+        let state = Self.state(gatedClient(server, holding: "/studio/books/b_off1/sections/s02/reading", gate: gate))
+        defer { state.stopPlayback() }
+        await state.playChapter(bookID: "b_off1", sectionID: "s01", title: "1")
+        try #require(state.player.player.rate == 1)
+        state.player.tick(0, rate: 0)
+        let next = Task.immediate { await state.playNeighbor(1) }
+        #expect(state.nowPlaying?.isLoading == true && state.player.player.rate == 0)
+        await gate.open()
+        await next.value
+        #expect(state.player.item == Self.chapter("s02") && state.player.player.rate == 1)
+    }
+
     @Test func ofTwoChaptersClickedTheLastPlaysWhicheverLoadsFirst() async throws {
         let server = try await Self.studio()
         let gate = RequestGate()
@@ -1158,6 +1174,29 @@ struct NowPlayingTests {
         #expect(state.player.item == Self.live("s01") && !state.player.isPlaying && state.readerEnded == nil)
         await state.playOrPause()
         #expect(await eventually(within: 10) { state.player.item == Self.chapter("s02") && state.player.isPlaying })
+    }
+
+    /// Paused in its last moment, the news of the end comes after the pause: the chapter isn't over, and Play reads its
+    /// last piece again.
+    @Test func pausedAsItEndsALiveChapterIsNotOver() async throws {
+        let server = try await Self.studio(["s02"])
+        await server.on("POST /studio/books/b_off1/sections/s01/live", json: Self.soundingPiece)
+        let state = Self.state(remoteClient(server))
+        defer { state.stopPlayback() }
+        state.books = Self.books(rendered: ["s02", "s03"])
+        state.sectionTexts["b_off1/s01"] = Self.text("s01", paragraphs: 2)
+        let document = try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01"))
+        await state.playReader(document, segment: document.segments.count - 1, target: nil)
+        try #require(await eventually { !state.player.isStarved })
+        let last = state.player.queuedPieces
+        await state.playOrPause()
+        state.player.endPlayingPiece()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(state.player.item == Self.live("s01") && state.nowPlaying?.isLoading == false && state.readerEnded == nil)
+        #expect(state.playButton == .paused)
+        await state.playOrPause()
+        #expect(await eventually { state.player.queuedPieces == last && state.player.player.rate == 1 })
+        #expect(state.player.item == Self.live("s01") && state.player.isPlaying)
     }
 
     // MARK: A chapter read live whose text is another by now

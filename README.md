@@ -83,33 +83,37 @@ memory pressure; pause the render, play the last finished chapter, or open the S
 </tr>
 </table>
 
-**Pick the chapters.** *What to render* starts with what you came for: the chapters still to do,
-the ones that need attention, or *Choose chapters*, each with which chapters and how long. Every
-section shows its state — rendered (with the style and when), rendering, queued, paused, *2
-paragraphs failed*, *last render failed*, *file missing* — and the ⓘ next to a chapter that needs
-attention says which paragraphs failed and why. Before you add it, the summary
-says which rendered chapters it replaces and when it would start and finish in the queue.
+**Choose, hear, press.** *What to render* starts with what you came for: *Still to do*, *Need
+attention* or *Choose chapters*, each with how many and how long. Every chapter shows its state —
+rendered, rendering, queued, paused, *2 to check*, *failed*, *file missing* — and the ⓘ next to one
+that needs attention says which paragraphs failed and why. *How it will sound* shows the book's own
+style and plays the take it comes from; *Change…* picks another take or your own settings. The lines
+above the button say when it will be ready and which rendered chapters it replaces.
 
-<p align="center"><img src="docs/images/render.png" width="860" alt="Render: What to render (still to do, needs attention, choose), each chapter's state, the style from a take, and where the render lands in the queue"></p>
+<p align="center"><img src="docs/images/render.png" width="860" alt="Render: What to render (still to do, need attention, choose), each chapter's state, how it will sound, and when it will be ready"></p>
 
 **Queue books and watch them render.** Renders run one after another. The **Rendering** page shows
 the one running now — phase, chapters done and in progress, audio narrated, speed against real
 time, time left and the finish time — next to the GPU (live, with a 10-minute history), memory and
 which models are loaded. Below it, **Up Next** lists the queue with each render's start and finish
 time: drag to reorder, run one next, pause one, or pause the whole queue (the running paragraph
-finishes first). **History** keeps what finished, failed or was cancelled, with its report.
-Renders survive restarts and step aside for Zotero.
+finishes first). Every book in the queue shows the voice, style and settings it is read with.
+**History** keeps what finished, failed or was cancelled, with its report. Renders survive restarts
+and step aside for Zotero.
 
 <p align="center"><img src="docs/images/rendering.png" width="860" alt="The Rendering page: the render running now with its chapters, speed and finish time; GPU and memory; the queue with start and finish times; history"></p>
 
 **Manage the library.** Your books as covers, like the Books app: the Studio's books on one shelf, with
 badges for *In queue #2*, *Rendering 41%*, *Needs attention*, *Done*… and your reading status, and below them a
-collapsible shelf of your Apple Books. Pick a collection in the sidebar (*To Read*, *Reading*, *In the Queue*,
+collapsible shelf of your Apple Books. Drop an EPUB or PDF anywhere in the Studio
+window to add it; the row under the sidebar imports, shows what the service is doing and opens Settings.
+Pick a collection in the sidebar (*To Read*, *Reading*, *In the Queue*,
 *Needs Attention*, *In Apple Books*, or one of your tags), search, sort, resize the covers, or switch to the List
 table for chapters rendered, audio length and last activity. Select several books to add them to the render
-queue in one go, open the folder or the `.m4b` in Books, or delete. **Your Apple Books library shows up on its
-own**: Lectern lists the books Apple Books syncs through iCloud without copying them, and imports one when you
-open it. Give every book a reading status (*To read*, *Reading*, *Finished*, *Abandoned*) and your own tags.
+queue in one go, each in its own style, open the folder or the `.m4b` in Books, or delete. **Your Apple Books
+library shows up on its own**: Lectern lists the books Apple Books syncs through iCloud without copying them, and
+imports one when you open it. Give every book a reading status (*To read*, *Reading*, *Finished*, *Abandoned*)
+and your own tags.
 
 <p align="center"><img src="docs/images/library.png" width="860" alt="The Library as a cover grid: the Studio's books with their render and reading badges, and below them a shelf of books listed from Apple Books"></p>
 

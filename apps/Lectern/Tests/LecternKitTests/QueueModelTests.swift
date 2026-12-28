@@ -183,8 +183,6 @@ struct QueueModelTests {
         let q = Self.queue([Self.job("run", status: .running), Self.job("q")], finish: Self.now + 7_200, spw: 0.25)
         let p = QueuePlacement.estimate(queue: q, words: 4_000, extraS: 60, now: Self.now)
         #expect(p == QueuePlacement(ahead: 2, startAt: Self.now + 7_200, finishAt: Self.now + 7_200 + 1_000 + 60, held: false))
-        let text = p.text(now: Date(timeIntervalSince1970: Self.now), calendar: Self.utc, locale: Self.gb)
-        #expect(text == "Starts after 2 renders, ≈ 12:00; finishes ≈ 12:17")
     }
 
     @Test func rendersPausedByYouAreNotAhead() {
@@ -198,7 +196,6 @@ struct QueueModelTests {
         #expect(p.startAt == Self.now)
         // No measured speed yet: the default estimate (0.39 s of audio a word at 0.58× real time).
         #expect(abs(p.finishAt - (Self.now + 4_000 * 0.39 * 0.58)) < 0.001)
-        #expect(p.text(now: Date(timeIntervalSince1970: Self.now), calendar: Self.utc, locale: Self.gb) == "Starts now; finishes ≈ 10:15")
         #expect(QueuePlacement.estimate(queue: nil, words: 1, extraS: 0, now: Self.now).ahead == 0)
     }
 
@@ -206,11 +203,6 @@ struct QueueModelTests {
         let q = Self.queue([Self.job("run", status: .queued, reason: .held)], held: true)
         let p = QueuePlacement.estimate(queue: q, words: 100, extraS: 0, now: Self.now)
         #expect(p.held)
-        #expect(p.text(now: Date(timeIntervalSince1970: Self.now), calendar: Self.utc, locale: Self.gb)
-                == "The queue is paused: starts after 1 render once you resume it")
-        let empty = QueuePlacement.estimate(queue: RenderQueue(held: true), words: 100, extraS: 0, now: Self.now)
-        #expect(empty.text(now: Date(timeIntervalSince1970: Self.now), calendar: Self.utc, locale: Self.gb)
-                == "The queue is paused: starts when you resume it")
     }
 
     /// Nothing estimated (an older service, or before the queue was read): no made-up times.
@@ -218,7 +210,6 @@ struct QueueModelTests {
         let q = RenderQueue.derived(from: [Self.job("run", status: .running), Self.job("q")])
         let p = QueuePlacement.estimate(queue: q, words: 1_000, extraS: 0, now: Self.now)
         #expect(!p.estimated)
-        #expect(p.text(now: Date(timeIntervalSince1970: Self.now), calendar: Self.utc, locale: Self.gb) == "Starts after 2 renders")
         #expect(QueuePlacement.estimate(queue: RenderQueue(), words: 1_000, extraS: 0, now: Self.now).estimated)
     }
 

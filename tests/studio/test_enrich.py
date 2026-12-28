@@ -228,3 +228,16 @@ def test_expressiveness_zero_ignores_a_stale_cache(tmp_path):
     stale = {"cues": {"s05.p002": [{"kind": "point", "name": "pause", "start": 40, "end": 40}]}, "requested": 1, "dropped": []}
     (tmp_path / f"{enricher._key(window, {'expressiveness': 0})}.json").write_text(__import__("json").dumps(stale))
     assert enricher.enrich(paras(), {"expressiveness": 0}) == {"s05.p002": [], "s05.p003": []}
+
+
+def test_every_cue_type_off_means_no_cues_and_no_llm(tmp_path):
+    """The app sends `allowed_kinds: []` when every cue type is turned off; only null or missing means all."""
+    off = {**SETTINGS, "advanced": {"allowed_kinds": []}}
+    assert _allowed(off, PALETTE)[1] == {"point": [], "span": [], "line": False}
+    llm = FakeLLM([{"sentence": 1, "kind": "pause", "cue": "pause", "phrase": "snow avalanches"}])
+    enricher = Enricher(llm, PALETTE, tmp_path)
+    assert enricher.pending(make_windows(paras()), off) == []
+    assert all(not cues for cues in enricher.enrich(paras(), off).values())
+    assert llm.calls == []
+    for every in ({**SETTINGS, "advanced": {"allowed_kinds": None}}, {**SETTINGS, "advanced": {}}):
+        assert _allowed(every, PALETTE) == _allowed(SETTINGS, PALETTE)

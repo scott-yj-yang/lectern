@@ -66,6 +66,9 @@ struct RenderJobChoiceTests {
         state.connection = .live
         let book = PreviewData.book
         state.books = [book]
+        state.jobsLoaded = true
+        state.prefs = PreviewData.prefs
+        state.takes[book.id] = []
         state.changeRenderSelection(for: book) { $0.selectNone(); $0.click("s05", .plain) }
         #expect(state.renderSelection(for: book).ordered == ["s05"])
         await state.startRender(book: book)

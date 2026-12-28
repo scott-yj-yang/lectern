@@ -10,15 +10,19 @@ package struct ControlPose: Sendable, Equatable {
     package var focused: Bool
     /// As under Reduce Motion, which the gallery can't turn on.
     package var still: Bool
-    /// In a `ChoiceBar`, the index of the item that is hovered or pressed.
+    /// In a `ChoiceBar` or a `StepField` (−, value, +), the index of the part that is hovered or pressed.
     package var segment: Int?
+    /// In a `StepField`, what is being typed.
+    package var text: String?
 
-    package init(hovered: Bool = false, pressed: Bool = false, focused: Bool = false, still: Bool = false, segment: Int? = nil) {
+    package init(hovered: Bool = false, pressed: Bool = false, focused: Bool = false, still: Bool = false, segment: Int? = nil,
+                 text: String? = nil) {
         self.hovered = hovered
         self.pressed = pressed
         self.focused = focused
         self.still = still
         self.segment = segment
+        self.text = text
     }
 }
 
@@ -74,9 +78,12 @@ public struct SecondaryActionStyle: ButtonStyle {
     public static let height: CGFloat = 28
     public let height: CGFloat
 
+    private let padding: CGFloat
+
     /// Never lower than 28 pt.
-    public init(height: CGFloat = Self.height) {
+    public init(height: CGFloat = Self.height, padding: CGFloat = 12) {
         self.height = max(height, Self.height)
+        self.padding = padding
     }
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -84,7 +91,7 @@ public struct SecondaryActionStyle: ButtonStyle {
             configuration.label
                 .font(.system(size: 13, weight: .medium))
                 .lineLimit(1)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, padding)
                 .frame(height: height)
                 .foregroundStyle(.primary)
                 .background {
@@ -99,9 +106,12 @@ public struct SecondaryActionStyle: ButtonStyle {
 public struct IconActionStyle: ButtonStyle {
     public let size: CGFloat
 
-    /// Never smaller than 28 pt.
-    public init(size: CGFloat = 32) {
+    private let pressed: (() -> Void)?
+
+    /// Never smaller than 28 pt. `pressed`: the button went down (a popover's button has to know, see `PopoverPress`).
+    public init(size: CGFloat = 32, pressed: (() -> Void)? = nil) {
         self.size = max(size, 28)
+        self.pressed = pressed
     }
 
     public func makeBody(configuration: Configuration) -> some View {
@@ -113,6 +123,7 @@ public struct IconActionStyle: ButtonStyle {
                 .foregroundStyle(.primary)
                 .background(Circle().fill(.primary.opacity(look == .pressed ? 0.18 : look == .hover ? 0.09 : 0)))
         }
+        .onChange(of: configuration.isPressed) { if configuration.isPressed { pressed?() } }
     }
 }
 
@@ -144,8 +155,8 @@ public struct PlayActionStyle: ButtonStyle {
 
 enum ActionLook: Equatable { case normal, hover, pressed }
 
-/// What the styles share: hover, press, disabled, focus and the whole shape as the target.
-private struct ActionBody<S: InsettableShape, Content: View>: View {
+/// What the button styles share: hover, press, disabled, focus and the whole shape as the target.
+struct ActionBody<S: InsettableShape, Content: View>: View {
     var configuration: ButtonStyleConfiguration
     var shape: S
     @ViewBuilder var content: (ActionLook) -> Content

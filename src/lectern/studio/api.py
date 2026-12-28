@@ -191,7 +191,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                        "last_request_s_ago": None if idle == float("inf") else round(idle, 1),
                        "queued": st["queue_depth"]},
             "policy": {"idle_unload_s": policy.get("idle_unload_s"), "pinned": policy.get("pinned", False)},
-            "job": active.to_summary() if active is not None and active.status not in ("done", "failed", "cancelled") else None,
+            "job": manager().summary(active) if active is not None and active.status not in ("done", "failed", "cancelled") else None,
             "caller": caller,
             # Only a remote app needs it: the app on the Studio reads IOKit itself, so local callers never sample.
             "gpu_percent": services.gpu.percent() if caller == "remote" and services.gpu is not None else None,
@@ -377,7 +377,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                                                  body.settings.model_dump())
         except (KeyError, ValueError) as exc:
             raise api_error(400, str(exc).strip("'"), param="passage")
-        return job.to_summary()
+        return manager().summary(job)
 
     @router.get("/books/{book_id}/takes")
     async def list_takes(book_id: str):
@@ -439,7 +439,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                                           body.from_take)
         except (KeyError, ValueError) as exc:
             raise api_error(400, str(exc).strip("'"))
-        return job.to_summary()
+        return manager().summary(job)
 
     @router.post("/books/{book_id}/repackage")
     async def repackage(book_id: str):
@@ -449,7 +449,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             job = await asyncio.to_thread(services.start_repackage, book_id)
         except NotRendered as exc:
             raise api_error(409, str(exc))
-        return job.to_summary()
+        return manager().summary(job)
 
     @router.get("/books/{book_id}/chapters/{section_id}/audio")
     async def chapter_audio(book_id: str, section_id: str):
@@ -491,7 +491,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             raise api_error(404, str(exc))
         except ValueError as exc:
             raise api_error(409, str(exc))
-        return job.to_summary()
+        return manager().summary(job)
 
     @router.post("/books/{book_id}/sections/{section_id}/live")
     async def live(book_id: str, section_id: str, body: LiveBody, request: Request):
@@ -591,22 +591,22 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
 
     @router.get("/jobs")
     async def jobs():
-        return {"jobs": [j.to_summary() for j in manager().jobs()]}
+        return await asyncio.to_thread(lambda: {"jobs": [manager().summary(j) for j in manager().jobs()]})
 
     @router.get("/jobs/{job_id}")
     async def job(job_id: str):
-        return get_job(job_id).to_summary()
+        return manager().summary(get_job(job_id))
 
     @router.post("/jobs/{job_id}/{action}")
     async def job_action(job_id: str, action: str):
         get_job(job_id)
         if action not in ("pause", "resume", "cancel"):
             raise api_error(400, "Action must be pause, resume or cancel.", param="action")
-        return getattr(manager(), action)(job_id).to_summary()
+        return manager().summary(getattr(manager(), action)(job_id))
 
     @router.post("/calibrate")
     async def calibrate():
-        return services.start_calibration().to_summary()
+        return manager().summary(services.start_calibration())
 
     # ---- palette, settings, policy ----------------------------------------------------
 

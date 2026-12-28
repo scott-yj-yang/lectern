@@ -113,11 +113,35 @@ struct ChapterStatesTests {
         let locale = Locale(identifier: "en_GB")
         let detail = ChapterStateText.detail(Self.s("s3"), now: now, calendar: cal, locale: locale)
         // The length has its own column; the detail says the style and when.
-        #expect(detail == "Natural 55 · Today 13:41")
+        #expect(detail == "Natural, 55 · Today 13:41")
         // No style known (older services): when.
         #expect(ChapterStateText.detail(Self.s("s4"), now: now, calendar: cal, locale: locale) == "Today 13:41")
         #expect(ChapterStateText.detail(Self.s("s9"), now: now, calendar: cal, locale: locale) == "Drama 3 ran out of memory")
         #expect(ChapterStateText.detail(Self.s("s10"), now: now, calendar: cal, locale: locale) == nil)
+    }
+
+    /// The list has room for a word or two; the tooltip and VoiceOver say the rest.
+    @Test func theListSaysTheStateInAWord() {
+        let words = ["s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s12"].map {
+            ChapterStateText.word(ChapterState(Self.s($0)), reason: Self.s($0).reason)
+        }
+        #expect(words == ["Not rendered", "Rendered", "2 to check", "Rendering 22%", "Queued", "Queued", "Paused", "Failed", "Front matter"])
+        #expect(ChapterStateText.word(.excluded) == "Left out")
+        #expect(ChapterStateText.word(.fileMissing(message: nil)) == "File missing")
+    }
+
+    @Test func aRowsTooltipSaysAllOfIt() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        func summary(_ id: String) -> String {
+            ChapterStateText.summary(Self.s(id), state: ChapterState(Self.s(id)), now: Date(timeIntervalSince1970: 1_796_391_660 + 600),
+                                     calendar: cal, locale: Locale(identifier: "en_GB"))
+        }
+        #expect(summary("s3") == "Rendered, 8.7 min. Natural, 55 · Today 13:41")
+        #expect(summary("s10") == "Not rendered, about 7 min")
+        #expect(summary("s9") == "Last render failed, about 7 min. Drama 3 ran out of memory")
+        #expect(summary("s5") == "Rendering 22%, about 7 min. It is in a render already")
+        #expect(summary("s12") == "Left out on the Chapters tab, about 7 min. Front matter")
     }
 
     @Test func issuesReadAsParagraphs() {

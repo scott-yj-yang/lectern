@@ -5,20 +5,27 @@ import SwiftUI
 /// chapters, audio, speed, time left, finish time), the GPU and memory, the queue (reorder,
 /// pause, remove) and the renders that finished.
 struct RenderingView: View {
+    /// Under this the system's card stands below the render's, which would be too narrow for its words and buttons, and a
+    /// waiting book's size below its title.
+    private static let twoColumns: CGFloat = 860
+
     @Environment(AppState.self) private var state
+    @State private var width = Self.twoColumns
 
     var body: some View {
         let queue = state.liveQueue
+        let isNarrow = width < Self.twoColumns
+        let cards = isNarrow ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header(queue)
-                HStack(alignment: .top, spacing: 16) {
+                cards {
                     NowRenderingCard(entry: queue.current, held: queue.held)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                     SystemCard()
-                        .frame(width: 300)
+                        .frame(maxWidth: isNarrow ? .infinity : 300)
                 }
-                QueueCard(queue: queue)
+                QueueCard(queue: queue, isNarrow: isNarrow)
                 HistoryCard()
             }
             .padding(.horizontal, 24)
@@ -26,6 +33,7 @@ struct RenderingView: View {
             .frame(maxWidth: 1180, alignment: .topLeading)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task {
             // While the page shows: the queue's order and estimates every few seconds.
             while !Task.isCancelled {
@@ -52,22 +60,23 @@ struct RenderingView: View {
 private struct QueueControlButton: View {
     @Environment(AppState.self) private var state
     var control: QueueControl
+    /// The same button is on the page already.
+    var isQuiet = false
 
     var body: some View {
+        if isQuiet || control == .pauseQueue { button.buttonStyle(SecondaryActionStyle()) } else { button.buttonStyle(PrimaryActionStyle()) }
+    }
+
+    @ViewBuilder private var button: some View {
         switch control {
         case .pauseQueue:
             Button { Task { await state.setQueueHeld(true) } } label: { Label("Pause Queue", systemImage: "pause.fill") }
-                .controlSize(.regular)
                 .help("The render stops after its paragraph and nothing new starts until you resume (takes still run)")
         case .resumeQueue:
             Button { Task { await state.setQueueHeld(false) } } label: { Label("Resume Queue", systemImage: "play.fill") }
-                .controlSize(.regular)
-                .buttonStyle(.borderedProminent)
                 .help("Go on with the render that stopped and the ones after it")
         case .resumeAll:
             Button { Task { await state.resumeAll() } } label: { Label("Resume All", systemImage: "play.fill") }
-                .controlSize(.regular)
-                .buttonStyle(.borderedProminent)
                 .help("Resume every render you paused, in queue order; each picks up where it stopped")
         }
     }
@@ -121,7 +130,7 @@ private struct NowRenderingCard: View {
                     Text("Nothing is rendering").font(.system(size: 17, weight: .semibold))
                     Text("Choose chapters on a book's Render page, or pick books in the Library and add them to the render queue. Renders run one after another; Zotero always goes first.")
                         .font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button("Open Library") { state.goLibrary() }.padding(.top, 4)
+                    Button("Open Library") { state.goLibrary() }.buttonStyle(SecondaryActionStyle()).padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
             }
@@ -146,6 +155,7 @@ private struct NowRenderingCard: View {
                         Text(job.phase?.title ?? "Waiting").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
+                StyleStrip(job: job)
                 ProgressBar(fraction: job.progress, color: barColor(job), height: 7)
                 PhaseSteps(job: job)
                 if let line = stateLine(job) {
@@ -158,7 +168,7 @@ private struct NowRenderingCard: View {
                 }
                 stats(entry)
                 Divider()
-                RenderChapterList(job: job, book: book)
+                RenderChapterList(job: job)
                 actions(job, book: book)
             }
         }
@@ -181,10 +191,6 @@ private struct NowRenderingCard: View {
         if job.kind == .calibrate { return "Testing which cues Drama 3 follows on this Mac" }
         var parts: [String] = []
         if let author = job.author, !author.isEmpty { parts.append(author) }
-        if let s = job.settings {
-            parts.append(state.voiceName(s.voice))
-            parts.append(ChapterStateText.style(s))
-        }
         if !job.chapters.isEmpty { parts.append("\(job.chapters.count) chapter\(job.chapters.count == 1 ? "" : "s")") }
         return parts.joined(separator: " · ")
     }
@@ -282,7 +288,7 @@ private struct NowRenderingCard: View {
         HStack(spacing: 8) {
             if job.isPausedByUser {
                 Button { Task { await state.resume(job) } } label: { Label("Resume", systemImage: "play.fill") }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(PrimaryActionStyle())
             } else if job.status == .paused {
                 Button { Task { await state.resume(job) } } label: { Label("Resume", systemImage: "play.fill") }
             } else if job.status.isActive {
@@ -307,16 +313,13 @@ private struct NowRenderingCard: View {
                 .help(abbreviateHome(folder))
             }
         }
-        .controlSize(.small)
+        .buttonStyle(SecondaryActionStyle(height: job.isPausedByUser ? PrimaryActionStyle.height : SecondaryActionStyle.height))
     }
 }
 
-/// The running render's chapters in two columns: ✓ done (length, play, failed paragraphs),
-/// ◐ running (%), ○ pending.
+/// The running render's chapters, and how many of them are done.
 private struct RenderChapterList: View {
-    @Environment(AppState.self) private var state
     var job: JobSummary
-    var book: Book?
 
     var body: some View {
         let done = job.chapters.filter { $0.status == .done }
@@ -331,59 +334,9 @@ private struct RenderChapterList: View {
                 Text(job.kind == .calibrate ? "Calibration reads probe sentences, not chapters." : "The chapters appear once the text is ready.")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)], alignment: .leading, spacing: 2) {
-                    ForEach(job.chapters) { row($0) }
-                }
+                JobChapterGrid(bookID: job.bookId, chapters: job.chapters)
             }
         }
-    }
-
-    private func row(_ c: ChapterProgress) -> some View {
-        let item = AudioPlayer.Item.chapter(bookID: job.bookId ?? "", sectionID: c.sectionId)
-        let playing = state.player.item == item && state.player.isPlaying
-        return HStack(spacing: 7) {
-            Group {
-                switch c.status {
-                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Tint.green)
-                case .running: Image(systemName: "circle.lefthalf.filled").foregroundStyle(Tint.blue)
-                default: Image(systemName: "circle").foregroundStyle(.tertiary)
-                }
-            }
-            .font(.system(size: 11))
-            .frame(width: 14)
-            Text(c.listTitle).lineLimit(1).foregroundStyle(c.status == .pending ? .secondary : .primary)
-            if c.failedUnits > 0 {
-                Label("\(c.failedUnits)", systemImage: "exclamationmark.triangle.fill")
-                    .labelStyle(.titleAndIcon)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Tint.orange)
-                    .help(([("\(c.failedUnits) paragraph\(c.failedUnits == 1 ? "" : "s") failed the speech check")] + ChapterStateText.issueLines(c.issues)).joined(separator: "\n"))
-            }
-            Spacer(minLength: 6)
-            switch c.status {
-            case .done:
-                Button {
-                    if let id = job.bookId { Task { await state.toggleChapter(bookID: id, sectionID: c.sectionId, title: c.title) } }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(c.durationS.map(Format.clock) ?? "")
-                        Image(systemName: playing ? "pause.fill" : "play.fill").imageScale(.small)
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(playing ? "Pause" : "Play this chapter")
-            case .running:
-                ProgressBar(fraction: c.progress, height: 4).frame(width: 46)
-                Text(Format.percent(c.progress)).foregroundStyle(Tint.blue).frame(width: 34, alignment: .trailing)
-            default:
-                Text("—").foregroundStyle(.tertiary)
-            }
-        }
-        .font(.system(size: 12))
-        .monospacedDigit()
-        .padding(.vertical, 3)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -550,13 +503,14 @@ private struct QueueCard: View {
     static let endTarget = "end of queue"
     @Environment(AppState.self) private var state
     var queue: RenderQueue
+    var isNarrow: Bool
     @State private var removing: JobSummary?
     @State private var dropTarget: String?
 
     var body: some View {
         let upNext = queue.upNext
         RenderingCard(title: "Up next", detail: detail(upNext)) {
-            if queue.held { QueueControlButton(control: .resumeQueue).controlSize(.small) }
+            if queue.held { QueueControlButton(control: .resumeQueue, isQuiet: true) }
         } content: {
             VStack(alignment: .leading, spacing: 6) {
                 if queue.held {
@@ -571,16 +525,12 @@ private struct QueueCard: View {
                 } else {
                     columnHeader
                     ForEach(upNext) { entry in
-                        QueueRow(entry: entry, queue: queue, remove: { removing = entry.job })
+                        QueueRow(entry: entry, queue: queue, isNarrow: isNarrow, remove: { removing = entry.job })
                             .overlay(alignment: .top) {
                                 if dropTarget == entry.id { Rectangle().fill(Tint.blue).frame(height: 2).offset(y: -3) }
                             }
                             .draggable(entry.id) { dragPreview(entry) }
-                            .dropDestination(for: String.self) { ids, _ in
-                                guard let id = ids.first, id != entry.id else { return false }
-                                Task { await state.move(id, .before(entry.id)) }
-                                return true
-                            } isTargeted: { dropTarget = $0 ? entry.id : (dropTarget == entry.id ? nil : dropTarget) }
+                            .queueDrop(state, id: entry.id, before: entry.id, showsLine: line(entry.id))
                     }
                     Text("Drag rows to change the order (drop here for last), or use the arrows. The render that is running always finishes first.")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -589,11 +539,7 @@ private struct QueueCard: View {
                         .overlay(alignment: .top) {
                             if dropTarget == Self.endTarget { Rectangle().fill(Tint.blue).frame(height: 2) }
                         }
-                        .dropDestination(for: String.self) { ids, _ in
-                            guard let id = ids.first else { return false }
-                            Task { await state.move(id, .before(nil)) }
-                            return true
-                        } isTargeted: { dropTarget = $0 ? Self.endTarget : (dropTarget == Self.endTarget ? nil : dropTarget) }
+                        .queueDrop(state, id: Self.endTarget, before: nil, showsLine: line(Self.endTarget))
                 }
             }
         }
@@ -609,6 +555,11 @@ private struct QueueCard: View {
         }
     }
 
+    /// Whether the insertion line shows at `id`, as a `queueDrop` sets it.
+    private func line(_ id: String) -> Binding<Bool> {
+        Binding(get: { dropTarget == id }, set: { dropTarget = $0 ? id : (dropTarget == id ? nil : dropTarget) })
+    }
+
     private func detail(_ upNext: [QueuedJob]) -> String {
         guard !upNext.isEmpty else { return "" }
         let paused = upNext.filter { $0.job.isPausedByUser }.count
@@ -621,7 +572,7 @@ private struct QueueCard: View {
         HStack(spacing: 10) {
             Color.clear.frame(width: 12 + 26 + 28 + 20, height: 1)
             Text("Book").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Size").frame(width: QueueRow.sizeWidth, alignment: .leading)
+            if !isNarrow { Text("Size").frame(width: QueueRow.sizeWidth, alignment: .leading) }
             Text("Starts / finishes").frame(width: QueueRow.timeWidth, alignment: .leading)
             Color.clear.frame(width: QueueRow.actionsWidth, height: 1)
         }
@@ -645,38 +596,51 @@ private struct QueueRow: View {
     static let sizeWidth: CGFloat = 190
     static let timeWidth: CGFloat = 176
     static let actionsWidth: CGFloat = 84
+    private static let lineHeight: CGFloat = 34
 
     @Environment(AppState.self) private var state
     var entry: QueuedJob
     var queue: RenderQueue
+    var isNarrow: Bool
     var remove: () -> Void
 
     var body: some View {
         let job = entry.job
         let ids = queue.jobs.map(\.id)
         let pinned = queue.pinnedIDs
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: "line.3.horizontal")
-                .font(.system(size: 11)).foregroundStyle(.tertiary).frame(width: 12)
+                .font(.system(size: 11)).foregroundStyle(.tertiary).frame(width: 12, height: Self.lineHeight)
                 .help("Drag to change the order")
             Text("#\(entry.position)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(.secondary).frame(width: 26, alignment: .leading)
+                .foregroundStyle(.secondary).frame(width: 26, height: Self.lineHeight, alignment: .leading)
             BookCover(title: job.displayTitle, image: job.bookId.flatMap { state.covers[$0] }, width: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text(job.displayTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                line(job, ids: ids, pinned: pinned)
+                QueueSettings(job: job)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.045)))
+        .contentShape(Rectangle())
+        .contextMenu { menuItems(job, ids: ids, pinned: pinned) }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The book, how much of it, when, and what can be done with it.
+    private func line(_ job: JobSummary, ids: [String], pinned: Set<String>) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(job.displayTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1).help(job.displayTitle)
                 Text(byline(job)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                if isNarrow { size(job).padding(.top, 2) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(sizeLine(job)).lineLimit(1)
-                Text("≈ \(Format.duration(audioS(job))) of audio").foregroundStyle(.secondary).lineLimit(1)
-            }
-            .font(.system(size: 11.5))
-            .monospacedDigit()
-            .frame(width: Self.sizeWidth, alignment: .leading)
+            if !isNarrow { size(job).frame(width: Self.sizeWidth, alignment: .leading) }
             times(job)
                 .frame(width: Self.timeWidth, alignment: .leading)
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 Button { Task { await state.move(job.id, .up) } } label: { Image(systemName: "chevron.up") }
                     .disabled(!QueueOrder.canMoveUp(job.id, in: ids, pinned: pinned))
                     .help("Move Up")
@@ -688,22 +652,27 @@ private struct QueueRow: View {
                 Menu {
                     menuItems(job, ids: ids, pinned: pinned)
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Label("More for \(job.displayTitle)", systemImage: "ellipsis")
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                .help("More")
                 .accessibilityLabel("More for \(job.displayTitle)")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(IconActionStyle(size: 28))
             .frame(width: Self.actionsWidth, alignment: .trailing)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.045)))
-        .contentShape(Rectangle())
-        .contextMenu { menuItems(job, ids: ids, pinned: pinned) }
-        .accessibilityElement(children: .contain)
+        .frame(minHeight: Self.lineHeight)
+    }
+
+    private func size(_ job: JobSummary) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(sizeLine(job)).lineLimit(1)
+            Text("≈ \(Format.duration(audioS(job))) of audio").foregroundStyle(.secondary).lineLimit(1)
+        }
+        .font(.system(size: 11.5))
+        .monospacedDigit()
     }
 
     @ViewBuilder private func menuItems(_ job: JobSummary, ids: [String], pinned: Set<String>) -> some View {
@@ -727,11 +696,7 @@ private struct QueueRow: View {
     }
 
     private func byline(_ job: JobSummary) -> String {
-        if job.kind == .calibrate { return "Cue calibration" }
-        var parts: [String] = []
-        if let a = job.author, !a.isEmpty { parts.append(a) }
-        if let s = job.settings { parts.append(ChapterStateText.style(s)) }
-        return parts.joined(separator: " · ")
+        job.kind == .calibrate ? "Cue calibration" : job.author ?? ""
     }
 
     private func sections(_ job: JobSummary) -> [BookSection] {
@@ -761,7 +726,9 @@ private struct QueueRow: View {
         if job.isPausedByUser {
             HStack(spacing: 6) {
                 Label("Paused by you", systemImage: "pause.circle.fill").foregroundStyle(.secondary)
-                Button("Resume") { Task { await state.resume(job) } }.controlSize(.mini)
+                Button("Resume") { Task { await state.resume(job) } }
+                    .buttonStyle(SecondaryActionStyle(padding: 8))
+                    .accessibilityLabel("Resume \(job.displayTitle)")
             }
             .font(.system(size: 11.5))
         } else {
@@ -772,6 +739,32 @@ private struct QueueRow: View {
             }
             .font(.system(size: 11.5))
             .lineLimit(1)
+        }
+    }
+}
+
+/// How a waiting book will be read: one line, which opens into the whole strip.
+private struct QueueSettings: View {
+    @Environment(AppState.self) private var state
+    var job: JobSummary
+
+    var body: some View {
+        let parts = StyleStripModel.parts(job, voiceName: state.voiceName, compact: true)
+        if !StyleStripModel.parts(job, voiceName: state.voiceName, compact: false).isEmpty {
+            let isOpen = state.openQueueSettings.contains(job.id)
+            HStack(alignment: .top, spacing: 8) {
+                Button { state.openQueueSettings.formSymmetricDifference([job.id]) } label: {
+                    HStack(spacing: 6) {
+                        DisclosureChevron(isOpen: isOpen)
+                        Text(isOpen ? "" : StyleStripModel.line(parts)).font(.system(size: 12)).lineLimit(1)
+                    }
+                }
+                .buttonStyle(DisclosureStyle(isWide: !isOpen))
+                .help(isOpen ? "Hide settings" : "Show settings")
+                .accessibilityLabel("\(isOpen ? "Hide" : "Show") settings for \(job.displayTitle)")
+                .accessibilityValue(isOpen ? "" : StyleStripModel.line(parts))
+                if isOpen { StyleStrip(job: job) }
+            }
         }
     }
 }
@@ -825,12 +818,15 @@ private struct HistoryRow: View {
                             state.setRenderPage(.progress(jobID: job.id), bookID: id)
                         }
                     }
+                    .buttonStyle(SecondaryActionStyle())
                     .help("This render's chapters and log on the book's Render page")
+                    .accessibilityLabel("Report of \(job.displayTitle)")
                 }
                 if state.controls.finderActions, let folder = job.output?.folder {
                     Button { Finder.reveal(URL(fileURLWithPath: (folder as NSString).expandingTildeInPath)) } label: {
                         Image(systemName: "folder")
                     }
+                    .buttonStyle(IconActionStyle(size: 28))
                     .help("Show in Finder")
                     .accessibilityLabel("Show \(job.displayTitle) in Finder")
                 }
@@ -838,11 +834,11 @@ private struct HistoryRow: View {
                     Button { ExportMenu.openInBooks(URL(fileURLWithPath: (m4b as NSString).expandingTildeInPath)) } label: {
                         Image(systemName: "book")
                     }
+                    .buttonStyle(IconActionStyle(size: 28))
                     .help("Open in Books")
                     .accessibilityLabel("Open \(job.displayTitle) in Books")
                 }
             }
-            .controlSize(.small)
             .frame(width: 150, alignment: .trailing)
         }
         .padding(.horizontal, 8)

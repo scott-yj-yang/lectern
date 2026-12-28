@@ -63,6 +63,8 @@ enum Snapshot {
             let suffix = appearance == .darkAqua ? "dark" : "light"
             panel(state: state, to: dir.appendingPathComponent("panel-\(suffix).png"))
             host(ControlsGallery(), to: dir.appendingPathComponent("controls-\(suffix).png"))
+            host(CardsGallery(), to: dir.appendingPathComponent("controls-cards-\(suffix).png"))
+            host(FieldsGallery(), to: dir.appendingPathComponent("controls-fields-\(suffix).png"))
             host(PlayerGallery(samples: await PreviewData.playerSamples()), to: dir.appendingPathComponent("player-gallery-\(suffix).png"))
             host(menuBarStates, to: dir.appendingPathComponent("menubar-icons-\(suffix).png"))
             // The window's sidebar is vibrant and doesn't draw into a bitmap; draw it alone too
@@ -71,6 +73,18 @@ enum Snapshot {
             state.goHome()
             host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 1100),
                  to: dir.appendingPathComponent("sidebar-\(suffix).png"))
+            // A low window with more than fits: the last book is reachable and nothing lies over the footer.
+            let crowded = PreviewData.appState()
+            PreviewData.crowd(crowded)
+            crowded.page = .home
+            await hostScrolledToEnd(LibrarySidebar(importAction: {}).environment(crowded), size: CGSize(width: 212, height: 600),
+                                    to: dir.appendingPathComponent("sidebar-short-\(suffix).png"))
+            host(SidebarFooterGallery(), to: dir.appendingPathComponent("sidebar-footer-\(suffix).png"))
+            // Books dragged over a page.
+            let library = PreviewData.appState()
+            library.page = .library
+            host(LibraryView(importAction: {}).environment(library).overlay { DropOverlay() },
+                 size: CGSize(width: 1000, height: 560), to: dir.appendingPathComponent("drop-overlay-\(suffix).png"))
             // Settings, with the Apple Books group.
             host(SettingsView(draft: state.prefs).environment(state), to: dir.appendingPathComponent("settings-\(suffix).png"))
             state.showsHome = showedHome
@@ -82,10 +96,10 @@ enum Snapshot {
             if appearance == .aqua { offlineLibraryShots(to: dir) }
             if let book = state.selectedBook {
                 state.inspectorTab = .style
-                state.tuneAdvancedExpanded = true  // shows the paragraph and sentence pauses
+                state.tuneDetailsExpanded = true  // shows the paragraph and sentence pauses
                 host(InspectorView(book: book).environment(state), size: CGSize(width: 320, height: 900),
                      to: dir.appendingPathComponent("inspector-\(suffix).png"))
-                state.tuneAdvancedExpanded = false
+                state.tuneDetailsExpanded = false
                 // The takes library: every passage, grouped, with the A/B pair.
                 state.inspectorTab = .takes
                 state.takesFilter = .all
@@ -112,6 +126,7 @@ enum Snapshot {
                 window.setContentSize(NSSize(width: 1240, height: 1180))
                 state.goRendering()
                 await shot("studio-rendering")
+                if demo { await queueShots(state: state, window: window, suffix: suffix, to: dir, shot: shot) }
                 // Every render paused by you: the first shows with its Resume button; Resume All.
                 if demo, appearance == .aqua {
                     let saved = (state.queue, state.jobs)
@@ -158,6 +173,10 @@ enum Snapshot {
                 let ids = picks.compactMap { title in state.books.first { $0.title == title }?.id }
                 host(AddToQueueSheet(bookIDs: ids).environment(state),
                      to: dir.appendingPathComponent("library-add-to-queue-\(suffix).png"))
+                if demo, appearance == .aqua {
+                    await queueStyleShot(state: state, window: window, bookIDs: ids,
+                                         to: dir.appendingPathComponent("library-add-to-queue-style-\(suffix).png"))
+                }
                 window.setContentSize(size)
                 if demo, appearance == .aqua {
                     // A first launch: no books yet.
@@ -166,6 +185,7 @@ enum Snapshot {
                     state.takes = [:]
                     state.jobs = [:]
                     state.status = PreviewData.idleStatus
+                    state.goHome()
                     await shot("studio-home-empty")
                     (state.books, state.takes, state.jobs, state.status) = (books, takes, jobs, status)
                 }
@@ -186,38 +206,13 @@ enum Snapshot {
                 let bookID = state.selectedBookID ?? PreviewData.bookID
                 state.setRenderPage(.automatic, bookID: bookID)
                 await shot("studio-render-progress")
-                // The setup page: sections, style from a take, summary.
-                state.setRenderPage(.setup, bookID: bookID)
-                state.renderStyle = .fromTake
-                // Something to replace: chapter 3 (paragraphs failed) and chapter 13 (failed).
-                state.changeRenderSelection(for: state.selectedBook ?? PreviewData.book) { $0.add(["s05"]) }
-                await shot("studio-render")
-                if let book = state.selectedBook {
-                    // The popover behind a chapter's ⓘ (popovers are windows of their own).
-                    for id in ["s05", "s15"] {
-                        if let section = book.sections.first(where: { $0.id == id }) {
-                            host(ChapterIssuesView(book: book, section: section).environment(state),
-                                 to: dir.appendingPathComponent("render-attention-\(id == "s05" ? "paragraphs" : "failed")-\(suffix).png"))
-                        }
-                    }
+                if demo {
+                    let size = window.frame.size
+                    window.setContentSize(NSSize(width: 1000, height: 600))
+                    await shot("studio-render-progress-small", wait: 1.2)
+                    await restore(window, to: size)
                 }
-                if demo, appearance == .aqua, let book = state.selectedBook {
-                    // "The chapters that need attention" chosen.
-                    state.changeRenderSelection(for: book) { $0.select(RenderScopeModel(book: book).attentionIDs) }
-                    await shot("studio-render-attention")
-                    state.renderChoosing.insert(book.id)
-                    state.renderLeftOutExpanded = true
-                    await shot("studio-render-choose")
-                    state.renderChoosing.remove(book.id)
-                    state.renderLeftOutExpanded = false
-                }
-                state.renderSelections[bookID] = nil
-                if demo, appearance == .aqua {
-                    state.renderStyle = .custom
-                    state.renderAdvancedExpanded = true
-                    await shot("studio-render-custom")
-                    state.renderAdvancedExpanded = false
-                }
+                await renderShots(state: state, window: window, demo: demo, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot)
                 state.setRenderPage(.automatic, bookID: bookID)
                 if demo { await playerShots(state: state, window: window, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot) }
                 state.tab = .tune
@@ -298,6 +293,26 @@ enum Snapshot {
     }
 
     private static func host(_ view: some View, size fixed: CGSize? = nil, to url: URL) {
+        write(hosted(view, size: fixed).view, to: url)
+    }
+
+    /// `host`, with the view's list scrolled to its last row first (a list builds its rows over a few turns of the loop).
+    private static func hostScrolledToEnd(_ view: some View, size: CGSize, to url: URL) async {
+        let (host, window) = hosted(view, size: size)
+        for _ in 0..<3 {
+            try? await Task.sleep(for: .seconds(0.3))
+            if let table = tables(in: host).first { table.scrollRowToVisible(table.numberOfRows - 1) }
+            host.layoutSubtreeIfNeeded()
+        }
+        withExtendedLifetime(window) { write(host, to: url) }
+    }
+
+    private static func tables(in view: NSView) -> [NSTableView] {
+        (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables(in:))
+    }
+
+    /// The view in a window of its own that is never shown, laid out.
+    private static func hosted(_ view: some View, size fixed: CGSize?) -> (view: NSView, window: NSWindow) {
         // Opaque: a hosted view draws on a clear background (dark captures looked blank).
         let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
         let size = fixed ?? host.fittingSize
@@ -306,7 +321,142 @@ enum Snapshot {
         window.contentView = host
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()
-        write(host, to: url)
+        return (host, window)
+    }
+
+    /// The size back, and a moment to lay it out: a covered window that is given another page at once can keep showing the old one.
+    private static func restore(_ window: NSWindow, to size: NSSize) async {
+        window.setContentSize(size)
+        try? await Task.sleep(for: .seconds(0.3))
+    }
+
+    /// Rendering with the waiting books' settings open, in a wide window and in the narrowest one, and what a direction opens.
+    private static func queueShots(state: AppState, window: NSWindow, suffix: String, to dir: URL,
+                                   shot: (String, Double) async -> Void) async {
+        let size = window.frame.size
+        state.openQueueSettings = Set(state.liveQueue.upNext.map(\.id))
+        await shot("studio-rendering-settings", 1.2)
+        window.setContentSize(NSSize(width: 1000, height: 1800))    // the system's card stands above the waiting books
+        await shot("studio-rendering-narrow", 1.2)
+        state.openQueueSettings = []
+        window.setContentSize(NSSize(width: 1000, height: 600))
+        await shot("studio-rendering-small", 1.2)
+        await restore(window, to: size)
+        if let direction = state.liveQueue.upNext.first?.job.settings?.direction {
+            host(DirectionText(direction: direction), to: dir.appendingPathComponent("rendering-direction-\(suffix).png"))
+        }
+    }
+
+    /// Render's setup page, in the window as it opens and as small as it gets, and what its buttons open.
+    private static func renderShots(state: AppState, window: NSWindow, demo: Bool, light: Bool, suffix: String, to dir: URL,
+                                    shot: (String, Double) async -> Void) async {
+        guard let book = state.selectedBook else { return }
+        let style = state.bookStyle(book.id)
+        defer { state.setBookStyle(style, bookID: book.id) }
+        state.setRenderPage(.setup, bookID: book.id)
+        var before = style.settings
+        (before.expressiveness, before.direction) = (75, "A little faster, with a smile.")
+        state.setBookStyle(.custom(before), bookID: book.id)
+        if let take = state.takes(for: book.id).first(where: { $0.id == "t_0004" }) { state.useForWholeBook(take) }
+        // Something to replace: chapter 3 (paragraphs failed).
+        state.changeRenderSelection(for: book) { $0.add(["s05"]) }
+        await shot("studio-render", 1.2)
+        let size = window.frame.size
+        window.setContentSize(NSSize(width: 1000, height: 600))
+        await shot("studio-render-small", 1.2)
+        window.setContentSize(size)
+        // Behind Change…: the takes, and your own settings (with those from before the take).
+        for (name, choosingVoice) in [("studio-render-takes", false), ("studio-render-custom", true)] {
+            state.styleEdit = StyleEdit(bookID: book.id, choosingVoice: choosingVoice)
+            await sheetShot(of: window, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
+            state.styleEdit = nil
+            try? await Task.sleep(for: .seconds(0.8))
+        }
+        if light {
+            // The chapters that need attention, with the details open.
+            state.changeRenderSelection(for: book) { $0.select(RenderScopeModel(book: book).attentionIDs) }
+            state.renderDetailsExpanded = true
+            await shot("studio-render-attention", 1.2)
+            state.renderDetailsExpanded = false
+            state.renderChoosing.insert(book.id)
+            state.renderLeftOutExpanded = true
+            await shot("studio-render-choose", 1.2)
+            state.renderChoosing.remove(book.id)
+            state.renderLeftOutExpanded = false
+        }
+        state.renderSelections[book.id] = nil
+        // The popover behind a chapter's ⓘ (popovers are windows of their own).
+        for (id, name) in [("s05", "paragraphs"), ("s15", "failed")] {
+            guard let section = book.sections.first(where: { $0.id == id }) else { continue }
+            host(ChapterInfoView(book: book, section: section).environment(state),
+                 to: dir.appendingPathComponent("render-attention-\(name)-\(suffix).png"))
+        }
+        guard demo else { return }
+        let small = CGSize(width: 788, height: 560)   // what the smallest window leaves it
+        let unread = PreviewData.unreadStyleState()
+        host(RenderView(book: unread.selectedBook ?? book).environment(unread), size: small,
+             to: dir.appendingPathComponent("studio-render-unread-\(suffix).png"))
+        // A render that waits behind another one, as the service tells of it: its chapters aren't known yet.
+        let waiting = PreviewData.appState(tab: .render)
+        for id in Array(waiting.jobs.keys) where waiting.jobs[id]?.status == .queued { waiting.jobs[id]?.chapters = [] }
+        host(RenderView(book: PreviewData.secondBook).environment(waiting), size: small,
+             to: dir.appendingPathComponent("studio-render-queued-\(suffix).png"))
+        // Add to Queue held back by two of its books, and why.
+        unread.setBookStyle(.custom(.defaults(voice: "drama3-grandfather")), bookID: book.id)
+        host(AddToQueueSheet(bookIDs: [book.id, unread.selectedBook?.id ?? ""]).environment(unread),
+             to: dir.appendingPathComponent("library-add-to-queue-held-\(suffix).png"))
+        let gone = PreviewData.appState(tab: .render)
+        gone.setRenderPage(.setup, bookID: book.id)
+        gone.setBookStyle(.custom(.defaults(voice: "drama3-grandfather")), bookID: book.id)
+        host(RenderView(book: book).environment(gone), size: small, to: dir.appendingPathComponent("studio-render-voice-gone-\(suffix).png"))
+    }
+
+    /// Add to Render Queue over the Library, and one of its books' Change… over that.
+    private static func queueStyleShot(state: AppState, window: NSWindow, bookIDs: [String], to url: URL) async {
+        guard let book = bookIDs.first.flatMap({ state.book(id: $0) }) else { return }
+        // SwiftUI builds its accessibility elements once something asks for them as VoiceOver does.
+        let ask = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        if NSApp.responds(to: ask) { _ = NSApp.perform(ask, with: NSNumber(value: true), with: "AXEnhancedUserInterface") }
+        state.queueSheetBookIDs = bookIDs
+        try? await Task.sleep(for: .seconds(1.4))
+        if let sheet = window.attachedSheet {
+            press("Change how \(book.title) will sound", in: sheet.contentView)
+            await sheetShot(of: sheet, to: url)
+        }
+        state.queueSheetBookIDs = nil
+        try? await Task.sleep(for: .seconds(0.8))
+    }
+
+    /// Presses the control with this label, as VoiceOver does.
+    private static func press(_ label: String, in element: NSObject?) {
+        func text(_ element: NSObject) -> String? {
+            let selector = NSSelectorFromString("accessibilityLabel")
+            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() as? String : nil
+        }
+        func find(_ element: NSObject) -> NSObject? {
+            if text(element) == label { return element }
+            let selector = NSSelectorFromString("accessibilityChildren")
+            guard element.responds(to: selector) else { return nil }
+            let children = element.perform(selector)?.takeUnretainedValue() as? [NSObject] ?? []
+            return children.lazy.compactMap(find).first
+        }
+        let press = NSSelectorFromString("accessibilityPerformPress")
+        guard let found = element.flatMap(find), found.responds(to: press) else {
+            return FileHandle.standardError.write(Data("snapshot: nothing to press\n".utf8))
+        }
+        found.perform(press)
+    }
+
+    /// The sheet over a window (or over another sheet).
+    private static func sheetShot(of window: NSWindow, to url: URL) async {
+        try? await Task.sleep(for: .seconds(1.4))
+        guard let sheet = window.attachedSheet else {
+            return FileHandle.standardError.write(Data("snapshot: no sheet for \(url.lastPathComponent)\n".utf8))
+        }
+        let view = sheet.contentView?.superview ?? sheet.contentView
+        view?.layoutSubtreeIfNeeded()
+        view?.display()
+        await write(view, withWebViews: false, to: url)
     }
 
     /// The passage picker (Choose… on Tune) as the sheet it is: searching "valley" with two
@@ -543,7 +693,71 @@ private struct PlayerGallery: View {
     }
 }
 
-/// Every shared control in every state (`controls-{light,dark}.png`); hover, press and focus are posed.
+/// The sidebar's footer at its narrowest, usual and widest, and what its status button's popover says
+/// (`sidebar-footer-{light,dark}.png`).
+private struct SidebarFooterGallery: View {
+    private var states: [(String, AppState)] {
+        var quiet = PreviewData.status
+        quiet.job = nil
+        quiet.models.busy = nil
+        var reading = quiet
+        reading.zotero.active = true
+        let importing = PreviewData.appState()
+        importing.runningImports = 1
+        let offline = PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true)
+        offline.workOffline = true
+        return [("Ready", PreviewData.appState(status: quiet)), ("Rendering", PreviewData.appState()),
+                ("Reading in Zotero", PreviewData.appState(status: reading)),
+                ("Another Mac", PreviewData.appState(status: quiet, remote: true)),
+                ("Nothing loaded", PreviewData.appState(status: PreviewData.idleStatus)),
+                ("Service down", PreviewData.appState(status: nil, connection: .unreachable("down"))),
+                ("Importing", importing), ("Offline", offline)]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(states.enumerated()), id: \.offset) { _, sample in
+                Text(sample.0).font(.caption).foregroundStyle(.secondary)
+                HStack(alignment: .center, spacing: 18) {
+                    ForEach([190, 212, 300], id: \.self) { (width: CGFloat) in
+                        SidebarFooter(importAction: {}).environment(sample.1)
+                            .frame(width: width)
+                            .border(.primary.opacity(0.12))
+                    }
+                    ServiceDetails().environment(sample.1).popoverLook()
+                }
+            }
+        }
+        .padding(24)
+    }
+}
+
+/// Every state a control has in the galleries; hover, press and focus are posed.
+private enum Pose: String, CaseIterable, Identifiable {
+    case normal = "Normal", hover = "Hover", pressed = "Pressed", focused = "Focused", disabled = "Disabled"
+
+    var id: Self { self }
+
+    /// `segment`: the part of the control that is hovered or pressed.
+    func pose(segment: Int? = nil) -> ControlPose {
+        ControlPose(hovered: self == .hover, pressed: self == .pressed, focused: self == .focused, segment: segment)
+    }
+}
+
+/// A name, and what it names beside it.
+private struct GalleryRow<Content: View>: View {
+    var name: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(name).font(.caption).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
+            content
+        }
+    }
+}
+
+/// The choice bar and the button styles (`controls-{light,dark}.png`).
 private struct ControlsGallery: View {
     private static let steps = [
         ChoiceItem(value: 0, title: "Chapters", symbol: "list.bullet"),
@@ -555,24 +769,20 @@ private struct ControlsGallery: View {
         ChoiceItem(value: 0, title: "Monotone"), ChoiceItem(value: 1, title: "Natural"),
         ChoiceItem(value: 2, title: "Slightly lively", isEnabled: false),
     ]
-    private static let poses: [(String, ControlPose)] = [
-        ("Normal", ControlPose()), ("Hover", ControlPose(hovered: true)), ("Pressed", ControlPose(pressed: true)),
-        ("Focused", ControlPose(focused: true)), ("Disabled", ControlPose()),
-    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            heading("Choice bar, regular and compact")
-            row("Selected") { ChoiceBar("Step", selection: .constant(2), items: Self.steps) }
-            row("Hover") { bar(ControlPose(hovered: true, segment: 1)) }
-            row("Pressed") { bar(ControlPose(pressed: true, segment: 1)) }
-            row("Focused") { bar(ControlPose(focused: true)) }
-            row("Disabled") { ChoiceBar("Step", selection: .constant(2), items: Self.steps).disabled(true) }
-            row("Compact") { ChoiceBar("Step", selection: .constant(0), items: Self.steps, size: .compact) }
-            row("One off") { ChoiceBar("Level", selection: .constant(1), items: Self.mixed) }
-            heading("Actions: primary, secondary, icon (32 and 40), play")
-            ForEach(Self.poses, id: \.0) { name, pose in
-                row(name) {
+            Text("Choice bar, regular and compact").font(.headline)
+            GalleryRow(name: "Selected") { ChoiceBar("Step", selection: .constant(2), items: Self.steps) }
+            GalleryRow(name: "Hover") { bar(ControlPose(hovered: true, segment: 1)) }
+            GalleryRow(name: "Pressed") { bar(ControlPose(pressed: true, segment: 1)) }
+            GalleryRow(name: "Focused") { bar(ControlPose(focused: true)) }
+            GalleryRow(name: "Disabled") { ChoiceBar("Step", selection: .constant(2), items: Self.steps).disabled(true) }
+            GalleryRow(name: "Compact") { ChoiceBar("Step", selection: .constant(0), items: Self.steps, size: .compact) }
+            GalleryRow(name: "One off") { ChoiceBar("Level", selection: .constant(1), items: Self.mixed) }
+            Text("Actions: primary, secondary, icon (32 and 40), play").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
                     HStack(spacing: 14) {
                         Button("Render 3 Chapters", systemImage: "waveform") {}.buttonStyle(PrimaryActionStyle())
                         Button("Change…") {}.buttonStyle(SecondaryActionStyle())
@@ -581,8 +791,8 @@ private struct ControlsGallery: View {
                         Button("Next", systemImage: "forward.end.fill") {}.buttonStyle(IconActionStyle(size: 40))
                         Button("Play", systemImage: "play.fill") {}.buttonStyle(PlayActionStyle())
                     }
-                    .environment(\.controlPose, pose)
-                    .disabled(name == "Disabled")
+                    .environment(\.controlPose, pose.pose())
+                    .disabled(pose == .disabled)
                 }
             }
         }
@@ -593,15 +803,176 @@ private struct ControlsGallery: View {
     private func bar(_ pose: ControlPose) -> some View {
         ChoiceBar("Step", selection: .constant(2), items: Self.steps).environment(\.controlPose, pose)
     }
+}
 
-    private func heading(_ text: String) -> some View {
-        Text(text).font(.headline)
+/// Cards, pills, rows with a switch and the ⓘ (`controls-cards-{light,dark}.png`).
+private struct CardsGallery: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Choice cards: the first is chosen").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
+                    cards.environment(\.controlPose, pose.pose()).disabled(pose == .disabled)
+                }
+            }
+            GalleryRow(name: "Column") {
+                VStack(spacing: 8) {
+                    ChoiceCard(title: "Scroll with the voice", isSelected: false) {}
+                    ChoiceCard(title: "Turn the pages", isSelected: true) {}
+                }
+                .choiceCards("Advance")
+                .frame(width: 280)
+            }
+            Text("Toggle pills: on, off, with a symbol").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
+                    HStack(spacing: 8) {
+                        TogglePill(title: "Pauses", isOn: .constant(true))
+                        TogglePill(title: "Pace", isOn: .constant(false))
+                        TogglePill(title: "Breaths", symbol: "wind", isOn: .constant(true))
+                        TogglePill(title: "Breaths", symbol: "wind", isOn: .constant(false))
+                    }
+                    .environment(\.controlPose, pose.pose())
+                    .disabled(pose == .disabled)
+                }
+            }
+            Text("Switch rows and the ⓘ").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
+                    HStack(alignment: .top, spacing: 44) {
+                        VStack(spacing: 4) {
+                            SwitchRow(title: "Read chapter titles", isOn: .constant(true))
+                            SwitchRow(title: "Browse on Studio", isOn: .constant(false))
+                        }
+                        SwitchRow(title: "Check with Whisper", detail: "Redoes a paragraph once if words are wrong",
+                                  info: "Whisper listens to each paragraph.", isOn: .constant(true))
+                    }
+                    .environment(\.controlPose, pose.pose())
+                    .disabled(pose == .disabled)
+                }
+            }
+            GalleryRow(name: "Popover") {
+                InfoText(text: "Whisper listens to each paragraph after it is read. When words are missing or wrong, the paragraph is read once more.")
+                    .popoverLook()
+            }
+        }
+        .padding(24)
+        .frame(width: 760, alignment: .leading)
     }
 
-    private func row(_ name: String, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 16) {
-            Text(name).font(.caption).foregroundStyle(.secondary).frame(width: 60, alignment: .leading)
-            content()
+    private var cards: some View {
+        HStack(spacing: 10) {
+            ChoiceCard(title: "Still to do", detail: "12 chapters", symbol: "circle.dotted", isSelected: true) {}
+            ChoiceCard(title: "Need attention", detail: "2 chapters with words that may be wrong", symbol: "exclamationmark.triangle",
+                       isSelected: false) {}
+            ChoiceCard(title: "Choose chapters", isSelected: false) {}
         }
+        .choiceCards("What to render")
+    }
+}
+
+/// Menu fields with their open lists, and step fields (`controls-fields-{light,dark}.png`).
+private struct FieldsGallery: View {
+    private static let levels = [
+        MenuFieldItem(value: 0, title: "Monotone", detail: "A flat, even read"),
+        MenuFieldItem(value: 1, title: "Natural", detail: "Pauses where the thought turns"),
+        MenuFieldItem(value: 2, title: "Slightly lively", detail: "More pauses, a slower pace", isEnabled: false),
+    ]
+    private static let voices: [MenuFieldItem<Int>] = [
+        MenuFieldItem(value: 0, title: "The book's voice", symbol: "book"),
+    ] + ["Cedar", "Birch", "Ash", "Rowan", "Hazel", "Juniper", "Maple", "Alder"].enumerated().map { i, name in
+        MenuFieldItem(value: i + 1, title: "Drama 3 · \(name)", section: i < 5 ? "English" : "中文", isEnabled: i != 2)
+    }
+
+    private static let many = (0..<45).map {
+        MenuFieldItem(value: $0, title: "Voice \($0)", detail: "Drama 3, made on this Mac", section: $0 < 28 ? "English" : "中文")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Menu field").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
+                    HStack(spacing: 14) {
+                        MenuField("Level", selection: .constant(1), items: Self.levels).frame(width: 180)
+                        MenuField("Voice", selection: .constant(0), items: Self.voices).frame(width: 220)
+                        MenuField("Voice", selection: .constant(99), items: Self.voices, placeholder: "Choose a voice").frame(width: 180)
+                    }
+                    .environment(\.controlPose, pose.pose())
+                    .disabled(pose == .disabled)
+                }
+            }
+            Text("Its list: as it opens, after ↑ and pressed; with a search field; with 45 voices").font(.headline)
+            HStack(alignment: .top, spacing: 18) {
+                VStack(spacing: 18) {
+                    list(Self.levels, selection: 1)
+                    list(Self.levels, selection: 1) { $0.move(-1) }
+                    list(Self.levels, selection: 1) { $0.move(-1) }.environment(\.controlPose, ControlPose(pressed: true))
+                }
+                list(Self.voices, selection: 5)
+                list(Self.many, selection: 30)
+            }
+            Text("Searched, no match, with an accessory").font(.headline)
+            HStack(alignment: .top, spacing: 18) {
+                list(Self.voices, selection: 5) { $0.search("a") }
+                list(Self.voices, selection: 5) { $0.search("willow") }
+                list(Self.voices, selection: 2, accessory: true)
+            }
+            Text("Step field: −, value and + (hover and press on +)").font(.headline)
+            ForEach(Pose.allCases) { pose in
+                GalleryRow(name: pose.rawValue) {
+                    steps.environment(\.controlPose, pose.pose(segment: 2)).disabled(pose == .disabled)
+                }
+            }
+            GalleryRow(name: "Typing") {
+                StepField("Pause", value: .constant(0.75), in: 0.2...3, step: 0.05, format: .seconds)
+                    .environment(\.controlPose, ControlPose(focused: true, text: "1,2"))
+            }
+            GalleryRow(name: "At an end") {
+                HStack(spacing: 14) {
+                    StepField("Pause", value: .constant(0.2), in: 0.2...3, step: 0.05, format: .seconds)
+                    StepField("Pause", value: .constant(3), in: 0.2...3, step: 0.05, format: .seconds)
+                }
+            }
+        }
+        .padding(24)
+        .frame(width: 860, alignment: .leading)
+    }
+
+    private var steps: some View {
+        HStack(spacing: 14) {
+            StepField("Pause", value: .constant(0.75), in: 0.2...3, step: 0.05, format: .seconds)
+            StepField("Hold-off", value: .constant(90), in: 0...3_600, step: 15, format: .minutes)
+            StepField("Text size", value: .constant(18), in: 10...40, step: 1, format: .points)
+            StepField("Line spacing", value: .constant(1.4), in: 1...2, step: 0.1, format: .plain)
+        }
+    }
+
+    private func list(_ items: [MenuFieldItem<Int>], selection: Int, accessory: Bool = false,
+                      _ change: (inout MenuFieldList<Int>) -> Void = { _ in }) -> some View {
+        var list = MenuFieldList(items: items, selection: selection)
+        change(&list)
+        return Group {
+            if accessory {
+                MenuFieldPopover("Voice", list: list, items: items, selection: selection, width: 220, choose: { _ in }, close: {}) { _ in
+                    Button("Play sample", systemImage: "play.fill") {}.buttonStyle(IconActionStyle(size: 28))
+                }
+            } else {
+                MenuFieldPopover("Voice", list: list, items: items, selection: selection, width: 220, choose: { _ in }, close: {}) { _ in
+                    EmptyView()
+                }
+            }
+        }
+        .popoverLook()
+    }
+}
+
+private extension View {
+    /// Roughly what the system draws round a popover's content.
+    func popoverLook() -> some View {
+        background(Color(nsColor: .windowBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.18), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
     }
 }

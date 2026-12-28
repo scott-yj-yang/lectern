@@ -19,12 +19,6 @@ public enum InspectorTab: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// Render's style source: a take's settings, or your own.
-public enum RenderStyleChoice: String, CaseIterable, Identifiable, Sendable {
-    case fromTake = "From a take", custom = "Custom"
-    public var id: String { rawValue }
-}
-
 /// What a book's Render tab shows.
 public enum RenderPage: Equatable, Sendable {
     /// The running render's progress while one runs, the setup page otherwise.
@@ -97,7 +91,11 @@ public final class AppState {
         set { page = newValue ? .home : .book }
     }
     public var tab: StudioTab = .chapters
-    public var importing = false
+    /// How many books are being imported now (one can be dropped while another imports).
+    public var runningImports = 0
+    public var importing: Bool { runningImports > 0 }
+    /// The drop targets that books are dragged over: the window shows its overlay while there is one.
+    var bookDrags: Set<String> = []
     /// The book list has been read from the service at least once since it was reachable (Home
     /// shows "loading" rather than the first-launch page until then).
     public internal(set) var libraryLoaded = false
@@ -118,29 +116,49 @@ public final class AppState {
     public var choosingPassage = false
     /// What the passage picker searches for (kept while the Studio is open).
     public var pickerSearch = ""
-    public var draft: StyleSettings = .defaults()
-    public var tuneAdvancedExpanded = false
+    /// Per book: Tune's next take, once changed (`tuneDraft`).
+    private var tuneDrafts: [String: StyleSettings] = [:]
+    public var tuneDetailsExpanded = false
     public var textMode: TextMode = .cues
     public var palette: Palette?
     public var voices: [Voice] = []
 
     // Render
-    public var renderDraft: StyleSettings = .defaults()
-    public var renderFromTake: String?
-    public var renderStyle: RenderStyleChoice = .custom
-    public var renderAdvancedExpanded = false
+    /// Per book: its style, once changed (`bookStyle`).
+    private var bookStyles: [String: BookStyle] = [:]
+    /// Per book: the custom settings last set, kept while its style is a take.
+    private var customStyles: [String: StyleSettings] = [:]
+    /// The jobs have been read from this service (a style depends on the renders among them).
+    public internal(set) var jobsLoaded = false
+    enum StyleRead: Hashable { case jobs, takes(String) }
+    /// Failed reads a style waits for, and what each said last: shown until one works or the connection comes back.
+    var failedReads: [StyleRead: String] = [:]
+    private var prefsFailed = false
+    /// What to read again with each status; unlike the marks, kept until it is read.
+    private var takesToRetry: Set<String> = []
+    private var jobsToRetry = false
+    private var paletteToRetry = false
+    private var voicesToRetry = false
+    private var deletedJobs: Set<String> = []
+    public var renderDetailsExpanded = false
+    /// Render's style editor (nil: closed).
+    public var styleEdit: StyleEdit?
     /// Per book: the sections chosen on Render (defaults until you change them, and again after
     /// you start a render).
     public var renderSelections: [String: SectionSelection] = [:]
     /// Per book: what its Render tab shows (`.automatic` when not set).
     public var renderPages: [String: RenderPage] = [:]
-    /// The Render page: books where "Choose chapters" is on (picked, or a box ticked), the list's
-    /// search, and whether the sections left out on Chapters are shown.
+    /// The Render page: books where "Choose chapters" is on (picked, or a box ticked), what each book's list is
+    /// searched for, and whether the sections left out on Chapters are shown.
     public var renderChoosing: Set<String> = []
-    public var chapterSearch = ""
+    var chapterSearches: [String: String] = [:]
     public var renderLeftOutExpanded = false
+    /// Books whose render was asked for and isn't answered yet: asking again would make the same chapters twice.
+    private(set) var startingRenders: Set<String> = []
 
     // Queue
+    /// The Rendering page's waiting renders whose settings are shown, by job id, until the window closes.
+    package var openQueueSettings: Set<String> = []
     /// The last `GET /studio/queue` (nil until read, or when the service has no queue route).
     public var queue: RenderQueue?
     /// False when the service answers 404 to `/studio/queue` (older than the render queue).
@@ -242,7 +260,11 @@ public final class AppState {
     @ObservationIgnored var readerMarksReading = true
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
     /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking.
-    @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio)?
+    @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio, document: ReaderDocument)? { didSet { staleRender = nil } }
+    /// The chapter loaded, once the Studio was seen to have another render of it: a stream then has no more than its buffer,
+    /// and a file is the old one. Its reload is on its way, or comes when it is to play again (`reloadToPlay`): it was
+    /// called off, or nothing played.
+    @ObservationIgnored var staleRender: (document: ReaderDocument, isReloading: Bool)?
     /// At a chapter's end, go on into the next one (the reader's ⋯ menu; saved in `readerMemory`).
     public internal(set) var readerContinues = true
     /// The chapter ("book/section") that played to its end, until another one starts or it plays again: Play starts it
@@ -313,7 +335,10 @@ public final class AppState {
     /// The live updates `start()` listens to: the service's events (tests give a stream that touches no network).
     @ObservationIgnored var liveUpdates: (APIClient) -> AsyncStream<StreamUpdate> = { EventStream(client: $0).updates() }
     @ObservationIgnored var loadedStudioData = false
+    /// How often that was undone: a load that began before the last time may have missed something.
+    @ObservationIgnored private var studioDataLosses = 0
     @ObservationIgnored var studioDataTask: Task<Void, Never>?
+    @ObservationIgnored var takesRetryTask: Task<Void, Never>?
     /// Takes' audio downloaded to temp files, by take id.
     @ObservationIgnored var audioFiles: [String: URL] = [:]
     @ObservationIgnored let isPreview: Bool
@@ -415,12 +440,26 @@ public final class AppState {
         selectedTakeID = nil
         passages = [:]
         comparison = TakeComparison()
-        draft = .defaults()          // its voice may exist only there; the new service's default voice comes in
-        renderDraft = .defaults()    // with its settings (`loadStudioData` applies it to untouched drafts)
-        renderFromTake = nil
+        tuneDrafts = [:]   // their voices and takes may exist only there
+        bookStyles = [:]
+        customStyles = [:]
+        styleEdit = nil
+        jobsLoaded = false
+        failedReads = [:]
+        prefsFailed = false
+        takesToRetry = []
+        jobsToRetry = false
+        paletteToRetry = false
+        voicesToRetry = false
+        deletedJobs = []
+        takesRetryTask?.cancel()
+        takesRetryTask = nil
         renderSelections = [:]
         renderPages = [:]
         renderChoosing = []
+        startingRenders = []
+        chapterSearches = [:]
+        openQueueSettings = []
 
         jobs = [:]
         queue = nil
@@ -514,11 +553,15 @@ public final class AppState {
     func handle(_ update: StreamUpdate) {
         switch update {
         case .connection(let state):
+            if case .unreachable = connection, state.isReachable {
+                failedReads = [:]
+                prefsFailed = false
+            }
             connection = state
             if case .unreachable = state {
                 status = nil
                 statusGPU.update(nil)
-                loadedStudioData = false  // reload books and jobs once it is back
+                forgetStudioData()        // reload books and jobs once it is back
             }
             if isOffline, !offlineShown {
                 enterOffline()            // a remote app without its Studio: the stored books
@@ -534,16 +577,25 @@ public final class AppState {
         case .event(.status(let s)):
             if case .unreachable = connection { handle(.connection(.polling)) }   // it answered
             if !isOffline { downloads?.retryStalled() }   // the stream may stay up while one download request failed
-            if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { loadedStudioData = false }  // restarted
+            if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { forgetStudioData() }  // restarted
             status = s
             statusGPU.update(s.gpuPercent)
             if let job = s.job { merge(job) }
-            if !s.isLegacy && !loadedStudioData && studioDataTask == nil && !isOffline {
-                // Retried on every status until it succeeds (the service may still be starting).
+            retryTakes()
+            let retries = jobsToRetry || prefs == nil || paletteToRetry || voicesToRetry
+            if !s.isLegacy && (!loadedStudioData || retries) && studioDataTask == nil && !isOffline {
+                // Retried on every status until it succeeds (the service may still be starting). With the library
+                // read, only what is missing is asked for again.
                 studioDataTask = Task {
-                    let loaded = await loadStudioData()
+                    let losses = studioDataLosses
+                    if loadedStudioData {
+                        if jobsToRetry || prefs == nil { await loadJobsAndPrefs() }
+                        if paletteToRetry { await loadPalette() }
+                        if voicesToRetry { await loadVoices() }
+                    } else if await loadStudioData(), losses == studioDataLosses, !Task.isCancelled {
+                        loadedStudioData = true   // a connection lost on the way may have cost the palette or the voices
+                    }
                     guard !Task.isCancelled else { return }   // `adopt` moved on to another service
-                    loadedStudioData = loaded
                     studioDataTask = nil
                 }
             }
@@ -552,7 +604,14 @@ public final class AppState {
         }
     }
 
+    /// Everything is read again with the next status, whatever a load under way brings.
+    private func forgetStudioData() {
+        loadedStudioData = false
+        studioDataLosses += 1
+    }
+
     public func merge(_ job: JobSummary) {
+        guard !deletedJobs.contains(job.id) else { return }
         let previous = jobs[job.id]
         jobs[job.id] = job
         if status?.job?.id == job.id { status?.job = job }
@@ -599,36 +658,82 @@ public final class AppState {
     }
 
     /// Books, palette, voices, Studio settings and jobs (once the Studio API answers). Returns
-    /// whether the library loaded.
+    /// whether the library loaded (otherwise the next status reads it all again).
     @discardableResult
     public func loadStudioData() async -> Bool {
         let generation = connectionGeneration
         async let booksTask: Bool = refreshBooks()
-        async let paletteTask = try? client.palette()
-        async let voicesTask = try? client.voices()
-        async let prefsTask = try? client.prefs()
-        async let jobsTask = try? client.jobs()
+        async let paletteTask: Void = loadPalette()
+        async let voicesTask: Void = loadVoices()
+        async let jobsTask: Void = loadJobsAndPrefs()
         let loaded = await booksTask
-        let (paletteRead, voicesRead, prefsRead, jobsRead) = await (paletteTask, voicesTask, prefsTask, jobsTask)
+        _ = await (paletteTask, voicesTask, jobsTask)
         // Another service now (`adopt`): answers from the old one are dropped.
         guard generation == connectionGeneration else { return false }
-        if let p = paletteRead { palette = p }
-        if let v = voicesRead { voices = v }
-        if let p = prefsRead {
-            prefs = p
-            if draft.voice != p.defaultVoice && draft == .defaults() {
-                draft.voice = p.defaultVoice
-                renderDraft.voice = p.defaultVoice
-            }
-        }
-        // The list wins over what was kept from before a reconnect (jobs may have finished, been
-        // cancelled or re-saved while the app wasn't listening).
-        for job in jobsRead ?? [] { jobs[job.id] = job }
         await refreshQueue()
         guard generation == connectionGeneration else { return false }
         settleLanding()
         if loaded { awaitingLanding = false }
         return loaded
+    }
+
+    private func loadPalette() async {
+        guard let retry = await read({ try await $0.palette() }, store: { palette = $0 }) else { return }
+        paletteToRetry = retry
+    }
+
+    private func loadVoices() async {
+        guard let retry = await read({ try await $0.voices() }, store: { voices = $0 }) else { return }
+        voicesToRetry = retry
+    }
+
+    /// Whether what couldn't be read is to be read again with the next status, without a word: not from a service that
+    /// doesn't have it (404). nil: its answer no longer counts.
+    private func read<T>(_ request: (APIClient) async throws -> T, store: (T) -> Void) async -> Bool? {
+        do {
+            store(try await fromService(request))
+            return false
+        } catch is CancellationError {
+            return nil
+        } catch APIClientError.http(404, _) {
+            return false
+        } catch {
+            return Task.isCancelled ? nil : true
+        }
+    }
+
+    /// The jobs and the Studio settings, stored as soon as they arrive (the library takes longer): a book's style
+    /// is worked out from them. The settings go in first, so the default voice is there when the jobs count as read.
+    private func loadJobsAndPrefs() async {
+        let generation = connectionGeneration
+        async let prefsTask = try? client.prefs()
+        async let jobsTask = client.jobs()
+        let prefsRead = await prefsTask
+        guard generation == connectionGeneration else { return }
+        if let p = prefsRead { prefs = p }
+        if !Task.isCancelled { prefsFailed = prefs == nil }
+        do {
+            let list = try await jobsTask
+            guard generation == connectionGeneration else { return }
+            // The list wins over what was kept from before a reconnect (jobs may have finished, been
+            // cancelled or re-saved while the app wasn't listening).
+            for job in list where !deletedJobs.contains(job.id) { jobs[job.id] = job }
+            jobsLoaded = true
+            failedReads[.jobs] = nil
+            jobsToRetry = false
+        } catch {
+            guard generation == connectionGeneration, !Task.isCancelled else { return }
+            jobsToRetry = true
+            reportRead(error, of: .jobs)
+        }
+    }
+
+    /// A read that goes on being retried says what is wrong once, and again when it is something else. An unreachable
+    /// service is always passed on.
+    private func reportRead(_ error: any Error, of read: StyleRead) {
+        let why = message(error)
+        let isNew = failedReads.updateValue(why, forKey: read) != why
+        if case APIClientError.unreachable? = error as? APIClientError { report(error) } else if isNew { report(error) }
     }
 
     public func refreshStatus() async {
@@ -768,7 +873,11 @@ public final class AppState {
         if opensAtPlaying { opensAtPlaying = false } else { openLandingPage() }
     }
 
-    public func studioClosed() { studioIsOpen = false }
+    public func studioClosed() {
+        studioIsOpen = false
+        openQueueSettings = []
+        styleEdit = nil
+    }
 
     /// The menu bar panel's now-playing row: the Studio at what is playing. `openWindow` brings the window up.
     public func showPlayingInStudio(_ openWindow: () -> Void) async {
@@ -1159,14 +1268,20 @@ public final class AppState {
         covers[bookID] = image
     }
 
+    /// A sheet or a question is open over the Studio's pages: what ends on its own meanwhile leaves the page behind it as it is.
+    private var showsSheet: Bool {
+        styleEdit != nil || queueSheetBookIDs != nil || tagSheet != nil || browsing != nil || deletingBookIDs != nil
+    }
+
+    /// Imports a book and shows it, unless a sheet is open.
     public func importBook(at url: URL) async {
         let ext = url.pathExtension.lowercased()
         guard ext == "epub" || ext == "pdf" else {
             alert = "Only EPUB and PDF files can be imported."
             return
         }
-        importing = true
-        defer { importing = false }
+        runningImports += 1
+        defer { runningImports -= 1 }
         let generation = connectionGeneration
         do {
             // From another Mac the Studio can't read this Mac's files: the book is sent instead.
@@ -1174,11 +1289,17 @@ public final class AppState {
             guard generation == connectionGeneration else { return }   // another service now
             replace(book)
             if book.hasCover { await loadCover(bookID: book.id) }
-            guard generation == connectionGeneration else { return }
+            guard generation == connectionGeneration, !showsSheet else { return }
             await open(bookID: book.id, tab: .chapters)
         } catch {
             report(error)
         }
+    }
+
+    /// Imports books one after another, into the Studio they were chosen for.
+    func importBooks(at urls: [URL]) async {
+        let generation = connectionGeneration
+        for url in urls where generation == connectionGeneration { await importBook(at: url) }
     }
 
     public func deleteBook(_ id: String) async {
@@ -1191,6 +1312,19 @@ public final class AppState {
             books.removeAll { $0.id == id }
             takes[id] = nil
             renderSelections[id] = nil
+            renderChoosing.remove(id)
+            renderPages[id] = nil
+            chapterSearches[id] = nil
+            tuneDrafts[id] = nil
+            bookStyles[id] = nil
+            customStyles[id] = nil
+            if styleEdit?.bookID == id { styleEdit = nil }
+            failedReads[.takes(id)] = nil
+            takesToRetry.remove(id)
+            deletedJobs.formUnion(jobs.values.filter { $0.bookId == id }.map(\.id))
+            deletedJobs.formUnion(queue?.jobs.filter { $0.job.bookId == id }.map(\.id) ?? [])
+            // A book's id is its file's hash: its renders must not give the same file its old style back.
+            jobs = jobs.filter { $0.value.bookId != id }
             readerMemory.forget(bookID: id)
             readerPlaces[id] = nil
             librarySelection.remove(id)
@@ -1204,9 +1338,10 @@ public final class AppState {
         }
     }
 
-    /// Deletes books one after another (after you confirmed).
+    /// Deletes books one after another (after you confirmed). Another Studio connected meanwhile may have the same files.
     public func deleteBooks(_ ids: [String]) async {
-        for id in ids { await deleteBook(id) }
+        let generation = connectionGeneration
+        for id in ids where generation == connectionGeneration { await deleteBook(id) }
     }
 
     /// "Add to Render Queue…" for these books: loads their takes (for the style) and shows the sheet.
@@ -1214,7 +1349,8 @@ public final class AppState {
         guard !bookIDs.isEmpty else { return }
         queueSheetBookIDs = bookIDs
         guard !isPreview else { return }
-        Task { for id in bookIDs where takes[id] == nil { await loadTakes(bookID: id) } }
+        let generation = connectionGeneration
+        Task { for id in bookIDs where generation == connectionGeneration && takes[id] == nil { await loadTakes(bookID: id) } }
     }
 
     /// "Delete…" for these books: shows the confirmation.
@@ -1277,14 +1413,33 @@ public final class AppState {
         do {
             let list = try await fromService { try await $0.takes(bookID: bookID) }.sorted { $0.number > $1.number }
             takes[bookID] = list
+            failedReads[.takes(bookID)] = nil
+            takesToRetry.remove(bookID)
             if bookID == selectedBookID {
                 if selectedTakeID == nil { selectedTakeID = list.first { $0.isPlayable }?.id }
                 for id in [comparison.a, comparison.b].compactMap({ $0 }) where !list.contains(where: { $0.id == id }) {
                     comparison.remove(id)
                 }
             }
+        } catch is CancellationError {
         } catch {
-            report(error)
+            guard !Task.isCancelled else { return }
+            takesToRetry.insert(bookID)
+            reportRead(error, of: .takes(bookID))
+        }
+    }
+
+    /// With each status: takes that failed to read are read again, and so are the open book's if nothing has
+    /// asked for them.
+    private func retryTakes() {
+        guard takesRetryTask == nil, !isOffline else { return }
+        var ids = takesToRetry
+        if page == .book, let id = selectedBookID { ids.insert(id) }
+        ids = ids.filter { takes[$0] == nil && book(id: $0) != nil }
+        guard !ids.isEmpty else { return }
+        takesRetryTask = Task {
+            for id in ids.sorted() where !Task.isCancelled { await loadTakes(bookID: id) }
+            if !Task.isCancelled { takesRetryTask = nil }
         }
     }
 
@@ -1310,9 +1465,10 @@ public final class AppState {
     }
 
     public func generateTake() async {
-        guard let bookID = selectedBookID, let passage = passages[bookID] else { return }
+        guard let bookID = selectedBookID, let passage = passages[bookID], tuneDraftIsKnown(bookID) else { return }
+        let settings = tuneDraft(bookID)
+        guard hasVoice(settings) else { return }
         do {
-            let settings = draft
             merge(try await fromService { try await $0.createTake(bookID: bookID, passage: passage, settings: settings) })
         } catch {
             report(error)
@@ -1352,7 +1508,6 @@ public final class AppState {
         }
         takes[take.bookId]?.removeAll { $0.id == take.id }
         comparison.remove(take.id)
-        if renderFromTake == take.id { renderFromTake = nil }
         if pendingPlayback?.item == .take(take.id) { supersedePlayback() }
         if player.takeID == take.id { unloadPlayer() }
         if selectedTakeID == take.id { selectedTakeID = nil }
@@ -1422,25 +1577,122 @@ public final class AppState {
         }
     }
 
-    /// Loads a take's settings into the inspector (for the next take).
+    /// Loads a take's settings into the inspector (for its book's next take).
     public func adoptSettings(of take: Take) {
-        draft = take.settings
+        tuneDrafts[take.bookId] = take.settings
     }
 
-    /// "Render the book with …": Render's style from this take (its settings also prefill Custom).
+    /// "Render the book with …": the book's style is this take.
     public func useForWholeBook(_ take: Take) {
-        renderDraft = take.settings
-        renderFromTake = take.id
-        renderStyle = .fromTake
+        setBookStyle(BookStyle(source: .take(id: take.id), settings: take.settings), bookID: take.bookId)
         setRenderPage(.setup, bookID: take.bookId)
         tab = .render
     }
 
+    // MARK: - Styles
+
+    /// The book's style: what you chose, else worked out from what is loaded now. A chosen take that is gone counts
+    /// as nothing chosen.
+    public func bookStyle(_ bookID: String) -> BookStyle { bookStyle(bookID, initial: initialStyle(bookID)) }
+
+    private func bookStyle(_ bookID: String, initial: BookStyle) -> BookStyle {
+        guard let style = bookStyles[bookID] else { return initial }
+        if case .take(let id) = style.source, !takes(for: bookID).contains(where: { $0.id == id && $0.isPlayable }) {
+            return initial
+        }
+        return style
+    }
+
+    /// The style can be trusted: you chose it, or what it is worked out from has been read. Until then nothing
+    /// renders in it and its controls are off.
+    public func styleIsKnown(_ bookID: String) -> Bool {
+        let initial = initialStyle(bookID)
+        return isKnown(bookID, style: bookStyle(bookID, initial: initial), initial: initial)
+    }
+
+    /// The same for Tune's next take.
+    public func tuneDraftIsKnown(_ bookID: String) -> Bool {
+        tuneDrafts[bookID] != nil || initialIsKnown(bookID, initialStyle(bookID))
+    }
+
+    private func isKnown(_ bookID: String, style: BookStyle, initial: BookStyle) -> Bool {
+        bookStyles[bookID] == style || initialIsKnown(bookID, initial)
+    }
+
+    /// The jobs have been read, and a render of the book has settings or its takes have been read too. The default
+    /// style also needs the Studio's settings (its voice). Reads that fail leave it unknown: nothing is guessed.
+    private func initialIsKnown(_ bookID: String, _ initial: BookStyle) -> Bool {
+        guard jobsLoaded else { return false }
+        if case .lastRender = initial.source { return true }
+        return takes[bookID] != nil && (initial.source != .standard || prefs != nil)
+    }
+
+    /// All there is to a book's style, for a page that shows it.
+    public func styleState(_ bookID: String) -> BookStyleState {
+        let initial = initialStyle(bookID)
+        let style = bookStyle(bookID, initial: initial)
+        return BookStyleState(bookID: bookID, style: style, takes: takes(for: bookID),
+                              isKnown: isKnown(bookID, style: style, initial: initial),
+                              custom: BookStyle.customSettings(kept: customStyles[bookID], initial: initial, current: style),
+                              kept: customStyles[bookID], failure: styleFailure(bookID))
+    }
+
+    /// Your own settings are also what Custom comes back to once the style is a take's.
+    public func setBookStyle(_ style: BookStyle, bookID: String) {
+        bookStyles[bookID] = style
+        if style.source == .custom { customStyles[bookID] = style.settings }
+    }
+
+    /// What the style editor hands back. What was set under Custom is kept also when a take is used after it.
+    func use(_ draft: StyleDraft, bookID: String) {
+        if let typed = draft.typed { customStyles[bookID] = typed }
+        if let new = draft.result(takes: takes(for: bookID)) { setBookStyle(new, bookID: bookID) }
+    }
+
+    /// Something an unknown style waits for couldn't be read.
+    func styleFailure(_ bookID: String) -> StyleFailure? {
+        if prefs == nil && prefsFailed { return .settings }
+        return failedReads[.jobs] ?? failedReads[.takes(bookID)] == nil ? nil : .style
+    }
+
+    /// The Studio's default style, for you to choose instead of waiting for the book's. It needs the settings' voice.
+    var defaultStyle: BookStyle? {
+        prefs.map { BookStyle(source: .standard, settings: .defaults(voice: $0.defaultVoice)) }
+    }
+
+    /// The default style for the book's renders.
+    func useDefaultStyle(_ bookID: String) {
+        guard let style = defaultStyle, !styleIsKnown(bookID) else { return }
+        setBookStyle(style, bookID: bookID)
+    }
+
+    /// The default style for the book's next take in Tune.
+    func useDefaultTuneDraft(_ bookID: String) {
+        guard let style = defaultStyle, !tuneDraftIsKnown(bookID) else { return }
+        tuneDrafts[bookID] = style.settings
+    }
+
+    /// The service refuses a voice it doesn't have.
+    private func hasVoice(_ settings: StyleSettings) -> Bool { StyleText.missingVoice(settings.voice, in: voices) == nil }
+
+    /// The style of the book's next take in Tune.
+    public func tuneDraft(_ bookID: String) -> StyleSettings { tuneDrafts[bookID] ?? initialStyle(bookID).settings }
+
+    public func setTuneDraft(_ settings: StyleSettings, bookID: String) {
+        guard settings != tuneDraft(bookID) else { return }
+        tuneDrafts[bookID] = settings
+    }
+
+    private func initialStyle(_ bookID: String) -> BookStyle {
+        .initial(bookID: bookID, jobs: Array(jobs.values), takes: takes(for: bookID), prefs: prefs)
+    }
+
     // MARK: - Playback
 
-    public func play(take: Take, at seconds: Double = 0, autoplay: Bool = true) async {
+    /// `selects`: the take is also the one Tune shows, with its passage; not where one only listens (Render, Add to Queue).
+    public func play(take: Take, at seconds: Double = 0, autoplay: Bool = true, selects: Bool = true) async {
         guard let path = take.audioUrl else { return }
-        selectTake(take)
+        if selects { selectTake(take) }
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
         if isPreview {
@@ -1543,6 +1795,7 @@ public final class AppState {
 
     /// The render whose progress the Render tab shows (nil: the setup page).
     public func renderProgressJob(bookID: String) -> JobSummary? {
+        guard styleEdit?.bookID != bookID else { return nil }   // the setup page has the style editor open
         switch renderPage(bookID: bookID) {
         case .automatic:
             guard let job = renderJob(bookID: bookID), job.status.isActive else { return nil }
@@ -1555,36 +1808,21 @@ public final class AppState {
         }
     }
 
-    /// The take Render's "From a take" uses: the one you chose, else the first choice (favorites
-    /// first, then newest).
-    public func renderTake(bookID: String) -> Take? {
-        let choices = RenderPlan.takeChoices(takes(for: bookID))
-        return choices.first { $0.id == renderFromTake } ?? choices.first
-    }
-
-    /// The style a render would use (nil: "From a take" without a take).
-    public func renderSettings(bookID: String) -> StyleSettings? {
-        renderStyle == .fromTake ? renderTake(bookID: bookID)?.settings : renderDraft
-    }
-
-    /// Starts (or queues) a render of the chosen sections, sending them explicitly.
+    /// Starts (or queues) a render of the chosen sections in the book's style, sending them explicitly.
     public func startRender(book: Book) async {
         let sections = renderSelection(for: book).ordered
-        guard !sections.isEmpty else { return }
+        let style = bookStyle(book.id)
+        guard !sections.isEmpty, styleIsKnown(book.id), hasVoice(style.settings), !startingRenders.contains(book.id) else { return }
+        startingRenders.insert(book.id)
+        defer { startingRenders.remove(book.id) }   // once its chapters are known to be in a render
+        let r = style.request(bookID: book.id, sections: sections)
         do {
-            let job: JobSummary
-            switch renderStyle {
-            case .fromTake:
-                guard let take = renderTake(bookID: book.id) else { return }
-                job = try await fromService { try await $0.startRender(bookID: book.id, settings: nil, sections: sections, fromTake: take.id) }
-            case .custom:
-                let settings = renderDraft
-                job = try await fromService { try await $0.startRender(bookID: book.id, settings: settings, sections: sections, fromTake: nil) }
-            }
+            let job = try await fromService { try await $0.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake) }
             merge(job)
             renderSelections[book.id] = nil  // the next setup offers what is still not rendered
             renderChoosing.remove(book.id)
-            setRenderPage(.automatic, bookID: book.id)
+            // The page shows the render just added, also behind another one of the same book.
+            setRenderPage(renderJob(bookID: book.id)?.id == job.id ? .automatic : .progress(jobID: job.id), bookID: book.id)
             await reloadBook(id: book.id)  // its sections now show as queued
             await refreshQueue()
         } catch {
@@ -1592,15 +1830,17 @@ public final class AppState {
         }
     }
 
-    /// Queues one render per request (Add to Render Queue), each with its sections spelled out.
-    /// Returns how many were queued.
+    /// Queues one render per request (Add to Render Queue), each with its sections spelled out; none of them on another
+    /// Studio connected meanwhile. Returns how many were queued.
     @discardableResult
     public func queueRenders(_ requests: [RenderRequest]) async -> Int {
+        let generation = connectionGeneration
         var queued = 0
-        for r in requests where !r.sections.isEmpty {
+        for r in requests where generation == connectionGeneration && !r.sections.isEmpty {
             do {
                 merge(try await fromService { try await $0.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake) })
                 renderSelections[r.bookID] = nil
+                renderChoosing.remove(r.bookID)
                 queued += 1
                 await reloadBook(id: r.bookID)
             } catch {
@@ -1639,8 +1879,12 @@ public final class AppState {
             let fresh = try await fromService { try await $0.queue() }
             queue = fresh
             queueSupported = true
-            // Jobs the stream hasn't told us about yet (the stream stays the newer source for the rest).
-            for entry in fresh.jobs where jobs[entry.id] == nil { jobs[entry.id] = entry.job }
+            // Jobs the stream hasn't told us about yet (the stream stays the newer source for the rest, but for the take's
+            // name: a take renamed or deleted says nothing of the renders from it on an older service).
+            for entry in fresh.jobs where !deletedJobs.contains(entry.id) {
+                guard let known = jobs[entry.id] else { jobs[entry.id] = entry.job; continue }
+                if known.fromTake != entry.job.fromTake { jobs[entry.id]?.fromTake = entry.job.fromTake }
+            }
         } catch APIClientError.http(404, _) {
             queueSupported = false
             queue = nil

@@ -1,14 +1,17 @@
 import AppKit
 import SwiftUI
 
-/// Render: choose the sections and the style, see what will happen, start; then the long job's
-/// progress (approved mockup, screen 3). While a render runs the tab shows its progress; the
-/// setup page stays one click away (another render queues behind it).
-struct RenderView: View {
+/// Render: choose the chapters, hear how it will sound, press the button; then the long job's progress. While a render
+/// runs the tab shows its progress; the setup page stays one click away (another render queues behind it).
+public struct RenderView: View {
     @Environment(AppState.self) private var state
     var book: Book
 
-    var body: some View {
+    public init(book: Book) {
+        self.book = book
+    }
+
+    public var body: some View {
         VStack(spacing: 0) {
             if let job = state.renderProgressJob(bookID: book.id) {
                 RenderProgress(book: book, job: job) { state.setRenderPage(.setup, bookID: book.id) }
@@ -21,6 +24,11 @@ struct RenderView: View {
 
 // MARK: - Setup
 
+/// How wide the right column is: a small window's chapters need the room more.
+enum RenderColumns {
+    static func side(in width: CGFloat) -> CGFloat { width < 900 ? 292 : 340 }
+}
+
 private struct RenderSetup: View {
     @Environment(AppState.self) private var state
     var book: Book
@@ -31,13 +39,12 @@ private struct RenderSetup: View {
                 LastRenderBanner(job: job) { state.setRenderPage(.progress(jobID: job.id), bookID: book.id) }
                 Divider()
             }
-            HStack(spacing: 0) {
-                ChapterPicker(book: book)
-                    .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
-                Divider()
-                RenderStylePanel(book: book)
-                    .frame(width: 350)
-                    .frame(maxHeight: .infinity)
+            GeometryReader { page in
+                HStack(spacing: 0) {
+                    ChapterPicker(book: book).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Divider()
+                    RenderStylePanel(book: book).frame(width: RenderColumns.side(in: page.size.width))
+                }
             }
         }
     }
@@ -54,11 +61,11 @@ private struct LastRenderBanner: View {
             Text(text).lineLimit(1)
             Spacer()
             Button(job.status.isActive ? "Show Progress" : "Show Details", action: show)
-                .controlSize(.small)
+                .buttonStyle(SecondaryActionStyle())
         }
         .font(.system(size: 12))
         .padding(.horizontal, 18)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .background(color.opacity(0.08))
     }
 
@@ -98,194 +105,70 @@ private struct LastRenderBanner: View {
 
 // MARK: - Style and summary
 
+/// The right column: how it will sound, the details for who wants them, and at the bottom what the button will do.
 private struct RenderStylePanel: View {
     @Environment(AppState.self) private var state
     var book: Book
 
     var body: some View {
         @Bindable var state = state
+        let style = state.styleState(book.id)
+        let settings = style.style.settings
+        let plan = RenderPlan(book: book, selection: state.renderSelection(for: book), settings: settings,
+                              enrich: settings.usesLLM(palette: state.palette))
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Style").font(.system(size: 15, weight: .semibold))
-                    Picker("Style", selection: $state.renderStyle) {
-                        ForEach(RenderStyleChoice.allCases) { Text($0.rawValue).tag($0) }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("How it will sound").font(.system(size: 15, weight: .semibold))
+                    if style.isKnown {
+                        StyleCard(style: style) { state.styleEdit = StyleEdit(bookID: book.id) }
+                    } else {
+                        UnknownStyleLine(failure: style.failure) { state.useDefaultStyle(book.id) }.styleCardSurface()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    switch state.renderStyle {
-                    case .fromTake: TakeStyleChooser(book: book)
-                    case .custom:
-                        StyleControls(settings: $state.renderDraft, voices: state.voices, palette: state.palette,
-                                      advancedExpanded: $state.renderAdvancedExpanded)
-                    }
+                    DisclosureRow("Details", isOpen: $state.renderDetailsExpanded).padding(.top, 2)
+                    if state.renderDetailsExpanded { RenderDetails(book: book, plan: plan, isKnown: style.isKnown) }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
-            RenderSummary(book: book).padding(16)
+            RenderSummary(book: book, plan: plan, style: style) {
+                state.styleEdit = StyleEdit(bookID: book.id, choosingVoice: true)
+            }
         }
     }
 }
 
-/// A take's settings, read-only, with the take picker (favorites first).
-private struct TakeStyleChooser: View {
+/// Where the time goes, the rest of the style, and the folder.
+private struct RenderDetails: View {
     @Environment(AppState.self) private var state
     var book: Book
-    @State private var detailsExpanded = false
+    var plan: RenderPlan
+    var isKnown: Bool
 
     var body: some View {
-        let choices = RenderPlan.takeChoices(state.takes(for: book.id))
-        if let take = state.renderTake(bookID: book.id) {
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("Take", selection: Binding(get: { take.id }, set: { state.renderFromTake = $0 })) {
-                    ForEach(choices) { t in
-                        Text("\(t.favorite ? "★ " : "")\(t.displayName) · \(t.styleLine) · \(t.passage.title)").tag(t.id)
-                    }
+        let advanced = plan.settings.advanced
+        VStack(alignment: .leading, spacing: 9) {
+            if isKnown {
+                if !plan.isEmpty {
+                    if plan.enrich { row("Adding cues", "About \(Format.duration(plan.enrichS))") }
+                    row("Reading aloud", "About \(Format.duration(plan.narrateS(secondsPerWord: state.liveQueue.secondsPerWord)))")
                 }
-                .labelsHidden()
-                VStack(alignment: .leading, spacing: 7) {
-                    setting("Voice", state.voiceName(take.settings.voice))
-                    setting("Expressiveness", take.styleLine)
-                    setting("Direction", take.settings.direction.isEmpty ? "None" : "“\(take.settings.direction)”")
-                    DisclosureGroup(isExpanded: $detailsExpanded) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            setting("Pauses", String(format: "paragraph %.2f s · sentence %.2f s",
-                                                     take.settings.advanced.paragraphPauseS, take.settings.advanced.sentencePauseS))
-                            setting("Chapter titles", take.settings.advanced.readTitles ? "Read aloud" : "Not read")
-                            setting("Cue types", cueTypes(take.settings.advanced.allowedKinds))
-                            setting("Tuned on", "\(take.passage.title) · \(take.passage.rangeText)")
-                        }
-                        .padding(.top, 5)
-                    } label: {
-                        Text("Details").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.05)))
-                Button("Edit a Copy as Custom") {
-                    state.renderDraft = take.settings
-                    state.renderStyle = .custom
-                }
-                .controlSize(.small)
-                .help("Start from this take's settings and change them")
+                row("Pauses", StyleText.pauses(advanced))
+                row("Chapter titles", StyleText.titles(advanced))
+                row("Cue types", StyleText.cueTypes(advanced, isPlain: plan.settings.expressiveness <= 0,
+                                                    choices: state.palette?.cueTypeChoices ?? CueTypeChoice.timingDefaults))
             }
-        } else {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("No finished takes yet. Make one in Tune and compare a few, or choose Custom.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Go to Tune") { state.tab = .tune }.controlSize(.small)
-            }
+            row("Folder", outputFolder(book: book, prefs: state.prefs))
         }
-    }
-
-    private func setting(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true).lineLimit(4)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func cueTypes(_ kinds: [String]?) -> String {
-        guard let kinds else { return "All the level allows" }
-        let names = ["line": "tone lines", "point": "pauses", "span": "pace"]
-        let list = kinds.compactMap { names[$0] }
-        return list.isEmpty ? "None" : list.joined(separator: ", ").capitalizedFirst
-    }
-}
-
-/// Chapters, words, audio, a rough time, the output folder, what gets replaced; Start.
-private struct RenderSummary: View {
-    @Environment(AppState.self) private var state
-    var book: Book
-
-    var body: some View {
-        let settings = state.renderSettings(bookID: book.id)
-        let plan = RenderPlan(book: book, selection: state.renderSelection(for: book), settings: settings ?? .defaults(),
-                              enrich: cuesAllowed(settings))
-        let queue = state.liveQueue
-        let placement = QueuePlacement.estimate(queue: queue, words: plan.words, extraS: plan.enrichS,
-                                                now: state.now.timeIntervalSince1970)
-        let queued = !queue.jobs.isEmpty
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 5) {
-                row("Chapters", plan.isEmpty ? "None chosen" : "\(plan.sections.count) of \(book.sections.count)")
-                row("Audio", "≈ \(Format.duration(plan.audioS))")
-                row("Time", "≈ \(Format.duration(plan.renderS(secondsPerWord: queue.secondsPerWord)))")
-                    .help(plan.enrich ? "LLM ≈ \(Format.duration(plan.enrichS)) + Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))); pauses while you read in Zotero"
-                                      : "Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))) (no cues at this level)")
-                row("Output", outputFolder(book: book, prefs: state.prefs))
-            }
-            .font(.system(size: 12))
-            if !plan.replaced.isEmpty {
-                Label(replacedText(plan.replaced, attention: plan.attention.filter { $0.rendered != nil }.count),
-                      systemImage: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Tint.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !plan.isEmpty {
-                Label(placement.text(now: state.now), systemImage: queued ? "list.number" : "clock")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(placement.held ? AnyShapeStyle(Tint.orange) : AnyShapeStyle(.secondary))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Button {
-                Task { await state.startRender(book: book) }
-            } label: {
-                Text(startTitle(plan, queued: queued))
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .foregroundStyle(.white)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tint.blue))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canStart(plan, settings))
-            .opacity(canStart(plan, settings) ? 1 : 0.45)
-            .help(queued ? "Joins the end of the render queue (reorder it on the Rendering page)" : "Sends exactly the selected sections")
-            Text(queued ? "Joins the queue; reorder it on the Rendering page." : "Runs in the background. Zotero always goes first.")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private func cuesAllowed(_ settings: StyleSettings?) -> Bool {
-        guard let settings else { return false }
-        return state.palette.map { p -> Bool in
-            let a = p.allowed(at: settings.level)
-            return a.line || !a.point.isEmpty || !a.span.isEmpty
-        } ?? (settings.level != .monotone)
-    }
-
-    private func canStart(_ plan: RenderPlan, _ settings: StyleSettings?) -> Bool {
-        !plan.isEmpty && settings != nil && state.serviceUp
-    }
-
-    /// "Render Now" when the queue is empty, "Add to Queue" otherwise.
-    private func startTitle(_ plan: RenderPlan, queued: Bool) -> String {
-        guard !plan.isEmpty else { return "Choose Chapters to Render" }
-        return queued ? "Add to Queue" : "Render Now"
-    }
-
-    private func replacedText(_ sections: [BookSection], attention: Int) -> String {
-        let names = sections.prefix(3).map { $0.number == "—" ? $0.title : "\($0.number) · \($0.title)" }
-        let more = sections.count > 3 ? " and \(sections.count - 3) more" : ""
-        let why = attention > 0 ? " (\(attention) need\(attention == 1 ? "s" : "") attention)" : ""
-        return "Replaces \(sections.count) rendered chapter\(sections.count == 1 ? "" : "s")\(why): \(names.joined(separator: ", "))\(more)"
     }
 
     private func row(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).foregroundStyle(.secondary)
-            Spacer(minLength: 12)
-            Text(value).multilineTextAlignment(.trailing).lineLimit(2).truncationMode(.middle)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.system(size: 11.5)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -309,11 +192,20 @@ private struct RenderProgress: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(summaryLine)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
+            VStack(alignment: .leading, spacing: 8) {
+                StyleStrip(job: job)
+                if !summaryLine.isEmpty { Text(summaryLine).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            if job.status == .queued {
+                let queue = state.liveQueue
+                Label(RenderSentence.waiting(queue.jobs.first { $0.id == job.id }, held: queue.held, now: state.now),
+                      systemImage: queue.held ? "pause.circle.fill" : "clock")
+                    .font(.system(size: 13))
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+            }
             if job.status == .paused || job.status == .waiting || job.status == .failed {
                 Label(job.status == .failed ? (job.message ?? "The render failed.") : PauseText.describe(job),
                       systemImage: job.status == .failed ? "exclamationmark.triangle.fill" : "pause.circle.fill")
@@ -327,7 +219,7 @@ private struct RenderProgress: View {
                 .padding(.top, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    ChapterGrid(book: book, job: job)
+                    JobChapterGrid(bookID: book.id, chapters: chapters)
                     if !job.events.isEmpty { EventLog(events: job.events) }
                 }
                 .padding(.horizontal, 18)
@@ -344,13 +236,17 @@ private struct RenderProgress: View {
         }
     }
 
+    /// The job's own, or before it has any (it finds them when it starts) the sections that say they are in it.
+    private var chapters: [ChapterProgress] {
+        if !job.chapters.isEmpty { return job.chapters }
+        return book.sections.filter { $0.renderState?.jobId == job.id }.map {
+            ChapterProgress(sectionId: $0.id, title: $0.label.isEmpty ? $0.title : "\($0.label). \($0.title)",
+                            status: .pending, progress: 0, durationS: nil)
+        }
+    }
+
     private var summaryLine: String {
         var parts: [String] = []
-        if let s = job.settings {
-            parts.append(state.voiceName(s.voice))
-            parts.append(ChapterStateText.style(s))
-            if !s.direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("your direction") }
-        }
         if let started = job.startedAt { parts.append("started \(Format.time(started))") }
         switch job.status {
         case .running, .waiting: parts.append("Mac kept awake")
@@ -358,16 +254,16 @@ private struct RenderProgress: View {
         case .cancelled: parts.append("cancelled")
         default: break
         }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: " · ").capitalizedFirst
     }
 
     private var footer: some View {
         HStack(spacing: 8) {
             if job.status.isActive {
                 if job.status == .paused {
-                    Button("▶ Resume") { Task { await state.resume(job) } }
+                    Button { Task { await state.resume(job) } } label: { Label("Resume", systemImage: "play.fill") }
                 } else {
-                    Button("❚❚ Pause") { Task { await state.pause(job) } }
+                    Button { Task { await state.pause(job) } } label: { Label("Pause", systemImage: "pause.fill") }
                 }
                 Button("Cancel") { confirmCancel = true }
                 Button("Set Up Another…", action: newRender)
@@ -379,17 +275,20 @@ private struct RenderProgress: View {
                 .help("Every render: the queue, GPU and history")
             Spacer()
             if state.controls.finderActions {
-                Button {
-                    revealOutput()
-                } label: {
-                    Label(outputFolder(book: book, prefs: state.prefs, job: job), systemImage: "arrow.right")
-                        .labelStyle(ArrowFirstLabelStyle())
+                let folder = outputFolder(book: book, prefs: state.prefs, job: job)
+                Button { revealOutput() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder")
+                        Text(folder).lineLimit(1).truncationMode(.middle)
+                    }
+                    .font(.system(size: 12))
                 }
-                .buttonStyle(.link)
+                .buttonStyle(DisclosureStyle(isWide: false))
                 .help("Show in Finder")
+                .accessibilityLabel("Show \(folder) in Finder")
             }
         }
-        .controlSize(.small)
+        .buttonStyle(SecondaryActionStyle())
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
     }
@@ -399,16 +298,6 @@ private struct RenderProgress: View {
         var url = URL(fileURLWithPath: path, isDirectory: true)
         while !FileManager.default.fileExists(atPath: url.path), url.path != "/" { url.deleteLastPathComponent() }
         NSWorkspace.shared.open(url)
-    }
-}
-
-private struct ArrowFirstLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) {
-            configuration.icon.imageScale(.small)
-            configuration.title.lineLimit(1).truncationMode(.middle)
-        }
-        .font(.system(size: 11.5))
     }
 }
 
@@ -468,72 +357,6 @@ private struct PhaseTiles: View {
     }
 }
 
-/// Two columns of chapters: ✓ finished (play), ◐ running (%), ○ pending.
-private struct ChapterGrid: View {
-    @Environment(AppState.self) private var state
-    var book: Book
-    var job: JobSummary
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], alignment: .leading, spacing: 4) {
-            ForEach(chapters) { chapter in row(chapter) }
-        }
-    }
-
-    /// The job's chapters, or the book's included sections before the job reports any.
-    private var chapters: [ChapterProgress] {
-        if !job.chapters.isEmpty { return job.chapters }
-        return book.includedSections.map {
-            ChapterProgress(sectionId: $0.id, title: $0.label.isEmpty ? $0.title : "\($0.label). \($0.title)",
-                            status: .pending, progress: 0, durationS: nil)
-        }
-    }
-
-    private func row(_ c: ChapterProgress) -> some View {
-        let playing = state.player.item == .chapter(bookID: book.id, sectionID: c.sectionId) && state.player.isPlaying
-        return HStack(spacing: 7) {
-            Group {
-                switch c.status {
-                case .done: Text("✓").foregroundStyle(Tint.green)
-                case .running: Text("◐").foregroundStyle(Tint.blue)
-                default: Text("○").foregroundStyle(.tertiary)
-                }
-            }
-            .frame(width: 16)
-            Text(c.listTitle).lineLimit(1).foregroundStyle(c.status == .pending ? .tertiary : .primary)
-            if c.failedUnits > 0 {
-                Label("\(c.failedUnits)", systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Tint.orange)
-                    .help((["\(c.failedUnits) paragraph\(c.failedUnits == 1 ? "" : "s") failed the speech check"]
-                           + ChapterStateText.issueLines(c.issues)).joined(separator: "\n"))
-            }
-            Spacer(minLength: 6)
-            switch c.status {
-            case .done:
-                Button {
-                    Task { await state.toggleChapter(bookID: book.id, sectionID: c.sectionId, title: c.title) }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(c.durationS.map(Format.clock) ?? "")
-                        Image(systemName: playing ? "pause.fill" : "play.fill").imageScale(.small)
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(playing ? "Pause" : "Play this chapter")
-            case .running:
-                Text(Format.percent(c.progress)).foregroundStyle(.secondary)
-            default:
-                Text("—").foregroundStyle(.tertiary)
-            }
-        }
-        .font(.system(size: 12))
-        .monospacedDigit()
-        .padding(.vertical, 3)
-    }
-}
-
 /// "10:12 PM  Paused 7 min: you were reading in Zotero"
 private struct EventLog: View {
     var events: [JobEvent]
@@ -565,6 +388,6 @@ private struct EventLog: View {
 #Preview("Render · setup") {
     let state = PreviewData.appState(tab: .render)
     state.setRenderPage(.setup, bookID: PreviewData.bookID)
-    state.renderStyle = .fromTake
+    if let take = PreviewData.takes.first(where: { $0.id == "t_0004" }) { state.useForWholeBook(take) }
     return RenderView(book: PreviewData.book).environment(state).frame(width: 1000, height: 640)
 }

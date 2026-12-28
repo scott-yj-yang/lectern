@@ -1,4 +1,5 @@
 import AppKit
+import Testing
 
 /// A window that is never on screen, and says it has the sheet and the windows over it that a test gives it: real ones
 /// would show and animate.
@@ -17,6 +18,17 @@ final class CoverableWindow: NSWindow {
         set { below = newValue }
     }
     override var isVisible: Bool { shows }
+
+    private let test = Test.current?.name
+    private let mayType = Typing.isMyTurn
+
+    /// Without its turn it would take the focus from another test, and that one would fail.
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        if !mayType, (responder as? NSTextField)?.isEditable == true {
+            Issue.record("\(test ?? "A test") has the focus in a text field: it needs `.typing`")
+        }
+        return super.makeFirstResponder(responder)
+    }
 
     /// Every view in it.
     var views: [NSView] {

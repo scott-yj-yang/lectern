@@ -49,6 +49,8 @@ actor StubServer {
     /// The requests recorded so far for `"METHOD /path"`.
     func calls(_ key: String) -> Int { requests.filter { Self.key(of: $0) == key }.count }
     func failAll(_ error: URLError) { failure = error }
+    /// The service is back after `failAll`.
+    func recover() { failure = nil }
 
     private static func key(of request: URLRequest) -> String { "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")" }
 

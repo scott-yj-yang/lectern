@@ -26,7 +26,10 @@
       "finished_at": null,
       "queue_pos": 1.0,
       "stats": {"narrate_s": 5647.0, "narrate_words": 24806},
-      "settings": {"voice": "drama3-narrator", "expressiveness": 55, "direction": "", "advanced": {}},
+      "settings": {"voice": "drama3-narrator", "expressiveness": 55,
+                   "direction": "Calm and unhurried, like a ranger telling a story by the fire. Let the excitement build.",
+                   "advanced": {"paragraph_pause_s": 0.75, "sentence_pause_s": 0.8, "read_titles": true, "allowed_kinds": null}},
+      "from_take": {"id": "t_ab12cd34_004", "name": "Warm, slower"},
       "take_id": null,
       "output": {"folder": "/Users/scottyang/Audiobooks/John Muir – The Yosemite", "m4b": null},
       "chapters": [
@@ -56,6 +59,8 @@
       "progress": 0.0,
       "created_at": 1796392920.0,
       "queue_pos": 2.0,
+      "settings": {"voice": "drama3-2008", "expressiveness": 35, "direction": "", "advanced": {"sentence_pause_s": 0.6}},
+      "from_take": null,
       "chapters": [
         {"section_id": "s03", "title": "Chapter 1. Through the Foothills with a Flock of Sheep", "status": "pending", "progress": 0.0, "duration_s": null},
         {"section_id": "s04", "title": "Chapter 2. In Camp on the North Fork of the Merced", "status": "pending", "progress": 0.0, "duration_s": null}
@@ -76,6 +81,8 @@
       "progress": 0.0,
       "created_at": 1796393400.0,
       "queue_pos": 3.0,
+      "settings": {"voice": "drama3-narrator"},
+      "from_take": null,
       "position": 3,
       "words": 0,
       "est_remaining_s": 5740.0,

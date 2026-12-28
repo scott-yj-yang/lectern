@@ -439,6 +439,10 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
     /// When `etaS` was computed (the time left is `etaS` minus the time since).
     public var etaAt: Double?
     public var stats: JobStats?
+    /// The take a render was started from (nil: from none, or an older service).
+    public var fromTake: JobTake?
+    /// What the job was not told of its style: `settings` has the defaults there.
+    public var unsaid: Set<StyleField>
 
     public init(id: String, kind: JobKind, bookId: String?, bookTitle: String?, author: String?, status: JobStatus,
                 pauseReason: PauseReason? = nil, message: String? = nil, phase: JobPhase?, phases: [String: PhaseProgress],
@@ -446,7 +450,7 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
                 audioTotalS: Double? = nil, createdAt: Double, startedAt: Double? = nil, finishedAt: Double? = nil,
                 settings: StyleSettings? = nil, takeId: String? = nil, output: OutputInfo? = nil,
                 chapters: [ChapterProgress] = [], events: [JobEvent] = [], queuePos: Double? = nil, etaAt: Double? = nil,
-                stats: JobStats? = nil) {
+                stats: JobStats? = nil, fromTake: JobTake? = nil, unsaid: Set<StyleField> = []) {
         self.id = id
         self.kind = kind
         self.bookId = bookId
@@ -473,6 +477,8 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         self.queuePos = queuePos
         self.etaAt = etaAt
         self.stats = stats
+        self.fromTake = fromTake
+        self.unsaid = unsaid
     }
 
     public init(from decoder: any Decoder) throws {
@@ -503,6 +509,10 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         queuePos = (try? c.decodeIfPresent(Double.self, forKey: .queuePos)) ?? nil
         etaAt = (try? c.decodeIfPresent(Double.self, forKey: .etaAt)) ?? nil
         stats = (try? c.decodeIfPresent(JobStats.self, forKey: .stats)) ?? nil
+        fromTake = (try? c.decodeIfPresent(JobTake.self, forKey: .fromTake)) ?? nil
+        // A job of ours that was encoded says it itself: its `settings` were written out whole.
+        unsaid = (try? c.decodeIfPresent(Set<StyleField>.self, forKey: .unsaid))
+            ?? (try? c.nestedContainer(keyedBy: StyleSettings.CodingKeys.self, forKey: .settings)).map(StyleField.unsaid) ?? []
     }
 
     /// Phases in pipeline order (extract, enrich, narrate, package), unknown names last.
@@ -532,13 +542,48 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// The take a render was started from, as it is called now: its name, or "Take 4". No name: it is gone.
+public struct JobTake: Codable, Sendable, Equatable {
+    public var id: String
+    public var name: String?
+
+    public init(id: String, name: String?) {
+        self.id = id
+        self.name = name
+    }
+}
+
 // MARK: - Settings (a take's or render's style)
+
+/// A part of a style that a job may leave out (an older client's, or the `lectern` command's).
+public enum StyleField: String, Codable, Sendable, CaseIterable {
+    case voice, expressiveness, paragraphPause, sentencePause, readTitles, cueTypes
+
+    /// The parts these settings don't say, where `StyleSettings` puts its default.
+    static func unsaid(in style: KeyedDecodingContainer<StyleSettings.CodingKeys>) -> Set<StyleField> {
+        let advanced = try? style.nestedContainer(keyedBy: AdvancedSettings.CodingKeys.self, forKey: .advanced)
+        func says<T: Decodable>(_ key: AdvancedSettings.CodingKeys, _ type: T.Type) -> Bool {
+            (try? advanced?.decodeIfPresent(type, forKey: key)) != nil
+        }
+        let said: [StyleField: Bool] = [
+            .voice: (try? style.decodeIfPresent(String.self, forKey: .voice)) != nil,
+            .expressiveness: (try? style.decodeIfPresent(Int.self, forKey: .expressiveness)) != nil,
+            .paragraphPause: says(.paragraphPauseS, Double.self),
+            .sentencePause: says(.sentencePauseS, Double.self),
+            .readTitles: says(.readTitles, Bool.self),
+            .cueTypes: says(.allowedKinds, [String].self) || (try? advanced?.decodeNil(forKey: .allowedKinds)) == true,   // null: all
+        ]
+        return Set(allCases.filter { said[$0] != true })
+    }
+}
 
 public struct StyleSettings: Codable, Sendable, Equatable, Hashable {
     public var voice: String
     public var expressiveness: Int
     public var direction: String
     public var advanced: AdvancedSettings
+
+    enum CodingKeys: String, CodingKey { case voice, expressiveness, direction, advanced }
 
     public init(voice: String, expressiveness: Int, direction: String, advanced: AdvancedSettings) {
         self.voice = voice
@@ -1562,7 +1607,7 @@ public struct Palette: Codable, Sendable, Equatable {
         return text
     }
 
-    /// The cue-type switches worth showing under Advanced: only kinds some slider position can use, named
+    /// The cue-type switches worth showing under Details: only kinds some slider position can use, named
     /// for what they hold (timing-first: "Pauses" and "Pace"; no "Tone lines" when no position offers them).
     public var cueTypeChoices: [CueTypeChoice] {
         let top = allowed(at: ExpressivenessLevel.onSlider.last ?? .lively)
@@ -1592,7 +1637,7 @@ public struct Palette: Codable, Sendable, Equatable {
     }
 }
 
-/// One switch under Advanced → Cue types: a kind of cue the LLM may use ("line", "point" or "span").
+/// One pill under Details → Cue types: a kind of cue the LLM may use ("line", "point" or "span").
 public struct CueTypeChoice: Equatable, Sendable, Identifiable {
     public var kind: String
     public var title: String

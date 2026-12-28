@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import LecternKit
@@ -51,7 +52,7 @@ struct AudioPlayerTests {
         player.drag(to: player.duration)
         #expect(await eventually { player.ranOut })
         #expect(ends.count == 0)
-        #expect(player.isPlaying)                     // it goes on as it was when the thumb moves back
+        #expect(player.isPlaying && player.goesOn)    // it goes on as it was when the thumb moves back
         player.drag(to: 1)
         #expect(await eventually { player.currentTime > 1.1 })
         player.release(at: 1.5)
@@ -105,6 +106,118 @@ struct AudioPlayerTests {
         player.release(at: player.duration)
         try await Task.sleep(for: .milliseconds(500))
         #expect(ends.count == 0 && !player.isPlaying)
+    }
+
+    /// AVPlayer takes a pause back for a moment while it is still starting: its clock then tells of the rate it had.
+    @Test func aPauseStaysThoughTheClockSaysItPlays() async throws {
+        let player = try await playing(Ends())
+        defer { player.stop() }
+        player.pause()
+        player.tick(1, rate: 1)
+        #expect(!player.isPlaying)
+        player.play()
+        player.tick(1, rate: 1)
+        #expect(player.isPlaying)
+    }
+
+    /// Just after Play its rate may still read 0: a speed chosen then is heard as well as shown.
+    @Test(arguments: [0.9, 1.1, 2])
+    func aSpeedChosenAsItStartsIsHeard(_ rate: Float) async throws {
+        let player = try await playing(Ends())
+        defer { player.stop() }
+        player.tick(1, rate: 0)
+        player.rate = rate
+        #expect(await eventually { player.isPlaying && player.player.rate == rate })
+    }
+
+    /// Paused in the last moment, the news of the end comes after the pause: the next chapter must not start.
+    @Test func pausedAsItEndsTheAudioIsNotOver() async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        player.seek(to: player.duration)
+        player.pause()
+        player.didEnd()
+        #expect(ends.count == 0 && !player.isPlaying)
+        player.play()
+        #expect(await eventually { player.isPlaying && player.currentTime > 0.1 && player.currentTime < LongSilence.half })
+        #expect(ends.count == 0)
+    }
+
+    /// Moved back, or played again, just as it ended: the news of the end comes after, and it plays on from there.
+    @Test func movedBackAsItEndsTheAudioPlaysOn() async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        player.seek(to: 1)
+        player.player.pause()     // as AVPlayer does at the end
+        player.didEnd()
+        #expect(ends.count == 0)
+        #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < LongSilence.half })
+    }
+
+    /// A file cut short ends before its length says: the first such end may be an old one, the next at that place is the end.
+    @Test func anEndThatComesAgainIsTheEnd() async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        func endsEarly() {
+            player.seek(to: 1)
+            player.player.pause()
+            player.didEnd()
+        }
+        endsEarly()
+        #expect(ends.count == 0 && player.isPlaying)
+        endsEarly()
+        #expect(ends.count == 1 && !player.isPlaying)
+        player.play()             // again, and the first one may be old again
+        endsEarly()
+        #expect(ends.count == 1 && player.isPlaying)
+    }
+
+    /// AVPlayer may say late that it plays, but not for long: after that it has stopped, though it never left the place.
+    @Test(arguments: ["Play", "the thumb let go"])
+    func aStopWhereItStartedIsAStop(_ start: String) async throws {
+        let player = try await playing(Ends())
+        defer { player.stop() }
+        if start == "Play" {
+            player.pause()
+            player.play()
+        } else {
+            player.drag(to: player.duration)
+            try #require(await eventually { player.ranOut })
+            player.release(at: 100)
+        }
+        player.player.pause()
+        #expect(player.goesOn)
+        #expect(await eventually(within: 3) { !player.goesOn })
+    }
+
+    /// What takes its place plays on when it was cut off, not when AVPlayer stopped by itself.
+    @Test func whatFailsWasPlayingWhatStoppedWasNot() async throws {
+        let player = try await playing(Ends())
+        defer { player.stop() }
+        try #require(await eventually { player.currentTime > 1.1 })   // well past its start
+        #expect(player.goesOn)
+        player.player.pause()
+        #expect(!player.goesOn)
+        NotificationCenter.default.post(name: AVPlayerItem.failedToPlayToEndTimeNotification, object: player.player.currentItem)
+        #expect(await eventually { !player.isPlaying && player.goesOn })
+        player.pause()
+        #expect(!player.goesOn)
+    }
+
+    /// Loaded paused over audio that plays, it is paused: AVPlayer would go on at the rate it had.
+    @Test func newAudioLoadedPausedStaysSilent() async throws {
+        let player = try await playing(Ends())
+        defer { player.stop() }
+        let file = tempDir().appending(path: "next.m4a")
+        try LongSilence.audio.write(to: file)
+        player.load(file: file, item: .take("t_2"), title: "", autoplay: false)
+        #expect(!player.isPlaying)
+        try #require(await eventually { player.duration > 0 })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!player.isPlaying && player.currentTime == 0)
     }
 
     /// What loads next isn't held by a thumb that was on the audio before it.

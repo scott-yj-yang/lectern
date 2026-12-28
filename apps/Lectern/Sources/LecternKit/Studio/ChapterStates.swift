@@ -80,17 +80,35 @@ public enum ChapterState: Equatable, Sendable {
 
 /// The picker's words for a section beyond its state's title.
 public enum ChapterStateText {
-    /// "Lively 55"
-    public static func style(_ settings: StyleSettings) -> String { "\(settings.level.title) \(settings.expressiveness)" }
+    /// Beside the state's symbol in the list: a word or two. A section left out on Chapters says why.
+    public static func word(_ state: ChapterState, reason: String? = nil) -> String {
+        switch state {
+        case .queued: "Queued"
+        case .failed: "Failed"
+        case .renderedWithIssues(let n): "\(n) to check"
+        case .excluded: reason?.nilIfEmpty?.capitalizedFirst ?? "Left out"
+        case .rendering, .paused, .fileMissing, .rendered, .notRendered: state.title
+        }
+    }
 
-    /// The second line under a state: a rendered file's style and time ("Lively 55 · Today 9:41 PM";
-    /// its length has a column of its own), a failure's message, a paused render's progress; nil
-    /// when there is nothing to add.
+    /// A row's tooltip, and what VoiceOver says after its title: "Rendered, 8.7 min. Natural, 55 · Today 9:41 PM".
+    public static func summary(_ section: BookSection, state: ChapterState, now: Date = Date(), calendar: Calendar = .current,
+                               locale: Locale = .current) -> String {
+        let length = section.rendered.map { Format.minutes($0.durationS) } ?? "about \(Format.duration(section.estimatedAudioS))"
+        var parts = ["\(state == .excluded ? "Left out on the Chapters tab" : state.title), \(length)"]
+        if !section.include, let reason = section.reason?.nilIfEmpty { parts.append(reason.capitalizedFirst) }
+        if let detail = detail(section, now: now, calendar: calendar, locale: locale) { parts.append(detail) }
+        if state.isLocked { parts.append("It is in a render already") }
+        return parts.joined(separator: ". ")
+    }
+
+    /// What a state's title leaves out: a rendered file's style and time ("Natural, 55 · Today 9:41 PM"), a failure's
+    /// message, a paused render's progress; nil when there is nothing to add.
     public static func detail(_ section: BookSection, now: Date = Date(), calendar: Calendar = .current,
                               locale: Locale = .current) -> String? {
         func file(_ r: RenderedChapter) -> String {
             var parts: [String] = []
-            if let s = r.settings { parts.append(style(s)) }
+            if let s = r.settings { parts.append(StyleText.level(s)) }
             if r.finishedAt > 0 { parts.append(Format.when(r.finishedAt, now: now, calendar: calendar, locale: locale)) }
             return parts.joined(separator: " · ")
         }

@@ -49,7 +49,8 @@ After a chapter is packaged: `units`, `failed_units`, `wer` (word-weighted, null
 
 ### Jobs (`job` summaries)
 `queue_pos` (float; order within the queue), `eta_at` (when `eta_s` was computed), and `stats`
-(`narrate_s`, `narrate_words`).
+(`narrate_s`, `narrate_words`). Since December 2026 also `from_take`: `{"id": str, "name": str|null}` for a
+render started from a take (`name` null when the take is gone), else `null`.
 
 ### Queue
 * `GET /studio/queue` →
