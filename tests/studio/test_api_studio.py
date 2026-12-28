@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import threading
 import time
 
 import pytest
@@ -47,7 +48,7 @@ def _wait_job(c, job_id, timeout=30):
         job = c.get(f"/studio/jobs/{job_id}").json()
         if job["status"] in ("done", "failed", "paused", "cancelled"):
             return job
-        time.sleep(0.05)
+        time.sleep(0.01)
     raise AssertionError("job did not finish")
 
 
@@ -272,19 +273,24 @@ def test_deleting_a_book_right_after_its_job_finishes_leaves_nothing(api, monkey
     job's folder and then see the worker write it again (CI flake in test_delete_book_removes_its_takes_and_jobs)."""
     c, tmp_path = api
     manager = c.app.state.studio.manager
-    release = manager._release_llm
+    release, cancel, deleting = manager._release_llm, manager.cancel, threading.Event()
 
-    def slow_release():   # widen the gap between "done" and the worker's final save
-        time.sleep(0.5)
+    def slow_release():   # widen the gap between "done" and the worker's final save: until 0.3 s into the delete
+        assert deleting.wait(20)
+        time.sleep(0.3)
         release()
 
     monkeypatch.setattr(manager, "_release_llm", slow_release)
+    monkeypatch.setattr(manager, "cancel", lambda job_id: (deleting.set(), cancel(job_id))[1])   # a delete's first step
     book = _import(c, tmp_path)
     r = c.post(f"/studio/books/{book['id']}/takes", json={
         "passage": {"section_id": "s01", "start": 0, "end": 1}, "settings": {"expressiveness": 0}})
     job = _wait_job(c, r.json()["id"])
     assert c.delete(f"/studio/books/{book['id']}").status_code == 200
-    time.sleep(0.8)        # long enough for a late write to land
+    deadline = time.monotonic() + 20
+    while manager._active is not None:                 # the worker is done: a late write would have landed
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
     assert not (tmp_path / "studio" / "jobs" / job["id"]).exists()
     assert all(j["book_id"] != book["id"] for j in c.get("/studio/jobs").json()["jobs"])
 

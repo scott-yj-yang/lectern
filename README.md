@@ -297,7 +297,8 @@ measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MO
 
 ```bash
 uv sync --extra dev                       # or scripts/install.sh for the full setup
-uv run pytest -q                          # service tests (fakes; no GPU or weights needed)
+uv run pytest -q                          # service tests (fakes; no GPU or weights needed); -m "not slow" skips a few
+scripts/test-service.sh                   # the same tests, in 4 processes at once
 swift test --package-path apps/Lectern    # app tests
 apps/Lectern/.build/debug/Lectern --demo --snapshot /tmp/shots   # screenshots, demo data
 scripts/readme-images.sh                  # the images above, from results/app/

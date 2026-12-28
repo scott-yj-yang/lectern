@@ -22,6 +22,7 @@ from lectern.studio.assemble import (AAC_BITRATE, LOW_PRIORITY, Loudness, aac_en
                                      unit_info, units_fingerprint, write_flac)
 
 SR = 44100
+real_ffmpeg = pytest.mark.real_ffmpeg     # how ffmpeg is started, streamed to and stopped, or asked the same twice
 
 
 def tone(seconds: float, amp: float = 0.2) -> np.ndarray:
@@ -176,6 +177,7 @@ def _expected(paths, gaps):
         pieces += [audio, silence(g, sr)]
     return concat(pieces), sr
 
+@real_ffmpeg
 def test_the_chapter_stream_is_the_assembled_chapter(tmp_path):
     paths, gaps = _units(tmp_path / "Application Support" / "o'brien"), [0.25, 1.2, 2.5]
     layout = chapter_layout(paths, gaps)
@@ -201,6 +203,7 @@ def test_units_of_two_rates_and_wrong_gaps_are_refused(tmp_path):
     with pytest.raises(ValueError):
         chapter_layout(a[:1], [0.1, 0.1])
 
+@real_ffmpeg
 def test_the_fingerprint_follows_the_audio_not_the_file_times(tmp_path):
     one, two = _units(tmp_path / "one"), _units(tmp_path / "two")
     assert units_fingerprint(one) == units_fingerprint(two)
@@ -208,6 +211,7 @@ def test_the_fingerprint_follows_the_audio_not_the_file_times(tmp_path):
     write_flac(two[1], tone(0.5, 0.33), SR)
     assert units_fingerprint(one) != units_fingerprint(two)
 
+@real_ffmpeg
 def test_a_packaged_chapter_sounds_exactly_like_encode_m4a_of_the_assembled_audio(tmp_path):
     paths, gaps = _units(tmp_path / "u"), [0.25, 1.2, 2.5]
     got = package_chapter_file(paths, gaps, tmp_path / "out" / "01 – One.m4a", title="One", album="Book",
@@ -236,6 +240,7 @@ def test_a_measured_gain_is_reused_while_the_units_are_the_same(tmp_path, monkey
             package_chapter_file(paths, gaps, tmp_path / "c.m4a", title="t", album="a", artist="b",
                                  previous={"loudness": stale})
 
+@real_ffmpeg
 def test_a_failed_encode_leaves_the_old_file_and_no_partial_one(tmp_path, monkeypatch):
     from lectern.studio import assemble
     paths, out = _units(tmp_path / "u"), tmp_path / "out" / "01.m4a"
@@ -246,6 +251,7 @@ def test_a_failed_encode_leaves_the_old_file_and_no_partial_one(tmp_path, monkey
         package_chapter_file(paths, [0.1] * 3, out, title="t", album="a", artist="b")
     assert out.read_bytes() == b"the old chapter" and sorted(p.name for p in out.parent.iterdir()) == ["01.m4a"]
 
+@real_ffmpeg
 def test_a_decode_failure_while_encoding_leaves_no_partial_file(tmp_path):
     paths, out = _units(tmp_path / "u"), tmp_path / "out" / "01.m4a"
     first = package_chapter_file(paths, [0.1] * 3, out, title="t", album="a", artist="b")
@@ -276,6 +282,7 @@ def test_a_chunk_size_below_one_is_refused(tmp_path):
     with pytest.raises(ValueError):
         next(chapter_chunks(paths, chapter_layout(paths, [0.1]), max_chunk=0))
 
+@real_ffmpeg
 def test_the_listings_ffmpeg_reads_are_utf8_whatever_the_locale(tmp_path):
     """The concat listing and the .m4b's metadata name the book's files and titles (en dash, accents); ffmpeg reads
     them as UTF-8, also when the service runs under a locale that is not."""
@@ -294,6 +301,7 @@ def test_the_listings_ffmpeg_reads_are_utf8_whatever_the_locale(tmp_path):
     assert [c["tags"]["title"] for c in info["chapters"]] == ["Été – un"]
     assert info["format"]["tags"]["title"] == "Été"
 
+@real_ffmpeg
 def test_packaging_runs_ffmpeg_at_low_priority(tmp_path, monkeypatch):
     from lectern.studio import assemble
     paths = _units(tmp_path / "u")          # before the spies: write_flac's ffmpeg is not packaging
@@ -316,6 +324,7 @@ def test_counting_a_unit_without_a_length_also_runs_at_low_priority(tmp_path, mo
     assert unit_info(path) == (int(SR * 0.5), SR)
     assert seen and all(tuple(c[:3]) == LOW_PRIORITY for c in seen)
 
+@real_ffmpeg
 def test_an_ffmpeg_failure_names_no_book_folder_or_chapter_file(tmp_path):
     """Invariant 4: ffmpeg's message reaches the job and the log, and the book's folder and files are named after
     its author, title and chapter titles: they read <file>."""
@@ -360,6 +369,7 @@ def test_every_ffmpeg_of_packaging_and_takes_reports_errors_only(tmp_path, monke
         assert "-loglevel" in cmd and cmd[cmd.index("-loglevel") + 1] == "error", cmd
 
 
+@real_ffmpeg
 def test_extra_samples_fail_and_a_consumer_that_stops_early_leaves_no_decoder(tmp_path, monkeypatch):
     from dataclasses import replace
     from lectern.studio import assemble

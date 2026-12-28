@@ -11,7 +11,7 @@ here are in [CLAUDE.md](CLAUDE.md); the user-facing story is in [README.md](READ
 | Code | `src/lectern/` (Python 3.12, FastAPI, MLX) | `apps/Lectern/` (SwiftPM, Swift 6.2, SwiftUI, macOS 26) |
 | Runs as | launchd agent `local.lectern.gateway` → `.venv/bin/lectern-service -m lectern.server` (a copy of the venv's python) on `127.0.0.1:8000`, from **this working tree** | launchd agent `local.lectern.menubar` → `~/Applications/Lectern.app` (`--login`: menu bar only) |
 | Talks | `/v1/*` (OpenReader), `/admin/*` (menu/CLI), `/studio/*` (app) | `APIClient` (HTTP + bearer token) and `EventStream` (SSE `/studio/events`) |
-| Tests | `tests/` (pytest; fakes, no GPU; `tests/fake_studio.py` fakes the `/studio` API for the CLI and MCP tests) | `apps/Lectern/Tests/LecternKitTests` (Swift Testing; JSON fixtures) |
+| Tests | `tests/` (pytest; fakes, no GPU; `tests/fake_studio.py` fakes the `/studio` API for the CLI and MCP tests; `tests/ffmpeg_replay.py` runs ffmpeg once for the same question; `scripts/test-service.sh` runs all in 4 processes) | `apps/Lectern/Tests/LecternKitTests` (Swift Testing; JSON fixtures) |
 
 The contract between them is JSON in snake_case (the app decodes camelCase, leniently). Each round
 of changes is written down in `docs/superpowers/specs/YYYY-MM-DD-*-design.md`.
