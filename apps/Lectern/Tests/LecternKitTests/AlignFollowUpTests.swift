@@ -244,6 +244,63 @@ extension AlignFollowUpTests {
         #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.timing == .words)
     }
 
+    /// A reading as the service before 27 December 2026 answered for Chinese: "words", with no word in it.
+    private func chinese(timed: Bool, timing: ReadingTiming = .words) -> SectionReading {
+        var reading = offlineReading("s01", jobID: "j_1", timing: timing)
+        reading.segments = [TakeSegment(paragraphId: "p1", startS: 0, endS: 2, text: "月亮。", cues: [],
+                                        words: timed ? [TextTiming(start: 0, end: 1, t0: 0, t1: 1)] : [])]
+        return reading
+    }
+
+    /// A download from before the upgrade: stored as words, none in it.
+    private func storedWithoutWords(_ store: OfflineStore) throws {
+        try stored(store, timing: .words)
+        try store.write(encoded(chinese(timed: false)), "chapters/s01.reading.json", bookID: "b_off1")
+    }
+
+    @Test func aChapterStoredAsWordsWithNoneGetsTheStudiosWords() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: try jsonText(chinese(timed: true)))
+        let (downloads, store) = manager(server)
+        try storedWithoutWords(store)
+        downloads.improveTimings(listed); await downloads.idle()
+        #expect(await server.requests.map { $0.url!.path } == ["/studio/books/b_off1/sections/s01/reading"])
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.segments.first?.words.count == 1)
+        #expect(store.manifest(bookID: "b_off1")?.chapters["s01"]?.timing == .words)
+    }
+
+    @Test func aStudioStillWithoutWordsIsAskedOncePerLaunch() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: try jsonText(chinese(timed: false)))
+        let (downloads, store) = manager(server)
+        try storedWithoutWords(store)
+        for _ in 1...3 { downloads.improveTimings(listed); await downloads.idle() }
+        #expect(await server.requests.count == 1 && downloads.aligns.isEmpty)
+    }
+
+    @Test func aStoredChapterWithoutWordsAskedForAgainGetsThem() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server, rendered: ["s01": "j_1"])
+        await server.on("GET /studio/books/b_off1/sections/s01/reading",        // the download's look, then the follow-up's
+                        sequence: [.json(try jsonText(chinese(timed: false))), .json(try jsonText(chinese(timed: true)))])
+        let (downloads, store) = manager(server)
+        try storedWithoutWords(store)
+        downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.segments.first?.words.count == 1)
+    }
+
+    /// Work Offline since before the upgrade: the align saved in the queue still runs for a chapter labelled words.
+    @Test func aSavedAlignForAChapterStoredWithoutWordsRuns() async throws {
+        let server = StubServer()
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: try jsonText(chinese(timed: true)))
+        let (downloads, store) = manager(server)
+        try storedWithoutWords(store)
+        try store.writeRootFile(DownloadQueueFile(jobs: [], aligns: [ChapterRef(bookID: "b_off1", sectionID: "s01")]).encoded(),
+                                name: "queue.json")
+        downloads.resume(); await downloads.idle()
+        #expect(store.reading(bookID: "b_off1", sectionID: "s01")?.segments.first?.words.count == 1)
+        #expect(downloads.aligns.isEmpty)
+    }
+
     @Test func onlyChaptersStoredFromTheRenderTheStudioListsAreTimed() async throws {
         let server = StubServer()
         let (downloads, store) = manager(server)
