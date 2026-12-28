@@ -103,7 +103,7 @@ struct ReaderContractTests {
 
     private func client(_ server: StubServer) -> APIClient {
         APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!,
-                  tokenURL: FileManager.default.temporaryDirectory.appendingPathComponent("atts-no-token-\(UUID().uuidString)"),
+                  tokenURL: tempDir().appendingPathComponent("api.token"),
                   transport: { request in try await server.handle(request) })
     }
 
