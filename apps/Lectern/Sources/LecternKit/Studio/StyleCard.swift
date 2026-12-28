@@ -38,12 +38,7 @@ public enum StyleText {
         guard let voice = voices.first(where: { $0.id == id }) else {
             return id.replacingOccurrences(of: "drama3-", with: "").capitalizedFirst
         }
-        return voices.count { $0.shortName == voice.shortName } > 1 ? whole(voice) : voice.shortName
-    }
-
-    /// "Narrator (BF16)" for "Drama 3 · Narrator (BF16)"
-    private static func whole(_ voice: Voice) -> String {
-        voice.name.range(of: " · ").map { String(voice.name[$0.upperBound...]) } ?? voice.name
+        return voices.count { $0.shortName == voice.shortName } > 1 ? voice.wholeName : voice.shortName
     }
 
     /// Said of a voice that isn't in the list, once there is a list.

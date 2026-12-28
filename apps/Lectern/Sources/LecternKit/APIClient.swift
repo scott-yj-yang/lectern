@@ -513,14 +513,17 @@ public actor APIClient {
     }
 
     /// Has the Studio make a voice's sample and keep it; it answers when the sample is ready. Long timeout: Drama 3 may
-    /// have to load first.
-    public func makeSample(voiceID: String, language: VoiceLanguage) async throws {
-        try await sendIgnoringBody("POST", "/studio/voices/\(voiceID)/sample", json: SampleBody(language: language), timeout: 300)
+    /// have to load first. `short`: the short sentences also in the voice's own language, from a service that lists a
+    /// `shortSample`; it isn't sent otherwise, an older one refuses a key it doesn't know.
+    public func makeSample(voiceID: String, language: VoiceLanguage, short: Bool = false) async throws {
+        try await sendIgnoringBody("POST", "/studio/voices/\(voiceID)/sample", json: SampleBody(language: language, short: short ? true : nil),
+                                   timeout: 300)
     }
 
     /// A voice's sample in a temp file (404: not made yet).
-    public func sampleAudio(voiceID: String, language: VoiceLanguage) async throws -> URL {
-        try await downloadAudio(path: "/studio/voices/\(voiceID)/sample", query: [URLQueryItem(name: "language", value: language.rawValue)])
+    public func sampleAudio(voiceID: String, language: VoiceLanguage, short: Bool = false) async throws -> URL {
+        try await downloadAudio(path: "/studio/voices/\(voiceID)/sample", query: [URLQueryItem(name: "language", value: language.rawValue)]
+                                + (short ? [URLQueryItem(name: "short", value: "true")] : []))
     }
 
     public func candidateAudio(id: String) async throws -> URL {
@@ -648,7 +651,10 @@ private struct RenameBody: Encodable {
     }
 }
 private struct PolicyBody: Encodable { let idleUnloadS: Int }
-private struct SampleBody: Encodable { let language: VoiceLanguage }
+private struct SampleBody: Encodable {
+    let language: VoiceLanguage
+    let short: Bool?
+}
 private struct VoiceNameBody: Encodable {
     let name: String
     init(_ name: String) { self.name = name.trimmingCharacters(in: .whitespacesAndNewlines) }

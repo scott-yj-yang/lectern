@@ -45,6 +45,7 @@ extension PreviewData {
                                   usedBy: [VoiceUse] = [], mandarin: VoiceSampleState = .missing) -> StudioVoice {
         StudioVoice(id: id, name: name, language: language, band: band, f0Hz: f0Hz, made: made, description: description,
                     defaultFor: defaultFor, removable: made != .builtin, usedBy: usedBy,
-                    samples: language == .english ? ["english": .ready, "chinese": mandarin] : ["english": .missing, "chinese": .ready])
+                    samples: language == .english ? ["english": .ready, "chinese": mandarin] : ["english": .missing, "chinese": .ready],
+                    shortSample: .ready)
     }
 }

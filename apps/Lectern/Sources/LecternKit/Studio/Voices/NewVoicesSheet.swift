@@ -12,6 +12,9 @@ package struct NewVoicesSheet: View {
     @State private var count = 6.0
     @State private var isSending = false
     @State private var problem: String?
+    /// How often Describe a voice was chosen: each time you go on in the description.
+    @State private var describes = 0
+    @FocusState private var isDescribing: Bool
 
     package init(language: VoiceLanguage, method: VoiceOrigin? = nil, description: String = "") {
         _language = State(initialValue: language)
@@ -42,7 +45,10 @@ package struct NewVoicesSheet: View {
                            symbol: "dice", isSelected: method == .drama) { picked = .drama }
                     .disabled(!can.drama)
                 ChoiceCard(title: "Describe a voice", detail: can.qwen ? "You say what it should sound like." : Self.missing("Qwen's voice model"),
-                           symbol: "text.quote", isSelected: method == .qwen) { picked = .qwen }
+                           symbol: "text.quote", isSelected: method == .qwen) {
+                    picked = .qwen
+                    describes += 1
+                }
                     .disabled(!can.qwen)
             }
             .choiceCards("How to make them")
@@ -71,12 +77,22 @@ package struct NewVoicesSheet: View {
         }
         .padding(20)
         .frame(width: 480)
+        // Opening, a sheet gives its first text field the focus: the number, which the next key would replace.
+        .background { WindowReader { window in Task { if method != .qwen { window?.makeFirstResponder(nil) } } } }
     }
 
     private var describe: some View {
         VStack(alignment: .leading, spacing: 8) {
             InspectorLabel("What it should sound like")
             DirectionField(label: "What it should sound like", example: "Warm and unhurried, in their sixties, a little husky.", text: $description)
+                .focused($isDescribing)
+                .task(id: describes) {
+                    // Asked for as the field comes in, the focus can go to the number beside it: asked until it is here.
+                    for _ in 0..<20 where !isDescribing {
+                        isDescribing = true
+                        try? await Task.sleep(for: .milliseconds(25))
+                    }
+                }
             HStack(spacing: 8) {
                 Text("Start from").font(.system(size: 12)).foregroundStyle(.secondary)
                 ForEach(Self.examples, id: \.0) { example in
@@ -124,32 +140,35 @@ package struct NewVoicesSheet: View {
 package struct VoiceNameSheet: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
-    private let title: String
     private let action: String
     /// To hear it once more while you think of a name.
     private let candidate: VoiceCandidate?
-    private let taken: [String]
     private let save: (String) async -> Bool
+    /// The title, and the other voices' names, as the sheet opened: the voice it names is listed by its new name while it
+    /// still shows, and is no other voice.
+    @State private var title: String
+    @State private var taken: [String]
     @State private var name: String
     @State private var isSaving = false
     @State private var problem: String?
 
     package init(keep candidate: VoiceCandidate, in state: AppState) {
-        title = "Keep \(candidate.title)"
+        let taken = state.voiceLibrary?.names() ?? []
         action = "Keep"
         self.candidate = candidate
-        taken = state.voiceLibrary?.names() ?? []
         save = { await state.keepCandidate(candidate, name: $0) != nil }
+        _title = State(initialValue: "Keep \(candidate.title)")
+        _taken = State(initialValue: taken)
         _name = State(initialValue: VoiceNames.suggestion(for: candidate, taken: taken))
     }
 
     package init(rename voice: StudioVoice, in state: AppState) {
         let current = state.voiceLibrary?.name(of: voice.id) ?? voice.name
-        title = "Rename \(current)"
         action = "Rename"
         candidate = nil
-        taken = state.voiceLibrary?.names(except: voice.id) ?? []
         save = { await state.renameVoice(voice, to: $0) }
+        _title = State(initialValue: "Rename \(current)")
+        _taken = State(initialValue: state.voiceLibrary?.names(except: voice.id) ?? [])
         _name = State(initialValue: current)
     }
 

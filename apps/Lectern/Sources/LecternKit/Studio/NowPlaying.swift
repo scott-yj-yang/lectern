@@ -80,7 +80,7 @@ extension AppState {
             if let take, !subtitle.isEmpty { subtitle += ", take \(take.number)" }
             now = NowPlaying(kind: .take(id: id), bookID: owner, title: take?.displayName ?? title, subtitle: subtitle,
                              isLoading: isLoading, canSeek: !isLoading)
-        case .sample(let id, let language):
+        case .sample(let id, let language, _):
             now = NowPlaying(kind: .sample(id: id, language: language), bookID: nil, title: voiceLibrary?.name(of: id) ?? title,
                              subtitle: language == .unknown ? "Sample" : "Sample in \(language.title)",
                              isLoading: isLoading, canSeek: !isLoading)
@@ -336,7 +336,7 @@ extension AppState {
         case .take(let id)?:
             guard let take = take(id: id) else { return }
             await open(take: take)
-        case .sample(let id, let language)?:
+        case .sample(let id, let language, _)?:
             // Its row shows it as playing. A new voice's own language is no choice of yours.
             if voiceLibrary?.voices.contains(where: { $0.id == id }) == true { voicesPage.language = language }
             goVoices()

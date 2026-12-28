@@ -4,7 +4,7 @@ import SwiftUI
 
 extension Snapshot {
     /// The Voices page: listening and comparing, new voices coming in, its sheets, the smallest window, another Mac, nothing
-    /// there yet; and the voice menu of a Chinese book.
+    /// there yet; and the voice menus of a Chinese book.
     static func voiceShots(state: AppState, window: NSWindow, suffix: String, to dir: URL, shot: (String, Double) async -> Void) async {
         let (library, size, page) = (state.voiceLibrary, window.frame.size, state.page)
         state.goVoices()
@@ -42,7 +42,22 @@ extension Snapshot {
         let empty = PreviewData.appState()
         empty.voiceLibrary = VoiceLibrary(canDesign: .init(drama: true, qwen: true))
         host(VoicesPage().environment(empty), size: small, to: dir.appendingPathComponent("voices-empty-\(suffix).png"))
+        // Enough voices for the filter; two compared over a service that can't have them say the same words.
+        let many = PreviewData.appState(), voices = many.voiceLibrary?.voices ?? []
+        many.voiceLibrary?.voices = voices.map { voice in
+            var old = voice
+            old.shortSample = nil
+            return old
+        } + (1...5).map { StudioVoice(id: "more\($0)", name: ["Alder", "Basalt", "Cedar (evening)", "Ember", "雪松 (柔和)"][$0 - 1], language: .chinese,
+                                      band: .middle, made: .drama, removable: true) }
+        many.voicesPage.language = .chinese
+        for id in ["drama3-chinese-linden", "drama3-narrator"] { many.voicesPage.ticks.toggle(id) }
+        host(VoicesPage().environment(many), size: small, to: dir.appendingPathComponent("voices-compare-\(suffix).png"))
         host(VoiceMenuGallery(state: state).environment(state), to: dir.appendingPathComponent("voices-menu-\(suffix).png"))
+        let live = PreviewData.appState()
+        if let i = live.books.firstIndex(where: { $0.id == PreviewData.bookID }) { live.books[i].textLanguage = .chinese }
+        await live.setLiveVoice("drama3-2008", bookID: PreviewData.bookID)
+        host(LiveVoiceList(bookID: PreviewData.bookID) {}.environment(live), to: dir.appendingPathComponent("voices-live-menu-\(suffix).png"))
     }
 }
 

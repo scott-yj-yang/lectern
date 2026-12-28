@@ -212,6 +212,23 @@ package struct VoiceTicks: Equatable, Sendable {
     func voices(in voices: [StudioVoice]) -> [StudioVoice] { ids.compactMap { id in voices.first { $0.id == id } } }
 }
 
+/// Play both: two voices saying the same words. A voice's sample in its own language is the recording it was made from, a
+/// whole passage; in the other languages it is two short sentences.
+enum VoiceCompare {
+    /// Whether the service has these voices say the short sentences in this language, their own included.
+    static func sameWords(_ voices: [StudioVoice], in language: VoiceLanguage) -> Bool {
+        voices.allSatisfy { $0.language != language || $0.shortSample != nil }
+    }
+
+    /// What to know of the two when it doesn't.
+    static func note(_ voices: [StudioVoice], in language: VoiceLanguage, name: (StudioVoice) -> String) -> String? {
+        let own = voices.filter { $0.language == language }
+        guard !sameWords(voices, in: language), let first = own.first else { return nil }
+        return own.count == voices.count ? "Each plays the recording it was made from."
+            : "Different words: \(name(first)) plays the recording it was made from."
+    }
+}
+
 extension VoiceLibrary {
     /// More voices than this get a filter field.
     static let filterAbove = 12

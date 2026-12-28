@@ -4,6 +4,8 @@ import SwiftUI
 package struct VoicesPage: View {
     @Environment(AppState.self) private var state
     @State private var query = ""
+    @FocusState private var isFiltering: Bool
+    @State private var filterBox = DirectionBox()
     @State private var removing: StudioVoice?
 
     package init() {}
@@ -26,16 +28,7 @@ package struct VoicesPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: state.connectionGeneration) { await read() }
         .onDisappear { state.voicesPage.sheet = nil }
-        .sheet(item: $state.voicesPage.sheet) { sheet in
-            Group {
-                switch sheet {
-                case .new(let language): NewVoicesSheet(language: language)
-                case .keep(let candidate): VoiceNameSheet(keep: candidate, in: state)
-                case .rename(let voice): VoiceNameSheet(rename: voice, in: state)
-                }
-            }
-            .environment(state)
-        }
+        .sheet(item: $state.voicesPage.sheet) { VoicesPageSheet(sheet: $0).environment(state) }
         .confirmationDialog("Remove \(removing.map(name) ?? "this voice")?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { voice in
             Button("Remove", role: .destructive) { Task { await state.removeVoice(voice) } }
@@ -98,9 +91,11 @@ package struct VoicesPage: View {
     }
 
     private var filter: some View {
-        HStack(spacing: 6) {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 12)).accessibilityHidden(true)
-            TextField("Find a voice", text: $query).textFieldStyle(.plain).font(.system(size: 13))
+                .allowsHitTesting(false)   // the box's click
+            TextField("Find a voice", text: $query).textFieldStyle(.plain).font(.system(size: 13)).focused($isFiltering)
             if !query.isEmpty {
                 Button { query = "" } label: { Label("Clear the search", systemImage: "xmark.circle.fill") }
                     .buttonStyle(IconActionStyle(size: 28))
@@ -108,7 +103,9 @@ package struct VoicesPage: View {
         }
         .padding(.leading, 9)
         .frame(width: 240, height: 30)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.06)))
+        .background(DirectionBoxView(box: filterBox) { isFiltering = true })   // beside the text, all that the field itself takes
+        .background(shape.fill(.primary.opacity(0.06)))
+        .overlay { if isFiltering { FocusRing(shape: shape) } }
     }
 
     // MARK: List
@@ -174,6 +171,20 @@ package struct VoicesPage: View {
     }
 }
 
+/// What the page's sheet holds. Drawn again as the voices change under it, also by what the sheet itself did.
+struct VoicesPageSheet: View {
+    @Environment(AppState.self) private var state
+    var sheet: VoiceSheet
+
+    var body: some View {
+        switch sheet {
+        case .new(let language): NewVoicesSheet(language: language)
+        case .keep(let candidate): VoiceNameSheet(keep: candidate, in: state)
+        case .rename(let voice): VoiceNameSheet(rename: voice, in: state)
+        }
+    }
+}
+
 private extension View {
     /// No wider than a row can be read across; the header's buttons end where the rows do.
     func onPage() -> some View {
@@ -187,7 +198,8 @@ private struct CompareLine: View {
     var voices: [StudioVoice]
 
     var body: some View {
-        let names = voices.map { state.voiceLibrary?.name(of: $0.id) ?? $0.name }
+        let name = { (voice: StudioVoice) in state.voiceLibrary?.name(of: voice.id) ?? voice.name }
+        let names = voices.map(name)
         HStack(spacing: 10) {
             if voices.count == 2 {
                 Button { Task { await state.compareVoices(voices[0], voices[1], language: state.voicesPage.language) } } label: {
@@ -195,7 +207,13 @@ private struct CompareLine: View {
                 }
                 .buttonStyle(SecondaryActionStyle())
                 .accessibilityLabel("Play \(names[0]), then \(names[1])")
-                Text("\(names[0]), then \(names[1])").lineLimit(1).truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("\(names[0]), then \(names[1])").truncationMode(.middle)
+                    if let note = VoiceCompare.note(voices, in: state.voicesPage.language, name: name) {
+                        Text(note).font(.system(size: 11.5)).foregroundStyle(.secondary).help(note)
+                    }
+                }
+                .lineLimit(1)
             } else {
                 Text(voices.isEmpty ? "Tick two voices to hear one after the other." : "Tick one more to compare it with \(names[0]).")
                     .foregroundStyle(.secondary)

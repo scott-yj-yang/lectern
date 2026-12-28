@@ -68,13 +68,16 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
     public var usedBy: [VoiceUse]
     /// By language (`VoiceLanguage`'s raw value).
     public var samples: [String: VoiceSampleState]
+    /// The short sentences in its own language, where its sample is the whole recording it was made from (in the other
+    /// languages a sample is these sentences). nil: a service that can't make them.
+    public var shortSample: VoiceSampleState?
 
     /// It plays at once; otherwise the Studio has to make it first.
     public func hasSample(in language: VoiceLanguage) -> Bool { samples[language.rawValue] == .ready }
 
     public init(id: String, name: String, language: VoiceLanguage, band: VoiceBand, f0Hz: Double? = nil, made: VoiceOrigin = .builtin,
                 description: String? = nil, defaultFor: [VoiceLanguage] = [], removable: Bool = false, usedBy: [VoiceUse] = [],
-                samples: [String: VoiceSampleState] = [:]) {
+                samples: [String: VoiceSampleState] = [:], shortSample: VoiceSampleState? = nil) {
         self.id = id
         self.name = name
         self.language = language
@@ -86,10 +89,11 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
         self.removable = removable
         self.usedBy = usedBy
         self.samples = samples
+        self.shortSample = shortSample
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, language, band, f0Hz, made, description, defaultFor, removable, usedBy, samples
+        case id, name, language, band, f0Hz, made, description, defaultFor, removable, usedBy, samples, shortSample
     }
 
     public init(from decoder: any Decoder) throws {
@@ -105,6 +109,7 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
         removable = c.readable(Bool.self, forKey: .removable) ?? false
         usedBy = c.lenientList(VoiceUse.self, forKey: .usedBy)
         samples = c.readable([String: VoiceSampleState].self, forKey: .samples) ?? [:]
+        shortSample = c.readable(VoiceSampleState.self, forKey: .shortSample)
     }
 }
 
@@ -347,60 +352,93 @@ extension AppState {
 
 // MARK: - Listening
 
+/// One of a voice's samples.
+struct VoiceSample: Sendable {
+    var voice: StudioVoice
+    var language: VoiceLanguage
+    /// Its `shortSample`.
+    var short: Bool
+
+    /// `short`: the short sentences, whatever the language. In the languages it wasn't made from every sample is these.
+    init(_ voice: StudioVoice, _ language: VoiceLanguage, short: Bool = false) {
+        self.voice = voice
+        self.language = language
+        self.short = short && voice.language == language
+    }
+
+    var item: AudioPlayer.Item { .sample(id: voice.id, language: language, short: short) }
+}
+
+extension AudioPlayer.Item {
+    /// A voice's row stands for both of its samples in its own language.
+    fileprivate var asInItsRow: AudioPlayer.Item {
+        if case .sample(let id, let language, _) = self { .sample(id: id, language: language) } else { self }
+    }
+}
+
 extension AppState {
     /// Plays a voice's sample. One the Studio hasn't made is asked for first: the player shows it loading, and it plays when
     /// it is ready unless something else was started, or the player stopped, since.
-    public func playSample(voice: StudioVoice, language: VoiceLanguage) async {
-        await listen(to: .sample(id: voice.id, language: language), title: voice.name, seconds: 9) { request in
-            try await self.sampleFile(voice, language, request)
-        }
+    public func playSample(voice: StudioVoice, language: VoiceLanguage) async { await play(VoiceSample(voice, language)) }
+
+    private func play(_ sample: VoiceSample) async {
+        await listen(to: sample.item, title: sample.voice.name, seconds: 9) { try await self.sampleFile(sample, $0) }
     }
 
     /// Compare: plays one voice's sample, then the other's once that has come to its end, unless something else was asked for
-    /// since. Both are there before the first one starts, so there is no wait between them.
+    /// since. They say the same words where the service can have them do so (`VoiceCompare`). Both are there before the first
+    /// one starts, so there is no wait between them.
     public func compareVoices(_ first: StudioVoice, _ second: StudioVoice, language: VoiceLanguage) async {
-        let item = AudioPlayer.Item.sample(id: first.id, language: language)
-        await listen(to: item, title: first.name, seconds: 9) { request in
-            self.sampleToFollow = (item, second, language)
-            if !self.isListed(second, withSampleIn: language) { try await self.makeSample(second, language) }
+        let short = VoiceCompare.sameWords([first, second].map(asListed), in: language)
+        let one = VoiceSample(first, language, short: short), other = VoiceSample(second, language, short: short)
+        await listen(to: one.item, title: first.name, seconds: 9) { request in
+            self.sampleToFollow = (one.item, other)
+            if !self.isListed(other) { try await self.makeSample(other) }
             guard request == self.playbackRequest else { throw CancellationError() }
-            return try await self.sampleFile(first, language, request)
+            return try await self.sampleFile(one, request)
         }
     }
 
     /// The sample `item` came to its end.
     func playSampleToFollow(_ item: AudioPlayer.Item) {
         guard let next = sampleToFollow, next.after == item, pendingPlayback == nil else { return }
-        Task { await playSample(voice: next.voice, language: next.language) }
+        Task { await play(next.sample) }
     }
 
-    private func sampleFile(_ voice: StudioVoice, _ language: VoiceLanguage, _ request: Int) async throws -> URL {
-        if isListed(voice, withSampleIn: language) {
-            do {
-                return try await fromService { try await $0.sampleAudio(voiceID: voice.id, language: language) }
-            } catch APIClientError.http(404, _) {}   // no longer there: made again
+    private func sampleFile(_ sample: VoiceSample, _ request: Int) async throws -> URL {
+        let read = { (client: APIClient) in
+            try await client.sampleAudio(voiceID: sample.voice.id, language: sample.language, short: sample.short)
         }
-        try await makeSample(voice, language)
+        if isListed(sample) {
+            do { return try await fromService(read) } catch APIClientError.http(404, _) {}   // no longer there: made again
+        }
+        try await makeSample(sample)
         guard request == playbackRequest else { throw CancellationError() }
-        return try await fromService { try await $0.sampleAudio(voiceID: voice.id, language: language) }
+        return try await fromService(read)
     }
 
     /// As listed now: made since the row was drawn, it isn't asked for again.
-    private func isListed(_ voice: StudioVoice, withSampleIn language: VoiceLanguage) -> Bool {
-        (voiceLibrary?.voices.first { $0.id == voice.id } ?? voice).hasSample(in: language)
+    private func isListed(_ sample: VoiceSample) -> Bool {
+        let voice = asListed(sample.voice)
+        return sample.short ? voice.shortSample == .ready : voice.hasSample(in: sample.language)
     }
 
-    private func makeSample(_ voice: StudioVoice, _ language: VoiceLanguage) async throws {
-        try await fromService { try await $0.makeSample(voiceID: voice.id, language: language) }
-        if let i = voiceLibrary?.voices.firstIndex(where: { $0.id == voice.id }) {
-            voiceLibrary?.voices[i].samples[language.rawValue] = .ready
+    private func asListed(_ voice: StudioVoice) -> StudioVoice { voiceLibrary?.voices.first { $0.id == voice.id } ?? voice }
+
+    private func makeSample(_ sample: VoiceSample) async throws {
+        try await fromService { try await $0.makeSample(voiceID: sample.voice.id, language: sample.language, short: sample.short) }
+        guard let i = voiceLibrary?.voices.firstIndex(where: { $0.id == sample.voice.id }) else { return }
+        if sample.short {
+            voiceLibrary?.voices[i].shortSample = .ready
+        } else {
+            voiceLibrary?.voices[i].samples[sample.language.rawValue] = .ready
         }
     }
 
-    /// What a sample's own ▶ shows.
+    /// What a sample's own ▶ shows: also while Compare plays the short one of it.
     func sampleState(_ item: AudioPlayer.Item) -> PlayButton.State {
-        if let pending = pendingPlayback { return pending.item == item ? .loading : .paused }
-        return player.item == item && player.isPlaying ? .playing : .paused
+        if let pending = pendingPlayback { return pending.item.asInItsRow == item ? .loading : .paused }
+        return player.item?.asInItsRow == item && player.isPlaying ? .playing : .paused
     }
 
     /// Plays a new voice, to decide whether to keep it.
@@ -421,11 +459,12 @@ extension AppState {
 
     static func item(_ candidate: VoiceCandidate) -> AudioPlayer.Item { .sample(id: candidate.id, language: candidate.language) }
 
-    /// False when `item` is neither loading nor loaded.
+    /// False when `item` is neither loading nor loaded, or was in a comparison that is over: its row plays its own again.
     private func toggleListening(_ item: AudioPlayer.Item) -> Bool {
-        if pendingPlayback?.item == item {
+        let isAtItsEnd = !player.isPlaying && player.duration > 0 && player.currentTime >= player.duration
+        if pendingPlayback?.item.asInItsRow == item {
             supersedePlayback()
-        } else if player.item == item {
+        } else if let loaded = player.item, loaded.asInItsRow == item, loaded == item || !isAtItsEnd {
             toggleLoadedPlayback()
         } else {
             return false
@@ -451,8 +490,8 @@ extension AppState {
 
     /// The voice or candidate `id` is gone: so is its sample, loading or loaded.
     private func stopListening(to id: String) {
-        if case .sample(let playing, _)? = pendingPlayback?.item, playing == id { supersedePlayback() }
-        if case .sample(let playing, _)? = player.item, playing == id { unloadPlayer() }
+        if case .sample(let playing, _, _)? = pendingPlayback?.item, playing == id { supersedePlayback() }
+        if case .sample(let playing, _, _)? = player.item, playing == id { unloadPlayer() }
     }
 }
 

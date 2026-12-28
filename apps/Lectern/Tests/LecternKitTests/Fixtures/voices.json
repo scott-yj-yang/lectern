@@ -2,13 +2,13 @@
   "voices": [
     {"id": "drama3-2008", "name": "Drama 3 · Voice 2008 (female)", "language": "english", "band": "middle", "f0_hz": 171.4,
      "made": "builtin", "description": "", "default_for": ["english"], "removable": false, "used_by": ["default"],
-     "samples": {"english": "ready", "chinese": "missing"}},
+     "samples": {"english": "ready", "chinese": "missing"}, "short_sample": "missing"},
     {"id": "drama3-chinese-2031", "name": "Linden", "language": "chinese", "band": "lower", "f0_hz": 112.0,
      "made": "drama", "description": null, "default_for": ["chinese"], "removable": true, "used_by": ["render", "default"],
-     "samples": {"english": "missing", "chinese": "ready"}},
+     "samples": {"english": "missing", "chinese": "ready"}, "short_sample": "ready"},
     {"id": "drama3-qwen-7", "name": "Harbour", "language": "english", "band": "unknown", "f0_hz": null,
      "made": "qwen", "description": "An unhurried storyteller with a warm, close voice.", "default_for": [], "removable": true,
-     "used_by": [], "samples": {"english": "ready", "chinese": "missing"}}
+     "used_by": [], "samples": {"english": "ready", "chinese": "missing"}, "short_sample": "missing"}
   ],
   "candidates": [
     {"id": "c_chinese_drama_2032", "language": "chinese", "method": "drama", "seed": 2032, "description": null, "band": "higher",

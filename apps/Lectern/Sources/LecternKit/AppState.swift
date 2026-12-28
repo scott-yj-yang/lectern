@@ -125,8 +125,10 @@ public final class AppState {
 
     // Voices page (`Studio/Voices`)
     public var voicesPage = VoicesPageState()
+    /// The player's list of voices for live reading, while it is open.
+    var choosingLiveVoice: LiveVoiceChoice?
     /// Compare: what plays once the first voice's sample has come to its end, until something else is asked for.
-    @ObservationIgnored var sampleToFollow: (after: AudioPlayer.Item, voice: StudioVoice, language: VoiceLanguage)?
+    @ObservationIgnored var sampleToFollow: (after: AudioPlayer.Item, sample: VoiceSample)?
     /// The Studio's voices and the new ones to choose from; nil until read.
     public var voiceLibrary: VoiceLibrary?
     /// Why they couldn't be read last (`voicesNeedUpdate`: a service from before the page).
@@ -433,6 +435,7 @@ public final class AppState {
         voiceLibrary = nil
         voiceLibraryProblem = nil
         voicesPage = VoicesPageState()
+        choosingLiveVoice = nil
         voiceRefreshTask?.cancel()
         voiceRefreshTask = nil
         palette = nil

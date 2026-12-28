@@ -80,6 +80,15 @@ final class TypingWindow {
         for character in text { send(String(character), code: 0) }
     }
 
+    /// The button goes down on the AppKit view here, in the window's coordinates: a window nobody sees gets no mouse events
+    /// of its own, and SwiftUI's gestures in it hear of none.
+    func click(_ point: NSPoint) {
+        window.contentView?.hitTest(point)?.mouseDown(with: NSEvent.mouseEvent(
+            with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        settle()
+    }
+
     /// The text being edited in the field that has the focus.
     var editor: NSText? { window.firstResponder as? NSText }
 

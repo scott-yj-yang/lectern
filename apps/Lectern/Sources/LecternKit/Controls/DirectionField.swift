@@ -73,7 +73,8 @@ struct DirectionField: View {
     }
 }
 
-/// Under the field: it takes the clicks in the box beside the text, and says which window the box is in.
+/// Under a plain text field (this one, the Voices page's filter): it takes the clicks in the box beside the text, and says
+/// which window the box is in.
 final class DirectionBox: NSView {
     /// nil while the field is off.
     var click: (() -> Void)? {
@@ -85,7 +86,7 @@ final class DirectionBox: NSView {
     override func resetCursorRects() { if click != nil { addCursorRect(bounds, cursor: .iBeam) } }
 }
 
-private struct DirectionBoxView: NSViewRepresentable {
+struct DirectionBoxView: NSViewRepresentable {
     let box: DirectionBox
     let click: (() -> Void)?
 

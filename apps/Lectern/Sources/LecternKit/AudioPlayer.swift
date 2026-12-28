@@ -12,8 +12,9 @@ public final class AudioPlayer {
         case chapter(bookID: String, sectionID: String)
         /// A chapter read live (live-reading round): `piece` says which of its pieces is playing.
         case live(bookID: String, sectionID: String)
-        /// A voice reading its sample in a language, or a new voice (a candidate) reading its own.
-        case sample(id: String, language: VoiceLanguage)
+        /// A voice reading its sample in a language, or a new voice (a candidate) reading its own. `short`: the short
+        /// sentences in a voice's own language, where its sample is the recording it was made from (`StudioVoice.shortSample`).
+        case sample(id: String, language: VoiceLanguage, short: Bool = false)
 
         public var isLive: Bool {
             if case .live = self { return true }

@@ -294,6 +294,87 @@ struct VoicesPageTests {
         #expect(state.sampleToFollow == nil && state.player.item == Self.first)
     }
 
+    private static let mandarin = "/studio/voices/drama3-chinese-2031/sample"
+
+    /// The fixture's Mandarin voice beside an English one, in Mandarin. `reads`: what its short sentences there are.
+    private static func comparingLanguages(_ reads: VoiceSampleState?) async throws -> (StubServer, AppState, StudioVoice, StudioVoice) {
+        let server = try await studio()
+        await server.on("GET \(mandarin)", bytes: VoiceLibraryTests.wav, contentType: "audio/x-wav")
+        await server.on("POST \(mandarin)", json: "{}")
+        let state = await VoiceLibraryTests.state(localClient(server))
+        let i = try #require(state.voiceLibrary?.voices.firstIndex { $0.id == "drama3-chinese-2031" })
+        state.voiceLibrary?.voices[i].shortSample = reads
+        return (server, state, try #require(state.voiceLibrary?.voices[i]), try VoiceLibraryTests.voice(state))
+    }
+
+    private static func queries(_ server: StubServer) async -> [String?] {
+        await server.requests.filter { $0.httpMethod == "GET" && $0.url?.path == mandarin }.map { $0.url?.query }
+    }
+
+    /// A voice's own sample is the whole recording it was made from: beside a voice of the other language it says the same
+    /// two sentences as that one instead.
+    @Test(arguments: [VoiceSampleState.missing, .ready])
+    func voicesOfTwoLanguagesReadTheSameWords(_ there: VoiceSampleState) async throws {
+        let (server, state, linden, english) = try await Self.comparingLanguages(there)
+        defer { state.stopPlayback() }
+        #expect(VoiceCompare.note([linden, english], in: .chinese) { $0.name } == nil)
+        let short = AudioPlayer.Item.sample(id: linden.id, language: .chinese, short: true)
+        await state.compareVoices(linden, english, language: .chinese)
+        #expect(state.player.item == short && state.player.isPlaying)
+        #expect(await Self.queries(server) == ["language=chinese&short=true"])
+        #expect(await server.calls("POST \(Self.mandarin)") == (there == .missing ? 1 : 0))
+        if there == .missing {
+            let body = bodyJSON(await server.requests.first { $0.httpMethod == "POST" && $0.url?.path == Self.mandarin })
+            #expect(body?["language"] as? String == "chinese" && body?["short"] as? Bool == true)
+        }
+        #expect(try VoiceLibraryTests.voice(state, linden.id).shortSample == .ready)
+        // The other one's sample in Mandarin is those two sentences anyway.
+        let asked = bodyJSON(await server.requests.first { $0.httpMethod == "POST" && $0.url?.path.contains("drama3-2008") == true })
+        #expect(asked?["language"] as? String == "chinese" && asked?["short"] == nil)
+        // The row's button is the player's while it plays, and pauses it.
+        #expect(state.sampleState(.sample(id: linden.id, language: .chinese)) == .playing)
+        await state.toggleSample(voice: linden, language: .chinese)
+        #expect(!state.player.isPlaying && state.player.item == short)
+        await state.toggleSample(voice: linden, language: .chinese)
+        state.playbackFinished(short)
+        #expect(await eventually { state.player.item == Self.first && state.player.isPlaying })
+        // The other way round, too. Once it is over, the row plays the voice's own sample again.
+        await state.compareVoices(english, linden, language: .chinese)
+        state.playbackFinished(Self.first)
+        #expect(await eventually { state.player.item == short && state.player.duration > 0 })
+        state.player.pause()
+        state.player.seek(to: state.player.duration)
+        await state.toggleSample(voice: linden, language: .chinese)
+        #expect(state.player.item == .sample(id: linden.id, language: .chinese) && state.player.isPlaying)
+        #expect(await Self.queries(server).last == "language=chinese")
+    }
+
+    /// A service from before the short sentences refuses to make them: what it has plays, and the page says what differs.
+    @Test func anOlderServiceComparesWithAWord() async throws {
+        let (server, state, linden, english) = try await Self.comparingLanguages(nil)
+        defer { state.stopPlayback() }
+        await state.compareVoices(linden, english, language: .chinese)
+        #expect(state.player.item == .sample(id: linden.id, language: .chinese))
+        #expect(await Self.queries(server) == ["language=chinese"])
+        #expect(await server.calls("POST \(Self.mandarin)") == 0)
+        func note(_ voices: [StudioVoice], _ language: VoiceLanguage) -> String? { VoiceCompare.note(voices, in: language) { $0.name } }
+        #expect(note([linden, english], .chinese) == "Different words: Linden plays the recording it was made from.")
+        #expect(note([linden, english], .english) == nil)   // the English one's are there to be made
+        #expect(note([linden, linden], .chinese) == "Each plays the recording it was made from.")
+        #expect(note([linden, linden], .english) == nil)
+    }
+
+    @Test(arguments: [nil, VoiceSampleState.missing])
+    func thePageSaysWhenTwoVoicesReadDifferentWords(short: VoiceSampleState?) async {
+        let state = PreviewData.appState()
+        state.voicesPage.language = .chinese
+        for i in state.voiceLibrary?.voices.indices ?? 0..<0 { state.voiceLibrary?.voices[i].shortSample = short }
+        for id in ["drama3-chinese-linden", "drama3-2008"] { state.voicesPage.ticks.toggle(id) }
+        let tree = page(state)
+        #expect(await tree.find("Play Linden, then Voice 2008") != nil)
+        #expect(tree.says("Different words: Linden plays the recording it was made from.") == (short == nil))
+    }
+
     // MARK: The page
 
     @Test func aVoiceIsOneClickFromBeingHeard() async throws {
@@ -374,8 +455,9 @@ struct VoicesPageTests {
         state.goVoices(making: .chinese)
         #expect(state.page == .voices && state.voicesPage.sheet == .new(.chinese) && state.voicesPage.language == .chinese)
         state.voicesPage.ticks.toggle("drama3-narrator")
+        state.choosingLiveVoice = LiveVoiceChoice(bookID: PreviewData.bookID)
         state.adopt(localClient(StubServer()))
-        #expect(state.voicesPage == VoicesPageState())
+        #expect(state.voicesPage == VoicesPageState() && state.choosingLiveVoice == nil)
     }
 
     // MARK: A book's voice
@@ -473,6 +555,24 @@ struct VoicesPageTests {
         #expect(name == VoiceNames.suggestion(for: candidate, taken: ["Voice 2008", "Linden", "Harbour"]))
     }
 
+    /// The page's list is read again while the sheet still shows, and has the new voice in it: that is no other voice.
+    @Test func aVoiceJustKeptIsNoReasonToWarn() async throws {
+        let server = try await Self.studio(), gate = RequestGate()
+        let state = await VoiceLibraryTests.state(gatedClient(server, holding: "/v1/audio/voices", gate: gate))
+        let candidate = try VoiceLibraryTests.candidate(state)
+        let name = VoiceNames.suggestion(for: candidate, taken: state.voiceLibrary?.names() ?? [])
+        await server.on("POST /studio/voices/candidates/\(candidate.id)/keep", json: #"{"id":"kept","name":"\#(name)","language":"chinese"}"#)
+        await server.on("GET /studio/voices", json: #"{"voices":[{"id":"kept","name":"\#(name)","language":"chinese"}]}"#)
+        let sheet = AccessibilityTree(VoicesPageSheet(sheet: .keep(candidate)).environment(state), width: 380, height: 300)
+        try press(await sheet.find("Keep"))
+        #expect(await eventually { await gate.held == 1 } && state.voiceLibrary?.names() == [name])
+        #expect(await !eventually(within: 0.3) { sheet.says("Another voice is called") })
+        #expect(sheet.says("Keep Voice 2032"))
+        await gate.open()
+        #expect(await eventually { state.voices.count == 5 })
+        #expect(!sheet.says("Another voice is called"))
+    }
+
     // MARK: The level
 
     @Test func theLevelFollowsTheEnvelope() {
@@ -480,5 +580,112 @@ struct VoicesPageTests {
         #expect(VoiceLevel.bars(envelope, at: 2.0 / 6) == [0.2, 0.5, 1, 0.5, 0.2])
         #expect(VoiceLevel.bars(envelope, at: 0) == [0.2, 0.2, 0.2, 0.5, 1])
         #expect(VoiceLevel.bars([], at: 0.5) == VoiceLevel.still && VoiceLevel.bars(envelope, at: .nan) == VoiceLevel.still)
+    }
+}
+
+/// Where the keyboard is on the page and in its sheets.
+@Suite("The Voices page's keyboard", .typing)
+@MainActor
+struct VoicesPageTypingTests {
+    /// The focus is where you go on: in the description once that is chosen, and in no field before it.
+    @Test func describingAVoiceStartsInTheDescription() async throws {
+        let window = TypingWindow(NewVoicesSheet(language: .chinese).environment(PreviewData.appState()))
+        let tree = try AccessibilityTree(of: window.window)
+        #expect(await window.edit("6"))   // How many
+        for _ in 0..<2 {   // also when it is chosen already
+            try #require(await tree.find("Describe a voice")).perform(NSSelectorFromString("accessibilityPerformPress"))
+            try #require(await eventually(within: 5) { window.settle(); return window.editor?.string != "6" && window.editor != nil })
+            window.type("Warm")
+            #expect(window.editor?.string == "Warm")
+            #expect(tree.element("Make 6 voices") != nil)
+            window.editor?.selectAll(nil)
+            window.type(" ")
+            #expect(await window.edit("6"))
+            window.editor?.selectAll(nil)
+        }
+    }
+
+    // MARK: The voice of a chapter read live
+
+    /// Chapter 7 of a Chinese book, read live, and the player's list of voices open.
+    private func readingLive(closed: @escaping () -> Void) async throws -> (AppState, AccessibilityTree) {
+        let state = PreviewData.appState(status: PreviewData.idleStatus, tab: .read), id = PreviewData.bookID
+        let i = try #require(state.books.firstIndex { $0.id == id })
+        state.books[i].textLanguage = .chinese
+        await state.openReaderSection("s09", bookID: id)
+        let document = try #require(state.readerDocument(bookID: id, sectionID: "s09"))
+        await state.playLive(document, from: SentenceRef(segment: 1, sentence: 3))
+        state.choosingLiveVoice = LiveVoiceChoice(bookID: id)
+        return (state, AccessibilityTree(LiveVoiceList(bookID: id, close: closed).environment(state), width: 420, height: 500))
+    }
+
+    private func press(_ element: NSObject?) throws {
+        try #require(element).perform(NSSelectorFromString("accessibilityPerformPress"))
+    }
+
+    private static let note = "This voice was made from English speech. Chinese may sound accented."
+
+    @Test func theLiveListSaysWhatEachVoiceIs() async throws {
+        let (state, list) = try await readingLive {}
+        defer { state.stopPlayback() }
+        let own = try #require(await list.find("The book's voice"))
+        #expect(AccessibilityTree.isSelected(own) && !list.says("may sound accented"))
+        #expect(AccessibilityTree.value(try #require(list.element("Linden"))) == "Mandarin, lower pitch")
+        #expect(list.element("Play Linden") != nil && list.element("Play Voice 2008") != nil)
+        #expect(LiveVoiceList.items(state, bookID: PreviewData.bookID).map(\.section).prefix(2) == [nil, "Mandarin"])
+        state.voices = []   // not read yet: the book's own is there all the same
+        #expect(LiveVoiceList.items(state, bookID: PreviewData.bookID).map(\.title) == ["The book's voice"])
+    }
+
+    /// A sample ends live reading, as anything else that is played: choosing a voice goes on where it was.
+    @Test func hearingAVoiceFirstLosesNoPlace() async throws {
+        var closed = 0
+        let (state, list) = try await readingLive { closed += 1 }
+        defer { state.stopPlayback() }
+        let id = PreviewData.bookID, item = state.player.item
+        let sentence = try #require(state.livePlace(bookID: id)?.sentence)
+        try press(await list.find("Play Linden"))
+        #expect(await eventually { state.player.item == .sample(id: "drama3-chinese-linden", language: .chinese) })
+        #expect(state.live == nil && PlaybackControls.voiceBook(choosing: state.choosingLiveVoice, live: nil) == id)   // the list stays
+        try press(list.element("Linden"))
+        #expect(await eventually { state.live?.requestedVoice == "drama3-chinese-linden" })
+        #expect(state.player.item == item && state.livePlace(bookID: id)?.sentence == sentence && closed == 1)
+        // Heard, and the one it had is kept: it reads on, too.
+        try press(list.element("Play Fern"))
+        #expect(await eventually { state.live == nil })
+        try press(list.element("Linden"))
+        #expect(await eventually { state.livePlace(bookID: id)?.sentence == sentence } && closed == 2)
+    }
+
+    @Test func aVoiceOfAnotherLanguageLeavesTheListOpenWithItsNote() async throws {
+        var closed = 0
+        let (state, list) = try await readingLive { closed += 1 }
+        defer { state.stopPlayback() }
+        try press(await list.find("Voice 2008"))
+        #expect(await eventually { list.says(Self.note) } && closed == 0)
+        #expect(state.live?.requestedVoice == "drama3-2008")
+        try press(list.element("See Mandarin voices"))
+        #expect(await list.find("Linden") != nil)
+        try press(list.element("Voice 2008"))   // it is to be this one
+        #expect(closed == 1)
+        try press(list.element("Linden"))
+        #expect(await eventually { !list.says(Self.note) } && closed == 2)
+        #expect(state.liveVoice(bookID: PreviewData.bookID) == "drama3-chinese-linden")
+    }
+
+    @Test func aClickAnywhereInTheFilterStartsTyping() async throws {
+        let state = PreviewData.appState()
+        for i in 0..<6 { state.voiceLibrary?.voices.append(VoicesModelTests.voice("more\(i)")) }
+        let window = TypingWindow(VoicesPage().environment(state))
+        let field = try #require(window.window.views.compactMap { $0 as? NSTextField }.first { $0.placeholderString == "Find a voice" })
+        let text = field.convert(field.bounds, to: nil)
+        for point in [NSPoint(x: text.minX - 14, y: text.midY), NSPoint(x: text.midX, y: text.maxY + 4), NSPoint(x: text.midX, y: text.minY - 4)] {
+            window.leave()
+            #expect(window.editor == nil)
+            window.click(point)
+            try #require(await eventually(within: 5) { window.settle(); return window.editor != nil }, "\(point) beside \(text)")
+        }
+        window.type("lind")
+        #expect(await eventually { window.editor?.string == "lind" })
     }
 }

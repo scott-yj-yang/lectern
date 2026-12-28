@@ -12,8 +12,8 @@ struct PlaybackControls: View {
     var body: some View {
         HStack(spacing: 8) {
             SpeedMenu()
-            if let liveBookID {
-                VoiceMenu(bookID: liveBookID)
+            if let bookID = Self.voiceBook(choosing: state.choosingLiveVoice, live: liveBookID) {
+                LiveVoiceMenu(bookID: bookID)
             } else if let now, case .take(let id) = now.kind, let pair = state.comparedPair(for: now) {
                 ABControl(playing: id, pair: pair, showsNames: namesTakes)
             }
@@ -25,6 +25,9 @@ struct PlaybackControls: View {
             }
         }
     }
+
+    /// The book the voice menu is for. It stays while its list is open: a sample played from there isn't live.
+    static func voiceBook(choosing: LiveVoiceChoice?, live: String?) -> String? { choosing?.bookID ?? live }
 }
 
 struct SpeedMenu: View {
@@ -47,38 +50,6 @@ struct SpeedMenu: View {
         .help("Playback speed")
         .accessibilityLabel("Playback speed")
         .accessibilityValue(Format.speed(state.player.rate))
-    }
-}
-
-/// Live: the voice a chapter that isn't rendered is read with (the book's own by default).
-struct VoiceMenu: View {
-    @Environment(AppState.self) private var state
-    var bookID: String
-
-    var body: some View {
-        let chosen = state.liveVoice(bookID: bookID)
-        let voices = state.voices.filter { $0.model.hasPrefix("drama3") }
-        let items = StyleText.voiceItems(voices, library: state.voiceLibrary?.voices ?? [], first: state.textLanguage(bookID), current: "")
-        Menu {
-            Picker("Voice", selection: Binding(get: { chosen }, set: { voice in Task { await state.setLiveVoice(voice, bookID: bookID) } })) {
-                Text("The Book's Voice").tag(String?.none)
-                if !voices.isEmpty {
-                    ForEach(MenuFieldModel.rows(items, query: "")) { section in
-                        Section(section.title ?? "") { ForEach(section.items) { Text($0.title).tag(String?.some($0.value)) } }
-                    }
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        } label: {
-            Label("Voice", systemImage: "person.wave.2")
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(IconActionStyle(size: 32))
-        .fixedSize()
-        .help("Voice for reading live: the book's (its last render or take), or another Drama 3 voice")
-        .accessibilityValue(chosen.map(state.voiceName) ?? "The book's voice")
     }
 }
 

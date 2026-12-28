@@ -305,6 +305,7 @@ struct DecodingTests {
         #expect(library.voices.map(\.removable) == [false, true, true])
         #expect(library.voices.map(\.usedBy) == [[.default], [.render, .default], []])
         #expect(library.voices.map { $0.hasSample(in: .chinese) } == [false, true, false])
+        #expect(library.voices.map(\.shortSample) == [.missing, .ready, .missing])
         #expect(library.defaults.english == "drama3-2008" && library.defaults.chinese == "drama3-chinese-2031")
         #expect(library.languages == [.english, .chinese])
         #expect(library.canDesign.drama && !library.canDesign.qwen)
@@ -328,6 +329,7 @@ struct DecodingTests {
         let library = try StudioJSON.decode(VoiceLibrary.self, from: Data(json.utf8))
         #expect(library.voices.map(\.id) == ["v1", "v2"] && library.voices.map(\.name) == ["v1", "v2"])
         #expect(library.voices[0].language == .unknown && library.voices[0].band == .unknown && library.voices[0].made == .unknown)
+        #expect(library.voices[1].shortSample == nil)   // a service from before it
         #expect(library.voices[1].f0Hz == nil && !library.voices[1].hasSample(in: .english) && !library.voices[1].removable)
         #expect(library.candidates.isEmpty && library.defaults.english == "" && library.defaults.chinese == "")
         #expect(library.languages.isEmpty && !library.canDesign.drama && !library.canDesign.qwen)

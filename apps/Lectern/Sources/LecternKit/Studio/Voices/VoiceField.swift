@@ -20,45 +20,64 @@ package struct VoiceField: View {
     }
 
     package var body: some View {
+        let items = Self.items(state, language: language, current: voice)
         VStack(alignment: .leading, spacing: 6) {
             InspectorLabel("Voice")
-            MenuField("Voice", selection: $voice, items: Self.items(state, language: language, current: voice), placeholder: "Choose a voice",
+            MenuField("Voice", selection: $voice, items: items, placeholder: "Choose a voice",
                       opensAt: $opensAt) { Self.play($0, state: state, language: language) }
             if let missing = StyleText.missingVoice(voice, in: state.voices) { WarningLine(missing) }
-            if let note = Self.voice(voice, state).flatMap({ VoiceText.languageNote(voice: $0.language, book: language) }) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary).accessibilityHidden(true)
-                        Text(note).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.system(size: 12))
-                    see
-                }
+            VoiceLanguageNote(voice: voice, language: language, items: items, see: { opensAt = $0 }, makeVoices: makeVoices)
                 .padding(.top, 2)
-            }
         }
     }
 
-    /// The way to a voice of the book's language: those there are, else making some.
-    @ViewBuilder private var see: some View {
-        let first = Self.items(state, language: language, current: voice).first { Self.voice($0.value, state)?.language == language }
-        if let first {
-            Button("See \(language.title) voices") { opensAt = first.value }.buttonStyle(SecondaryActionStyle())
-        } else if let makeVoices, state.controls.voiceChanges {
-            Button("Make \(language.title) voices…", action: makeVoices).buttonStyle(SecondaryActionStyle())
-        }
+    /// What to know of this voice reading text in this language; nil when there is nothing.
+    static func note(_ id: String, state: AppState, language: VoiceLanguage) -> String? {
+        voice(id, state).flatMap { VoiceText.languageNote(voice: $0.language, book: language) }
     }
 
-    private static func voice(_ id: String, _ state: AppState) -> StudioVoice? { state.voiceLibrary?.voices.first { $0.id == id } }
+    fileprivate static func voice(_ id: String, _ state: AppState) -> StudioVoice? { state.voiceLibrary?.voices.first { $0.id == id } }
 
     /// The list's rows, and what stands at the end of each (the gallery draws the open list with them).
     package static func items(_ state: AppState, language: VoiceLanguage, current: String) -> [MenuFieldItem<String>] {
         StyleText.voiceItems(state.voices, library: state.voiceLibrary?.voices ?? [], first: language, current: current)
     }
 
+    /// `before`: comes before anything is played.
     @ViewBuilder
-    package static func play(_ item: MenuFieldItem<String>, state: AppState, language: VoiceLanguage) -> some View {
-        if let voice = voice(item.value, state) { SampleButton(.voice(voice, language), size: 28) }
+    package static func play(_ item: MenuFieldItem<String>, state: AppState, language: VoiceLanguage, before: @escaping () -> Void = {}) -> some View {
+        if let voice = voice(item.value, state) { SampleButton(.voice(voice, language), size: 28, before: before) }
+    }
+}
+
+/// Under a voice menu, when the chosen voice was made from speech in another language than the text's: that, and the way to
+/// the voices of its language (those there are, else making some). Otherwise nothing.
+struct VoiceLanguageNote: View {
+    @Environment(AppState.self) private var state
+    var voice: String
+    /// Of the text.
+    var language: VoiceLanguage
+    /// The menu's.
+    var items: [MenuFieldItem<String>]
+    /// Shows this one, the first of its language, in the menu.
+    var see: (String) -> Void
+    var makeVoices: (() -> Void)?
+
+    var body: some View {
+        if let note = VoiceField.note(voice, state: state, language: language) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text(note).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: 12))
+                if let first = items.first(where: { VoiceField.voice($0.value, state)?.language == language }) {
+                    Button("See \(language.title) voices") { see(first.value) }.buttonStyle(SecondaryActionStyle())
+                } else if let makeVoices, state.controls.voiceChanges {
+                    Button("Make \(language.title) voices…", action: makeVoices).buttonStyle(SecondaryActionStyle())
+                }
+            }
+        }
     }
 }
 
@@ -72,10 +91,12 @@ struct SampleButton: View {
     @Environment(AppState.self) private var state
     var sample: Sample
     var size: CGFloat
+    var before: () -> Void
 
-    init(_ sample: Sample, size: CGFloat = 32) {
+    init(_ sample: Sample, size: CGFloat = 32, before: @escaping () -> Void = {}) {
         self.sample = sample
         self.size = size
+        self.before = before
     }
 
     var body: some View {
@@ -85,7 +106,10 @@ struct SampleButton: View {
         case .playing: "Pause \(name)"
         case .loading: "Cancel loading \(name)"
         }
-        Button { Task { await toggle() } } label: {
+        Button {
+            before()
+            Task { await toggle() }
+        } label: {
             Label {
                 Text(title)
             } icon: {

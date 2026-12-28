@@ -41,6 +41,21 @@ struct VoiceGroupsTests {
                                             named("v", "Drama 3 · Voice 2008 (female)")])
         #expect(["n1", "n2", "v", "gone"].map(library.name(of:)) == ["Narrator (BF16)", "Narrator (8-bit, faster)", "Voice 2008", nil])
     }
+
+    /// Only Lectern's own labels are shortened: a name somebody gave is shown as it was typed, wherever a voice is named.
+    @Test(arguments: ["Calm (Mandarin)", "林登 (柔和)", "Linden · evening", "Narrator"])
+    func aNameSomebodyGaveIsShownWhole(_ name: String) {
+        let named = { StudioVoice(id: $0, name: $1, language: .chinese, band: .lower) }
+        let library = VoiceLibrary(voices: [named("given", name), named("own", "Drama 3 · Narrator (BF16)")])
+        #expect(library.name(of: "given") == name)
+        #expect(library.voices(matching: String(name.suffix(4))).map(\.id).first == "given")
+        #expect(library.names(except: "own") == [name])
+        let offered = library.voices.map { Voice(id: $0.id, name: $0.name, model: "drama3-bf16") }
+        for known in [library.voices, []] {
+            #expect(StyleText.voiceItems(offered, library: known, first: .chinese, current: "own").map(\.title)
+                    == [name, name == "Narrator" ? "Narrator (BF16)" : "Narrator"])
+        }
+    }
 }
 
 /// Samples and candidates in the one player, and what changes the list of voices.
