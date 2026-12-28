@@ -14,10 +14,10 @@ public enum Refusal: String, Sendable, Equatable, CaseIterable {
 
     public var message: String {
         switch self {
-        case .remoteKeyRequired: return "This key is the Zotero key; paste the remote key from `lectern remote-key`."
+        case .remoteKeyRequired: return "This key is the Zotero key; paste the remote key from “lectern remote-key”."
         case .localOnly: return "Only the Studio itself can do this."
-        case .browseOff: return "Browse on Studio is off; turn it on in Settings on the Studio."   // the service's own words
-        case .badRemoteKey: return "The Studio didn't accept the remote key. Paste it again from `lectern remote-key --show` on the Studio."
+        case .browseOff: return "The Studio doesn't let other Macs browse its audiobooks. Turn on “Let other Macs browse this folder” in Settings › Library on the Studio."   // the service's own words
+        case .badRemoteKey: return "The Studio didn't accept the remote key. Paste it again from “lectern remote-key --show” on the Studio."
         case .loginNotAllowed: return "Your Tailscale login isn't allowed on the Studio (allowed_tailscale_logins in its config/local.toml)."
         }
     }
@@ -41,7 +41,7 @@ public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
     case notConfigured(String)
 
     /// `notConfigured`'s copy when the Studio's answer carries no message.
-    static let notConfiguredFallback = "The Studio isn't set up for remote access yet: on the Studio, run `lectern remote-key` and add your Tailscale login to allowed_tailscale_logins (docs/TAILSCALE.md)."
+    static let notConfiguredFallback = "The Studio isn't set up for remote access yet: on the Studio, run “lectern remote-key” and add your Tailscale login to allowed_tailscale_logins (docs/TAILSCALE.md)."
 
     public var errorDescription: String? {
         switch self {

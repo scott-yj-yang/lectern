@@ -96,7 +96,7 @@ import Testing
 
     @Test func aRefusedChangeShowsWhyInItsRowAndGoesBack() async throws {
         let server = StubServer()
-        let why = "The output folder must be inside your home folder."
+        let why = "The audiobooks folder must be inside your home folder."
         await server.on(Self.patch, status: 400, json: #"{"error":{"message":"\#(why)","param":"output_dir"}}"#)
         let s = try state(localClient(server)), editor = SettingsEditor(state: s)
         let before = s.prefs
@@ -135,6 +135,8 @@ import Testing
         #expect(editor.errors == [.asrCheck: ConnectionCopy.unreachable(remote: false)])
         #expect(editor.shown?.asrCheck == true && s.alert == nil)
         #expect(!s.connection.isReachable)                                // the rest of the app knows it too
+        s.handle(.event(.status(PreviewData.status)))
+        #expect(editor.errors.isEmpty)                                    // no longer true
     }
 
     @Test(arguments: [(PrefChange.outputDir(""), "Choose a folder."), (.appleBooksDir(" \n"), "Choose a folder."),
@@ -264,7 +266,41 @@ import Testing
         #expect(s.prefs?.batchHoldoffS == 75)
     }
 
+    @Test func aValueWithADelayStillWaitsForItAfterTheAnswer() async throws {
+        let server = try await service(), gate = RequestGate(), wait = RequestGate()
+        let s = try state(client(server, gate: gate) { bodyJSON($0)?["batch_holdoff_s"] as? Double == 75 }), editor = SettingsEditor(state: s)
+        editor.sleep = { _ in await wait.hold() }
+        editor.change(.batchHoldoffS(75))
+        #expect(await eventually { await gate.held == 1 })
+        editor.change(.batchHoldoffS(90), after: .seconds(0.6))           // the stepper goes on
+        #expect(await eventually { await wait.held == 1 })
+        await gate.open()
+        #expect(await eventually { s.prefs?.batchHoldoffS == 75 })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await sent(server).count == 1 && editor.shown?.batchHoldoffS == 90)
+        await wait.open()
+        #expect(await eventually { s.prefs?.batchHoldoffS == 90 })
+        #expect(await sent(server) == [#"{"batch_holdoff_s":75}"#, #"{"batch_holdoff_s":90}"#])
+    }
+
     // MARK: Another connection
+
+    @Test func anAnswerFromTheOldServiceDoesNotEndANewChange() async throws {
+        let old = try await service(), new = try await service(), first = RequestGate(), second = RequestGate()
+        let s = try state(client(old, gate: first) { _ in true }), editor = SettingsEditor(state: s)
+        editor.change(.batchHoldoffS(75))
+        #expect(await eventually { await first.held == 1 })
+        s.adopt(client(new, gate: second) { _ in true })
+        s.prefs = try decodeFixture(StudioPrefs.self, "settings")
+        editor.change(.batchHoldoffS(90))
+        #expect(await eventually { await second.held == 1 })
+        await first.open()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(editor.saving == [.batchHoldoffS] && editor.shown?.batchHoldoffS == 90)
+        await second.open()
+        await editor.flush()
+        #expect(s.prefs?.batchHoldoffS == 90 && editor.saving.isEmpty)
+    }
 
     @Test func aSwitchDropsWhatWasWaiting() async throws {
         let old = try await service(), here = try await service()

@@ -16,7 +16,7 @@ struct VoiceQualitySettings: View {
             SettingsRow(title: "LLM for cues", info: "The model that adds cues to the text, by its LM Studio key.",
                         error: form.error(.llmModel)) {
                 SettingsNameField(label: "LLM for cues", text: form.binding(\.llmModel, PrefChange.llmModel))
-                    .frame(width: SettingsMetrics.field)
+                    .frame(width: SettingsMetrics.textField)
             }
         }
     }

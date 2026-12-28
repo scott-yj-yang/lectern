@@ -25,14 +25,12 @@ extension LibraryRows {
 /// Settings › Library: the audiobooks folder, and the books found in Apple Books.
 struct LibrarySettings: View {
     var form: SettingsForm
+    var actions: SettingsActions
 
     @Environment(AppState.self) private var state
-    @State private var isScanning = false
-    /// Why the last scan, or bringing back the removed books, didn't work.
-    @State private var scanFailure: String?
-    @State private var showAgainFailure: String?
 
     var body: some View {
+        let isScanning = actions.isRunning(.scan)
         let rows = LibraryRows(prefs: form.prefs, info: state.libraryInfo, controls: state.controls, isScanning: isScanning)
         SettingsGroup("Audiobooks") {
             folder("Audiobooks folder", of: "audiobooks", form.prefs.outputDir, key: .outputDir, isEditable: rows.folders, shows: true,
@@ -52,15 +50,17 @@ struct LibrarySettings: View {
                    selection: form.binding(\.appleBooksDir, PrefChange.appleBooksDir),
                    info: "Lectern only reads this folder; it never changes your Apple Books library.")
                 .disabled(!rows.appleBooks)
-            SettingsRow(title: "Last scan", error: rows.appleBooks ? scanFailure ?? state.libraryInfo?.scanError?.message : nil) {
+            SettingsRow(title: "Last scan", error: rows.appleBooks ? actions.failure(.scan) ?? state.libraryInfo?.scanError?.message : nil) {
                 SettingsValue(Self.scanLine(state.libraryInfo, now: state.now))
-                Button(isScanning ? "Scanning…" : "Scan now", action: scan).disabled(!rows.scan)
+                Button(isScanning ? "Scanning…" : "Scan now") { actions.run(.scan) { await $0.scanAppleBooks() } }.disabled(!rows.scan)
             }
             .disabled(!rows.appleBooks)
-            SettingsRow(title: "Removed books", info: "Books you removed from the Library come back; Apple Books always kept them.",
-                        error: showAgainFailure) {
+            SettingsRow(title: "Removed books", info: "Books from Apple Books that you removed from the Library. “Show again” lists them again; Apple Books always kept them.",
+                        error: actions.failure(.showAgain)) {
                 SettingsValue(Format.count(state.libraryInfo?.removed ?? 0))
-                Button("Show again") { Task { showAgainFailure = await state.showRemovedListed() } }.disabled(!rows.showAgain)
+                Button("Show again") { actions.run(.showAgain) { await $0.showRemovedListed() } }
+                    .disabled(!rows.showAgain)
+                    .accessibilityLabel("Show again the removed books")
             }
             .disabled(!rows.appleBooks)
         }
@@ -73,7 +73,8 @@ struct LibrarySettings: View {
             SettingsValue(path)
             if isEditable {
                 if shows {
-                    Button("Show") { state.revealFiles([Self.existingFolder(path)]) }.help("Show in Finder")
+                    Button("Show") { state.revealFiles([Self.existingFolder(path)]) }
+                        .help("Show in Finder").accessibilityLabel("Show the \(name) folder in Finder")
                 }
                 Button("Choose…") { choose(selection) }.accessibilityLabel("Choose the \(name) folder")
             }
@@ -90,15 +91,6 @@ struct LibrarySettings: View {
         panel.canCreateDirectories = true
         panel.directoryURL = Self.existingFolder(path.wrappedValue)
         if panel.runModal() == .OK, let url = panel.url { path.wrappedValue = abbreviateHome(url.path) }
-    }
-
-    private func scan() {
-        isScanning = true
-        scanFailure = nil
-        Task {
-            scanFailure = await state.scanAppleBooks()
-            isScanning = false
-        }
     }
 
     /// The folder, or the nearest one it will be in: it is made with the first audiobook.

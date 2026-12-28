@@ -188,6 +188,7 @@ struct ServiceMenu<Label: View>: View {
 
 struct ServiceDownCard: View {
     @Environment(AppState.self) private var state
+    @Environment(\.openSettings) private var openSettings
     var openStudio: () -> Void
 
     var body: some View {
@@ -227,14 +228,17 @@ struct ServiceDownCard: View {
                 }
                 .padding(.top, 10)
             } else {
-                let remote = state.isRemote
+                let remote = state.isRemote, isMissing = !remote && !state.canRunService
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: remote ? "network.slash" : "power.circle")
                         .font(.system(size: 26, weight: .light))
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(ConnectionCopy.serviceDownTitle(remote: remote)).font(.system(size: 13, weight: .semibold))
-                        Text(ConnectionCopy.serviceDownDetail(remote: remote, host: state.client.baseURL.host))
+                        Text(isMissing ? ConnectionCopy.notInstalled : ConnectionCopy.serviceDownTitle(remote: remote))
+                            .font(.system(size: 13, weight: .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(isMissing ? "Connect to the Mac that runs it, or run “lectern install” in Terminal."
+                                       : ConnectionCopy.serviceDownDetail(remote: remote, host: state.client.baseURL.host))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -244,6 +248,13 @@ struct ServiceDownCard: View {
                     if remote {
                         Button("Retry") { Task { await state.refreshStatus() } }
                             .buttonStyle(PanelButtonStyle(prominent: true))
+                    } else if isMissing {
+                        Button("Connection settings…") {
+                            state.settingsCategory = .connection
+                            AppActivation.bringToFront()
+                            openSettings()
+                        }
+                        .buttonStyle(PanelButtonStyle(prominent: true))
                     } else {
                         Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
                             .buttonStyle(PanelButtonStyle(prominent: true))

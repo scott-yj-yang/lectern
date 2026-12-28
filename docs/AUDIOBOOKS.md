@@ -372,8 +372,8 @@ press **Connect**. The key is kept in a private file on this Mac (`~/Library/App
 *Status* says what the app is connected to now, or why it isn't ("Lectern isn't running on the Studio. Start it
 there." when the Studio's Mac answers and its service doesn't). While it is connected, **Connect** is grey until
 something is changed; without a connection it tries again and keeps what is open. Your Tailscale login must be in the
-Studio's `allowed_tailscale_logins`. A first launch on a Mac with no local service opens **Settings › Connection** by itself.
-**This Mac**, then **Connect**, goes back to the local service.
+Studio's `allowed_tailscale_logins`. A first launch on a Mac with no local service opens **Settings › Connection** by
+itself, with *Another Mac* chosen. **This Mac**, then **Connect**, goes back to the local service.
 
 What the app hides or locks when it is connected to another Mac, and why: the service belongs to the Studio, so
 Start/Stop/Restart Service, Copy API Key and Open Log are gone (the panel's service-down card offers **Retry**
@@ -445,8 +445,7 @@ or the finished `.m4b`, to keep or to play in another app.
 - **The switch is on the Studio.** *Let other Macs browse this folder* in Settings › Library on the Studio itself
   (`[studio] remote_browse`). It is off by default and only the Studio can change it; another Mac shows it read-only
   (its ⓘ says "Change it on the Studio."). Another Mac learns of a change when it next reads the Studio's settings
-  (when it connects or reconnects). While the switch is off the sheet says "Browse on Studio is off; turn it on in
-  Settings on the Studio."
+  (when it connects or reconnects, or opens Settings). While the switch is off the sheet says so, and where to turn it on.
 - **Opening it.** On another Mac whose Studio has the switch on, a book's menu (Library, Home, the sidebar) has
   **Browse on Studio**. The sheet opens at the book's folder, or at the top of the audiobooks folder when the book has
   none or it is gone; the breadcrumbs, ⌘↑ and a double click on a folder move around. It only reads: nothing on the
@@ -693,12 +692,12 @@ row goes back to its old value and says why.
 |---|---|
 | **Voice and quality** | *Default voice* (reads a book until you choose another for it), *Check every paragraph with Whisper* (redoes a paragraph once if words are missing or wrong), *LLM for cues* (its LM Studio key) |
 | **Library** | *Audiobooks folder*, *Let other Macs browse this folder* ([Browse on Studio](#browse-on-studio)); for [Apple Books](#books-from-apple-books): *Find books in Apple Books*, *Folder*, *Last scan*, *Removed books* |
-| **Performance** | *Wait before narrating* and *Wait before loading the LLM* ([how long Zotero must be quiet](#zotero-always-goes-first)), *Unload the model when idle* (also in the menu bar panel) |
+| **Performance** | *Wait before narrating* and *Wait before loading the LLM* ([how long Zotero must be quiet](#zotero-always-goes-first)), *Unload Drama 3 when idle* (also in the menu bar panel) |
 | **Connection** | *This Mac* (*Service address*) or *Another Mac* (*Studio address*, *Remote key*), and the *Status*. Nothing changes until you press *Connect* ([the Studio from another Mac](#using-the-studio-from-another-mac)) |
 | **Downloads** (on another Mac only) | *Stored on this Mac*, *Work offline*, *Remove all downloads…* ([Offline library](#offline-library)) |
 
-When the service can't be reached, the first three show only why, and a button that helps; Connection and
-Downloads still work.
+When the service can't be reached or refuses requests, the first three show only why, and a button that helps (on this
+Mac *Start the service* or *Restart the service*, which wait until it answers); Connection and Downloads still work.
 
 ## Where things live
 

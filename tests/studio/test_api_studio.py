@@ -249,7 +249,8 @@ def test_studio_refuses_tailnet_requests(api):
 
 def test_output_dir_must_be_in_home(api):
     c, _ = api
-    assert c.patch("/studio/settings", json={"output_dir": "/etc/audiobooks"}).status_code == 400
+    r = c.patch("/studio/settings", json={"output_dir": "/etc/audiobooks"})
+    assert (r.status_code, r.json()["error"]["message"]) == (400, "The audiobooks folder must be inside your home folder.")
     assert c.patch("/studio/settings", json={"output_dir": "~/Audiobooks"}).status_code == 200
 
 

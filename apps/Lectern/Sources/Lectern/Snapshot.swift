@@ -796,12 +796,14 @@ private struct SidebarFooterGallery: View {
         importing.runningImports = 1
         let offline = PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true)
         offline.workOffline = true
+        let refused = PreviewData.appState(remote: true)
+        refused.handle(.problem(Refusal.badRemoteKey.message))
         return [("Ready", PreviewData.appState(status: quiet)), ("Rendering", PreviewData.appState()),
                 ("Reading in Zotero", PreviewData.appState(status: reading)),
                 ("Another Mac", PreviewData.appState(status: quiet, remote: true)),
                 ("Nothing loaded", PreviewData.appState(status: PreviewData.idleStatus)),
                 ("Service down", PreviewData.appState(status: nil, connection: .unreachable("down"))),
-                ("Importing", importing), ("Offline", offline)]
+                ("Key refused", refused), ("Importing", importing), ("Offline", offline)]
     }
 
     var body: some View {

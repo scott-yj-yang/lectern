@@ -24,11 +24,22 @@ import Observation
     private var inUse: ConnectionSettings { .inUse(state.client, defaults) }
 
     var form: ConnectionForm {
-        get { editedForm ?? ConnectionForm(settings: inUse, hasSavedKey: hasSavedKey) }
+        get {
+            if let editedForm { return editedForm }
+            var form = ConnectionForm(settings: inUse, hasSavedKey: hasSavedKey)
+            if isFirstLaunchElsewhere { form.mode = .anotherMac }
+            return form
+        }
         set {
             editedForm = newValue
             error = nil
         }
+    }
+
+    /// No connection was ever chosen and this Mac has no service (a MacBook's first launch): what is left is another Mac's.
+    private var isFirstLaunchElsewhere: Bool {
+        !state.client.isRemote && !state.connection.isReachable && !state.canRunService
+            && defaults.string(forKey: ConnectionSettings.modeKey) == nil
     }
 
     /// The service's address on this Mac.

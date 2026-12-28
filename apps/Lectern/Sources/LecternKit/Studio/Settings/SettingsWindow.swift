@@ -10,6 +10,7 @@ public struct SettingsWindow: View {
     private let posesFocused: Bool
     @State private var editor: SettingsEditor
     @State private var connection: ConnectionDraft
+    @State private var actions: SettingsActions
 
     public init(state: AppState) {
         self.init(state: state, editor: SettingsEditor(state: state), defaults: .standard, hasSavedKey: false, posesFocused: false)
@@ -19,8 +20,10 @@ public struct SettingsWindow: View {
     /// what it is told, until it appears and asks the state's own store. `focused`: the categories have the keyboard, as in
     /// a window that just opened.
     package init(previewing state: AppState, editor: SettingsEditor? = nil, hasSavedKey: Bool = false, focused: Bool = false) {
-        // A suite named by a path keeps its plist there, in the temp folder, never in ~/Library/Preferences.
-        let path = FileManager.default.temporaryDirectory.appending(path: "lectern-preview-defaults").path
+        // A suite named by a path keeps its plist there, in the temp folder, never in ~/Library/Preferences. Each run has its
+        // own, so what Connect saved in an earlier one doesn't show; there is a file only once it saves something.
+        let name = "lectern-preview-defaults-\(ProcessInfo.processInfo.processIdentifier)"
+        let path = FileManager.default.temporaryDirectory.appending(path: name).path
         self.init(state: state, editor: editor ?? SettingsEditor(state: state), defaults: UserDefaults(suiteName: path) ?? .standard,
                   hasSavedKey: hasSavedKey, posesFocused: focused)
     }
@@ -31,6 +34,7 @@ public struct SettingsWindow: View {
         self.posesFocused = posesFocused
         _editor = State(initialValue: editor)
         _connection = State(initialValue: ConnectionDraft(state: state, defaults: defaults, hasSavedKey: hasSavedKey))
+        _actions = State(initialValue: SettingsActions(state: state))
     }
 
     public var body: some View {
@@ -54,7 +58,11 @@ public struct SettingsWindow: View {
                minHeight: Self.size.height, idealHeight: Self.size.height, maxHeight: .infinity)
         .environment(state)
         .navigationTitle("Settings")
-        .task { await state.refreshLibrary() }
+        .task {
+            async let settings: Void = state.refreshPrefs()
+            await state.refreshLibrary()
+            await settings
+        }
         // The choice itself, not only what shows: back on another Mac the window stays in Connection.
         .onChange(of: state.isRemote, initial: true) { state.settingsCategory = category }
         .onAppear(perform: connection.reset)
@@ -72,7 +80,7 @@ public struct SettingsWindow: View {
     @ViewBuilder private func page(_ category: SettingsCategory) -> some View {
         switch category {
         case .connection: ConnectionSettingsView(draft: connection)
-        case .downloads: DownloadsSettings()
+        case .downloads: DownloadsSettings(actions: actions)
         case .voice, .library, .performance:
             if let notice = state.settingsNotice {
                 SettingsNoticeView(notice: notice)
@@ -85,8 +93,8 @@ public struct SettingsWindow: View {
     @ViewBuilder private func studioSettings(_ category: SettingsCategory, _ form: SettingsForm) -> some View {
         switch category {
         case .voice: VoiceQualitySettings(form: form)
-        case .library: LibrarySettings(form: form)
-        default: PerformanceSettings(form: form)
+        case .library: LibrarySettings(form: form, actions: actions)
+        default: PerformanceSettings(form: form, actions: actions)
         }
     }
 }

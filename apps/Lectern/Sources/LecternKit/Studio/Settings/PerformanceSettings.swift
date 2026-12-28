@@ -3,10 +3,9 @@ import SwiftUI
 /// Settings › Performance: how long the Studio waits after Zotero, and when Drama 3 leaves the memory.
 struct PerformanceSettings: View {
     var form: SettingsForm
+    var actions: SettingsActions
 
     @Environment(AppState.self) private var state
-    /// The idle time isn't one of the Studio's settings: it has its own request, and its own refusal.
-    @State private var idleFailure: String?
 
     var body: some View {
         SettingsGroup("Zotero goes first") {
@@ -31,16 +30,17 @@ struct PerformanceSettings: View {
         }
     }
 
+    /// The idle time isn't one of the Studio's settings: it has its own request, and its own refusal.
     private func idle(_ policy: PolicyInfo) -> some View {
-        let title = "Unload the model when idle"
+        let title = "Unload Drama 3 when idle"
         return SettingsRow(title: title, info: policy.pinned ? "Lectern's configuration keeps Drama 3 in memory."
-                                                             : "Frees Drama 3's memory; it loads again on the next request.",
-                           error: idleFailure) {
+                                                             : "Frees its memory; it loads again on the next request.",
+                           error: actions.failure(.idleTime)) {
             if policy.pinned {
                 SettingsValue("Kept loaded")
             } else {
                 MenuField(title, selection: Binding { state.status?.policy.idleUnloadS ?? policy.idleUnloadS } set: { seconds in
-                    Task { idleFailure = await state.setIdlePolicy(seconds: seconds, alerts: false) }
+                    actions.run(.idleTime) { await $0.setIdlePolicy(seconds: seconds, alerts: false) }
                 }, items: IdleChoice.choices(current: policy.idleUnloadS).map { MenuFieldItem(value: $0.seconds, title: $0.label) })
                 .frame(width: 120)
             }

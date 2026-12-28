@@ -148,7 +148,7 @@ def test_each_refusal_says_what_to_do(api, settings):
         403, "permission_error", "Only the Studio itself can do this.", None)
     settings.remote_token_file.unlink()
     assert refusal(remote_headers()) == (
-        403, "permission_error", "The Studio has no remote key yet: run `lectern remote-key` on the Studio.", None)
+        403, "permission_error", "The Studio has no remote key yet: run “lectern remote-key” on the Studio.", None)
 
 
 def test_no_remote_key_on_the_studio_means_not_configured(api, settings):

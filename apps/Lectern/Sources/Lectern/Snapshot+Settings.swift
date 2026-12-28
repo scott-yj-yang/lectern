@@ -28,6 +28,10 @@ extension Snapshot {
         let without = PreviewData.appState(status: nil, connection: .unreachable("down"))   // a MacBook's first launch
         without.serviceInstalled = false
         shot("not-installed", without, .connection)
+        host(PanelView().environment(without), to: dir.appendingPathComponent("panel-not-installed-\(suffix).png"))
+        let failing = PreviewData.appState()
+        failing.handle(.problem("Internal server error"))
+        shot("failing", failing, .connection, focused: false)
         let keyRefused = PreviewData.appState(remote: true)
         keyRefused.handle(.problem(Refusal.badRemoteKey.message))
         shot("key-refused", keyRefused, .connection, focused: false)

@@ -52,6 +52,8 @@ import Testing
         state.serviceInstalled = false
         let connection = tree(state, .connection)
         #expect(await says(connection, "Lectern's service isn't installed on this Mac"))
+        press(connection.element("This Mac"))
+        #expect(await says(connection, "Service address"))
         #expect(!connection.says("installed here") && connection.element("Start") == nil)
         let voice = tree(state, .voice)
         #expect(await voice.find("Open Connection") != nil)
@@ -107,7 +109,84 @@ import Testing
         #expect(!remote.says("Choose the audiobooks folder") && remote.element("Show") == nil)
         let here = tree(PreviewData.appState(), .library)
         #expect(await says(here, "Choose the audiobooks folder"))
-        #expect(here.element("Show") != nil)
+        #expect(here.element("Show the audiobooks folder in Finder") != nil)
+        #expect(here.element("Let other Macs browse this folder").map(AccessibilityTree.isEnabled) == true)
+        #expect(remote.element("Let other Macs browse this folder").map(AccessibilityTree.isEnabled) == false)
+    }
+
+    @Test func withAppleBooksOffItsRowsCannotBeUsed() async {
+        let rows = ["Choose the Apple Books folder", "Scan now", "Show again the removed books"]
+        for isOn in [true, false] {
+            let state = PreviewData.appState()
+            state.prefs?.discoverAppleBooks = isOn
+            state.libraryInfo?.removed = 2
+            let tree = tree(state, .library)
+            #expect(await says(tree, "Scan now"))
+            for row in rows { #expect(tree.element(row).map(AccessibilityTree.isEnabled) == isOn, "\(row), \(isOn)") }
+        }
+    }
+
+    /// Saved by the window before this one, which let them through.
+    @Test func aBlankFolderOrNameSaysWhatIsMissing() async {
+        let state = PreviewData.appState()
+        state.prefs?.outputDir = ""
+        state.prefs?.llmModel = " "
+        let tree = tree(state, .library)
+        #expect(await says(tree, "Choose a folder."))
+        state.settingsCategory = .voice
+        #expect(await says(tree, "Type the model's name."))
+    }
+
+    /// Settings may have been changed on another Mac since they were read.
+    @Test func openingTheWindowReadsTheSettingsAndTheLibraryAgain() async throws {
+        let server = StubServer()
+        var changed = try decodeFixture(StudioPrefs.self, "settings")
+        changed.llmModel = "changed on another Mac"
+        await server.on("GET /studio/settings", json: try jsonText(changed))
+        let state = try connected(server)
+        let tree = tree(state, .voice)
+        #expect(await eventually { _ = tree.count; return state.prefs == changed })
+        #expect(await eventually { await server.calls("GET /studio/library") == 1 })
+    }
+
+    // MARK: Ways in
+
+    /// What the status popover's button does before it opens the window.
+    @Test func theStatusPopoverSaysWhatIsWrong() async {
+        let state = PreviewData.appState(remote: true)
+        let well = AccessibilityTree(ServiceDetails().environment(state), width: 260)
+        #expect(await says(well, "Memory:"))
+        state.handle(.problem("Wrong key."))
+        #expect(state.serviceSummary == ("Wrong key.", .warning))
+        let refused = AccessibilityTree(ServiceDetails().environment(state), width: 260)
+        #expect(await says(refused, "Wrong key."))
+        #expect(!refused.says("Memory:"))
+    }
+
+    /// What the menu bar panel and the popover do before they open the window.
+    @Test func connectionSettingsOpensThem() async {
+        let state = PreviewData.appState(status: nil, connection: .unreachable("down"))
+        state.serviceInstalled = false
+        for tree in [AccessibilityTree(ServiceDetails().environment(state), width: 260),
+                     AccessibilityTree(ServiceDownCard {}.environment(state), width: 348)] {
+            state.settingsCategory = .voice
+            let button = await tree.find("Connection settings…")
+            AppActivation.staysBehind = true   // the tests don't take the screen
+            press(button)
+            AppActivation.staysBehind = false
+            #expect(state.settingsCategory == .connection)
+        }
+    }
+
+    /// A MacBook's first launch: the card that can't work isn't the chosen one.
+    @Test func theFirstLaunchWithoutTheServiceAsksForTheStudiosAddress() async {
+        let state = PreviewData.appState(status: nil, connection: .unreachable("down"))
+        state.serviceInstalled = false
+        let tree = tree(state, .connection)
+        #expect(await says(tree, "Enter the Studio's address"))
+        #expect(tree.textFields == ["Studio address", "Remote key"])
+        press(tree.element("This Mac"))
+        #expect(await says(tree, "Service address"))
     }
 
     // MARK: Rows
@@ -137,7 +216,7 @@ import Testing
         var status = PreviewData.status
         status.policy = PolicyInfo(idleUnloadS: 900, pinned: false)
         let timed = tree(PreviewData.appState(status: status), .performance)
-        let field = await timed.find("Unload the model when idle")
+        let field = await timed.find("Unload Drama 3 when idle")
         #expect(field != nil && timed.says("15 min"))
         status.policy.pinned = true
         let pinned = tree(PreviewData.appState(status: status), .performance)
@@ -170,6 +249,103 @@ import Testing
         #expect(await state.showRemovedListed()?.isEmpty == false && state.alert == nil)
         await server.failAll(URLError(.cannotConnectToHost))
         #expect(await state.scanAppleBooks() == ConnectionCopy.unreachable(remote: false) && !state.connection.isReachable)
+    }
+
+    /// The window keeps it, as there is no alert: a look at another category loses neither that a scan runs nor why it failed.
+    @Test func aScanGoesOnAndItsFailureStaysWhenAnotherCategoryIsShown() async throws {
+        let server = StubServer(), gate = RequestGate()
+        await server.on("POST /studio/discovery/scan", status: 500, json: #"{"error":{"message":"Not now."}}"#)
+        let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: tempDir().appending(path: "api.token"), transport: { request in
+            if request.url?.path == "/studio/discovery/scan" { await gate.hold() }
+            return try await server.handle(request)
+        })
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
+        state.prefs = try decodeFixture(StudioPrefs.self, "settings")
+        (state.status, state.connection) = (PreviewData.status, .live)
+        state.prefs?.discoverAppleBooks = true
+        state.libraryInfo = LibraryInfo(discoverEnabled: true)
+        let tree = tree(state, .library)
+        func lookAway() async {
+            state.settingsCategory = .performance
+            #expect(await says(tree, "Wait before narrating"))
+            state.settingsCategory = .library
+            #expect(await says(tree, "Removed books"))
+        }
+        press(await tree.find("Scan now"))
+        #expect(await tree.find("Scanning…") != nil)
+        await lookAway()
+        #expect(tree.element("Scanning…") != nil)
+        await gate.open()
+        #expect(await says(tree, "Not now."))
+        #expect(tree.element("Scan now") != nil && state.alert == nil)
+        await lookAway()
+        #expect(tree.says("Not now."))
+        state.adopt(localClient(server))
+        state.prefs = try decodeFixture(StudioPrefs.self, "settings")
+        (state.status, state.connection) = (PreviewData.status, .live)
+        #expect(await says(tree, "Not scanned yet") && !tree.says("Not now."))
+    }
+
+    @Test func whyADownloadOrARemovalFailedIsInDownloads() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        await server.on("GET /studio/books/b_off1/sections/s03/reading",
+                        json: #"{"section_id":"s03","rendered":false,"audio":null,"timing":"paragraphs","segments":[]}"#)
+        let (state, store) = try offlineAppState(server)
+        state.downloads?.downloadChapters(["s03"], bookID: "b_off1")
+        await state.downloads?.idle()
+        #expect(await says(tree(state, .downloads), "Last download: This chapter isn't rendered on the Studio."))
+
+        state.alert = nil
+        let locked = store.root.appending(path: "b_off1/book.json").path
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: locked)
+        let failure = state.removeAllDownloads()
+        try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: locked)
+        #expect(failure?.isEmpty == false && state.alert == nil)
+    }
+
+    // MARK: Starting the service
+
+    /// An app whose `lectern` command is a stand-in: `answering` looks later the service answers, never with nil.
+    private func stopped(answering: Int?) async throws -> (AppState, StubServer) {
+        let server = StubServer()
+        try await server.on("GET /studio/status", fixture: "status")
+        await server.failAll(URLError(.cannotConnectToHost))
+        await server.onRequest { s, _ in if let answering, s.requests.count >= answering { s.recover() } }
+        let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
+        state.connection = .unreachable("down")
+        state.serviceCommand = { _ in "started" }
+        state.serviceStartTime = 0.01
+        return (state, server)
+    }
+
+    /// It takes the service some seconds: no error meanwhile.
+    @Test func startWaitsUntilTheServiceAnswers() async throws {
+        let (state, server) = try await stopped(answering: 4)
+        #expect(await state.runService(.start) == nil)
+        #expect(state.serviceUp && state.actionNote == nil && state.alert == nil)
+        #expect(await server.requests.count == 4)
+    }
+
+    @Test func aServiceThatNeverAnswersLeadsToItsLog() async throws {
+        let (state, _) = try await stopped(answering: nil)
+        #expect(await state.runService(.start) == "The service didn't start. Its log says why.")
+        #expect(state.actionNote == nil)
+    }
+
+    @Test func aRefusedCommandIsSaidAtOnce() async throws {
+        let (state, server) = try await stopped(answering: nil)
+        state.serviceCommand = { _ in throw ServiceControlError(message: "Bootstrap failed: 5") }
+        #expect(await state.runService(.restart) == "Bootstrap failed: 5" && state.alert == "Bootstrap failed: 5")
+        #expect(await server.requests.count == 1)
+    }
+
+    /// On this Mac a service that answers with an error can be restarted from both places.
+    @Test func aServiceThatRefusesCanBeRestartedInConnection() async {
+        let state = PreviewData.appState()
+        state.handle(.problem("Internal server error"))
+        let tree = tree(state, .connection)
+        #expect(await tree.find("Restart") != nil)
+        #expect(tree.element("Start") == nil)
     }
 
     // MARK: From the keyboard
@@ -283,6 +459,19 @@ import Testing
         state.adopt(remote ? remoteClient(new, base: "https://new.example.ts.net")
                            : APIClient(baseURL: port, tokenURL: tempDir().appending(path: "api.token"), transport: { try await new.handle($0) }))
         #expect(await window.edit(remote ? "https://new.example.ts.net" : port.absoluteString))
+    }
+
+    /// The notice takes the rows' place. What was typed so far was not finished.
+    @Test(.typing, arguments: [StreamUpdate.problem("Wrong key."), .connection(.unreachable("asleep"))])
+    func aNameHalfTypedWhenTheServiceIsGoneIsNotSaved(_ update: StreamUpdate) async throws {
+        let server = StubServer()
+        let (state, window, editor) = try await typing(server)
+        window.type("half")
+        state.handle(update)
+        window.settle()
+        await editor.flush()
+        #expect(await names(server).isEmpty)
+        #expect(editor.errors.isEmpty)
     }
 
     /// Half typed on one Studio while the app moves to another: it was meant for the first.

@@ -137,10 +137,11 @@ import Testing
         #expect(notice(status: old, remote: true) { $0.prefs = nil }?.help == .openConnection)
     }
 
-    @Test func aKeyThatIsRefusedLeadsToConnection() {
-        let refused = SettingsNotice(text: "Wrong key.", help: .openConnection)
-        #expect(notice(status: nil, connection: .connecting) { $0.handle(.problem("Wrong key.")) } == refused)
-        #expect(notice(remote: true) { $0.handle(.problem("Wrong key.")) } == refused)   // the settings read before it can't be saved
+    @Test func aServiceThatRefusesIsRestartedHereAndConnectedToFromAnotherMac() {
+        func refused(_ help: SettingsNotice.Help) -> SettingsNotice { SettingsNotice(text: "Wrong key.", help: help) }
+        #expect(notice(status: nil, connection: .connecting) { $0.handle(.problem("Wrong key.")) } == refused(.restartService))
+        #expect(notice { $0.serviceInstalled = false; $0.handle(.problem("Wrong key.")) } == refused(.openConnection))
+        #expect(notice(remote: true) { $0.handle(.problem("Wrong key.")) } == refused(.openConnection))   // the settings read before it can't be saved
     }
 
     @Test func aMacWithoutTheServiceIsNotOfferedToStartIt() {

@@ -620,7 +620,8 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         """The root and the Studio's private places (cheap, no disk work: the thread helpers resolve them)."""
         if is_remote(request.headers) and settings.studio.get("remote_browse") is not True:
             log_refusal(True, 403, "browse_off")
-            raise api_error(403, "Browse on Studio is off; turn it on in Settings on the Studio.",
+            raise api_error(403, "The Studio doesn't let other Macs browse its audiobooks. Turn on “Let other Macs browse "
+                                 "this folder” in Settings › Library on the Studio.",
                             type_="permission_error", code="browse_off")
         always = (settings.token_file, settings.remote_token_file, Path(settings.studio["data_dir"]).expanduser())
         key_folders = (settings.token_file.parent, settings.remote_token_file.parent)   # unless the root is inside
@@ -658,7 +659,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         if "output_dir" in changes:
             target = Path(changes["output_dir"]).expanduser().resolve()
             if not target.is_relative_to(Path.home().resolve()):
-                raise api_error(400, "The output folder must be inside your home folder.", param="output_dir")
+                raise api_error(400, "The audiobooks folder must be inside your home folder.", param="output_dir")
         if "apple_books_dir" in changes:
             target = Path(changes["apple_books_dir"]).expanduser().resolve()
             if not target.is_relative_to(Path.home().resolve()):

@@ -24,10 +24,12 @@ enum ServiceSummary {
         }
     }
 
-    /// `connecting`: nothing has answered yet, which is not the same as down.
+    /// `connecting`: nothing has answered yet, which is not the same as down. `problem`: why it refuses requests; the
+    /// `status` is then an old one.
     static func line(status: StudioStatus?, serviceUp: Bool, offline: Bool, remote: Bool,
-                     connecting: Bool = false) -> (text: String, level: Level) {
+                     connecting: Bool = false, problem: String? = nil) -> (text: String, level: Level) {
         if offline { return ("Offline", .off) }
+        if let problem { return (problem, .warning) }
         guard serviceUp, let s = status else {
             return connecting ? ("Connecting…", .off) : (ConnectionCopy.serviceDownTitle(remote: remote), .warning)
         }
@@ -50,7 +52,7 @@ enum ServiceSummary {
 extension AppState {
     var serviceSummary: (text: String, level: ServiceSummary.Level) {
         ServiceSummary.line(status: status, serviceUp: serviceUp, offline: isOffline, remote: isRemote,
-                            connecting: connection == .connecting)
+                            connecting: connection == .connecting, problem: connectionProblem)
     }
 }
 
@@ -150,7 +152,7 @@ package struct ServiceDetails: View {
 
     package var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let s = state.status, state.serviceUp, !state.isOffline {
+            if let s = state.status, state.serviceUp, !state.isOffline, state.connectionProblem == nil {
                 if state.isRemote { Text("On the Studio").font(.system(size: 12.5, weight: .semibold)) }
                 drama3(s)
                 if s.isLegacy {

@@ -99,7 +99,7 @@ private extension String {
     private var isCurrent: Bool { generation == state.connectionGeneration }
 
     /// Why a setting's last change wasn't saved: shown in its row until a change of it is.
-    public var errors: [PrefKey: String] { isCurrent ? refused : [:] }
+    public var errors: [PrefKey: String] { isCurrent ? refused.filter { state.isStillTrue($0.value) } : [:] }
 
     /// The settings on their way to the service.
     public var saving: Set<PrefKey> { isCurrent ? Set(sending.keys) : [] }
@@ -115,9 +115,10 @@ private extension String {
     /// `shown`, for the window's rows.
     var form: SettingsForm? { shown.map { SettingsForm(prefs: $0, editor: self, generation: state.connectionGeneration) } }
 
-    /// The same as `change(_:after:)`, for a change that belongs to the connection of that number.
+    /// The same as `change(_:after:)`, for a change that belongs to the connection of that number. While a notice stands in
+    /// the rows' place there is none: what a field hands over as it goes was only half typed.
     fileprivate func change(_ change: PrefChange, after delay: Duration, on generation: Int) {
-        if generation == state.connectionGeneration { self.change(change, after: delay) }
+        if generation == state.connectionGeneration, state.settingsNotice == nil { self.change(change, after: delay) }
     }
 
     /// Saves a change once `delay` has passed without another one of the same setting (steppers and sliders: 0.6 s).
@@ -190,7 +191,16 @@ private extension String {
     fileprivate let editor: SettingsEditor
     fileprivate let generation: Int
 
-    func error(_ key: PrefKey) -> String? { editor.errors[key] }
+    /// Why the last change wasn't saved, or what is missing from a value that was saved blank.
+    func error(_ key: PrefKey) -> String? {
+        if let error = editor.errors[key] { return error }
+        return switch key {
+        case .outputDir: PrefChange.outputDir(prefs.outputDir).problem
+        case .appleBooksDir: PrefChange.appleBooksDir(prefs.appleBooksDir).problem
+        case .llmModel: PrefChange.llmModel(prefs.llmModel).problem
+        default: nil
+        }
+    }
 
     /// `delay`: see `SettingsEditor.change(_:after:)`.
     func binding<Value>(_ path: any KeyPath<StudioPrefs, Value> & Sendable, after delay: Duration = .zero,
@@ -231,6 +241,18 @@ extension AppState {
             }
         }
         return nil
+    }
+
+    /// Reads the settings again: they may have been changed on another Mac. Quietly, as the ones here stay when it fails.
+    func refreshPrefs() async {
+        guard !isPreview, !isOffline, prefs != nil else { return }
+        let known = savedChanges.count
+        if let answer = try? await fromService({ try await $0.prefs() }) { takePrefs(answer, knowing: known) }
+    }
+
+    /// Whether a row still has to say this: that the service doesn't answer is over once it does.
+    func isStillTrue(_ failure: String) -> Bool {
+        !(connection.isReachable && failure == ConnectionCopy.unreachable(remote: isRemote))
     }
 
     /// The service's settings, asked for when the first `known` changes were saved: one saved since may be missing from

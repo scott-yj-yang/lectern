@@ -88,7 +88,7 @@ public struct ConnectionForm: Equatable, Sendable {
             return "Enter the Studio's address, e.g. https://mac-studio.tailnet.ts.net."
         }
         if typedKey.isEmpty && !hasSavedKey {
-            return "Paste the remote key from `lectern remote-key` on the Studio."
+            return "Paste the remote key from “lectern remote-key” on the Studio."
         }
         return nil
     }

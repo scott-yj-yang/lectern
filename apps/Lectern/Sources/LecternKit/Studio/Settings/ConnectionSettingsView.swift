@@ -17,7 +17,7 @@ extension AppState {
         switch connection {
         case .connecting: return ConnectionLine(text: "Connecting…", kind: .waiting)
         case .unreachable:
-            let here = canRunService ? "Not running on this Mac" : "Lectern's service isn't installed on this Mac"
+            let here = canRunService ? "Not running on this Mac" : ConnectionCopy.notInstalled
             return ConnectionLine(text: isRemote ? ConnectionCopy.unreachable(remote: true) : here, kind: .problem)
         case .live, .polling: break
         }
@@ -70,16 +70,20 @@ struct ConnectionSettingsView: View {
                     TextField(Field.local.rawValue, text: $draft.localAddress).modifier(field(.local))
                 }
             }
-            // The status is of the connection in use, whatever is chosen above; Start is this Mac's.
-            let canStart = form.mode == .thisMac && state.settingsNotice?.help == .startService
-            SettingsRow(title: "Status", error: canStart ? serviceFailure : nil) {
+            // The status is of the connection in use, whatever is chosen above; Start and Restart are this Mac's.
+            let help = form.mode == .thisMac ? state.settingsNotice?.help : nil
+            let command: ServiceCommand? = help == .startService ? .start : help == .restartService ? .restart : nil
+            SettingsRow(title: "Status", info: offersInstall ? "To run the service on this Mac, run “lectern install” in Terminal." : nil,
+                        error: command == nil ? nil : serviceFailure) {
                 ConnectionStatus(line: state.connectionLine)
-                if canStart {
-                    ServiceButton(command: .start, title: "Start", failure: $serviceFailure).buttonStyle(SecondaryActionStyle())
+                if let command {
+                    ServiceButton(command: command, title: command == .start ? "Start" : "Restart", failure: $serviceFailure)
+                        .buttonStyle(SecondaryActionStyle())
                 }
             }
         }
         .onChange(of: state.connectionGeneration) { serviceFailure = nil }
+        .onChange(of: state.serviceUp) { serviceFailure = nil }
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             if let error = draft.error {
                 SettingsError(error)
@@ -93,6 +97,10 @@ struct ConnectionSettingsView: View {
         }
     }
 
+    private var offersInstall: Bool {
+        draft.form.mode == .thisMac && !state.isRemote && !state.connection.isReachable && !state.canRunService
+    }
+
     private struct FieldLook: ViewModifier {
         var focus: FocusState<Field?>.Binding
         var field: Field
@@ -103,7 +111,7 @@ struct ConnectionSettingsView: View {
                 .focused(focus, equals: field)
                 .modifier(SettingsFieldStyle(isFocused: focus.wrappedValue == field) { focus.wrappedValue = field })
                 .onSubmit(submit)
-                .frame(width: 290)
+                .frame(width: SettingsMetrics.textField)
                 .accessibilityLabel(field.rawValue)
         }
     }

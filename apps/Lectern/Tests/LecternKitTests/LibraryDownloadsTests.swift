@@ -69,7 +69,7 @@ struct LibraryDownloadsTests {
         s.setWorkOffline(true)                       // paused: a download asked for waits in the queue
         s.downloads?.downloadBook("b_queued")        // nothing stored for it yet
         #expect(s.downloads?.queue.contains(.book(bookID: "b_queued")) == true)
-        s.removeAllDownloads()
+        #expect(s.removeAllDownloads() == nil)
         #expect(store.bookIDs().isEmpty && s.books.isEmpty && s.downloadBadges.isEmpty)
         #expect(s.downloads?.queue.isEmpty == true)
         #expect(s.downloadsTotalBytes == 0)

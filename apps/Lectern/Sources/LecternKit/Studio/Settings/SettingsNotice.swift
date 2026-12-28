@@ -20,10 +20,12 @@ extension AppState {
         case .unreachable:
             if isRemote { return SettingsNotice(text: "The Studio isn't answering, so its settings can't be read.", help: .openConnection) }
             return canRunService ? SettingsNotice(text: "The service isn't running, so its settings can't be read.", help: .startService)
-                                 : SettingsNotice(text: "Lectern's service isn't installed on this Mac.", help: .openConnection)
+                                 : SettingsNotice(text: "\(ConnectionCopy.notInstalled).", help: .openConnection)
         case .live, .polling: break
         }
-        if let connectionProblem { return SettingsNotice(text: connectionProblem, help: .openConnection) }
+        if let connectionProblem {
+            return SettingsNotice(text: connectionProblem, help: !isRemote && canRunService ? .restartService : .openConnection)
+        }
         guard let status else { return SettingsNotice(text: "Connecting…") }   // it answers; its status is on its way
         if prefs != nil { return nil }
         if status.isLegacy {
@@ -47,7 +49,7 @@ struct SettingsNoticeView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 if notice.help == nil { ProgressView().controlSize(.small) }
-                Text(notice.text).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(notice.text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             }
             if let help = notice.help { button(help).buttonStyle(SecondaryActionStyle()) }
             if let failure { SettingsError(failure) }
@@ -65,7 +67,7 @@ struct SettingsNoticeView: View {
     }
 }
 
-/// Starts or restarts this Mac's service.
+/// Starts or restarts this Mac's service. When that didn't work, the log is one press away.
 struct ServiceButton: View {
     var command: ServiceCommand
     var title: String
@@ -75,13 +77,13 @@ struct ServiceButton: View {
     @Environment(AppState.self) private var state
 
     var body: some View {
-        Button(state.actionNote ?? title) {
-            failure = nil
-            Task {
-                await state.runService(command)
-                if !state.serviceUp { failure = state.alert }
+        HStack(spacing: 8) {
+            Button(state.actionNote ?? title) {
+                failure = nil
+                Task { failure = await state.runService(command) }
             }
+            .disabled(state.actionNote != nil)
+            if failure != nil { Button("Open log") { ServiceControl.openLog() } }
         }
-        .disabled(state.actionNote != nil)
     }
 }

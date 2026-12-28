@@ -33,6 +33,8 @@ public enum ConnectionCopy {
         return "Lectern on \(host ?? "the Studio") isn't answering. Check that the Studio is awake and connected to Tailscale."
     }
 
+    static let notInstalled = "Lectern's service isn't installed on this Mac"
+
     /// The Studio's Mac answers, its service doesn't.
     static let studioStopped = "Lectern isn't running on the Studio. Start it there."
 

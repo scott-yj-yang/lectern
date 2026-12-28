@@ -290,6 +290,10 @@ public final class AppState {
     public var settingsCategory: SettingsCategory = .voice
     /// The settings saved from here, in the order they were answered (`changePref`, `takePrefs`).
     @ObservationIgnored var savedChanges: [PrefChange] = []
+    /// Runs `lectern start`, `stop` or `restart`, and the seconds between two looks for the service after it (tests
+    /// replace both).
+    @ObservationIgnored var serviceCommand: (ServiceCommand) async throws -> String = { try await ServiceControl.run($0) }
+    @ObservationIgnored var serviceStartTime = 2.0
     /// Seconds the service gets to scan the Apple Books folder before the library is read again (tests shorten it).
     @ObservationIgnored var discoveryScanTime = 3.0
 
@@ -1976,17 +1980,28 @@ public final class AppState {
         return await withNote("Saving idle setting…", alerts: alerts) { try await $0.setIdlePolicy(seconds: seconds) }
     }
 
-    public func runService(_ command: ServiceCommand) async {
+    /// Runs the command. Started, the service takes some seconds to answer: this waits for it, 16 s at most. Returns why
+    /// it doesn't run, for the place that asked; what the command itself said is the app's alert too.
+    @discardableResult
+    public func runService(_ command: ServiceCommand) async -> String? {
         actionNote = command.progressNote
         defer { actionNote = nil }
+        var failure: String?
         do {
-            _ = try await ServiceControl.run(command)
+            _ = try await serviceCommand(command)
             alert = nil
         } catch {
             report(error)
+            failure = message(error)
         }
-        try? await Task.sleep(for: .seconds(command == .stop ? 0.5 : 2))
-        await refreshStatus()
+        let generation = connectionGeneration, isAwaited = command != .stop && failure == nil
+        for _ in 0..<(isAwaited ? 8 : 1) {
+            try? await Task.sleep(for: .seconds(command == .stop ? 0.5 : serviceStartTime))
+            guard generation == connectionGeneration else { return nil }
+            await refreshStatus()
+            if serviceUp || connectionProblem != nil { return failure }   // it answers, be it with a refusal
+        }
+        return isAwaited ? "The service didn't start. Its log says why." : failure
     }
 
     @discardableResult

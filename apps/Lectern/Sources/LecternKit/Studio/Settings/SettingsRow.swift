@@ -97,8 +97,10 @@ struct SettingsSwitch: View {
 
 enum SettingsMetrics {
     static let row: CGFloat = 42
-    /// Of the fields and menus on the right.
+    /// Of the menus on the right.
     static let field: CGFloat = 230
+    /// Of the text fields, which hold addresses and long names.
+    static let textField: CGFloat = 290
 }
 
 /// Why the row's change wasn't saved, or what went wrong with what it is about.
@@ -115,11 +117,13 @@ struct SettingsError: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).accessibilityHidden(true)
-            Text(text).fixedSize(horizontal: false, vertical: true)
+            Text(text).fixedSize(horizontal: false, vertical: true).accessibilityLabel("Error: \(text)")
         }
         .font(.system(size: 12))
         .foregroundStyle(Self.red)
         .padding(.bottom, 10)
+        // The focus is in the control above, which doesn't say it.
+        .onChange(of: text, initial: true) { AccessibilityNotification.Announcement("Error: \(text)").post() }
     }
 }
 
@@ -191,6 +195,7 @@ struct SettingsNameField: View {
             }
             .onChange(of: isEditing) { if !isEditing { commit() } }
             .onDisappear(perform: commit)
+            .help(draft ?? text)   // a name longer than the field
             .accessibilityLabel(label)
     }
 
