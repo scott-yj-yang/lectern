@@ -29,7 +29,7 @@ from ..text_units import mostly_chinese
 from ..voicelab import median_f0, pitch_band
 from ..voicemaking import (DRAMA, QWEN, CandidateStore, add_voice, decode_wav, local_voices, pace, rejection, remove_voice, voice_id,
                            write_private)
-from ..runtime import Job
+from ..runtime import Job, ModelInUse
 from .jobs import TERMINAL
 
 log = logging.getLogger("lectern.studio.voices")
@@ -40,6 +40,11 @@ SAMPLES = {"english": "The rain stopped just before sunrise. Shall we walk down 
            "chinese": "雨在天亮前停了。我们去河边走走，好吗？"}
 SAMPLE_REV = 1        # in the samples' file names: raise it when SAMPLES change
 NAME_MAX = 60
+# Why a voice can't go, by the reason `VoiceLibrary._used` found.
+IN_USE = {"render": "A render or sample that isn't finished uses this voice: let it finish, or cancel it.",
+          "failed": "A render that stopped with an error still has chapters to read in this voice: resume it, or render "
+                    "those chapters again, first.",
+          "default": "This is a default voice: choose another default first."}
 _KEPT = re.compile(r"drama3-((?:zh-)?([dq])\d+)")   # `voicemaking.voice_id` of a candidate
 
 
@@ -77,6 +82,11 @@ def clean_name(name: str) -> str:
     return name
 
 
+def _used_by(reasons: list[str]) -> list[str]:
+    """As the API says it: a failed render is a render."""
+    return list(dict.fromkeys("render" if why == "failed" else why for why in reasons))
+
+
 @dataclass
 class _Now:
     """What the listing needs to know once, not once per voice."""
@@ -84,7 +94,7 @@ class _Now:
     local: set[str]                  # the ids in voices.local.toml: made here, removable
     records: dict[str, dict]
     defaults: dict[str, str]
-    used: dict[str, list[str]]
+    used: dict[str, list[str]]       # reasons: keys of IN_USE
 
 
 @dataclass
@@ -170,12 +180,24 @@ class VoiceLibrary:
         return _Now(self.names(), local, records, defaults, self._used(set(defaults.values())))
 
     def _used(self, defaults: set[str]) -> dict[str, list[str]]:
-        """Which voices can't go: those of an unfinished render or sample, and the defaults (OpenReader's too)."""
-        rendering = {((job.payload or {}).get("settings") or {}).get("voice")
-                     for job in self.services.manager.jobs() if job.status not in TERMINAL}
-        defaults = {*defaults, self.settings.server["default_voice"]}
-        return {vid: [why for why, ids in (("render", rendering), ("default", defaults)) if vid in ids]
-                for vid in (rendering | defaults) - {None}}
+        """Which voices can't go, and why: those of an unfinished render or sample, those of a failed render that
+        Resume would read on with, and the defaults (OpenReader's too)."""
+        ids: dict[str, set] = {"render": set(), "failed": set(), "default": {*defaults, self.settings.server["default_voice"]}}
+        for job in self.services.manager.jobs():
+            voice = ((job.payload or {}).get("settings") or {}).get("voice")
+            if job.status not in TERMINAL:
+                ids["render"].add(voice)
+            elif voice not in ids["failed"] and self._left_to_read(job):
+                ids["failed"].add(voice)
+        return {vid: [why for why in IN_USE if vid in ids[why]] for vid in set().union(*ids.values()) - {None}}
+
+    def _left_to_read(self, job) -> bool:
+        """A failed render with a chapter that it hasn't read to its end and that no later render has made."""
+        if job.kind != "render" or job.status != "failed":
+            return False
+        left = [sid for sid in self.services.job_sections(job) if f"package:{sid}" not in job.done]
+        rendered = self.services.section_states(job.book_id)[0] if left else {}
+        return any(rendered.get(sid, {}).get("finished_at", 0) <= (job.finished_at or 0) for sid in left)
 
     def _voice_json(self, voice: VoiceSpec, now: _Now) -> dict:
         f0 = self._pitch.get(self._fingerprint(voice))
@@ -185,7 +207,7 @@ class VoiceLibrary:
                 "made": {"d": "drama", "q": "qwen"}[kept[2]] if kept else "builtin",
                 "description": (now.records.get(kept[1]) or {}).get("description") or "" if kept else "",
                 "default_for": [lang for lang, vid in now.defaults.items() if vid == voice.id],
-                "removable": voice.id in now.local, "used_by": now.used.get(voice.id, []),
+                "removable": voice.id in now.local, "used_by": _used_by(now.used.get(voice.id, [])),
                 "samples": {lang: "ready" if self._sample(voice, lang) else "missing" for lang in LANGUAGES}}
 
     def _candidate_json(self, cid: str, rec: dict, now: _Now) -> dict:
@@ -242,7 +264,8 @@ class VoiceLibrary:
 
     async def make_sample(self, vid: str, language: str, is_disconnected) -> dict | None:
         """The voice, once its sample is there: made now if it wasn't, on the interactive lane (someone is waiting to
-        hear it), after any other sample. None: the client left first; then a sample that hasn't started is dropped."""
+        hear it), after any other sample. None: the client left first; then a sample that hasn't started is dropped.
+        It never unloads a model that is read with (409 `model_in_use`)."""
         voice = self.voice(vid)
         if await asyncio.to_thread(self._sample, voice, language) is None:
             path = self._sample_path(voice, language)
@@ -258,7 +281,10 @@ class VoiceLibrary:
                         waiting = making.job is None or not (making.job.future.running() or making.job.future.done())
                         if making.waiters == 1 and waiting:
                             self._made(path.name, making)   # someone who asks from now on starts afresh
-                            making.task.cancel()
+                            if making.job is None:
+                                making.task.cancel()
+                            else:
+                                making.job.cancel.set()     # as live reading does: the worker answers it
                         return None
                     await asyncio.wait({making.task}, timeout=0.2)
             finally:
@@ -277,8 +303,13 @@ class VoiceLibrary:
         async with self._one_sample:
             for _attempt in range(2):
                 deadline = time.monotonic() + float(settings.server["request_timeout_s"])
-                making.job = self.services.runtime.synth(voice, text, deadline)
-                audio, sr, gen_s = await asyncio.wrap_future(making.job.future)
+                try:
+                    making.job = self.services.runtime.synth(voice, text, deadline, for_sample=True)
+                    audio, sr, gen_s = await asyncio.wrap_future(making.job.future)
+                except ModelInUse:
+                    raise VoiceError(409, "model_in_use", "This voice uses another model, and there is no room for it "
+                                     "beside the one that is loaded for reading. Unload that one first, or try again "
+                                     "once it has been unloaded.") from None
                 problem = audiolib.plausibility(audio, sr, text)
                 if problem is None:
                     break
@@ -372,9 +403,7 @@ class VoiceLibrary:
                 if vid not in local_voices(self._local_toml):
                     raise VoiceError(409, "voice_not_removable", "This voice comes with Lectern and can't be removed.")
                 if used := self._now().used.get(vid):
-                    why = {"render": "A render or sample that isn't finished uses this voice: let it finish, or cancel it.",
-                           "default": "This is a default voice: choose another default first."}
-                    raise VoiceError(409, "voice_in_use", " ".join(why[u] for u in used), used_by=used)
+                    raise VoiceError(409, "voice_in_use", " ".join(IN_USE[why] for why in used), used_by=_used_by(used))
                 remove_voice(vid, designed_dir=self._designed, local_toml=self._local_toml)
             except ValueError as exc:
                 raise VoiceError(409, "voice_list_unreadable", f"The voice wasn't removed: {exc}.") from None

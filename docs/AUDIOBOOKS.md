@@ -549,12 +549,12 @@ All under `/studio`. Listing and hearing voices work from another Mac; the rows 
 |---|---|
 | `GET /voices` | `{voices, candidates, defaults: {english, chinese}, languages, can_design: {drama, qwen}}` |
 | `GET /voices/{id}/sample?language=english\|chinese` | the audio: the reference recording itself in the voice's own language, else its stored sample; 404 `sample_missing` |
-| `POST /voices/{id}/sample` `{language}` | makes that sample unless it is there → the voice. Two short sentences, on the same lane as Zotero's requests, one sample at a time |
+| `POST /voices/{id}/sample` `{language}` | makes that sample unless it is there → the voice. Two short sentences, on the same lane as Zotero's requests, one sample at a time. It never unloads a model that is read with: 409 `model_in_use` when the voice's own model has no room beside it |
 | `GET /voices/candidates/{id}/audio` | a candidate take |
 | `POST /voices/candidates/{id}/keep` `{name}` | *this Mac*: makes it a voice → the voice; 409 `already_kept`, `candidate_not_usable` |
 | `POST /voices/candidates/{id}/discard` | *this Mac*: marks it → the candidate (its file stays in the candidates folder) |
 | `PATCH /voices/{id}` `{name}` | *this Mac*: 1–60 characters; `GET /v1/audio/voices` shows the name too |
-| `DELETE /voices/{id}` | *this Mac*: only a voice made here (409 `voice_not_removable`), and not while an unfinished render or a default uses it (409 `voice_in_use`, with `used_by` in the error) |
+| `DELETE /voices/{id}` | *this Mac*: only a voice made here (409 `voice_not_removable`), and not while a default or a render uses it: an unfinished one, or a failed one with chapters left to read that no later render has made (409 `voice_in_use`, with `used_by` in the error) |
 
 A voice is `{id, name, language, band: "lower"|"middle"|"higher"|"unknown", f0_hz, made: "builtin"|"drama"|"qwen",
 description, default_for: [language], removable, used_by: ["render"|"default"], samples: {english, chinese:

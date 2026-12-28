@@ -54,6 +54,10 @@ class MemoryBudgetExceeded(Exception):
     pass
 
 
+class ModelInUse(MemoryBudgetExceeded):
+    """A voice's sample needs a model that has no room beside one that is read with."""
+
+
 class Preempted(Exception):
     """A batch job stopped early because an interactive job is waiting."""
 
@@ -89,6 +93,7 @@ class Runtime:
         self.queue: queue.Queue = queue.Queue(maxsize=int(settings.runtime["max_queue"]))
         self.engines: dict[str, Engine] = {}
         self.last_used: dict[str, float] = {}
+        self._for_samples: set[str] = set()   # loaded models that nothing but voices' samples has used
         self.busy: str | None = None
         self.busy_since: float | None = None
         self.busy_lane: str | None = None
@@ -192,6 +197,8 @@ class Runtime:
             job = self._next_job()
             if job is _STOP:
                 return
+            if not job.future.set_running_or_notify_cancel():
+                continue   # cancelled by whoever waited; from here on it can't be, so every answer below is taken
             if job.cancel.is_set():
                 self.stats["cancelled_before_start"] += 1
                 job.future.set_exception(JobCancelled("client went away before the job started"))
@@ -199,8 +206,6 @@ class Runtime:
             if job.deadline is not None and time.monotonic() > job.deadline:
                 self.stats["expired_in_queue"] += 1
                 job.future.set_exception(JobCancelled("job waited past its deadline"))
-                continue
-            if not job.future.set_running_or_notify_cancel():
                 continue
             with self._cv:
                 self.busy, self.busy_since, self.busy_lane = job.label, time.monotonic(), job.lane
@@ -234,18 +239,33 @@ class Runtime:
 
     def _unload(self, key: str, reason: str = "requested") -> None:
         engine = self.engines.pop(key, None)
+        self._for_samples.discard(key)
         if engine is not None:
             engine.unload()
             self.stats[f"unloads:{key}"] += 1
             self.last_unload = {"model": key, "reason": reason, "at": time.time()}
             log.info("unloaded %s (%s)", key, reason)
 
-    def _make_room(self, key: str) -> None:
+    def _read_with(self) -> list[str]:
+        """The loaded models that more than voices' samples have used."""
+        return [k for k in list(self.engines) if k not in self._for_samples]
+
+    def _check_sample(self, key: str) -> None:
+        """A sample may not unload a model that is read with: OpenReader's next sentence, or a render's, would wait
+        for it to load again. Any thread; the worker's answer is the one that counts."""
+        kept, budget = self._read_with(), float(self.settings.runtime["memory_budget_gb"])
+        if key not in self.engines and kept and sum(self.settings.models[k].est_memory_gb for k in (key, *kept)) > budget:
+            raise ModelInUse(f"{key} has no room beside {', '.join(kept)}")
+
+    def _make_room(self, key: str, for_sample: bool = False) -> None:
         spec = self.settings.models[key]
         budget = float(self.settings.runtime["memory_budget_gb"])
+        if for_sample:
+            self._check_sample(key)
+        spared = self._read_with() if for_sample else []
         # Evict idle, unpinned, least-recently-used models first; pinned ones last.
         victims = sorted(
-            (k for k in self.engines if k != key),
+            (k for k in self.engines if k != key and k not in spared),
             key=lambda k: (self.settings.models[k].pinned, self.last_used.get(k, 0.0)),
         )
         while self._resident_estimate() + spec.est_memory_gb > budget and victims:
@@ -265,9 +285,10 @@ class Runtime:
                         log.info("a memory-yield hook released memory for %s", key)
                 except Exception:
                     log.exception("memory-yield hook failed")
-        while self._available_after_release(need) < need and victims:
+        wait_s = 0.0 if spared else 15.0   # a sample doesn't hold up whoever reads with those
+        while self._available_after_release(need, wait_s) < need and victims:
             self._unload(victims.pop(0), f"making room for {key}")
-        available = self._available_after_release(need)
+        available = self._available_after_release(need, wait_s)
         if available < need:
             raise MemoryBudgetExceeded(
                 f"{key} needs ~{spec.est_memory_gb:.0f} GB plus {self.settings.runtime['min_free_system_gb']} GB headroom; "
@@ -286,24 +307,28 @@ class Runtime:
                 return available
             time.sleep(0.5)
 
-    def engine(self, key: str) -> Engine:
+    def engine(self, key: str, *, for_sample: bool = False) -> Engine:
         engine = self.engines.get(key)
         if engine is None:
             spec = self.settings.models[key]
             path = spec.local_path()
             if path is None:
                 raise ModelUnavailable(f"weights for {key} ({spec.identity}) are not installed")
-            self._make_room(key)
+            self._make_room(key, for_sample)
             engine = make_engine(spec, path)
             engine.load()
+            if for_sample:
+                self._for_samples.add(key)
             self.engines[key] = engine
             self.preload_pending.discard(key)
             self.stats[f"loads:{key}"] += 1
+        if not for_sample:
+            self._for_samples.discard(key)
         self.last_used[key] = time.monotonic()
         return engine
 
-    def _synth(self, voice: VoiceSpec, text: str) -> tuple[np.ndarray, int, float]:
-        engine = self.engine(voice.model)
+    def _synth(self, voice: VoiceSpec, text: str, for_sample: bool = False) -> tuple[np.ndarray, int, float]:
+        engine = self.engine(voice.model, for_sample=for_sample)
         t0 = time.perf_counter()
         audio = engine.synthesize(text, voice)
         elapsed = time.perf_counter() - t0
@@ -313,8 +338,12 @@ class Runtime:
 
     # ---- API used by the web layer (any thread) -------------------------------
 
-    def synth(self, voice: VoiceSpec, text: str, deadline: float | None) -> Job:
-        return self.submit(f"synth:{voice.id}", lambda: self._synth(voice, text), deadline)
+    def synth(self, voice: VoiceSpec, text: str, deadline: float | None, *, for_sample: bool = False) -> Job:
+        """`for_sample`: a voice's sample, which never unloads a model that is read with. ModelInUse, at once when that
+        is plain already (nothing is queued, so a render's paragraph isn't stopped for it), else from the job."""
+        if for_sample:
+            self._check_sample(voice.model)
+        return self.submit(f"synth:{voice.id}", lambda: self._synth(voice, text, for_sample), deadline)
 
     def load(self, key: str) -> Job:
         return self.submit(f"load:{key}", lambda: self.engine(key).spec.key)

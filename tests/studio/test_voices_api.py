@@ -291,6 +291,83 @@ def test_a_sample_nobody_waits_for_any_more_is_dropped(lib, gate):
     assert _voice(lib, "drama3-2008")["samples"]["chinese"] == "ready"
 
 
+def test_a_dropped_sample_whose_time_in_the_queue_is_over_leaves_the_worker_alive(lib, settings):
+    """A long job on the GPU, a sample behind it, the client gone, and the sample's deadline passed before its turn."""
+    library, runtime = lib.app.state.studio.voice_library, lib.app.state.runtime
+    started, release, gone = threading.Event(), threading.Event(), threading.Event()
+    runtime.submit("long", lambda: (started.set(), release.wait(20)))
+    assert started.wait(5)
+    settings.server["request_timeout_s"] = 0.2
+
+    async def is_disconnected():
+        return gone.is_set()
+    with ThreadPoolExecutor(1) as pool:
+        asked = pool.submit(lib.portal.call, library.make_sample, "drama3-2008", "chinese", is_disconnected)
+        _until(lambda: runtime.queue.qsize() == 1)
+        gone.set()
+        assert asked.result(20) is None
+    time.sleep(0.3)
+    settings.server["request_timeout_s"] = 300
+    release.set()
+    _until(runtime.queue.empty)
+    runtime._thread.join(0.5)                                        # a dead worker would end the whole service
+    assert lib.get("/health").json()["worker_alive"] is True
+    r = lib.post("/studio/voices/drama3-2009/sample", json={"language": "chinese"})
+    assert r.status_code == 200
+    assert [vid for vid, _text in FakeEngine.calls] == ["drama3-2009"]
+    assert runtime.stats["cancelled_before_start"] == 1              # dropped as a skip in OpenReader is
+
+
+def _speak(c, voice="drama3-narrator"):
+    return c.post("/v1/audio/speech", json={"voice": voice, "input": f"Read this now, {time.monotonic_ns()}.",
+                                            "response_format": "wav"})
+
+
+def _ask_sample(c, vid):
+    return c.post(f"/studio/voices/{vid}/sample", json={"language": "chinese"})
+
+
+def test_a_sample_never_unloads_the_model_someone_reads_with(lib):
+    runtime = lib.app.state.runtime
+    assert _speak(lib).status_code == 200 and list(runtime.engines) == ["drama3-bf16"]
+    before = runtime.last_interactive
+    r = _ask_sample(lib, "drama3-narrator-int8")
+    assert _error(r) == (409, "model_in_use") and "nload" in r.json()["error"]["message"]
+    assert list(runtime.engines) == ["drama3-bf16"] and runtime.last_unload is None
+    assert runtime.last_interactive == before                        # nothing was queued: a render reads on
+    assert _speak(lib).status_code == 200 and runtime.stats["loads:drama3-bf16"] == 1
+    assert _voice(lib, "drama3-narrator-int8")["samples"] == {"english": "ready", "chinese": "missing"}
+    assert _ask_sample(lib, "drama3-2008").status_code == 200        # a voice of the model that is loaded
+    assert lib.post("/admin/unload", json={}).status_code == 200     # what the message says to do
+    assert _ask_sample(lib, "drama3-narrator-int8").status_code == 200
+
+
+def test_a_sample_that_waited_while_another_model_was_loaded_leaves_it_there(lib):
+    """Nothing is loaded when the sample is asked for; the request before it in the queue loads the other model."""
+    runtime = lib.app.state.runtime
+    started, release = threading.Event(), threading.Event()
+    runtime.submit("long", lambda: (started.set(), release.wait(20)))
+    assert started.wait(5)
+    with ThreadPoolExecutor(2) as pool:
+        reading = pool.submit(_speak, lib)
+        _until(lambda: runtime.queue.qsize() == 1)
+        sample = pool.submit(_ask_sample, lib, "drama3-narrator-int8")
+        _until(lambda: runtime.queue.qsize() == 2)
+        release.set()
+        assert reading.result(20).status_code == 200 and _error(sample.result(20)) == (409, "model_in_use")
+    assert list(runtime.engines) == ["drama3-bf16"] and runtime.last_unload is None
+
+
+def test_a_model_only_samples_used_makes_way_for_the_next_sample(lib):
+    """Else hearing the 8-bit voice first would lock every other voice's sample until that model is unloaded."""
+    runtime = lib.app.state.runtime
+    for vid, model in (("drama3-narrator-int8", "drama3-int8"), ("drama3-2008", "drama3-bf16")):
+        assert _ask_sample(lib, vid).status_code == 200 and list(runtime.engines) == [model]
+    assert _speak(lib).status_code == 200                             # now somebody reads with it
+    lib.app.state.studio.voice_library._sample_path(runtime.settings.voices["drama3-narrator-int8"], "chinese").unlink()
+    assert _error(_ask_sample(lib, "drama3-narrator-int8")) == (409, "model_in_use")
+
+
 def test_a_sample_that_comes_out_wrong_is_not_kept(lib, monkeypatch):
     from lectern.studio import voices as vs
 
@@ -552,6 +629,61 @@ def test_a_voice_a_render_uses_cant_be_removed(lib, tmp_path, gate, state):
     lib.post(f"/studio/jobs/{job['id']}/resume")
     assert _wait_job(lib, job["id"], timeout=60)["status"] == "done"
     assert _voice(lib, "drama3-d3000")["used_by"] == [] and lib.delete("/studio/voices/drama3-d3000").status_code == 200
+
+
+def _failed_render(c, tmp_path, monkeypatch) -> dict:
+    """A render in a kept voice that a passing fault stopped at its second paragraph."""
+    _keep(c, "d3000")
+    book, real, units = _import(c, tmp_path), FakeEngine.synthesize_unit, []
+
+    def faulty(self, *a, **kw):
+        units.append(1)
+        if len(units) == 2:
+            raise RuntimeError("a passing fault")
+        return real(self, *a, **kw)
+    monkeypatch.setattr(FakeEngine, "synthesize_unit", faulty)
+    job = _render(c, book["id"], "drama3-d3000")
+    assert job["status"] == "failed" and "a passing fault" in job["message"]
+    return job
+
+
+def _render(c, book_id, voice) -> dict:
+    job = c.post(f"/studio/books/{book_id}/renders", json={"sections": ["s01"], "settings": {
+        "voice": voice, "expressiveness": 0}}).json()
+    return _wait_job(c, job["id"], timeout=60)
+
+
+def test_the_voice_of_a_failed_render_stays_while_it_can_be_resumed(lib, tmp_path, monkeypatch):
+    job = _failed_render(lib, tmp_path, monkeypatch)
+    assert _voice(lib, "drama3-d3000")["used_by"] == ["render"]
+    r = lib.delete("/studio/voices/drama3-d3000")
+    assert _error(r) == (409, "voice_in_use") and r.json()["error"]["used_by"] == ["render"]
+    assert "resume" in r.json()["error"]["message"]
+    lib.post(f"/studio/jobs/{job['id']}/resume")
+    assert _wait_job(lib, job["id"], timeout=60)["status"] == "done"
+    assert _voice(lib, "drama3-d3000")["used_by"] == [] and lib.delete("/studio/voices/drama3-d3000").status_code == 200
+
+
+def test_a_failed_render_whose_chapters_were_rendered_again_needs_no_voice(lib, tmp_path, monkeypatch):
+    job = _failed_render(lib, tmp_path, monkeypatch)
+    assert _render(lib, job["book_id"], "drama3-2008")["status"] == "done"
+    assert _voice(lib, "drama3-d3000")["used_by"] == [] and lib.delete("/studio/voices/drama3-d3000").status_code == 200
+
+
+def test_a_failed_render_with_everything_read_needs_no_voice(lib, tmp_path, monkeypatch):
+    """Only its files were left to make: Resume finishes them without the voice."""
+    from lectern.studio import pipelines
+
+    def full(*a, **kw):
+        raise RuntimeError("disk full")
+    _keep(lib, "d3000")
+    with monkeypatch.context() as broken:
+        broken.setattr(pipelines, "package_chapter_file", full)
+        job = _render(lib, _import(lib, tmp_path)["id"], "drama3-d3000")
+    assert job["status"] == "failed" and _voice(lib, "drama3-d3000")["used_by"] == []
+    assert lib.delete("/studio/voices/drama3-d3000").status_code == 200
+    lib.post(f"/studio/jobs/{job['id']}/resume")
+    assert _wait_job(lib, job["id"], timeout=60)["status"] == "done"
 
 
 @pytest.mark.parametrize("key, language", [("default_voice", "english"), ("default_voice_chinese", "chinese")])

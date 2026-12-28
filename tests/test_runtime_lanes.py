@@ -10,7 +10,7 @@ import time
 import pytest
 
 from lectern import runtime as runtime_mod
-from lectern.runtime import Preempted, QueueFull, Runtime
+from lectern.runtime import MemoryBudgetExceeded, Preempted, QueueFull, Runtime
 
 
 @pytest.fixture
@@ -152,3 +152,27 @@ def test_design_jobs_wait_for_interactive_work(rt, tmp_path):
     release.set()
     d.future.result(10), v.future.result(10), b.future.result(10)
     assert order == ["B", "design", "revoice"]
+
+
+def test_a_job_cancelled_from_outside_never_stops_the_worker(rt):
+    """`asyncio.wrap_future` hands a cancelled wait on to the job's Future: the worker then has nobody to answer, also
+    when the job's time in the queue is over or its `cancel` is set."""
+    blocker, release = _blocker(rt)
+    late = rt.submit("late", lambda: "never", deadline=time.monotonic() - 1)
+    dropped = rt.submit("dropped", lambda: "never")
+    dropped.cancel.set()
+    assert late.future.cancel() and dropped.future.cancel()
+    release.set()
+    assert rt.submit("next", lambda: "heard").future.result(5) == "heard" and rt.alive
+
+
+def test_a_sample_never_unloads_a_model_for_want_of_free_memory(rt, settings, monkeypatch):
+    """Room in the budget, but not in the Mac: another request would take the other model's memory. A sample doesn't,
+    and it doesn't keep the worker waiting for memory either: whoever reads may ask for the next sentence."""
+    settings.runtime["memory_budget_gb"] = 200
+    rt.load("drama3-bf16").future.result(10)
+    monkeypatch.setattr(runtime_mod.psutil, "virtual_memory", lambda: type("VM", (), {"available": 10e9, "total": 137e9})())
+    sample = rt.synth(settings.voices["drama3-narrator-int8"], "A sample.", None, for_sample=True)
+    with pytest.raises(MemoryBudgetExceeded):
+        sample.future.result(5)
+    assert list(rt.engines) == ["drama3-bf16"]
