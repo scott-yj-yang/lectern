@@ -517,7 +517,8 @@ ahead) counts as made now, so the change still applies. `GET/PATCH /settings` al
   audio — about 0.5 s per minute of speech. The Studio highlights the word being spoken and plays from
   any word you click. Validation: on three takes, all 22 aligned sentence boundaries fell within
   120 ms of a silence. If alignment fails, the take is still made and highlights by sentence.
-  Takes made before word timings existed: `lectern studio align-takes` (reads their stored audio).
+  Takes made before word timings existed, and Chinese takes made before 27 December 2026:
+  `lectern studio align-takes` (reads their stored audio). Opening a take in Tune does not time it.
 
 ## How the cues are made (and why the text cannot change)
 
@@ -575,7 +576,7 @@ lectern studio repackage BOOK [--wait]          # rebuild its chapter files and 
 lectern studio sample BOOK --section s05 --paras 0:1 --expr 0,35,60,85 [--direction TEXT] [--voice V]
                                               # one take per value + results/audiobook-samples/<run>/index.html
 lectern studio status | calibrate [--wait]
-lectern studio align-takes [--book BOOK]         # word timings for takes made before they existed
+lectern studio align-takes [--book BOOK]         # word timings: takes from before they existed, Chinese takes before 27 Dec 2026
 ```
 
 **Still to do** (`--todo`, and the *to do* count) is the Render page's rule: included, never

@@ -6,14 +6,17 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+import re
 import subprocess
 import threading
 import time
+import unicodedata
 
 import pytest
 from conftest import FakeEngine
 
-from lectern.runtime import Runtime
+from lectern.runtime import ModelUnavailable, Runtime
+from lectern.studio.align import TIMING_REV
 from lectern.studio.assemble import audio_encoding
 from lectern.studio.cues import Cue
 from lectern.studio.jobs import JobManager
@@ -70,7 +73,10 @@ class FakeChecker:
 
 
 class FakeAligner:
-    """Spreads the text's words evenly over the unit audio (what the real aligner returns, roughly)."""
+    """Spreads its items evenly over the unit audio. The items are cut the way the real aligner cuts
+    the text: split at spaces, only letters, numbers and apostrophes kept, each Han character its own."""
+
+    HAN = re.compile("([\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff])")
 
     def __init__(self, fail: bool = False):
         self.fail = fail
@@ -78,14 +84,17 @@ class FakeAligner:
         self.unloaded = 0
 
     def align(self, audio, sr, text, language=None):
-        from lectern.studio.align import map_alignment, word_spans
+        from lectern.studio.align import map_alignment
 
         self.calls.append(text)
         if self.fail:
             raise RuntimeError("aligner exploded")
-        spans = word_spans(text)
-        step = len(audio) / sr / max(1, len(spans))
-        return map_alignment(text, [(w, i * step, (i + 0.9) * step) for i, (_, _, w) in enumerate(spans)],
+        words = []
+        for token in text.split():
+            kept = "".join(c for c in token if c == "'" or unicodedata.category(c)[0] in "LN")
+            words += [w for w in self.HAN.split(kept) if w]
+        step = len(audio) / sr / max(1, len(words))
+        return map_alignment(text, [(w, i * step, (i + 0.9) * step) for i, w in enumerate(words)],
                              duration_s=len(audio) / sr)
 
     def unload(self):
@@ -618,6 +627,95 @@ def test_word_timings_backfill_a_take_of_sentences(studio):
     seg = services.align_take(data["id"])["segments"][0]
     assert seg["text"] == " ".join(P3_SENTENCES[2:])
     assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == seg["text"].split()
+
+
+ZH_TAKE = "月亮升起来。他说：“你好！”"
+
+
+class BrokenAligner(FakeAligner):
+    def __init__(self, error: BaseException):
+        super().__init__()
+        self.error = error
+
+    def align(self, audio, sr, text, language=None):
+        self.calls.append(text)
+        raise self.error
+
+
+def _untimed_chinese_take(studio):
+    services, manager, tmp_path = studio
+    services.aligner = None
+    book = book_with(tmp_path, services.store)
+    book.language = "zh"
+    book.sections[0].paragraphs[0].text = ZH_TAKE
+    services.store.save_book(book)
+    take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 1}, PLAIN)
+    job = wait_done(manager, job.id)
+    assert job.status == "done", job.message
+    path, = (services.store.take_dir(take["id"]) / "units").glob("*.json")
+    return take["id"], path
+
+
+def test_align_take_times_again_what_the_old_mapper_left_empty(studio):
+    services = studio[0]
+    take_id, path = _untimed_chinese_take(studio)
+    meta = json.loads(path.read_text())
+    meta["word_times"] = []
+    meta.pop("timing_rev", None)
+    path.write_text(json.dumps(meta, ensure_ascii=False))
+    services.aligner = FakeAligner()
+    seg, = services.align_take(take_id)["segments"]
+    assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == list("月亮升起来他说你好")
+    assert json.loads(path.read_text())["timing_rev"] == TIMING_REV
+    services.align_take(take_id)
+    assert len(services.aligner.calls) == 1
+
+
+def test_align_take_leaves_a_unit_the_aligner_fails_on_untimed(studio, caplog):
+    services = studio[0]
+    take_id, path = _untimed_chinese_take(studio)
+    services.aligner = BrokenAligner(ImportError(f"cannot time {ZH_TAKE}"))
+    with caplog.at_level(logging.WARNING):
+        take = services.align_take(take_id)
+    assert take["status"] == "done" and take["segments"][0]["words"] == []
+    meta = json.loads(path.read_text())
+    assert meta["word_times"] is None and "timing_rev" not in meta
+    ours = [r.getMessage() for r in caplog.records if r.name.startswith("lectern.studio")]
+    assert any("ImportError" in m and "s01.p001#0" in m for m in ours) and not any("月亮" in m for m in ours)
+
+
+def test_align_take_lets_runtime_control_errors_through(studio):
+    services = studio[0]
+    take_id, _path = _untimed_chinese_take(studio)
+    services.aligner = BrokenAligner(ModelUnavailable("no aligner model"))
+    with pytest.raises(ModelUnavailable):
+        services.align_take(take_id)
+
+
+def test_a_paragraph_without_letters_or_digits_is_not_sent_to_the_aligner(studio):
+    services, manager, tmp_path = studio
+    services.aligner = FakeAligner()
+    book = book_with(tmp_path, services.store)
+    book.sections[0].paragraphs[0].text = "* * *"
+    services.store.save_book(book)
+    take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 2}, PLAIN)
+    job = wait_done(manager, job.id)
+    assert job.status == "done", job.message
+    assert services.aligner.calls == [book.sections[0].paragraphs[1].text]
+
+
+def test_a_failed_align_while_narrating_logs_no_text(studio, caplog):
+    services, manager, tmp_path = studio
+    services.aligner = BrokenAligner(ImportError(f"cannot time {ZH_TAKE}"))
+    book = book_with(tmp_path, services.store)
+    book.sections[0].paragraphs[0].text = ZH_TAKE
+    services.store.save_book(book)
+    with caplog.at_level(logging.WARNING):
+        _take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 1}, PLAIN)
+        job = wait_done(manager, job.id)
+    assert job.status == "done", job.message
+    ours = [r.getMessage() for r in caplog.records if r.name.startswith("lectern.studio")]
+    assert any("ImportError" in m and "s01.p001#0" in m for m in ours) and not any("月亮" in m for m in ours)
 
 
 # ---- renders package in the background (2026-12-09-fast-packaging-design.md) --------------------

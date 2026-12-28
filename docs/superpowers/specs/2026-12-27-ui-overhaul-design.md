@@ -65,8 +65,9 @@ the chapter reports `"words"` and is never tried again.
   untimed; it is not an error 500, and the job doesn't loop.
 - No contract change: `words` are already offset ranges. The app must draw a one-character highlight without covering
   its neighbours (padding of 2.5–3 pt becomes 0.5 for Han).
-- **Check on real audio:** align stored Chinese units, report the share timed, the time per character and how the times
-  compare with Whisper's segment times. Results in `results/CHINESE_TIMING.md`.
+- **Check on real audio:** align stored Chinese units, report the share timed, the time per character and whether
+  sentence ends fall in real silences in the audio (compared with the same times moved by 1.5 s, to show chance).
+  Results in `results/CHINESE_TIMING.md`.
 
 ## Phase 2: shared controls and the persistent player
 

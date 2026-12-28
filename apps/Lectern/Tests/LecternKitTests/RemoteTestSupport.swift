@@ -90,7 +90,9 @@ func perms(_ url: URL) throws -> Int? {
 }
 
 /// Polls `condition` every 10 ms until it holds or `seconds` pass; whether it held (no fixed sleeps in tests).
-func eventually(within seconds: Double = 5, isolation: isolated (any Actor)? = #isolation,
+/// The limit is long because the clock runs while a test is only waiting for its turn: every test starts at once, and on
+/// a small CI runner most of them end only when the whole run does (about 20 s). Only a wait that fails takes this long.
+func eventually(within seconds: Double = 60, isolation: isolated (any Actor)? = #isolation,
                 _ condition: () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(seconds)
     var looks = 0

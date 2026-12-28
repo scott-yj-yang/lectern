@@ -156,6 +156,8 @@ public final class DownloadManager {
     /// Chapters whose align the Studio refused, failed, or finished without better timings: a refresh doesn't ask again
     /// for them (it would meet the same answer); the chapter downloaded again (a new render) does.
     @ObservationIgnored private var noBetterTimings: Set<ChapterRef> = []
+    /// Books whose stored timing labels were checked against their words (`checkedManifest`).
+    @ObservationIgnored private var checkedTimings: Set<String> = []
 
     /// `retryStalled()` waits this long after a first stall, twice as long after each next one, at most `longestRetry`.
     static let firstRetry = 5.0
@@ -212,7 +214,7 @@ public final class DownloadManager {
     public func improveTimings(_ book: Book) {
         guard !stopped, !wordTimingOff else { return }
         if !loadedQueueFile { loadQueueFile() }
-        guard let manifest = store.manifest(bookID: book.id) else { return }
+        guard let manifest = checkedManifest(book.id) else { return }
         let stale = Set(store.staleChapters(bookID: book.id, book: book))
         let wanted = book.sections.compactMap { section -> ChapterRef? in
             guard let stored = manifest.chapters[section.id], stored.timing.canImprove,
@@ -542,7 +544,7 @@ public final class DownloadManager {
             if isStored(bookID, sectionID, audio) {
                 if let listed, listed.jobId == jobID { try await takeListedLength(bookID, sectionID, listed.durationS, r1: audio) }
                 let chapter = ChapterRef(bookID: bookID, sectionID: sectionID)
-                if store.manifest(bookID: bookID)?.chapters[sectionID]?.timing.canImprove == true, !wordTimingOff,
+                if checkedManifest(bookID)?.chapters[sectionID]?.timing.canImprove == true, !wordTimingOff,
                    !noBetterTimings.contains(chapter) {
                     askForWords(chapter)                     // stored with paragraph timings: better ones may be had
                 }
@@ -700,7 +702,7 @@ public final class DownloadManager {
     /// align, looks every `alignPoll` seconds until the job ends, then takes the better reading. Nothing is asked for a
     /// chapter stored with its words since it was queued, or stored from another render than the Studio's now.
     private func timeWords(_ chapter: ChapterRef) async throws -> AlignOutcome {
-        guard store.manifest(bookID: chapter.bookID)?.chapters[chapter.sectionID]?.timing.canImprove == true else {
+        guard checkedManifest(chapter.bookID)?.chapters[chapter.sectionID]?.timing.canImprove == true else {
             return .finished(wrote: false)
         }
         switch try await takeWords(chapter) {
@@ -748,7 +750,7 @@ public final class DownloadManager {
         let reading = try decode(SectionReading.self, raw, path: path)
         try Task.checkCancellation()
         guard reading.isPlayable, let audio = reading.audio,
-              var manifest = store.manifest(bookID: chapter.bookID),
+              var manifest = checkedManifest(chapter.bookID),
               var stored = manifest.chapters[chapter.sectionID], stored.jobId == audio.jobId,
               let had = store.reading(bookID: chapter.bookID, sectionID: chapter.sectionID)?.audio, had.isSameRender(as: audio),
               store.chapterAudio(bookID: chapter.bookID, sectionID: chapter.sectionID) != nil
@@ -759,6 +761,41 @@ public final class DownloadManager {
         manifest.chapters[chapter.sectionID] = stored
         try store.saveManifest(manifest)
         return .taken
+    }
+
+    /// The book's manifest. The first look at it sets a chapter stored as `words` without them back to `paragraphs`:
+    /// the Studio before 27 December 2026 answered "words" for Chinese it had timed none of, and a chapter so labelled
+    /// would never be asked for again. Once per book and launch, so a Studio that still has no words isn't asked in a loop.
+    private func checkedManifest(_ bookID: String) -> OfflineManifest? {
+        guard var manifest = store.manifest(bookID: bookID) else { return nil }
+        guard checkedTimings.insert(bookID).inserted else { return manifest }
+        let untimed = manifest.chapters.filter { sectionID, chapter in
+            chapter.timing == .words
+                && store.reading(bookID: bookID, sectionID: sectionID).map { Self.lacksWords($0.segments) } == true
+        }
+        guard !untimed.isEmpty else { return manifest }
+        for sectionID in untimed.keys { manifest.chapters[sectionID]?.timing = .paragraphs }
+        do {
+            try store.saveManifest(manifest)
+        } catch {
+            Self.log.error("the manifest wasn't saved: \(String(describing: type(of: error)), privacy: .public)")
+        }
+        return manifest
+    }
+
+    /// Whether words are missing where they should be: a paragraph with letters or digits and no word at all. In step
+    /// with the service (`needs_timing` and `reading_segments` in `src/lectern/studio`): titles and headings don't count,
+    /// and `'` counts as a letter does.
+    nonisolated static func lacksWords(_ segments: [TakeSegment]) -> Bool {
+        segments.contains { segment in
+            (segment.kind ?? .text) == .text && segment.words.isEmpty && segment.text.unicodeScalars.contains { scalar in
+                switch scalar.properties.generalCategory {
+                case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                     .decimalNumber, .letterNumber, .otherNumber: true
+                default: scalar == "'"
+                }
+            }
+        }
     }
 
     /// Words over sentences over paragraphs; `.unknown` (a newer value) is never counted finer.
