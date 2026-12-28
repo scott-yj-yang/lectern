@@ -6,12 +6,10 @@ public struct SettingsWindow: View {
     public static let size = CGSize(width: 720, height: 500)
 
     private let state: AppState
-    /// Where the connection setting is kept (a preview's is in the temp folder, never this Mac's own).
-    private let defaults: UserDefaults
-    private let hasSavedKey: Bool
     /// The categories drawn as if they had the keyboard, which a window that is never shown can't give them.
     private let posesFocused: Bool
     @State private var editor: SettingsEditor
+    @State private var connection: ConnectionDraft
 
     public init(state: AppState) {
         self.init(state: state, editor: SettingsEditor(state: state), defaults: .standard, hasSavedKey: false, posesFocused: false)
@@ -27,12 +25,12 @@ public struct SettingsWindow: View {
                   hasSavedKey: hasSavedKey, posesFocused: focused)
     }
 
+    /// `defaults`: where the connection setting is kept (a preview's is in the temp folder, never this Mac's own).
     private init(state: AppState, editor: SettingsEditor, defaults: UserDefaults, hasSavedKey: Bool, posesFocused: Bool) {
         self.state = state
-        self.defaults = defaults
-        self.hasSavedKey = hasSavedKey
         self.posesFocused = posesFocused
         _editor = State(initialValue: editor)
+        _connection = State(initialValue: ConnectionDraft(state: state, defaults: defaults, hasSavedKey: hasSavedKey))
     }
 
     public var body: some View {
@@ -59,7 +57,10 @@ public struct SettingsWindow: View {
         .task { await state.refreshLibrary() }
         // The choice itself, not only what shows: back on another Mac the window stays in Connection.
         .onChange(of: state.isRemote, initial: true) { state.settingsCategory = category }
+        .onAppear(perform: connection.reset)
+        .onChange(of: state.connectionGeneration) { connection.reset() }
         .onDisappear {
+            connection.reset()   // a typed key isn't kept
             Task { await editor.flush() }
             Task {
                 try? await Task.sleep(for: .milliseconds(300))
@@ -70,7 +71,7 @@ public struct SettingsWindow: View {
 
     @ViewBuilder private func page(_ category: SettingsCategory) -> some View {
         switch category {
-        case .connection: ConnectionSettingsView(defaults: defaults, hasSavedKey: hasSavedKey)
+        case .connection: ConnectionSettingsView(draft: connection)
         case .downloads: DownloadsSettings()
         case .voice, .library, .performance:
             if let notice = state.settingsNotice {

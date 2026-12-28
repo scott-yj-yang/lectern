@@ -32,6 +32,55 @@ import Testing
         #expect(connection.element("Start") != nil)
     }
 
+    private func press(_ element: NSObject?) { _ = element?.perform(NSSelectorFromString("accessibilityPerformPress")) }
+
+    /// Start is this Mac's: under the other Mac's address it would look like the Studio's.
+    @Test func startIsOfferedOnlyWithThisMacChosen() async {
+        let tree = tree(PreviewData.appState(status: nil, connection: .unreachable("down")), .connection)
+        #expect(await tree.find("Start") != nil)
+        #expect(tree.says("Not running on this Mac"))
+        press(tree.element("Another Mac"))
+        #expect(await says(tree, "Remote key"))
+        #expect(tree.element("Start") == nil && tree.says("Not running on this Mac"))
+        press(tree.element("This Mac"))
+        #expect(await tree.find("Start") != nil)
+    }
+
+    /// The first launch on a MacBook.
+    @Test func whereTheServiceIsNotInstalledNothingSaysItIs() async {
+        let state = PreviewData.appState(status: nil, connection: .unreachable("down"))
+        state.serviceInstalled = false
+        let connection = tree(state, .connection)
+        #expect(await says(connection, "Lectern's service isn't installed on this Mac"))
+        #expect(!connection.says("installed here") && connection.element("Start") == nil)
+        let voice = tree(state, .voice)
+        #expect(await voice.find("Open Connection") != nil)
+        #expect(voice.element("Start the service") == nil)
+    }
+
+    @Test func theChosenMacIsStillChosenAfterALookAtAnotherCategory() async {
+        let state = PreviewData.appState()
+        let tree = tree(state, .connection)
+        press(await tree.find("Another Mac"))
+        #expect(await says(tree, "Studio address"))
+        state.settingsCategory = .library
+        #expect(await says(tree, "Removed books"))
+        state.settingsCategory = .connection
+        #expect(await says(tree, "Studio address"))
+        #expect(!tree.says("Service address"))
+    }
+
+    /// Its row's title stands beside a field, which VoiceOver doesn't know.
+    @Test func everyTextFieldHasAName() async {
+        func names(_ category: SettingsCategory, remote: Bool, _ expected: [String]) async {
+            let tree = tree(PreviewData.appState(remote: remote), category)
+            #expect(await eventually(within: 10) { tree.textFields == expected }, "\(category), remote \(remote): \(tree.textFields)")
+        }
+        await names(.voice, remote: false, ["LLM for cues"])
+        await names(.connection, remote: false, ["Service address"])
+        await names(.connection, remote: true, ["Studio address", "Remote key"])
+    }
+
     @Test func switchingBackToThisMacWhileInDownloadsGoesToConnection() async {
         let state = PreviewData.appState(remote: true)
         let tree = tree(state, .downloads)
@@ -182,6 +231,49 @@ import Testing
         #expect(editor.errors[.llmModel] == "Type the model's name.")
         #expect(await names(server).isEmpty)
         #expect(await window.edit(state.prefs?.llmModel))
+    }
+
+    /// What the refusal asks for: a name, be it the one saved.
+    @Test(.typing) func theOldNameAgainClearsTheRefusal() async throws {
+        let server = StubServer()
+        let (state, window, editor) = try await typing(server)
+        let old = try #require(state.prefs?.llmModel)
+        let ways: [(String, (TypingWindow) -> Void)] = [
+            ("typed", { $0.type(old); $0.press(.enter) }), ("typed, then left", { $0.type(old); $0.leave() }),
+            ("only return", { $0.press(.enter) }), ("escape", { $0.press(.escape) }),
+        ]
+        for (name, way) in ways {
+            #expect(await window.edit(old), "\(name)")
+            window.type(" ")
+            window.press(.enter)
+            #expect(editor.errors[.llmModel] == "Type the model's name.", "\(name)")
+            #expect(await window.edit(old), "\(name)")
+            way(window)
+            #expect(editor.errors.isEmpty, "\(name)")
+        }
+        await editor.flush()
+        #expect(await names(server).isEmpty)
+    }
+
+    /// Nothing applies until Connect, so a look at another category must not lose what is typed. Another connection does.
+    @Test(.typing, arguments: [false, true])
+    func whatIsTypedInConnectionStaysUntilTheConnectionChanges(_ remote: Bool) async throws {
+        let state = AppState(client: remote ? remoteClient(StubServer()) : localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+        (state.status, state.connection) = (PreviewData.status, .live)
+        state.settingsCategory = .connection
+        let window = TypingWindow(SettingsWindow(previewing: state))
+        #expect(await window.edit("http"))
+        window.type("http://10.0.0.9:1")
+        for category in [SettingsCategory.voice, .connection] {
+            state.settingsCategory = category
+            window.settle()
+        }
+        #expect(await window.edit("http://10.0.0.9:1"))
+        window.leave()
+        let new = StubServer(), port = URL(string: "http://127.0.0.1:8111")!
+        state.adopt(remote ? remoteClient(new, base: "https://new.example.ts.net")
+                           : APIClient(baseURL: port, tokenURL: tempDir().appending(path: "api.token"), transport: { try await new.handle($0) }))
+        #expect(await window.edit(remote ? "https://new.example.ts.net" : port.absoluteString))
     }
 
     /// Half typed on one Studio while the app moves to another: it was meant for the first.

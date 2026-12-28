@@ -25,5 +25,11 @@ extension Snapshot {
         shot("error", refused, .library, editor: editor, focused: false)
         shot("offline", PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true), .voice, focused: false)
         shot("stopped", PreviewData.appState(status: nil, connection: .unreachable("down")), .connection, focused: false)
+        let without = PreviewData.appState(status: nil, connection: .unreachable("down"))   // a MacBook's first launch
+        without.serviceInstalled = false
+        shot("not-installed", without, .connection)
+        let keyRefused = PreviewData.appState(remote: true)
+        keyRefused.handle(.problem(Refusal.badRemoteKey.message))
+        shot("key-refused", keyRefused, .connection, focused: false)
     }
 }

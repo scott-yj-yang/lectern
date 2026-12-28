@@ -18,13 +18,13 @@ extension AppState {
         switch connection {
         case .connecting: return SettingsNotice(text: "Connecting…")
         case .unreachable:
-            return isRemote ? SettingsNotice(text: "The Studio isn't answering, so its settings can't be read.", help: .openConnection)
-                            : SettingsNotice(text: "The service isn't running, so its settings can't be read.", help: .startService)
+            if isRemote { return SettingsNotice(text: "The Studio isn't answering, so its settings can't be read.", help: .openConnection) }
+            return canRunService ? SettingsNotice(text: "The service isn't running, so its settings can't be read.", help: .startService)
+                                 : SettingsNotice(text: "Lectern's service isn't installed on this Mac.", help: .openConnection)
         case .live, .polling: break
         }
-        guard let status else {   // it answers, but its status hasn't come or can't be read (the key is wrong, say)
-            return alert.map { SettingsNotice(text: $0, help: .openConnection) } ?? SettingsNotice(text: "Connecting…")
-        }
+        if let connectionProblem { return SettingsNotice(text: connectionProblem, help: .openConnection) }
+        guard let status else { return SettingsNotice(text: "Connecting…") }   // it answers; its status is on its way
         if prefs != nil { return nil }
         if status.isLegacy {
             return isRemote ? SettingsNotice(text: "The Studio needs Lectern 0.2 before its settings can be changed here.", help: .openConnection)

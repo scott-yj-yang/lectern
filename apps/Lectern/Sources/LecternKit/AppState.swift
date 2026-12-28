@@ -79,6 +79,9 @@ public final class AppState {
     public var actionNote: String?
     /// Last error worth showing (cleared by the banner's close button or the next success).
     public var alert: String?
+    /// Why the service's status couldn't be read though it answers (a refused key, a 502). Unlike `alert` it is about nothing
+    /// else, and stays until a status comes; the last `status` stays too.
+    public private(set) var connectionProblem: String?
 
     // Library
     public var books: [Book] = []
@@ -341,6 +344,8 @@ public final class AppState {
     /// Takes' audio downloaded to temp files, by take id.
     @ObservationIgnored var audioFiles: [String: URL] = [:]
     @ObservationIgnored let isPreview: Bool
+    /// Whether this Mac has the service, for tests and pictures; nil: look (`canRunService`).
+    package var serviceInstalled: Bool?
     /// The window just opened on Home: switch to Rendering if the jobs that arrive show a render.
     @ObservationIgnored private var awaitingLanding = false
     /// The Studio window is open.
@@ -426,6 +431,7 @@ public final class AppState {
         voices = []
         palette = nil
         alert = nil
+        connectionProblem = nil
 
         books = []
         covers = [:]
@@ -545,7 +551,7 @@ public final class AppState {
         return try result.get()
     }
 
-    func handle(_ update: StreamUpdate) {
+    package func handle(_ update: StreamUpdate) {
         switch update {
         case .connection(let state):
             if case .unreachable = connection, state.isReachable {
@@ -555,6 +561,7 @@ public final class AppState {
             connection = state
             if case .unreachable = state {
                 status = nil
+                connectionProblem = nil
                 statusGPU.update(nil)
                 forgetStudioData()        // reload books and jobs once it is back
             }
@@ -569,11 +576,13 @@ public final class AppState {
         case .problem(let message):
             if !connection.isReachable { handle(.connection(.polling)) }  // it answered
             if alert != message { alert = message }
+            connectionProblem = message
         case .event(.status(let s)):
             if case .unreachable = connection { handle(.connection(.polling)) }   // it answered
             if !isOffline { downloads?.retryStalled() }   // the stream may stay up while one download request failed
             if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { forgetStudioData() }  // restarted
             status = s
+            connectionProblem = nil
             statusGPU.update(s.gpuPercent)
             if let job = s.job { merge(job) }
             retryTakes()

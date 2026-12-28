@@ -138,7 +138,15 @@ import Testing
     }
 
     @Test func aKeyThatIsRefusedLeadsToConnection() {
-        #expect(notice(status: nil, connection: .polling) { $0.alert = "Wrong key." } == SettingsNotice(text: "Wrong key.", help: .openConnection))
+        let refused = SettingsNotice(text: "Wrong key.", help: .openConnection)
+        #expect(notice(status: nil, connection: .connecting) { $0.handle(.problem("Wrong key.")) } == refused)
+        #expect(notice(remote: true) { $0.handle(.problem("Wrong key.")) } == refused)   // the settings read before it can't be saved
+    }
+
+    @Test func aMacWithoutTheServiceIsNotOfferedToStartIt() {
+        let missing = notice(status: nil, connection: .unreachable("down")) { $0.serviceInstalled = false }
+        #expect(missing == SettingsNotice(text: "Lectern's service isn't installed on this Mac.", help: .openConnection))
+        #expect(notice { $0.serviceInstalled = false } == nil)   // it answers, wherever its command is
     }
 
     @Test func whileItIsReadThereIsOnlyWaiting() {
@@ -171,15 +179,68 @@ import Testing
     }
 
     @Test func theStatusLineSaysWhatIsWrong() {
-        #expect(line(status: nil, connection: .unreachable("x")) == ConnectionLine(text: ConnectionCopy.unreachable(remote: false), kind: .problem))
+        #expect(line(status: nil, connection: .unreachable("x")) == ConnectionLine(text: "Not running on this Mac", kind: .problem))
+        #expect(line(status: nil, connection: .unreachable("x")) { $0.serviceInstalled = false }
+            == ConnectionLine(text: "Lectern's service isn't installed on this Mac", kind: .problem))
         #expect(line(status: nil, connection: .unreachable("x"), remote: true)
             == ConnectionLine(text: ConnectionCopy.unreachable(remote: true), kind: .problem))
-        #expect(line(status: nil, connection: .polling) { $0.alert = "Wrong key." } == ConnectionLine(text: "Wrong key.", kind: .problem))
+        #expect(line(status: nil, connection: .connecting) { $0.handle(.problem("Wrong key.")) } == ConnectionLine(text: "Wrong key.", kind: .problem))
         #expect(line(status: nil, connection: .connecting) == ConnectionLine(text: "Connecting…", kind: .waiting))
         #expect(line(remote: true) { $0.workOffline = true } == ConnectionLine(text: "Working offline", kind: .waiting))
         var old = PreviewData.status
         old.service.version = ServiceInfo.legacyVersion
         #expect(line(status: old) == ConnectionLine(text: "Connected, but it needs Lectern 0.2", kind: .problem))
+    }
+
+    /// The remote key is replaced on the Studio, or its service is down behind Tailscale Serve: every poll is refused while
+    /// the status and the settings read before are still here.
+    @Test(arguments: [APIClientError.refused(.badRemoteKey), .http(status: 502, message: "Bad gateway")])
+    func aRefusedPollIsTheStatusUntilTheNextGoodOne(_ error: APIClientError) throws {
+        let state = AppState(client: remoteClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+        state.prefs = try decodeFixture(StudioPrefs.self, "settings")
+        (state.status, state.connection) = (PreviewData.status, .live)
+        #expect(state.connectionLine.kind == .connected && state.settingsNotice == nil)
+
+        state.handle(EventStream.update(for: error))
+        let why = try #require(error.errorDescription)
+        for alert in [why, nil, "Only EPUB and PDF files can be imported."] {   // its banner, closed, then another one
+            state.alert = alert
+            #expect(state.connectionLine == ConnectionLine(text: why, kind: .problem))
+            #expect(state.settingsNotice == SettingsNotice(text: why, help: .openConnection))
+        }
+        state.handle(.event(.status(PreviewData.status)))
+        #expect(state.connectionLine.kind == .connected && state.settingsNotice == nil)
+    }
+
+    @Test func aReasonIsForgottenWithItsConnection() {
+        let waiting = ConnectionLine(text: "Connecting…", kind: .waiting)
+        let state = AppState(client: remoteClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+        state.handle(.problem("Wrong key."))
+        state.handle(.connection(.unreachable("asleep")))
+        #expect(state.connectionLine.text == ConnectionCopy.unreachable(remote: true))
+        state.handle(.connection(.polling))
+        #expect(state.connectionLine == waiting)
+        state.handle(.problem("Wrong key."))
+        state.adopt(localClient(StubServer()))
+        state.handle(.connection(.live))
+        #expect(state.connectionLine == waiting)
+        state.alert = "Only EPUB and PDF files can be imported."   // says nothing about the connection
+        #expect(state.connectionLine == waiting && state.settingsNotice == SettingsNotice(text: "Connecting…"))
+    }
+
+    /// As the window opens, closes or connects: also the key that was typed is gone.
+    @Test func aFormThatIsResetIsTheConnectionInUse() {
+        withTestDefaults { defaults in
+            let state = AppState(client: localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil), remoteKeyStore: remoteKeyStore())
+            let draft = ConnectionDraft(state: state, defaults: defaults, hasSavedKey: false)
+            draft.localAddress = "nowhere"
+            #expect(draft.missing == ConnectionApply.localAddressMissing && !draft.canConnect)
+            (draft.form.mode, draft.form.address, draft.form.key) = (.anotherMac, "studio.example.ts.net", "typed")
+            #expect(draft.missing == nil && draft.canConnect)
+            draft.reset()
+            #expect(draft.form == ConnectionForm(settings: .inUse(state.client, defaults), hasSavedKey: true))
+            #expect(draft.localAddress == state.client.baseURL.absoluteString && !draft.canConnect)
+        }
     }
 
     /// The saved mode may be stale (a connection made in another way): what the app talks to now is what the form opens with.

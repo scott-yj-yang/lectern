@@ -166,7 +166,8 @@ struct SettingsFieldStyle: ViewModifier {
     }
 }
 
-/// A name that is saved whole: on ⏎, or when the field loses the focus or goes. Esc puts the old one back.
+/// A name that is saved whole: on ⏎, or when the field loses the focus or goes. Esc puts the old one back. The old one goes
+/// to the binding too, which knows that it is no change: after a refusal it is an answer.
 struct SettingsNameField: View {
     var label: String
     @Binding var text: String
@@ -179,9 +180,12 @@ struct SettingsNameField: View {
         TextField(label, text: Binding(get: { draft ?? text }, set: { draft = $0 }))
             .focused($isEditing)
             .modifier(SettingsFieldStyle(isFocused: isEditing) { isEditing = true })
-            .onSubmit { isEditing = false }
+            .onSubmit {
+                draft = draft ?? text
+                isEditing = false
+            }
             .onKeyPress(.escape) {
-                draft = nil
+                draft = text
                 isEditing = false
                 return .handled
             }
@@ -193,6 +197,6 @@ struct SettingsNameField: View {
     private func commit() {
         guard let typed = draft?.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
         draft = nil
-        if typed != text { text = typed }
+        text = typed
     }
 }

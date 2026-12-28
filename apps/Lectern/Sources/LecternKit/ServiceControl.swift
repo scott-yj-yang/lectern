@@ -33,6 +33,9 @@ public enum ServiceControl {
 
     public static var lecternExecutable: URL { lecternExecutable(infoDictionary: Bundle.main.infoDictionary) }
 
+    /// Whether there is a service on this Mac to start.
+    static var isInstalled: Bool { FileManager.default.isExecutableFile(atPath: lecternExecutable.path) }
+
     public static var logURL: URL {
         URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs/lectern/lectern.log")
     }
@@ -40,7 +43,7 @@ public enum ServiceControl {
     /// Runs `lectern <command>` and returns its output; throws with the output if it fails.
     public static func run(_ command: ServiceCommand) async throws -> String {
         let executable = lecternExecutable
-        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+        guard isInstalled else {
             throw ServiceControlError(message: "Can't find the lectern command at \(executable.path).")
         }
         return try await Task.detached(priority: .userInitiated) { () throws -> String in
