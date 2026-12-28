@@ -106,7 +106,8 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 | Path | Role |
 |---|---|
 | `Sources/Lectern/LecternApp.swift` | `@main`: `MenuBarExtra` + `Window("Audiobook Studio")`; launch intent, single instance, the menus; only the app's own launch makes the real media centre (`SystemPlayback.ofThisMac`, when `LaunchIntent.takesMediaKeys`: not `--snapshot`, `--dump-status-item`, `--demo` or Xcode previews) |
-| `Sources/Lectern/Snapshot.swift`, `StatusItemDump.swift` | dev aids: `--snapshot DIR [--demo]`, `--dump-status-item DIR` |
+| `Sources/Lectern/Snapshot.swift`, `StatusItemDump.swift` | dev aids: `--snapshot DIR [--demo]` (all pictures or some: *Checking a change* below), `--dump-status-item DIR` |
+| `Sources/LecternKit/SnapshotRun.swift` | what a snapshot run is asked for (`SnapshotOptions`), and when a view has settled and can be drawn (`Settling`) |
 | `Sources/LecternKit/Models.swift` | every API type (lenient `Decodable`) |
 | `…/APIClient.swift`, `EventStream.swift` | HTTP client (token from `~/Library/Application Support/lectern/api.token`, or the remote key when connected to another Mac), SSE |
 | `…/Remote/` | the connection to another Mac: `RemoteKey` (`remote.key`, 0600), `Connection` (This Mac / Another Mac), `ConnectionApply` (Connect), `AppState+Remote`, `RemoteUI` (what is hidden when remote) |
@@ -180,9 +181,30 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 | `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
 | `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, `package_speed.py`, `revoice_check.py`, `chinese_timing.py`, … |
 | `results/` | measured results (BENCHMARKS, PRIORITY, PRIORITY-VOICES, VOICE_DESIGN, PACKAGE_SPEED, CHINESE_TIMING, cue calibration, samples, app screenshots in `results/app/`) |
-| `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift` | shared Swift test helpers; `withTestDefaults` keeps UserDefaults suites out of `~/Library/Preferences` (use it, never a bare `UserDefaults(suiteName:)`); `CoverableWindow.swift`: windows never on screen, with the sheet or popover a test puts over them |
+| `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift` | shared Swift test helpers; `withTestDefaults` keeps UserDefaults suites out of `~/Library/Preferences` (use it, never a bare `UserDefaults(suiteName:)`); `tempDir()` is a folder that goes when the run ends (use it, never the temporary directory itself); `CoverableWindow.swift`: windows never on screen, with the sheet or popover a test puts over them |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
 | `docs/` | user and design docs (`AGENTS.md`: driving Lectern from an AI agent); `docs/superpowers/specs|plans/` hold each round's design and plan |
+
+## Checking a change to the app
+
+Pictures of only what you changed, with demo data and out of sight. The full set takes about a minute, one page 3 to 20 seconds:
+
+```bash
+app=apps/Lectern/.build/debug/Lectern
+$app --demo --snapshot DIR --only read,settings            # names that begin like this ("studio-" may be left out)
+$app --demo --snapshot DIR --only read --appearance light  # light or dark, not both
+$app --demo --snapshot --list                              # the names, nothing drawn
+```
+
+A name no picture has ends the run with an error and the names. A picture is the same alone as in the full set, and is taken
+once the view has been still for a moment; the `wait` in `shot(_:wait:)` is only the longest it may take.
+
+`swift test --package-path apps/Lectern --filter SUITE` runs one suite; all of them take about 10 s. Most tests share the main
+thread, so what one test holds up, all wait for:
+
+- wait for a condition (`eventually`), not for a time, and do long work off the main thread;
+- one that has the focus in a text field needs the `.typing` trait, and runs alone among those. When most of it is waiting for
+  something else, put only the part with the focus in `Typing.turn { … }`.
 
 ## Recipes
 

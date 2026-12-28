@@ -191,7 +191,7 @@ struct ReloadTests {
         try #require(await eventually { await next.held == 1 })
         await check.open()
         await gate.open()
-        try await Task.sleep(for: .milliseconds(100))   // for the change to be seen, and for its answer
+        try #require(await eventually { state.staleRender?.isReloading == false })   // the change seen, its reload called off
         await state.togglePlayback()                    // cancels
         await next.open()
         await other.value
@@ -206,7 +206,8 @@ struct ReloadTests {
         }
         #expect(await reloaded(state))
         #expect(state.player.isPlaying)
-        #expect((button == "previous, then play" ? 0..<150 : 150..<300).contains(state.player.currentTime))
+        let place = state.player.currentTime
+        #expect((button == "previous, then play" ? 0..<150 : 150..<300).contains(place), "at \(place)")
     }
 
     /// The reload called off by the next chapter, and that one cancelled.

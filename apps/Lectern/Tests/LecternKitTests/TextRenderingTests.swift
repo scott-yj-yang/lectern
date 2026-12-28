@@ -85,7 +85,7 @@ struct TextRenderingTests {
             renderer.scale = 4
             let image = try #require(renderer.cgImage)
             let box = try #require(recorder.map.boxes.first { $0.word == 1 })
-            let painted = try #require(markerWidth(NSBitmapImageRep(cgImage: image))) / 4
+            let painted = try #require(try markerWidth(image)) / 4
             #expect(abs(painted - (box.rect.width + 2 * padding)) < 0.8, "\(text): \(painted) for \(box.rect.width)")
         }
     }
@@ -109,22 +109,26 @@ struct TextRenderingTests {
             canvas.cacheDisplay(in: canvas.bounds, to: image)
             let advance = (String(ScalarOffsets.substring(text, range.0, range.1)) as NSString)
                 .size(withAttributes: [.font: PagedTextCanvas.serif(20, bold: false)]).width
-            let painted = try #require(markerWidth(image)) * canvas.bounds.width / CGFloat(image.pixelsWide)
+            let drawn = try #require(image.cgImage)
+            let painted = try #require(try markerWidth(drawn)) * canvas.bounds.width / CGFloat(image.pixelsWide)
             #expect(abs(painted - (advance + 2 * padding)) < 0.4, "\(text): \(painted) for \(advance)")
         }
     }
 
     /// How wide (in pixels) the yellow marker of the spoken word is.
-    private func markerWidth(_ image: NSBitmapImageRep) -> CGFloat? {
+    private func markerWidth(_ image: CGImage) throws -> CGFloat? {
+        // Copied to sRGB as a whole: asked for one at a time, a million colours took two seconds of the main thread.
+        let (width, height) = (image.width, image.height)
+        let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let copy = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: sRGB, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        copy.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = try #require(copy.data).bindMemory(to: UInt8.self, capacity: width * height * 4)
         var lo = Int.max, hi = Int.min
-        for x in 0..<image.pixelsWide {
-            for y in 0..<image.pixelsHigh {
-                guard let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
-                      c.redComponent > 0.85, c.greenComponent > 0.7, c.blueComponent < 0.45 else { continue }
-                lo = min(lo, x)
-                hi = max(hi, x)
-                break
-            }
+        for at in stride(from: 0, to: width * height * 4, by: 4) where pixels[at] > 216 && pixels[at + 1] > 178 && pixels[at + 2] < 115 {
+            let x = at / 4 % width
+            lo = min(lo, x)
+            hi = max(hi, x)
         }
         return lo <= hi ? CGFloat(hi - lo + 1) : nil
     }
