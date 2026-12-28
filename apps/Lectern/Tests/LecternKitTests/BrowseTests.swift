@@ -203,12 +203,12 @@ private func shownPath(_ listing: BrowseListing?) -> String? {
     @Test func aRefusalShowsItsMessageAndWritesNothing() async throws {
         let server = StubServer()
         await server.on("GET /studio/files/content", status: 403,
-                        json: #"{"error":{"message":"Browse on Studio is off; turn it on in Settings on the Studio.","type":"permission_error","param":null,"code":"browse_off"}}"#)
+                        json: #"{"error":{"message":"The Studio doesn't let other Macs browse its audiobooks. Turn on “Let other Macs browse this folder” in Settings › Library on the Studio.","type":"permission_error","param":null,"code":"browse_off"}}"#)
         let folder = tempDir().appending(path: "Lectern")
         let (s, revealed) = browsingState(server, folder: folder)
         await s.downloadFromStudio([snow], in: "Muir")
         #expect(s.alert == Refusal.browseOff.message)
-        #expect(s.alert == "Browse on Studio is off; turn it on in Settings on the Studio.")   // one string, the service's
+        #expect(s.alert == "The Studio doesn't let other Macs browse its audiobooks. Turn on “Let other Macs browse this folder” in Settings › Library on the Studio.")   // one string, the service's
         #expect(names(in: folder).isEmpty && revealed.value.isEmpty)
         // A file the Studio won't serve: its own words, as they are.
         await server.on("GET /studio/files/content", status: 404,
@@ -247,23 +247,6 @@ private func shownPath(_ listing: BrowseListing?) -> String? {
         await s.downloadFromStudio([snow], in: "Muir")
         #expect(s.alert == "This file changed on the Studio while it downloaded. Download it again.")
         #expect(names(in: folder).isEmpty && revealed.value.isEmpty)
-    }
-
-    @Test func aRemoteSaveLeavesTheBrowseSwitchOut() async throws {
-        var edited = try decodeFixture(StudioPrefs.self, "settings_browse"); edited.batchHoldoffS = 75
-        let patch = { (server: StubServer) async in await server.requests.first { $0.httpMethod == "PATCH" } }
-        let studio = StubServer(); try await studio.on("PATCH /studio/settings", fixture: "settings_browse")
-        let remote = AppState(client: remoteClient(studio), readerMemory: ReaderMemory(defaults: nil))
-        remote.prefs = try decodeFixture(StudioPrefs.self, "settings")
-        await remote.updatePrefs(edited, generation: remote.connectionGeneration)
-        let sent = try #require(bodyJSON(await patch(studio)))
-        #expect(sent["remote_browse"] == nil && sent["batch_holdoff_s"] as? Double == 75)   // changed only on the Studio
-        #expect(remote.prefs?.remoteBrowse == true)                                        // the Studio's answer shows
-        let here = StubServer(); try await here.on("PATCH /studio/settings", fixture: "settings_browse")
-        let local = AppState(client: localClient(here), readerMemory: ReaderMemory(defaults: nil))
-        local.prefs = try decodeFixture(StudioPrefs.self, "settings")
-        await local.updatePrefs(edited)
-        #expect(try #require(bodyJSON(await patch(here)))["remote_browse"] as? Bool == true)
     }
 
     // MARK: Task 27: the sheet, its menu item and its switch
@@ -315,7 +298,7 @@ private func shownPath(_ listing: BrowseListing?) -> String? {
         #expect(await server.requests.compactMap { $0.url.flatMap(servedPath) } == ["Gone", ""])    // once, no loop
         let off = StubServer()
         await off.on("GET /studio/files", status: 403,
-                     json: #"{"error":{"message":"Browse on Studio is off; turn it on in Settings on the Studio.","type":"permission_error","param":null,"code":"browse_off"}}"#)
+                     json: #"{"error":{"message":"The Studio doesn't let other Macs browse its audiobooks. Turn on “Let other Macs browse this folder” in Settings › Library on the Studio.","type":"permission_error","param":null,"code":"browse_off"}}"#)
         let (t, _) = browsingState(off, folder: tempDir())
         #expect(await t.listStudioFolder("Muir", fallBackToTop: true) == .off)
         #expect(await off.requests.count == 1 && t.alert == nil)                    // a refusal is not a missing folder
@@ -335,7 +318,7 @@ private func shownPath(_ listing: BrowseListing?) -> String? {
     /// A read the Studio answers with `browse_off`: the book menu stops offering Browse on Studio at once.
     @Test func browseOffTurnsTheMenuItemOff() async throws {
         let off = StubServer()
-        let refusal = #"{"error":{"message":"Browse on Studio is off; turn it on in Settings on the Studio.","type":"permission_error","param":null,"code":"browse_off"}}"#
+        let refusal = #"{"error":{"message":"The Studio doesn't let other Macs browse its audiobooks. Turn on “Let other Macs browse this folder” in Settings › Library on the Studio.","type":"permission_error","param":null,"code":"browse_off"}}"#
         await off.on("GET /studio/files", status: 403, json: refusal)
         await off.on("GET /studio/files/content", status: 403, json: refusal)
         let (s, _) = browsingState(off, folder: tempDir())

@@ -55,7 +55,7 @@ struct BookActionsMenu: View {
             Button(listed.count == 1 ? "Remove “\(listed[0].title)” from the Library" : "Remove \(listed.count) Apple Books Books from the Library") {
                 Task { await state.removeListed(keys: listed.map(\.key)) }
             }
-            .help("Apple Books keeps the book; Settings › Apple Books › Show Again brings it back")
+            .help("Apple Books keeps the book; Settings › Library › Show again brings it back")
         }
         if !books.isEmpty || listed.isEmpty {
             Button(books.count == 1 ? "Delete “\(books[0].title)”…" : "Delete \(books.count) Books…", role: .destructive) {

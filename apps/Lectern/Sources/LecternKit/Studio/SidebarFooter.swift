@@ -24,10 +24,12 @@ enum ServiceSummary {
         }
     }
 
-    /// `connecting`: nothing has answered yet, which is not the same as down.
+    /// `connecting`: nothing has answered yet, which is not the same as down. `problem`: why it refuses requests; the
+    /// `status` is then an old one.
     static func line(status: StudioStatus?, serviceUp: Bool, offline: Bool, remote: Bool,
-                     connecting: Bool = false) -> (text: String, level: Level) {
+                     connecting: Bool = false, problem: String? = nil) -> (text: String, level: Level) {
         if offline { return ("Offline", .off) }
+        if let problem { return (problem, .warning) }
         guard serviceUp, let s = status else {
             return connecting ? ("Connecting…", .off) : (ConnectionCopy.serviceDownTitle(remote: remote), .warning)
         }
@@ -50,7 +52,7 @@ enum ServiceSummary {
 extension AppState {
     var serviceSummary: (text: String, level: ServiceSummary.Level) {
         ServiceSummary.line(status: status, serviceUp: serviceUp, offline: isOffline, remote: isRemote,
-                            connecting: connection == .connecting)
+                            connecting: connection == .connecting, problem: connectionProblem)
     }
 }
 
@@ -140,15 +142,17 @@ private struct ServiceStatusButton: View {
     }
 }
 
-/// What the status button's popover holds: Drama 3, the LLM and Zotero, and the memory.
+/// What the status button's popover holds: Drama 3, the LLM and Zotero, the memory, and the way to the connection.
 package struct ServiceDetails: View {
     @Environment(AppState.self) private var state
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.dismiss) private var dismiss
 
     package init() {}
 
     package var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let s = state.status, state.serviceUp, !state.isOffline {
+            if let s = state.status, state.serviceUp, !state.isOffline, state.connectionProblem == nil {
                 // Of a busy service: what its symbol stands for. The rows say the rest.
                 if state.serviceSummary.level == .busy {
                     summary.fontWeight(.semibold)
@@ -167,6 +171,16 @@ package struct ServiceDetails: View {
             } else {
                 summary
             }
+            Button {
+                state.settingsCategory = .connection
+                dismiss()
+                AppActivation.bringToFront()
+                openSettings()
+            } label: {
+                Text("Connection settings…").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SecondaryActionStyle())
+            .padding(.top, 2)
         }
         .font(.system(size: 12.5))
         .frame(width: 220, alignment: .leading)

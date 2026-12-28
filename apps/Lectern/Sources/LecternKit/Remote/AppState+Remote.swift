@@ -25,6 +25,12 @@ extension AppState {
         start()
     }
 
+    /// Asks the same service again, now. What was read from it and what is typed stay, which `connect(client:)` forgets.
+    func retryConnection() {
+        stop()
+        if workOffline { setWorkOffline(false) } else { start() }
+    }
+
     /// Where the GPU graph's readings come from for a client: the Studio's status for a remote one (its IOKit isn't
     /// on this Mac), this Mac's IOKit otherwise.
     static func gpuSource(for client: APIClient, statusGPU: StatusGPUSource) -> any GPUUtilizationSource {

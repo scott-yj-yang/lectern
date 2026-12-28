@@ -150,50 +150,38 @@ import Testing
         #expect(s.alert == nil && s.books.isEmpty)
     }
 
-    @Test func theStudiosFoldersAreNeverSavedOnThisMac() async throws {
+    @Test func aChangeMadeOnTheStudioIsNeverSentToThisMac() async throws {
         let here = StubServer(); try await here.on("PATCH /studio/settings", fixture: "settings")
-        let s = state(remoteClient(StubServer()))
+        let studio = StubServer()
+        let s = state(remoteClient(studio))
         s.prefs = try decodeFixture(StudioPrefs.self, "settings")
-        var draft = SettingsDraft(prefs: s.prefs, generation: s.connectionGeneration)
-        draft.prefs?.outputDir = "/Volumes/Studio/Audiobooks"            // edited while connected to the Studio
-        #expect(draft.canSave(current: s.prefs, generation: s.connectionGeneration))
+        let made = s.connectionGeneration
         s.adopt(localClient(here))                                       // Settings › Connection › This Mac
-        #expect(!draft.canSave(current: s.prefs, generation: s.connectionGeneration))
-        await s.updatePrefs(draft.prefs!, generation: draft.generation)  // a Save that raced the switch
+        for change in [PrefChange.outputDir("/Volumes/Studio/Audiobooks"), .batchHoldoffS(75)] {
+            #expect(await s.changePref(change, generation: made) == nil)  // dropped: no error on the new one either
+        }
         #expect(await here.requests.isEmpty)
-        draft.sync(prefs: s.prefs, generation: s.connectionGeneration)
-        #expect(draft.prefs == nil && draft.generation == s.connectionGeneration)
+        #expect(await studio.requests.isEmpty)
+        #expect(s.prefs == nil)
     }
 
-    @Test func aRemoteSaveLeavesTheStudiosFoldersOut() async throws {
-        var edited = try decodeFixture(StudioPrefs.self, "settings")
-        edited.batchHoldoffS = 75; edited.outputDir = "~/Elsewhere"
-        let patch = { (server: StubServer) async in await server.requests.first { $0.httpMethod == "PATCH" } }
+    @Test(arguments: [PrefChange.outputDir("~/Elsewhere"), .appleBooksDir("~/Elsewhere"), .remoteBrowse(true)])
+    func theStudiosOwnSettingsAreRefusedHereWithoutAsking(_ change: PrefChange) async throws {
         let studio = StubServer(); try await studio.on("PATCH /studio/settings", fixture: "settings")
         let remote = state(remoteClient(studio)); remote.prefs = try decodeFixture(StudioPrefs.self, "settings")
-        await remote.updatePrefs(edited, generation: remote.connectionGeneration)
-        let sent = try #require(bodyJSON(await patch(studio)))
-        #expect(sent["output_dir"] == nil && sent["apple_books_dir"] == nil)    // read-only remotely: never sent
-        #expect(sent["batch_holdoff_s"] as? Double == 75 && sent["default_voice"] as? String == "drama3-narrator")
-        #expect(remote.prefs?.outputDir == "~/Audiobooks")                       // the Studio's answer is shown
+        let editor = SettingsEditor(state: remote)
+        editor.change(change)
+        #expect(editor.errors == [change.key: "This can only be changed on the Studio."] && editor.shown == remote.prefs)
+        await editor.flush()
+        #expect(await remote.changePref(change, generation: remote.connectionGeneration) == editor.errors[change.key])
+        #expect(await studio.requests.isEmpty)
+        editor.change(.batchHoldoffS(75))                                 // any other setting is the Studio's to save
+        await editor.flush()
+        #expect(bodyJSON(await studio.last)?.keys.sorted() == ["batch_holdoff_s"])
         let here = StubServer(); try await here.on("PATCH /studio/settings", fixture: "settings")
         let local = state(localClient(here)); local.prefs = try decodeFixture(StudioPrefs.self, "settings")
-        await local.updatePrefs(edited)
-        let sentHere = try #require(bodyJSON(await patch(here)))
-        #expect(sentHere["output_dir"] as? String == "~/Elsewhere" && sentHere["apple_books_dir"] as? String == edited.appleBooksDir)
-    }
-
-    @Test func aDraftFollowsTheSettingsOnlyWhileUntouched() throws {
-        let saved = try decodeFixture(StudioPrefs.self, "settings")
-        var changed = saved; changed.batchHoldoffS = 90
-        var draft = SettingsDraft(prefs: nil, generation: 0)
-        draft.sync(prefs: saved, generation: 0); #expect(draft.prefs == saved)          // nil: takes them
-        draft.sync(prefs: changed, generation: 0); #expect(draft.prefs == changed)      // untouched: follows
-        draft.prefs?.llmModel = "mine"
-        draft.sync(prefs: saved, generation: 0); #expect(draft.prefs?.llmModel == "mine")  // touched: kept
-        #expect(draft.canSave(current: saved, generation: 0) && !draft.canSave(current: saved, generation: 1))
-        draft.sync(prefs: saved, generation: 1); #expect(draft.prefs == saved && draft.generation == 1)
-        #expect(!draft.canSave(current: saved, generation: 1))                          // nothing changed
+        #expect(await local.changePref(change, generation: local.connectionGeneration) == nil)
+        #expect(bodyJSON(await here.last)?.keys.sorted() == [change.key.rawValue])
     }
 
     @Test func aRemoteImportUploadsAndALocalOneSendsThePath() async throws {

@@ -80,7 +80,7 @@ public struct ConnectionForm: Equatable, Sendable {
         self.hasSavedKey = hasSavedKey
     }
 
-    private var typedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var typedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     public var problem: String? {
         guard mode == .anotherMac else { return nil }
@@ -88,7 +88,7 @@ public struct ConnectionForm: Equatable, Sendable {
             return "Enter the Studio's address, e.g. https://mac-studio.tailnet.ts.net."
         }
         if typedKey.isEmpty && !hasSavedKey {
-            return "Paste the remote key from `lectern remote-key` on the Studio."
+            return "Paste the remote key from “lectern remote-key” on the Studio."
         }
         return nil
     }

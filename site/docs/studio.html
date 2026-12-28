@@ -191,7 +191,7 @@
         <thead><tr><th scope="col">What</th><th scope="col">Where</th></tr></thead>
         <tbody>
           <tr><th scope="row">Books, takes, jobs, enrichment cache</th><td><code>~/Library/Application Support/lectern/studio/</code>, private to your user</td></tr>
-          <tr><th scope="row">Finished audiobooks</th><td><code>~/Audiobooks/</code> (setting: <em>output folder</em>)</td></tr>
+          <tr><th scope="row">Finished audiobooks</th><td><code>~/Audiobooks/</code> (<em>Audiobooks folder</em> in Settings › Library)</td></tr>
           <tr><th scope="row">Settings changed in the app</th><td><code>studio/settings.json</code>; defaults in <code>config/lectern.toml</code></td></tr>
           <tr><th scope="row">Cue palette</th><td><code>config/cues.toml</code></td></tr>
         </tbody>
@@ -201,8 +201,8 @@
     <h2 id="zotero-first">Zotero always goes first</h2>
     <ul>
       <li>Zotero requests jump ahead of any Studio work. A book paragraph being generated is abandoned within a fraction of a second and redone later.</li>
-      <li>While you read in Zotero, the Studio waits; it resumes 60 seconds after your last sentence (setting: <em>batch hold-off</em>).</li>
-      <li>A render swaps Drama 3 out for the language model only after 5 minutes without Zotero (<em>enrich hold-off</em>). If you start reading while the language model is loaded, the service unloads it and loads Drama 3 (about 20–30 seconds); enrichment continues later.</li>
+      <li>While you read in Zotero, the Studio waits; it resumes 60 seconds after your last sentence (<em>Wait before narrating</em> in Settings › Performance).</li>
+      <li>A render swaps Drama 3 out for the language model only after 5 minutes without Zotero (<em>Wait before loading the LLM</em>, in the same place). If you start reading while the language model is loaded, the service unloads it and loads Drama 3 (about 20–30 seconds); enrichment continues later.</li>
       <li>The language model (about 30 GB) and Drama 3 BF16 (about 77 GB) are never in memory together. The Studio’s LM Studio instance has a 15-minute time-to-live, so a crash can’t leave it behind.</li>
       <li>The Mac is kept awake while a job runs, and jobs survive restarts: a render picks up at the paragraph where it stopped.</li>
     </ul>

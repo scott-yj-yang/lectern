@@ -65,7 +65,7 @@ import Testing
         form.mode = .anotherMac
         #expect(form.problem == "Enter the Studio's address, e.g. https://mac-studio.tailnet.ts.net.")
         form.address = "mac-studio.tail1234.ts.net"
-        #expect(form.problem == "Paste the remote key from `lectern remote-key` on the Studio.")
+        #expect(form.problem == "Paste the remote key from “lectern remote-key” on the Studio.")
         form.key = "k-123"; #expect(form.problem == nil)
     }
 }

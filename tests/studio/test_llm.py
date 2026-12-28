@@ -99,6 +99,7 @@ def test_missing_model_key():
     with pytest.raises(LLMError) as err:
         client.load()
     assert err.value.reason == "missing_model"
+    assert "Settings › Voice and quality › LLM for cues" in str(err.value)   # as the window calls it: a paused render shows this
 
 
 def test_unload_still_runs_when_status_check_times_out():

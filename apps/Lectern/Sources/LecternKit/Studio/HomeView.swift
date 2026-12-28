@@ -5,11 +5,13 @@ import UniformTypeIdentifiers
 /// Home: where the Studio opens. The service at a glance, the book to continue with its next
 /// steps, every book, an import drop zone while there is none, and what happened lately (the running job, recent
 /// takes and renders). Every card is a button (keyboard and VoiceOver).
-struct HomeView: View {
+package struct HomeView: View {
     @Environment(AppState.self) private var state
     var importAction: () -> Void
 
-    var body: some View {
+    package init(importAction: @escaping () -> Void) { self.importAction = importAction }
+
+    package var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 ServiceStrip()
@@ -41,18 +43,9 @@ struct HomeView: View {
                        text: state.isRemote ? "The Lectern service on the Studio keeps your books, takes and renders."
                                             : "The Lectern service on this Mac keeps your books, takes and renders.")
         } else if !state.serviceUp {
-            HomeNotice(icon: state.isRemote ? "network.slash" : "power.circle",
-                       title: state.isRemote ? ConnectionCopy.serviceDownTitle(remote: true) : "The service isn't running",
-                       text: state.isRemote ? ConnectionCopy.serviceDownDetail(remote: true, host: state.client.baseURL.host)
-                                            : "The Studio talks to the Lectern service on this Mac; your books, takes and renders are kept there.") {
-                if state.isRemote {
-                    Button("Retry") { Task { await state.refreshStatus() } }
-                        .buttonStyle(.borderedProminent)
-                } else {
-                    Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(state.actionNote != nil)
-                }
+            HomeNotice(icon: state.isRemote ? "network.slash" : "power.circle", title: state.serviceDownTitle,
+                       text: state.serviceDownDetail(here: "The Studio talks to the Lectern service on this Mac; your books, takes and renders are kept there.")) {
+                ServiceDownButton().buttonStyle(PrimaryActionStyle())
             }
         } else if state.status?.isLegacy == true {
             HomeNotice(icon: "arrow.triangle.2.circlepath", title: "The Studio needs Lectern 0.2",
@@ -107,18 +100,10 @@ private struct ServiceStrip: View {
                 }
             } else {
                 pill(dot: Tint.red, icon: "power",
-                     state.connection.isReachable ? "Service starting…" : ConnectionCopy.serviceDownTitle(remote: state.isRemote),
+                     state.connection.isReachable ? "Service starting…" : state.serviceDownTitle,
                      help: state.isRemote ? "The Studio talks to the Lectern service on the Studio over Tailscale"
                                           : "The Studio talks to the Lectern service on this Mac")
-                if !state.connection.isReachable {
-                    if state.isRemote {
-                        Button("Retry") { Task { await state.refreshStatus() } }.controlSize(.small)
-                    } else {
-                        Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                            .controlSize(.small)
-                            .disabled(state.actionNote != nil)
-                    }
-                }
+                if !state.connection.isReachable { ServiceDownButton().buttonStyle(SecondaryActionStyle()) }
             }
             Spacer(minLength: 0)
         }

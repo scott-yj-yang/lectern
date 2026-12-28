@@ -16,8 +16,8 @@ the LLM and Zotero are busy. While a render runs or waits, it opens on **Renderi
 
 The row under the sidebar has *Import book…*, the service's status and Settings. The status is a dot and a
 symbol; its tooltip says it in words (*Drama 3 in memory*, *Rendering*, *Zotero: reading now*, *Service not
-running*…), and a click lists Drama 3, the LLM, Zotero and the free memory, under what the service is busy with.
-From another Mac these are the Studio's; offline, importing is off.
+running*…), and a click lists Drama 3, the LLM, Zotero and the free memory, under what the service is busy with, and
+has *Connection settings…*. From another Mac these are the Studio's; offline, importing is off.
 
 1. **Import** — drop the file anywhere in the Studio window (*Drop to import* shows while you drag it
    over), or use *Import book…* under the sidebar, *＋ Import* in the toolbar (⌘O), or
@@ -342,7 +342,7 @@ Lectern lists every book in your Apple Books library — the folder iCloud syncs
 each book's small metadata files (its package file and, when there is one, Apple Books'
 `iTunesMetadata.plist`, whose title and author win); it never copies, packs or changes anything
 there. It runs in the service's own thread right after start, every 5 minutes, when you change the
-setting, and on *Scan Now*; an unchanged book is not read again. The Library page picks up what a scan
+setting, and on *Scan now*; an unchanged book is not read again. The Library page picks up what a scan
 found within a minute.
 
 - **Opening a listed book imports it**: *Open*, a double-click, *Read*, *Tune* or *Render* show
@@ -359,15 +359,16 @@ found within a minute.
 - **No longer in Apple Books**: a book gone from the folder stays listed only if it has a status or
   tags, or was opened; else it drops out.
 - **Remove** hides a listed book from the Library (Apple Books keeps it, and scans don't bring it
-  back); *Settings › Apple Books › Show Again* brings every removed book back.
+  back); *Settings › Library › Show again* brings every removed book back.
 - **Auto-discovered** is a fixed chip, not a tag: listed books and the books Lectern imported from
   Apple Books carry it. A book you imported by hand doesn't get it, even when the same book is in Apple
   Books; its page says *Also in Apple Books*.
 - **Reading on playback**: starting playback on the Read page moves a book with no status, or To
   read, to Reading. It is the only status Lectern sets by itself.
-- **Settings › Apple Books**: *Find books in Apple Books* (on by default), the folder (*Choose…*),
-  *Scan Now* with the last scan's time and count, the last scan's error (for example when iCloud
-  Drive is off or macOS doesn't allow the folder) and *Removed books: N — Show Again*.
+- **Settings › Library** has, under *Apple Books*: *Find books in Apple Books* (on by default), the
+  *Folder* (*Choose…*), the *Last scan* (its time, how many books it found and *Scan now*; if it failed,
+  why, for example when iCloud Drive is off or macOS doesn't allow the folder) and *Removed books* (how
+  many, and *Show again*).
 
 Logs of all this carry counts and ids only, never titles, authors or file names.
 
@@ -386,14 +387,17 @@ Install the same Lectern app on the other Mac (a MacBook, say) and open **Settin
 name from [TAILSCALE.md](TAILSCALE.md)), paste the remote key printed by `lectern remote-key` on the Studio, and
 press **Connect**. The key is kept in a private file on this Mac (`~/Library/Application Support/Lectern/remote.key`,
 0600), never in the settings, logs or URLs; once it is saved the field says "Saved: paste a new one to replace it".
-Your Tailscale login must be in the Studio's `allowed_tailscale_logins`. A first launch on a Mac with no local
-service opens Settings by itself. **This Mac** goes back to the local service.
+*Status* says what the app is connected to now, or why it isn't ("Lectern isn't running on the Studio. Start it
+there." when the Studio's Mac answers and its service doesn't). While it is connected, **Connect** is grey until
+something is changed; without a connection it tries again and keeps what is open. Your Tailscale login must be in the
+Studio's `allowed_tailscale_logins`. A first launch on a Mac with no local service opens **Settings › Connection** by
+itself, with *Another Mac* chosen. **This Mac**, then **Connect**, goes back to the local service.
 
 What the app hides or locks when it is connected to another Mac, and why: the service belongs to the Studio, so
 Start/Stop/Restart Service, Copy API Key and Open Log are gone (the panel's service-down card offers **Retry**
-instead); the output and Apple Books folders show the Studio's paths but are read-only ("Change these on the
-Studio"), because they name folders on the Studio's disk; Show in Finder, Open in Books and the Export menu are
-gone, because the files are on the Studio.
+instead); in Settings › Library the audiobooks and Apple Books folders show the Studio's paths but are read-only
+(their ⓘ says "Change it on the Studio."), because they name folders on the Studio's disk; Show in Finder, Open in
+Books and the Export menu are gone, because the files are on the Studio.
 
 - **Uploads.** *Import* sends the book file (an EPUB or PDF, at most 300 MB; an Apple Books package is zipped
   first) to the Studio, which imports it and deletes the upload.
@@ -436,8 +440,9 @@ connection to the Studio.
 - **Update available.** A book or chapter shows **Update available** when the Studio re-rendered a stored chapter
   (another render) or repackaged it (same render, another length). The old copy keeps playing until the new one
   replaces it. Offline nothing shows as stale: the Studio's renders are not known.
-- **Work Offline** (Settings › Downloads, and the panel's ••• menu): the app stops talking to the Studio, pauses
-  downloads and shows only the downloaded books (the Library's **Downloaded** collection does the same while online).
+- **Work Offline** (the panel's ••• menu, Settings › Downloads): the app stops talking to the
+  Studio, pauses downloads and shows only the downloaded books (the Library's **Downloaded** collection does the same
+  while online).
   The app also goes offline by itself when the Studio does not answer. Tune, Render and Rendering say **Needs the
   Studio**; Read, the original pages and the stored chapters' audio work. The Library's covers show no render state
   then (it would be the Studio's of before), so *In the Queue*, *Needs Attention* and *Done* leave the sidebar; if
@@ -447,7 +452,7 @@ connection to the Studio.
   kept and the app shows it.
 - **The listening position stays per Mac.** Where you stopped is kept on this Mac only; it is not sent to the Studio
   or to your other Macs.
-- **Remove All Downloads…** (Settings › Downloads) deletes everything stored for this Studio, after asking. The
+- **Remove all downloads…** (Settings › Downloads) deletes everything stored for this Studio, after asking. The
   Studio keeps its books.
 
 ### Browse on Studio
@@ -455,10 +460,10 @@ connection to the Studio.
 From another Mac you can look into the Studio's audiobooks folder and download what is there: a chapter's audio file
 or the finished `.m4b`, to keep or to play in another app.
 
-- **The switch is on the Studio.** **Browse on Studio** in Settings › Output on the Studio itself (`[studio]
-  remote_browse`). It is off by default and only the Studio can change it; another Mac shows it read-only ("Change
-  these on the Studio"). Another Mac learns of a change when it next reads the Studio's settings (when it connects or
-  reconnects). While the switch is off the sheet says "Browse on Studio is off; turn it on in Settings on the Studio."
+- **The switch is on the Studio.** *Let other Macs browse this folder* in Settings › Library on the Studio itself
+  (`[studio] remote_browse`). It is off by default and only the Studio can change it; another Mac shows it read-only
+  (its ⓘ says "Change it on the Studio."). Another Mac learns of a change when it next reads the Studio's settings
+  (when it connects or reconnects, or opens Settings). While the switch is off the sheet says so, and where to turn it on.
 - **Opening it.** On another Mac whose Studio has the switch on, a book's menu (Library, Home, the sidebar) has
   **Browse on Studio**. The sheet opens at the book's folder, or at the top of the audiobooks folder when the book has
   none or it is gone; the breadcrumbs, ⌘↑ and a double click on a folder move around. It only reads: nothing on the
@@ -567,11 +572,11 @@ ahead) counts as made now, so the change still applies. `GET/PATCH /settings` al
 
 * Zotero/OpenReader requests jump ahead of any Studio work; a book paragraph that is being generated
   is abandoned within a fraction of a second and redone later.
-* While you read in Zotero, the Studio waits; it resumes 60 s after your last sentence (setting:
-  *batch hold-off*).
-* A render only swaps Drama 3 out for the LLM after 5 min without Zotero use (*enrich hold-off*).
-  If you start reading while the LLM is loaded, the service unloads it and loads Drama 3 (≈ 20–30 s,
-  like the first sentence after an idle unload); enrichment continues later.
+* While you read in Zotero, the Studio waits; it resumes 60 s after your last sentence (*Wait before
+  narrating* in Settings › Performance).
+* A render only swaps Drama 3 out for the LLM after 5 min without Zotero use (*Wait before loading the
+  LLM*, in the same place). If you start reading while the LLM is loaded, the service unloads it and
+  loads Drama 3 (≈ 20–30 s, like the first sentence after an idle unload); enrichment continues later.
 * The LLM and Drama 3 BF16 are never in memory together (≈ 30 GB + ≈ 77 GB would not fit well in
   128 GB). The Studio only ever loads or unloads the LM Studio instance named `atts-enricher`
   (with a 15-minute TTL, so a crash cannot leave it behind); your own LM Studio chats are untouched.
@@ -699,12 +704,32 @@ the same operations to an AI agent as an MCP server (stdin/stdout): register it 
 rendered file, with the book's words, what Drama 3 was given, what Whisper heard and the errors. They
 contain the book's text, so they go only to the file you name, readable by you alone (0600).
 
+## Settings
+
+**⌘,** or a gear (under the sidebar, in the menu bar panel) opens the Settings window: categories on the left
+(↑ ↓), the rows of the chosen one on the right, an explanation behind ⓘ. A change applies at once; there is nothing
+to save. A typed name or number counts when you press ⏎ or leave its field. When the service refuses a change, the
+row goes back to its old value and says why.
+
+| Category | Rows |
+|---|---|
+| **Voice and quality** | *Default voice* (reads a book until you choose another for it), *Check every paragraph with Whisper* (redoes a paragraph once if words are missing or wrong), *LLM for cues* (its LM Studio key) |
+| **Library** | *Audiobooks folder*, *Let other Macs browse this folder* ([Browse on Studio](#browse-on-studio)); for [Apple Books](#books-from-apple-books): *Find books in Apple Books*, *Folder*, *Last scan*, *Removed books* |
+| **Performance** | *Wait before narrating* and *Wait before loading the LLM* ([how long Zotero must be quiet](#zotero-always-goes-first)), *Unload Drama 3 when idle* (also in the menu bar panel) |
+| **Connection** | *This Mac* (*Service address*) or *Another Mac* (*Studio address*, *Remote key*), and the *Status*. Nothing changes until you press *Connect* ([the Studio from another Mac](#using-the-studio-from-another-mac)) |
+| **Downloads** (on another Mac only) | *Stored on this Mac*, *Work Offline*, *Remove all downloads…* ([Offline library](#offline-library)) |
+
+When the service can't be reached or refuses requests, the first three show only why, and a button that helps (on this
+Mac *Start Service* or *Restart Service*, which wait until it answers); Connection and Downloads still work. The menu bar
+panel, Home and the Studio window have the same *Start Service*. On a Mac where the service was never installed none of
+them offers it: they lead to *Connection settings…*, to use another Mac's.
+
 ## Where things live
 
 | What | Where |
 |---|---|
 | Books, takes, jobs, enrichment cache | `~/Library/Application Support/lectern/studio/` (private, 0700) |
-| Finished audiobooks | `~/Audiobooks/` (setting: *output folder*) |
+| Finished audiobooks | `~/Audiobooks/` (*Audiobooks folder* in Settings › Library) |
 | Cue palette / calibration report | `config/cues.toml` / `results/cues/<run>/` |
 | Sample comparisons | `results/audiobook-samples/<run>/index.html` (older runs in `_archive/`) |
 | Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/lectern.toml`) |
