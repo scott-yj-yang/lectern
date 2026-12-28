@@ -80,7 +80,7 @@ enum VoiceText {
         guard voice.removable else { return ["It comes with Lectern"] }
         return voice.usedBy.map { use in
             switch use {
-            case .render: "An unfinished render or take uses it"
+            case .render: "An unfinished render or take, or a failed render, uses it"
             case .default:
                 // The service's own default is no language's.
                 voice.defaultFor.isEmpty ? "It is the voice Zotero uses by default"
@@ -147,7 +147,8 @@ struct NewVoiceList: Equatable {
     /// `jobs`: those that make voices. The last batch is what came since the first of the unfinished ones was asked for, or
     /// since the newest; voices made with the command line have no job.
     init(_ candidates: [VoiceCandidate], jobs: [JobSummary]) {
-        let began = jobs.filter(\.status.isActive).map(\.createdAt).min() ?? jobs.map(\.createdAt).max()
+        let asked = jobs.filter(\.status.isActive).map(\.createdAt).min() ?? jobs.map(\.createdAt).max()
+        let began = asked?.rounded(.down)   // `madeAt` is in whole seconds
         let sorted = candidates.sorted { ($0.madeAt, $0.id) < ($1.madeAt, $1.id) }
         let batch = began.map { began in sorted.filter { $0.madeAt >= began } }
         let isRejected = { (c: VoiceCandidate) in c.status == .rejected || c.status == .revoiceFailed }

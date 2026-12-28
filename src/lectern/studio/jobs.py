@@ -403,7 +403,8 @@ class JobManager:
             job.status, job.pause_reason = "paused", "take"
             with self._cv:
                 first = self._pick()
-            self._event(job, WAITS_FOR.get(first.kind if first is not None else "", "Paused while a sample is made in Tune"))
+            job.message = WAITS_FOR.get(first.kind if first is not None else "")   # the app's own words are for a sample
+            self._event(job, job.message or "Paused while a sample is made in Tune")
         elif reason == "held":
             job.status, job.pause_reason = "queued", "held"
             self._event(job, "Queue paused")

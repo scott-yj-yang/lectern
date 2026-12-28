@@ -28,7 +28,8 @@ from .test_api_studio import P1, _import, _wait_job, api  # noqa: F401 (fixture)
 ENGLISH, MANDARIN = vm.passage("english"), vm.passage("chinese")
 DESCRIPTION = "A bright, quick voice in its twenties"
 HAN = "落日映在水面。山间微风吹过松林，小船慢慢靠岸。"
-VOICE = {"id", "name", "language", "band", "f0_hz", "made", "description", "default_for", "removable", "used_by", "samples"}
+VOICE = {"id", "name", "language", "band", "f0_hz", "made", "description", "default_for", "removable", "used_by", "samples",
+         "short_sample"}
 CANDIDATE = {"id", "language", "method", "seed", "description", "band", "f0_hz", "pace", "pace_unit", "seconds",
              "status", "reason", "made_at"}
 
@@ -214,6 +215,27 @@ def test_a_sample_is_made_once_and_stays(lib, settings, tmp_path):
     assert stat.S_IMODE(sample.stat().st_mode) == 0o600
     assert {stat.S_IMODE(d.stat().st_mode) for d in (folder, folder.parent)} == {0o700}
     assert _error(lib.post("/studio/voices/drama3-2008/sample", json={"language": "klingon"}))[0] == 400
+
+
+def test_a_voice_reads_the_short_sentences_in_its_own_language_too(lib, settings):
+    """Its sample there is the whole recording it was made from. Beside a voice of another language it has to say the same
+    words as that one."""
+    url, reference = "/studio/voices/drama3-2008/sample", settings.voices["drama3-2008"].ref_audio.read_bytes()
+    assert _voice(lib, "drama3-2008")["short_sample"] == "missing"
+    assert _error(lib.get(f"{url}?language=english&short=true")) == (404, "sample_missing")
+    r = lib.post(url, json={"language": "english", "short": True})
+    assert r.status_code == 200, r.text
+    assert (r.json()["short_sample"], r.json()["samples"]) == ("ready", {"english": "ready", "chinese": "missing"})
+    assert FakeEngine.calls == [("drama3-2008", SAMPLES["english"])]
+    played = lib.get(f"{url}?language=english&short=true")
+    assert played.status_code == 200 and played.content != reference
+    assert lib.get(f"{url}?language=english").content == reference   # without `short` nothing changes
+    assert lib.post(url, json={"language": "english", "short": True}).status_code == 200 and len(FakeEngine.calls) == 1
+    assert _voice(lib, "drama3-2008")["short_sample"] == "ready" and _voice(lib, "drama3-2009")["short_sample"] == "missing"
+    # In another language a sample is these sentences anyway: one recording, asked for either way.
+    assert lib.post(url, json={"language": "chinese", "short": True}).json()["samples"]["chinese"] == "ready"
+    assert lib.get(f"{url}?language=chinese&short=true").content == lib.get(f"{url}?language=chinese").content
+    assert len(FakeEngine.calls) == 2
 
 
 def test_a_sample_is_at_most_two_short_sentences():

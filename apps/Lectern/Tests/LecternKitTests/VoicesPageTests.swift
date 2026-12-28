@@ -44,13 +44,23 @@ struct VoicesModelTests {
         #expect(VoiceText.line(new) == "Mandarin, higher pitch, 164 words a minute, from “Dry and precise.”")
     }
 
+    /// To the service it steps aside as for a take; its message says for what.
+    @Test func aRenderThatWaitsForNewVoicesSaysSo() throws {
+        func words(_ message: String) throws -> String {
+            let json = #"{"id":"j_1","kind":"render","status":"paused","pause_reason":"take","message":\#(message)}"#
+            return PauseText.describe(try StudioJSON.decode(JobSummary.self, from: Data(json.utf8)))
+        }
+        #expect(try words(#""Paused while new voices are made""#) == "Paused while new voices are made")
+        #expect(try words("null") == "Paused for a sample take")
+    }
+
     @Test func whyAVoiceStays() {
         #expect(VoiceText.reasonsToStay(Self.voice()).isEmpty)
         #expect(VoiceText.reasonsToStay(Self.voice(made: .builtin, removable: false)) == ["It comes with Lectern"])
         #expect(VoiceText.reasonsToStay(Self.voice(defaultFor: [.english, .chinese], usedBy: [.default]))
                 == ["It is the default for English and Mandarin"])
         #expect(VoiceText.reasonsToStay(Self.voice(defaultFor: [.chinese], usedBy: [.render, .default]))
-                == ["An unfinished render or take uses it", "It is the default for Mandarin"])
+                == ["An unfinished render or take, or a failed render, uses it", "It is the default for Mandarin"])
         #expect(VoiceText.reasonsToStay(Self.voice(usedBy: [.default])) == ["It is the voice Zotero uses by default"])   // the service's own default
         #expect(VoiceText.reasonsToStay(Self.voice(usedBy: [.unknown])) == ["The Studio still uses it"])
     }
@@ -107,6 +117,13 @@ struct VoicesModelTests {
         let candidates = [Self.candidate("c2", at: 30), Self.candidate("c1", at: 12)]
         let list = NewVoiceList(candidates, jobs: [Self.job("a", .running, created: 10), Self.job("b", .queued, created: 20)])
         #expect(list.fresh.map(\.id) == ["c1", "c2"])
+    }
+
+    /// The service says when a voice was made in whole seconds, and when a job was asked for to the microsecond.
+    @Test func aVoiceMadeInTheSecondItWasAskedForIsNew() {
+        let list = NewVoiceList([Self.candidate("new", at: 1_798_489_208), Self.candidate("old", at: 1_798_489_207)],
+                                jobs: [Self.job("a", .done, created: 1_798_489_208.768)])
+        #expect(list.fresh.map(\.id) == ["new"] && list.earlier.map(\.id) == ["old"])
     }
 
     @Test func voicesMadeWithTheCommandLineOpenByThemselvesWhenTheyAreFew() {
@@ -238,12 +255,12 @@ struct VoicesModelTests {
 @Suite("The Voices page")
 @MainActor
 struct VoicesPageTests {
-    private static let maker = "POST /studio/voices/drama3-qwen-7/sample"
+    private static let maker = "POST /studio/voices/drama3-q0001/sample"
 
-    /// The fixture's Studio, where "drama3-qwen-7" can be heard in Mandarin too, once asked for.
+    /// The fixture's Studio, where "drama3-q0001" can be heard in Mandarin too, once asked for.
     private static func studio() async throws -> StubServer {
         let server = try await VoiceLibraryTests.studio()
-        await server.on("GET /studio/voices/drama3-qwen-7/sample", bytes: VoiceLibraryTests.wav, contentType: "audio/x-wav")
+        await server.on("GET /studio/voices/drama3-q0001/sample", bytes: VoiceLibraryTests.wav, contentType: "audio/wav")
         await server.on(maker, json: "{}")
         return server
     }
@@ -259,12 +276,12 @@ struct VoicesPageTests {
     // MARK: Comparing
 
     private static let first = AudioPlayer.Item.sample(id: "drama3-2008", language: .chinese)
-    private static let second = AudioPlayer.Item.sample(id: "drama3-qwen-7", language: .chinese)
+    private static let second = AudioPlayer.Item.sample(id: "drama3-q0001", language: .chinese)
 
     private static func comparing() async throws -> (StubServer, AppState) {
         let server = try await studio()
         let state = await VoiceLibraryTests.state(localClient(server))
-        await state.compareVoices(try VoiceLibraryTests.voice(state), try VoiceLibraryTests.voice(state, "drama3-qwen-7"), language: .chinese)
+        await state.compareVoices(try VoiceLibraryTests.voice(state), try VoiceLibraryTests.voice(state, "drama3-q0001"), language: .chinese)
         return (server, state)
     }
 
@@ -294,15 +311,15 @@ struct VoicesPageTests {
         #expect(state.sampleToFollow == nil && state.player.item == Self.first)
     }
 
-    private static let mandarin = "/studio/voices/drama3-chinese-2031/sample"
+    private static let mandarin = "/studio/voices/drama3-zh-d3000/sample"
 
     /// The fixture's Mandarin voice beside an English one, in Mandarin. `reads`: what its short sentences there are.
     private static func comparingLanguages(_ reads: VoiceSampleState?) async throws -> (StubServer, AppState, StudioVoice, StudioVoice) {
         let server = try await studio()
-        await server.on("GET \(mandarin)", bytes: VoiceLibraryTests.wav, contentType: "audio/x-wav")
+        await server.on("GET \(mandarin)", bytes: VoiceLibraryTests.wav, contentType: "audio/wav")
         await server.on("POST \(mandarin)", json: "{}")
         let state = await VoiceLibraryTests.state(localClient(server))
-        let i = try #require(state.voiceLibrary?.voices.firstIndex { $0.id == "drama3-chinese-2031" })
+        let i = try #require(state.voiceLibrary?.voices.firstIndex { $0.id == "drama3-zh-d3000" })
         state.voiceLibrary?.voices[i].shortSample = reads
         return (server, state, try #require(state.voiceLibrary?.voices[i]), try VoiceLibraryTests.voice(state))
     }
@@ -544,8 +561,8 @@ struct VoicesPageTests {
     }
 
     @Test func keepingOffersAName() async throws {
-        let server = try await Self.studio(), route = "POST /studio/voices/candidates/c_chinese_drama_2032/keep"
-        await server.on(route, json: #"{"id":"drama3-zh-d2032","name":"x","language":"chinese"}"#)
+        let server = try await Self.studio(), route = "POST /studio/voices/candidates/zh-d3001/keep"
+        await server.on(route, json: #"{"id":"drama3-zh-d3001","name":"x","language":"chinese"}"#)
         let state = await VoiceLibraryTests.state(localClient(server))
         let candidate = try VoiceLibraryTests.candidate(state)
         let sheet = AccessibilityTree(VoiceNameSheet(keep: candidate, in: state).environment(state), width: 380, height: 300)
@@ -567,7 +584,7 @@ struct VoicesPageTests {
         try press(await sheet.find("Keep"))
         #expect(await eventually { await gate.held == 1 } && state.voiceLibrary?.names() == [name])
         #expect(await !eventually(within: 0.3) { sheet.says("Another voice is called") })
-        #expect(sheet.says("Keep Voice 2032"))
+        #expect(sheet.says("Keep Voice 3001"))
         await gate.open()
         #expect(await eventually { state.voices.count == 5 })
         #expect(!sheet.says("Another voice is called"))

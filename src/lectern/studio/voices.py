@@ -207,7 +207,8 @@ class VoiceLibrary:
                 "description": (now.records.get(kept[1]) or {}).get("description") or "" if kept else "",
                 "default_for": [lang for lang, vid in now.defaults.items() if vid == voice.id],
                 "removable": voice.id in now.local, "used_by": _used_by(now.used.get(voice.id, [])),
-                "samples": {lang: "ready" if self._sample(voice, lang) else "missing" for lang in LANGUAGES}}
+                "samples": {lang: "ready" if self._sample(voice, lang) else "missing" for lang in LANGUAGES},
+                "short_sample": "ready" if self._sample(voice, voice.language, short=True) else "missing"}
 
     def _candidate_json(self, cid: str, rec: dict, now: _Now) -> dict:
         speed, unit = pace(rec)
@@ -248,25 +249,26 @@ class VoiceLibrary:
     def _sample_path(self, voice: VoiceSpec, language: str) -> Path:
         return self.store.path(f"voices/samples/{self._fingerprint(voice)}-{language}-{SAMPLE_REV}.wav")
 
-    def _sample(self, voice: VoiceSpec, language: str) -> Path | None:
-        """The recording to play: the reference itself in the voice's own language, else the stored sample."""
-        own = voice.ref_audio if voice.language == language else None
+    def _sample(self, voice: VoiceSpec, language: str, short: bool = False) -> Path | None:
+        """The recording to play: the reference itself in the voice's own language, else the stored sample. `short`: the
+        stored one (the sentences in `SAMPLES`) in every language, so that two voices can say the same words."""
+        own = voice.ref_audio if voice.language == language and not short else None
         return next((p for p in (own, self._sample_path(voice, language)) if p is not None and p.is_file()), None)
 
-    def sample(self, vid: str, language: str | None = None) -> Path:
+    def sample(self, vid: str, language: str | None = None, short: bool = False) -> Path:
         """`language` None: the voice's own."""
         voice = self.voice(vid)
-        path = self._sample(voice, language or voice.language)
+        path = self._sample(voice, language or voice.language, short)
         if path is None:
             raise VoiceError(404, "sample_missing", "This voice has no sample in this language yet.")
         return path
 
-    async def make_sample(self, vid: str, language: str, is_disconnected) -> dict | None:
+    async def make_sample(self, vid: str, language: str, is_disconnected, short: bool = False) -> dict | None:
         """The voice, once its sample is there: made now if it wasn't, on the interactive lane (someone is waiting to
         hear it), after any other sample. None: the client left first; then a sample that hasn't started is dropped.
         It never unloads a model that is read with (409 `model_in_use`)."""
         voice = self.voice(vid)
-        if await asyncio.to_thread(self._sample, voice, language) is None:
+        if await asyncio.to_thread(self._sample, voice, language, short) is None:
             path = self._sample_path(voice, language)
             making = self._making.get(path.name)
             if making is None:

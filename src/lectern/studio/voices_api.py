@@ -25,6 +25,7 @@ Language = Literal["english", "chinese"]
 class SampleBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     language: Language
+    short: bool = False    # the two short sentences, also in the voice's own language
 
 
 class NameBody(BaseModel):
@@ -73,15 +74,16 @@ def build_voices_router(services, api_error, local_only) -> APIRouter:
         return (await call(make_voices, services, body.language, body.method, body.count, body.descriptions)).to_summary()
 
     @router.get("/{voice_id}/sample")
-    async def sample(voice_id: str, language: Language | None = None):
-        """In the voice's own language: the reference recording itself."""
-        return recording(await call(library().sample, voice_id, language))
+    async def sample(voice_id: str, language: Language | None = None, short: bool = False):
+        """In the voice's own language: the reference recording itself, or with `short` the sentences every other sample
+        says."""
+        return recording(await call(library().sample, voice_id, language, short))
 
     @router.post("/{voice_id}/sample")
     async def make_sample(voice_id: str, body: SampleBody, request: Request):
         """Answers the voice once the sample is there (made now, or before)."""
         try:
-            voice = await library().make_sample(voice_id, body.language, request.is_disconnected)
+            voice = await library().make_sample(voice_id, body.language, request.is_disconnected, body.short)
         except VoiceError as exc:
             raise refused(exc)
         except (QueueFull, MemoryBudgetExceeded, ModelUnavailable, JobCancelled) as exc:

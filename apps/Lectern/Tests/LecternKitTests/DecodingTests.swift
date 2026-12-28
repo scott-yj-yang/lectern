@@ -293,30 +293,35 @@ struct DecodingTests {
         #expect(v.voices[0] == Voice(id: "drama3-narrator", name: "Drama 3 · Narrator (BF16)", model: "drama3-bf16"))
     }
 
+    /// The service's own answer (`tests/studio/test_app_fixtures.py` writes it, and fails when a key is lost).
     @Test func theVoiceLibrary() throws {
         let library = try decodeFixture(VoiceLibrary.self, "voices")
-        #expect(library.voices.map(\.id) == ["drama3-2008", "drama3-chinese-2031", "drama3-qwen-7"])
-        #expect(library.voices.map(\.language) == [.english, .chinese, .english])
-        #expect(library.voices.map(\.band) == [.middle, .lower, .unknown])
-        #expect(library.voices.map(\.f0Hz) == [171.4, 112, nil])
-        #expect(library.voices.map(\.made) == [.builtin, .drama, .qwen])
-        #expect(library.voices.map(\.description) == [nil, nil, "An unhurried storyteller with a warm, close voice."])
-        #expect(library.voices.map(\.defaultFor) == [[.english], [.chinese], []])
-        #expect(library.voices.map(\.removable) == [false, true, true])
-        #expect(library.voices.map(\.usedBy) == [[.default], [.render, .default], []])
-        #expect(library.voices.map { $0.hasSample(in: .chinese) } == [false, true, false])
-        #expect(library.voices.map(\.shortSample) == [.missing, .ready, .missing])
-        #expect(library.defaults.english == "drama3-2008" && library.defaults.chinese == "drama3-chinese-2031")
+        #expect(library.voices.map(\.id) == ["drama3-narrator", "drama3-2008", "drama3-2009", "drama3-2005", "drama3-narrator-int8",
+                                             "drama3-zh-d3000", "drama3-q0001"])
+        let voices = [0, 1, 5, 6].map { library.voices[$0] }   // two that come with Lectern, a Mandarin one, a described one
+        #expect(voices.map(\.name) == ["Drama 3 · Narrator (BF16)", "Drama 3 · Voice 2008 (female)", "Linden", "Harbour"])
+        #expect(voices.map(\.language) == [.english, .english, .chinese, .english])
+        #expect(voices.map(\.band) == [.unknown, .unknown, .middle, .higher])
+        #expect(voices.map(\.f0Hz) == [nil, nil, 170, 230])
+        #expect(voices.map(\.made) == [.builtin, .builtin, .drama, .qwen])
+        #expect(voices.map(\.description) == [nil, nil, nil, "A bright, quick voice in its twenties"])
+        #expect(voices.map(\.defaultFor) == [[.english], [], [.chinese], []])
+        #expect(voices.map(\.removable) == [false, false, true, true])
+        #expect(voices.map(\.usedBy) == [[.default], [], [.render, .default], []])
+        #expect(voices.map { $0.hasSample(in: .english) } == [true, true, false, true])
+        #expect(voices.map { $0.hasSample(in: .chinese) } == [false, false, true, false])
+        #expect(voices.map(\.shortSample) == [.missing, .missing, .ready, .missing])
+        #expect(library.defaults.english == "drama3-narrator" && library.defaults.chinese == "drama3-zh-d3000")
         #expect(library.languages == [.english, .chinese])
         #expect(library.canDesign.drama && !library.canDesign.qwen)
 
-        #expect(library.candidates.map(\.status) == [.candidate, .rejected, .revoiceFailed, .kept, .discarded])
-        let new = library.candidates[0], rejected = library.candidates[1]
-        #expect(new.id == "c_chinese_drama_2032" && new.language == .chinese && new.method == .drama && new.seed == 2032)
-        #expect(new.band == .higher && new.f0Hz == 214.9 && new.pace == 262 && new.paceUnit == .cpm && new.seconds == 11.4)
-        #expect(new.reason == nil && new.madeAt == 1_798_416_000)
-        #expect(rejected.method == .qwen && rejected.paceUnit == .wpm && rejected.reason == "said a word wrong")
-        #expect(rejected.description == "Dry and precise, like a radio essayist.")
+        #expect(library.candidates.map(\.status) == [.candidate, .kept, .candidate, .kept, .revoiceFailed, .rejected, .discarded])
+        let new = library.candidates[0], failed = library.candidates[4]
+        #expect(new.id == "zh-d3001" && new.language == .chinese && new.method == .drama && new.seed == 3001)
+        #expect(new.band == .higher && new.f0Hz == 215 && new.pace == 200 && new.paceUnit == .cpm && new.seconds == 22.5)
+        #expect(new.description == nil && new.reason == nil && new.madeAt == 1_798_416_360)
+        #expect(failed.method == .qwen && failed.paceUnit == .wpm && failed.reason == "said a word wrong")
+        #expect(failed.description == "A bright, quick voice in its twenties")
     }
 
     /// A newer service's words, and what a voice can lack: nothing blanks the page.
@@ -341,14 +346,15 @@ struct DecodingTests {
         #expect(job.orderedPhases.map(\.name) == ["voices"] && job.phases["voices"] == PhaseProgress(done: 2, total: 12))
         #expect(job.current == "Voice 3 of 12")
         #expect(job.displayTitle == "New voices" && !job.isQueueKind)
+        #expect(abs(job.progress - 2.0 / 12) < 0.001 && job.status == .running && job.etaS == nil && job.settings == nil)
     }
 
     @Test func theMandarinDefaultVoiceIsEmptyWhenTheServiceHasNone() throws {
         #expect(try decodeFixture(StudioPrefs.self, "settings").defaultVoiceChinese == "")
         var fields = try #require(JSONSerialization.jsonObject(with: fixture("settings")) as? [String: Any])
-        fields["default_voice_chinese"] = "drama3-chinese-2031"
+        fields["default_voice_chinese"] = "drama3-zh-d3000"
         let prefs = try StudioJSON.decode(StudioPrefs.self, from: JSONSerialization.data(withJSONObject: fields))
-        #expect(prefs.defaultVoiceChinese == "drama3-chinese-2031" && prefs.defaultVoice == "drama3-narrator")
+        #expect(prefs.defaultVoiceChinese == "drama3-zh-d3000" && prefs.defaultVoice == "drama3-narrator")
         fields["default_voice_chinese"] = NSNull()
         #expect(try StudioJSON.decode(StudioPrefs.self, from: JSONSerialization.data(withJSONObject: fields)).defaultVoiceChinese == "")
     }

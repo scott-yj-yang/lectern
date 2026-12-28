@@ -497,7 +497,7 @@ public actor APIClient {
 
     /// `omitting`: wire keys left out of the body (the service changes only the keys it is sent).
     public func updatePrefs(_ prefs: StudioPrefs, omitting keys: [String] = []) async throws -> StudioPrefs {
-        // "" is no voice: the service would refuse the whole form for it.
+        // "" would take the choice away, which no form here means, and a service from before it refuses a key it doesn't know.
         let keys = prefs.defaultVoiceChinese.isEmpty ? keys + ["default_voice_chinese"] : keys
         guard !keys.isEmpty else { return try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: prefs) }
         var body = (try JSONSerialization.jsonObject(with: StudioJSON.encode(prefs)) as? [String: Any]) ?? [:]

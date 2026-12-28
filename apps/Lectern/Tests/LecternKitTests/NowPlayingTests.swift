@@ -121,8 +121,8 @@ struct NowPlayingTests {
         #expect(now == NowPlaying(kind: .sample(id: "drama3-2008", language: .english), bookID: nil, title: "Voice 2008",
                                   subtitle: "Sample in English", isLoading: false, canSeek: true, previous: nil, next: nil))
         #expect(now.canSkip && !now.canPlayPrevious && !now.canPlayNext)
-        let candidate = show("c_chinese_drama_2032", .chinese)
-        #expect(candidate?.title == "Voice 2032" && candidate?.subtitle == "Sample in Mandarin")
+        let candidate = show("zh-d3001", .chinese)
+        #expect(candidate?.title == "Voice 3001" && candidate?.subtitle == "Sample in Mandarin")
         #expect(show("gone", .english)?.title == "Player's title")
         #expect(state.canReturnToPlaying)   // to the Voices page
     }

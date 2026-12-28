@@ -548,8 +548,8 @@ All under `/studio`. Listing and hearing voices work from another Mac; the rows 
 | Method and path | Does |
 |---|---|
 | `GET /voices` | `{voices, candidates, defaults: {english, chinese}, languages, can_design: {drama, qwen}}` |
-| `GET /voices/{id}/sample?language=english\|chinese` | the audio: the reference recording itself in the voice's own language, else its stored sample; 404 `sample_missing` |
-| `POST /voices/{id}/sample` `{language}` | makes that sample unless it is there → the voice. Two short sentences, on the same lane as Zotero's requests, one sample at a time. It never unloads a model that is read with: 409 `model_in_use` when the voice's own model has no room beside it |
+| `GET /voices/{id}/sample?language=english\|chinese&short=true` | the audio: the reference recording itself in the voice's own language, else its stored sample; 404 `sample_missing`. `short` (optional): the stored two sentences in the voice's own language too, so that two voices can be compared saying the same words |
+| `POST /voices/{id}/sample` `{language, short?}` | makes that sample unless it is there → the voice. Two short sentences, on the same lane as Zotero's requests, one sample at a time. It never unloads a model that is read with: 409 `model_in_use` when the voice's own model has no room beside it |
 | `POST /voices/make` `{language, method: "drama"\|"qwen", count, descriptions?}` | *this Mac*: queues a job that makes candidates → its summary (below); 409 `model_missing` when a model of that method isn't installed |
 | `GET /voices/candidates/{id}/audio` | a candidate take |
 | `POST /voices/candidates/{id}/keep` `{name}` | *this Mac*: makes it a voice → the voice; 409 `already_kept`, `candidate_not_usable` |
@@ -559,7 +559,8 @@ All under `/studio`. Listing and hearing voices work from another Mac; the rows 
 
 A voice is `{id, name, language, band: "lower"|"middle"|"higher"|"unknown", f0_hz, made: "builtin"|"drama"|"qwen",
 description, default_for: [language], removable, used_by: ["render"|"default"], samples: {english, chinese:
-"ready"|"missing"}}`. The pitch is measured once, in the background: until then `f0_hz` is null and the band `unknown`.
+"ready"|"missing"}, short_sample: "ready"|"missing"}`; `short_sample` is about the two short sentences in the voice's own
+language, where its sample is the whole recording it was made from. The pitch is measured once, in the background: until then `f0_hz` is null and the band `unknown`.
 A candidate is `{id, language, method, seed, description, band, f0_hz, pace, pace_unit: "wpm"|"cpm", seconds, status:
 "candidate"|"rejected"|"revoice_failed"|"kept"|"discarded", reason, made_at}`.
 
@@ -572,7 +573,7 @@ the job is made. The numbers of described voices are also written to `candidates
 isn't used again when its voice was never made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3 of 12".
 
 * It runs after takes and chapter timings and before renders: a render steps aside at a paragraph, with `pause_reason:
-  "take"` as for a take. Holding the render queue doesn't hold it.
+  "take"` as for a take and the `message` "Paused while new voices are made". Holding the render queue doesn't hold it.
 * When Zotero asks for speech, the take under way stops before its next frame and is made again after the hold-off.
 * Every take is checked with the Studio's Whisper, also when the check of rendered paragraphs is off. One that can't be a
   reference is listed with its `reason`: "said a word wrong", "too slow", "too fast", "clipped".

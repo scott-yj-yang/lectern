@@ -193,7 +193,8 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 
 - **New `/studio` field or endpoint:** `StudioServices` (+ `api.py` route) → pytest in
   `tests/studio/test_api_studio.py` → Swift model in `Models.swift` (lenient) + `APIClient` method
-  → fixture + decoding test → UI → docs.
+  → fixture + decoding test → UI → docs. The voices' fixtures are the service's own answers, written and compared by
+  `tests/studio/test_app_fixtures.py`.
 - **New batch operation (CLI + MCP):** a function in `control.py` (stable shape, no book text) → a
   command in `studio_cli.py` (with `--json`) → a tool in `mcp_server.py` (annotations; `confirm` if
   destructive) → tests against `tests/fake_studio.py` → `docs/AGENTS.md`.

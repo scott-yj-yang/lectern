@@ -42,7 +42,7 @@ public enum VoiceOrigin: String, LenientStringEnum, CaseIterable {
     public static var fallback: VoiceOrigin { .unknown }
 }
 
-/// What keeps a voice from being removed: an unfinished render, or being a default.
+/// What keeps a voice from being removed: a render that isn't finished, or failed and can be resumed, or being a default.
 public enum VoiceUse: String, LenientStringEnum, CaseIterable {
     case render, `default`, unknown
     public static var fallback: VoiceUse { .unknown }
