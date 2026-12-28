@@ -525,6 +525,29 @@ struct HighlightStyleTests {
         #expect(try Self.picture(canvas) == plain)
     }
 
+    /// Not where something lies over the pages, as the contents do: the tracking area hears of the pointer there too.
+    @Test func aSentenceUnderTheContentsIsNotPointedAt() throws {
+        let window = CoverableWindow.make(width: 400, height: 340), pointer = Pointer()
+        let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 400, height: 340)), over = NSView(frame: canvas.frame)
+        window.contentView = NSView(frame: canvas.frame)
+        window.contentView?.addSubview(canvas)
+        window.contentView?.addSubview(over)
+        canvas.pointer = pointer.rest
+        _ = Self.canvas(ReaderLook(theme: .white, highlight: .spotlight), Self.segments, cursor: Self.cursor(), playing: false, on: canvas)
+        let plain = try Self.picture(canvas)
+        func moves(x: CGFloat) throws {
+            pointer.place.x = x
+            canvas.mouseMoved(with: try #require(NSEvent.mouseEvent(
+                with: .mouseMoved, location: NSPoint(x: x, y: 340 - 52), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 0, pressure: 0)))
+        }
+        try moves(x: 70)
+        #expect(try Self.picture(canvas) == plain)
+        over.removeFromSuperview()
+        try moves(x: 72)
+        #expect(try Self.picture(canvas) != plain)
+    }
+
     /// And in Scroll. (A click can't be sent to a SwiftUI text without a window on screen.)
     @Test func theSentenceUnderARestingPointerIsLetGoInScroll() async throws {
         let look = ReaderLook(theme: .white, highlight: .spotlight), pointer = Pointer(), recorder = TextHitRecorder()

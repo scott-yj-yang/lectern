@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The Read page in each theme and font (`read-theme-*`, `read-font-*`), a Chinese chapter in two faces
 /// (`read-chinese-*`), pages one or two to a window (`read-columns-*`), and each highlight style (`read-highlight-*`), in
-/// small windows while the voice reads.
+/// small windows while the voice reads; the contents (`read-contents*`), the smallest window (`read-minimum*`) and the Aa menu
+/// (`read-aa*`).
 extension Snapshot {
     static func readerShots(to dir: URL) async {
         let english = PreviewData.appState(tab: .read)
@@ -29,6 +30,48 @@ extension Snapshot {
         // Two asked for, but the text is too large for them.
         await readerShot(pages, "read-columns-large-text", size: wide, to: dir) { $0.textSize = 30 }
         await highlightShots(to: dir)
+        await chromeShots(to: dir)
+    }
+
+    /// What stands round the text, in the smallest window (600 points, 52 of them its title bar).
+    private static func chromeShots(to dir: URL) async {
+        let smallest = CGSize(width: 1000, height: 548)
+        for (name, change) in [("read-minimum", { $0.theme = .white }), ("read-minimum-pages", { ($0.theme, $0.advance) = (.sepia, .pagesSlide) }),
+                               ("read-minimum-original", { ($0.theme, $0.view) = (.white, .original) })] as [(String, (inout ReaderPlace) -> Void)] {
+            await readerShot(PreviewData.appState(tab: .read), name, size: smallest, to: dir, change: change)
+        }
+        for (name, theme) in [("read-contents", ReaderTheme.white), ("read-contents-night", .night)] {
+            let state = PreviewData.appState(tab: .read)
+            state.readerShowsContents = true
+            await readerShot(state, name, size: smallest, to: dir) { $0.theme = theme }
+        }
+        // Left alone while the voice reads.
+        await readerShot(PreviewData.appState(tab: .read), "read-faded", size: smallest, fades: true, to: dir) { $0.theme = .paper }
+    }
+
+    /// The Aa menu, all of it; in the light run also with a Chinese book's own pages showing, in a short window.
+    static func readerMenuShots(light: Bool, suffix: String, to dir: URL) {
+        func menu(_ state: AppState, height: CGFloat) -> some View {
+            let book = state.selectedBook ?? PreviewData.chineseBook, section = state.readerSection(of: book)
+            let document = section.flatMap { state.readerDocument(bookID: book.id, sectionID: $0.id) }
+            return ReaderAppearancePopover(book: book, document: document, maxHeight: height).popoverLook().environment(state).padding(16)
+        }
+        host(menu(PreviewData.appState(tab: .read), height: 2000), to: dir.appendingPathComponent("read-aa-\(suffix).png"))
+        guard light else { return }
+        let chinese = PreviewData.appState(tab: .read)
+        PreviewData.openChineseBook(on: chinese)
+        chinese.changeReaderPlace(bookID: PreviewData.chineseBook.id) {
+            ($0.view, $0.theme, $0.chineseFont, $0.highlight, $0.tint) = (.original, .sepia, .kaiti, .underline, .blue)
+        }
+        host(menu(chinese, height: 2000), to: dir.appendingPathComponent("read-aa-chinese-original-light.png"))
+        // Scrolled to its end.
+        let url = dir.appendingPathComponent("read-aa-short-light.png")
+        guard draws(url) else { return }
+        let (view, window) = hosted(menu(chinese, height: 440), size: nil)
+        func scrolls(_ view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls) }
+        if let scroll = scrolls(view).first, let all = scroll.documentView { all.scroll(NSPoint(x: 0, y: all.isFlipped ? all.frame.maxY : 0)) }
+        view.layoutSubtreeIfNeeded()
+        withExtendedLifetime(window) { write(view, to: url) }
     }
 
     /// Each style in a colour, so that the pictures have all of both.
@@ -93,9 +136,9 @@ extension Snapshot {
     /// Reads the first paragraph of the state's book aloud, a third into it, the page as `change` makes it look. Whether it
     /// can.
     @discardableResult
-    private static func play(_ state: AppState, change: (inout ReaderPlace) -> Void) async -> Bool {
+    private static func play(_ state: AppState, fades: Bool = false, change: (inout ReaderPlace) -> Void) async -> Bool {
         guard let book = state.selectedBook, let section = state.readerSection(of: book) else { return false }
-        state.readerShowsContents = false
+        state.setReaderFadesToolbar(fades)
         state.changeReaderPlace(bookID: book.id, change)
         await state.loadReader(bookID: book.id, sectionID: section.id)
         guard let document = state.readerDocument(bookID: book.id, sectionID: section.id), document.segments.count > 1 else { return false }
@@ -106,17 +149,21 @@ extension Snapshot {
     }
 
     /// The page of the state's book as `change` makes it look, and the player under it, a third into the first paragraph.
-    private static func readerShot(_ state: AppState, _ name: String, size: CGSize = CGSize(width: 760, height: 520), to dir: URL,
-                                   change: (inout ReaderPlace) -> Void) async {
+    private static func readerShot(_ state: AppState, _ name: String, size: CGSize = CGSize(width: 760, height: 520), fades: Bool = false,
+                                   to dir: URL, change: (inout ReaderPlace) -> Void) async {
         guard let book = state.selectedBook else { return }
         let url = dir.appendingPathComponent("\(name).png")
         guard draws(url) else { return state.changeReaderPlace(bookID: book.id, change) }   // a later picture starts from it
-        guard await play(state, change: change) else { return }
+        guard await play(state, fades: fades, change: change) else { return }
         let page = VStack(spacing: 0) { ReaderView(book: book); PlaybackBar() }.environment(state)
         let (view, window) = hosted(page, size: size)
-        try? await Task.sleep(for: .seconds(0.6))   // the page goes to the voice
-        view.layoutSubtreeIfNeeded()
-        withExtendedLifetime(window) { write(view, to: url) }
+        if state.readerPlace(bookID: book.id).view == .original {
+            await write(window, within: 6, to: url)
+        } else {
+            try? await Task.sleep(for: .seconds(fades ? 3.2 : 0.6))   // the page goes to the voice; the toolbar goes
+            view.layoutSubtreeIfNeeded()
+            withExtendedLifetime(window) { write(view, to: url) }
+        }
         state.stopPlayback()
     }
 }

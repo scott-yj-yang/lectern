@@ -99,6 +99,16 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
         (look.sectionID, look.liveVoice) = (nil, nil)
         return look
     }
+
+    /// The place of `other` in what the Aa menu shows of this one: its chapter, its voice, and Text or Original stay.
+    func dressing(_ other: ReaderPlace) -> ReaderPlace {
+        var place = self
+        (place.sectionID, place.liveVoice, place.view) = (other.sectionID, other.liveVoice, other.view)
+        return place
+    }
+
+    /// Nothing in the Aa menu is changed.
+    var hasUsualLook: Bool { self == ReaderPlace().dressing(self) }
 }
 
 /// The Read page's memory in UserDefaults: per book its place (one JSON value) and the paragraph
@@ -109,6 +119,9 @@ public final class ReaderMemory {
     public static let lookKey = "reader.look"
     public static let continueKey = "reader.continue"
     public static let rateKey = "reader.rate"
+    static let keepContentsKey = "reader.keepContents"
+    static let keepLibraryKey = "reader.keepLibrary"
+    static let fadeToolbarKey = "reader.fadeToolbar"
 
     /// nil: kept in memory only (previews, `--demo`, tests).
     private let defaults: UserDefaults?
@@ -147,6 +160,16 @@ public final class ReaderMemory {
         if let lookData = try? JSONEncoder().encode(place.look) { set(lookData, Self.lookKey) }
     }
 
+    /// Every book you have opened looks like this one, and so will new ones. Each keeps its own place (`dressing`).
+    func useLook(_ look: ReaderPlace) {
+        let stored = defaults.map { Array($0.dictionaryRepresentation().keys) } ?? Array(volatile.keys)
+        for key in stored where key.hasPrefix(Self.placePrefix) {
+            let bookID = String(key.dropFirst(Self.placePrefix.count))
+            save(look.dressing(place(bookID: bookID)), bookID: bookID)
+        }
+        if let data = try? JSONEncoder().encode(look.look) { set(data, Self.lookKey) }   // the last one saved wrote its own Text or Original
+    }
+
     /// The paragraph (`sNN.pNNN`) at the top of the page when you last read the book.
     public func paragraph(bookID: String) -> String? {
         value(Self.paragraphPrefix + bookID) as? String
@@ -178,6 +201,24 @@ public final class ReaderMemory {
     public var continuesToNextChapter: Bool {
         get { (value(Self.continueKey) as? Bool) ?? true }
         set { set(newValue, Self.continueKey) }
+    }
+
+    /// The contents stay beside the text (off: they come over it when asked for).
+    var keepsContentsOpen: Bool {
+        get { (value(Self.keepContentsKey) as? Bool) ?? false }
+        set { set(newValue, Self.keepContentsKey) }
+    }
+
+    /// The library's sidebar stays while you read.
+    var keepsLibraryOpen: Bool {
+        get { (value(Self.keepLibraryKey) as? Bool) ?? false }
+        set { set(newValue, Self.keepLibraryKey) }
+    }
+
+    /// The toolbar goes while something plays and the pointer rests.
+    var fadesToolbar: Bool {
+        get { (value(Self.fadeToolbarKey) as? Bool) ?? true }
+        set { set(newValue, Self.fadeToolbarKey) }
     }
 
     /// The playback speed, for every kind of audio (1 when the stored one isn't offered).

@@ -176,7 +176,7 @@ private struct PlayingTitle: View {
         }
         .buttonStyle(TitleActionStyle(minHeight: 54))
         .disabled(!state.canReturnToPlaying)
-        .help(next.map { "Go to what's playing. At the end of this chapter the voice goes on into \($0.displayTitle) (Read page, ⋯ › Continue to Next Chapter)" }
+        .help(next.map { "Go to what's playing. At the end of this chapter the voice goes on into \($0.displayTitle) (Read page, ⋯ › Continue to next chapter)" }
               ?? (state.canReturnToPlaying ? "Go to what's playing" : ""))
     }
 }

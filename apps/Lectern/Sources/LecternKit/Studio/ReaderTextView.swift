@@ -8,7 +8,7 @@ import SwiftUI
 /// the hovered one), and the page follows the voice until you scroll yourself: sentence by sentence,
 /// or a screen at a time (`AdvanceMode`). ↑ ↓, Page Up and Page Down scroll it (`ScrollKeys`).
 ///
-/// Dragging across the text (or ⇧-clicking) selects whole sentences; Tune This Passage (toolbar,
+/// Dragging across the text (or ⇧-clicking) selects whole sentences; Tune this passage (toolbar,
 /// context menu) makes them the book's passage. In a chapter with nothing to play, a click selects
 /// its sentence.
 ///
@@ -111,7 +111,7 @@ struct ReaderTextView: View {
     }
 
     @ViewBuilder private func selectionMenu(_ selection: SentenceSelection?) -> some View {
-        Button("Tune This Passage") { Task { await state.tuneReaderSelection(bookID: book.id) } }
+        Button("Tune this passage") { Task { await state.tuneReaderSelection(bookID: book.id) } }
             .disabled(selection?.range == nil)
         if selection?.range != nil {
             Button("Clear Selection") { state.clearReaderSelection() }

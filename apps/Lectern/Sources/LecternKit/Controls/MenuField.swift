@@ -35,6 +35,7 @@ public struct MenuField<Value: Hashable, Accessory: View>: View {
             HStack(spacing: 7) {
                 if let symbol = current?.symbol { Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true) }
                 Text(current?.title ?? placeholder)
+                    .font(current?.font)
                     .foregroundStyle(current == nil ? .secondary : .primary)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
@@ -335,7 +336,7 @@ private struct MenuFieldRow<Value: Hashable, Accessory: View>: View {
                 Image(systemName: symbol).foregroundStyle(.secondary).frame(width: MenuFieldMetrics.symbol)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.system(size: MenuFieldMetrics.titleSize, weight: look.weight))
+                Text(item.title).font(item.font ?? .system(size: MenuFieldMetrics.titleSize)).fontWeight(look.weight)
                 if let detail = item.detail {
                     Text(detail).font(.system(size: MenuFieldMetrics.detailSize)).foregroundStyle(.secondary)
                 }

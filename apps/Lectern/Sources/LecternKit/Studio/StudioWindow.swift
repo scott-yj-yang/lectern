@@ -7,15 +7,23 @@ import UniformTypeIdentifiers
 public struct StudioWindow: View {
     @Environment(AppState.self) private var state
     private let opensOnHome: Bool
+    /// Not `.automatic`: macOS remembers a sidebar hidden when you quit, and quitting while you read would leave Home without one.
+    @State private var sidebar = NavigationSplitViewVisibility.all
+    @State private var sidebarMemory = SidebarMemory()
 
     /// `opensOnHome: false` keeps the state's book view (previews).
     public init(opensOnHome: Bool = true) {
         self.opensOnHome = opensOnHome
     }
 
+    /// What the window shows, and hears when you open or close it.
+    private var sidebarShown: Binding<NavigationSplitViewVisibility> {
+        Binding { sidebar } set: { sidebar = sidebarMemory.told($0) }
+    }
+
     public var body: some View {
         @Bindable var state = state
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: sidebarShown) {
             LibrarySidebar(importAction: importWithPanel)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 300)
                 .bookDrop(state, id: "sidebar")
@@ -57,6 +65,11 @@ public struct StudioWindow: View {
             }
         }
         .frame(minWidth: 1000, minHeight: 600)
+        .onChange(of: state.showsReadPage, initial: true) { _, reading in
+            // At once, with the page: sliding, it would lay the text out again for every width on the way.
+            sidebar = sidebarMemory.entered(reading: reading, current: sidebar, keepOpen: state.readerKeepsLibrary)
+        }
+        .onChange(of: state.readerKeepsLibrary) { _, keeps in sidebar = sidebarMemory.keeps(open: keeps, current: sidebar) }
         .background { SpacePlays() }
         .sheet(item: $state.tagSheet) { sheet in
             switch sheet {

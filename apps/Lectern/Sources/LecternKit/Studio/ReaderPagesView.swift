@@ -565,13 +565,19 @@ final class PagedTextCanvas: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let ref = content?.playable == true && pointer.isPointing() ? sentence(at: point) : nil
+        let ref = content?.playable == true && !isCovered(at: event.locationInWindow) && pointer.isPointing() ? sentence(at: point) : nil
         let range = ref.flatMap { map?.sentenceRange(segment: $0.segment, sentence: $0.sentence) }
         if range != hover {
             hover = range
             showVoice()
         }
         if ref != nil { NSCursor.pointingHand.set() } else { NSCursor.arrow.set() }
+    }
+
+    /// Whether something lies over the pages there (the contents do): a tracking area hears of the pointer all the same.
+    private func isCovered(at point: CGPoint) -> Bool {
+        guard let top = window?.contentView, let hit = top.hitTest(top.superview?.convert(point, from: nil) ?? point) else { return false }
+        return hit !== self
     }
 
     override func mouseExited(with event: NSEvent) {

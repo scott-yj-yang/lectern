@@ -102,6 +102,7 @@ enum Snapshot {
         if options?.lists == false { try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
         // The library shots switch Grid/List: a run on your own data (no --demo) mustn't remember that as your choice.
         state.keepLibraryViewInMemory()
+        if demo { state.setReaderFadesToolbar(false) }   // or a picture has the toolbar or not, as long as it took to come
         if !demo { try? await Task.sleep(for: .seconds(5.5)) }  // first status / books
         // Dark and light at once, each in a run of its own that starts from the same state.
         var appearances = options?.appearances ?? []
@@ -144,6 +145,7 @@ enum Snapshot {
             host(PanelView().environment(remote), to: dir.appendingPathComponent("panel-remote-\(suffix).png"))
             browseShots(remote, suffix: suffix, to: dir)
             if appearance == .aqua { offlineLibraryShots(to: dir) }
+            readerMenuShots(light: appearance == .aqua, suffix: suffix, to: dir)
             if appearance == .aqua { await readerShots(to: dir) }
             if let book = state.selectedBook {
                 state.inspectorTab = .style
@@ -571,7 +573,7 @@ enum Snapshot {
         await shot("studio-read-original", 3.5)
         state.changeReaderPlace(bookID: bookID) { $0.view = .text }
         if demo {
-            // Three sentences of ¶ 3 selected: Tune This Passage in the toolbar. Back in Text while
+            // Three sentences of ¶ 3 selected: Tune this passage in the toolbar. Back in Text while
             // the chapter still plays, the page opens at the voice in ¶ 3; then it stops.
             try? await Task.sleep(for: .seconds(0.8))
             state.player.stop()
@@ -598,7 +600,7 @@ enum Snapshot {
             }
             await shot("studio-read-live", 1.6)
             state.player.stop()
-            // The end of chapter 1 with "Continue to Next Chapter" off: the next one, a click away.
+            // The end of chapter 1 with "Continue to next chapter" off: the next one, a click away.
             state.setReaderContinues(false)
             await state.openReaderSection("s03", bookID: bookID)
             if let doc = state.readerDocument(bookID: bookID, sectionID: "s03"), let audio = doc.audio, let item = doc.item {
@@ -609,10 +611,9 @@ enum Snapshot {
             await shot("studio-read-chapter-end", 1.6)
             state.player.stop()
             state.setReaderContinues(true)
-            // Pages: chapter 3 as two pages side by side (contents hidden), the sentence being read
+            // Pages: chapter 3 as two pages side by side, the sentence being read
             // highlighted.
             await state.openReaderSection("s05", bookID: bookID)
-            state.readerShowsContents = false
             state.changeReaderPlace(bookID: bookID) { $0.layout = .pages }
             if let doc = state.readerDocument(bookID: bookID, sectionID: "s05"), doc.segments.count > 3,
                doc.segments[3].words.count > 40 {
@@ -620,7 +621,6 @@ enum Snapshot {
             }
             await shot("studio-read-pages", 1.6)
             state.player.stop()
-            state.readerShowsContents = true
             state.changeReaderPlace(bookID: bookID) { $0.layout = .scroll }
         }
         state.player.stop()
@@ -1060,7 +1060,7 @@ private struct FieldsGallery: View {
     }
 }
 
-private extension View {
+extension View {
     /// Roughly what the system draws round a popover's content.
     func popoverLook() -> some View {
         background(Color(nsColor: .windowBackgroundColor))

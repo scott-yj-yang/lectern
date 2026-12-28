@@ -1,0 +1,405 @@
+import AppKit
+import SwiftUI
+
+/// The Aa menu: how the page looks and goes on, for this book and for new ones, or for all. Everything applies at once; the
+/// two lines on top show it, a word being read in them.
+package struct ReaderAppearancePopover: View {
+    private static let width: CGFloat = 340
+    private static let margin: CGFloat = 16
+
+    @Environment(AppState.self) private var state
+    @Environment(\.colorScheme) private var appScheme
+    private var book: Book
+    private var document: ReaderDocument?
+    /// It scrolls where the window is shorter than all of it.
+    private var maxHeight: CGFloat
+    /// The look that was just given to all books: until it changes there is nothing more to give.
+    @State private var givenToAll: ReaderPlace?
+    @State private var recorders = TextHitRecorders()
+
+    /// `document`: the chapter showing.
+    package init(book: Book, document: ReaderDocument?, maxHeight: CGFloat) {
+        self.book = book
+        self.document = document
+        self.maxHeight = maxHeight
+    }
+
+    package var body: some View {
+        let place = state.readerPlace(bookID: book.id), look = ReaderLook(place, appScheme: appScheme)
+        let isOriginal = place.view == .original && ReaderLook.hasOriginalPages(book), hasChinese = book.hasChinese(document)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                preview(look, isChinese: hasChinese)
+                themes(look)
+                VStack(spacing: 6) {
+                    fonts(hasChinese: hasChinese)
+                    size(place)
+                    row("Line spacing") {
+                        if isOriginal {
+                            Text("The book's own").foregroundStyle(.secondary)
+                        } else {
+                            bar("Line spacing", \.spacing, ReaderSpacing.allCases.map { ($0, $0.title) })
+                        }
+                    }
+                    row("Width") { bar("Width", \.width, ReaderWidth.allCases.map { ($0, $0.title) }) }
+                }
+                advance(place, isOriginal: isOriginal)
+                highlights(place, look)
+                Divider()
+                forAll(place)
+            }
+            .font(.system(size: 13))
+            .padding(Self.margin)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: Self.width)
+        .frame(maxHeight: maxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: Parts
+
+    /// As tall for every size, so the menu stays still while you change it.
+    private func preview(_ look: ReaderLook, isChinese: Bool) -> some View {
+        var style = look.textStyle
+        style.gutter = 0
+        let sample = isChinese ? ReaderSample.chinese : .english
+        return sample.text(style, recorder: recorders[-1])
+            .lineLimit(2)
+            .foregroundStyle(look.ink)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, minHeight: 112, maxHeight: 112, alignment: .leading)
+            .background(look.background)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.primary.opacity(0.14)))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Preview")
+    }
+
+    private func themes(_ look: ReaderLook) -> some View {
+        section("Theme", value: look.theme.rawValue) {
+            HStack(spacing: 6) {
+                ForEach(ReaderTheme.allCases) { theme in
+                    let colors = theme.colors
+                    LookTile(title: theme.rawValue, isSelected: theme == look.theme) { change { $0.theme = theme } } content: {
+                        Text("Aa")
+                            .font(.system(size: 16, design: .serif))
+                            .foregroundStyle(Color(hex: colors.ink))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 36)
+                            .background(Color(hex: colors.page))
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func fonts(hasChinese: Bool) -> some View {
+        row("Font") {
+            MenuField("Font", selection: binding(\.font), items: Self.fonts(hasOriginal: ReaderLook.hasOriginalPages(book))).frame(width: 196)
+        }
+        if hasChinese {
+            row("Chinese font") { MenuField("Chinese font", selection: binding(\.chineseFont), items: Self.chineseFonts).frame(width: 196) }
+        }
+    }
+
+    /// The fonts this Mac has, each in its own face; first, none picked.
+    static func fonts(hasOriginal: Bool) -> [MenuFieldItem<ReaderFont?>] {
+        [MenuFieldItem(value: nil, title: "Automatic", detail: ReaderFont.standard.title + (hasOriginal ? "; the book's own in Original" : ""))]
+            + ReaderFont.installed.map { MenuFieldItem(value: $0, title: $0.title, font: Font($0.nsFont(13.5, bold: false))) }
+    }
+
+    static let chineseFonts = ChineseFont.installed.map { font in
+        font == .automatic ? MenuFieldItem(value: font, title: font.title, detail: "Goes with the font above")
+            : MenuFieldItem(value: font, title: "\(font.title) \(font.chineseName)",
+                            font: Font(ReaderLook(theme: .white, chineseFont: font).nsFont(13.5, bold: false)))
+    }
+
+    private func size(_ place: ReaderPlace) -> some View {
+        row("Size") {
+            Button("A−") { change { $0.textSize = ReaderTextSize.smaller(than: $0.textSize) } }
+                .disabled(!ReaderTextSize.canShrink(place.textSize))
+                .help("Smaller text (⌘−)")
+                .accessibilityLabel("Smaller text")
+            Text(StepFormat.points.text(place.textSize))
+                .monospacedDigit()
+                .frame(width: 46)
+                .accessibilityLabel("Text size")
+                .accessibilityValue(StepFormat.points.text(place.textSize))
+            Button("A+") { change { $0.textSize = ReaderTextSize.larger(than: $0.textSize) } }
+                .disabled(!ReaderTextSize.canGrow(place.textSize))
+                .help("Larger text (⌘+)")
+                .accessibilityLabel("Larger text")
+        }
+        .buttonStyle(SecondaryActionStyle())
+    }
+
+    private func advance(_ place: ReaderPlace, isOriginal: Bool) -> some View {
+        section("Advance") {
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                ForEach([[AdvanceMode.scrollWithVoice, .scrollByScreen], [.pagesSlide, .pagesAtOnce]], id: \.self) { modes in
+                    GridRow {
+                        ForEach(modes) { mode in
+                            ChoiceCard(title: mode.title, isSelected: mode == place.advance) { change { $0.advance = mode } } drawing: {
+                                AdvanceDrawing(mode: mode)
+                            }
+                        }
+                    }
+                }
+            }
+            .choiceCards("Advance")
+            .disabled(isOriginal)
+            if isOriginal {
+                Text("Original always scrolls. Choose Text to change it.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+            }
+            row("Columns") { bar("Columns", \.columns, [(.one, "One"), (.two, "Two")]) }
+                .disabled(isOriginal || place.layout != .pages)
+                .help("Pages side by side, where the window is wide enough for two")
+        }
+    }
+
+    private func highlights(_ place: ReaderPlace, _ look: ReaderLook) -> some View {
+        section("Highlight", value: place.highlight.title) {
+            LazyVGrid(columns: Array(repeating: GridItem(spacing: 6), count: 4), spacing: 6) {
+                ForEach(Array(HighlightStyle.allCases.enumerated()), id: \.element) { i, style in
+                    LookTile(title: style.title, isSelected: style == place.highlight) { change { $0.highlight = style } } content: {
+                        ReaderSample.tile.text(tileStyle(look, style), recorder: recorders[i])
+                            .foregroundStyle(look.ink)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 44)
+                            .background(look.background)
+                    }
+                }
+            }
+            HStack(spacing: 6) {
+                ForEach(HighlightTint.allCases) { tint in
+                    LookTile(title: tint.title, isSelected: tint == place.tint, isRound: true) { change { $0.tint = tint } } content: {
+                        Color(hex: tint.bright).frame(width: 26, height: 26)
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Highlight colour")
+        }
+    }
+
+    private func tileStyle(_ look: ReaderLook, _ highlight: HighlightStyle) -> TimedTextStyle {
+        let font = Font.system(size: 11.5, design: .serif)
+        return TimedTextStyle(fonts: .init(body: font, heading: font), lineSpacing: 3, palette: look.palette, highlight: highlight)
+    }
+
+    private func forAll(_ place: ReaderPlace) -> some View {
+        let isGiven = givenToAll == place.look
+        return HStack(spacing: 4) {   // both beside a scroll bar that takes room
+            Button(isGiven ? "Used for all books" : "Use for all books") {
+                state.useReaderLookForAllBooks(of: book.id)
+                givenToAll = place.look
+                AccessibilityNotification.Announcement("Used for all books").post()
+            }
+            .disabled(isGiven)
+            .help("Give every book this look; each keeps its place, and Text or Original")
+            Spacer(minLength: 0)
+            Button("Back to the usual look") { state.useUsualReaderLook(bookID: book.id) }
+                .disabled(place.hasUsualLook)
+                .help("Undo everything chosen here for this book")
+        }
+        .buttonStyle(SecondaryActionStyle(padding: 9))
+    }
+
+    // MARK: Pieces
+
+    private func section(_ title: String, value: String = "", @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            content()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+    }
+
+    private func row(_ title: String, @ViewBuilder control: () -> some View) -> some View {
+        HStack(spacing: 6) {
+            Text(title).accessibilityHidden(true)   // the control says it
+            Spacer(minLength: 0)
+            control()
+        }
+        .frame(minHeight: 32)
+    }
+
+    private func bar<Value: Hashable>(_ label: String, _ path: WritableKeyPath<ReaderPlace, Value>, _ choices: [(Value, String)]) -> some View {
+        ChoiceBar(label, selection: binding(path), items: choices.map { ChoiceItem(value: $0.0, title: $0.1) }, size: .compact)
+    }
+
+    private func binding<Value>(_ path: WritableKeyPath<ReaderPlace, Value>) -> Binding<Value> {
+        Binding(get: { state.readerPlace(bookID: book.id)[keyPath: path] }, set: { value in change { $0[keyPath: path] = value } })
+    }
+
+    private func change(_ change: (inout ReaderPlace) -> Void) { state.changeReaderPlace(bookID: book.id, change) }
+}
+
+/// Something chosen by how it looks, with its name under it. The chosen one has a ring, a tick and a semibold name.
+private struct LookTile<Content: View>: View {
+    var title: String
+    var isSelected: Bool
+    var isRound = false
+    var action: () -> Void
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        let shape = isRound ? RoundedRectangle(cornerRadius: 100, style: .circular) : RoundedRectangle(cornerRadius: 8, style: .continuous)
+        Button(action: action) {
+            VStack(spacing: 4) {
+                content
+                    .clipShape(shape)
+                    .overlay { shape.strokeBorder(isSelected ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(.primary.opacity(0.2)), lineWidth: isSelected ? 2 : 1) }
+                    .overlay(alignment: .topTrailing) {
+                        if isSelected { ChosenTick().font(.system(size: 13)).offset(x: 4, y: -4) }
+                    }
+                Text(title).font(.system(size: 11, weight: ChosenLook(chosen: isSelected).weight)).lineLimit(1).fixedSize()
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(TileStyle())
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private struct TileStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+            ActionBody(configuration: configuration, shape: shape) { look in
+                configuration.label
+                    .padding(.vertical, 4)
+                    .background { shape.fill(.primary.opacity(look == .pressed ? 0.14 : look == .hover ? 0.07 : 0)) }
+            }
+        }
+    }
+}
+
+/// Two sentences, the second being read, drawn as on the page.
+private struct ReaderSample {
+    private var segment: TakeSegment
+
+    /// The second sentence in three parts: what is read already, the word being read, and the rest.
+    private init(_ first: String, _ read: String, _ spoken: String, _ rest: String) {
+        let start = first.unicodeScalars.count, word = start + read.unicodeScalars.count, next = word + spoken.unicodeScalars.count
+        segment = TakeSegment(paragraphId: "sample", startS: 0, endS: 3, text: first + read + spoken + rest, cues: [],
+                              words: [TextTiming(start: start, end: word, t0: 1, t1: 2), TextTiming(start: word, end: next, t0: 2, t1: 3)],
+                              sentences: [TextTiming(start: 0, end: start, t0: 0, t1: 1),
+                                          TextTiming(start: start, end: next + rest.unicodeScalars.count, t0: 1, t1: 3)])
+    }
+
+    static let english = ReaderSample("Snow fell all night. ", "By ", "morning", " every branch was bright with it, and the road was gone.")
+    static let chinese = ReaderSample("雪下了一夜。", "早", "晨", " 7 点，每一根树枝都亮了起来，路也看不见了，只剩下一片白。")
+    static let tile = ReaderSample("Then. ", "One ", "word", " more.")
+
+    @MainActor
+    func text(_ style: TimedTextStyle, recorder: TextHitRecorder) -> some View {
+        TimedParagraph(sourceID: segment.text, index: 0, segment: segment, mode: .plain, style: style, highlight: .word(1, sentence: 1), playing: true,
+                       recorder: recorder, click: .none) { _ in }
+    }
+}
+
+/// What a way to advance does to the page: the line being read is dark.
+private struct AdvanceDrawing: View {
+    var mode: AdvanceMode
+
+    var body: some View {
+        HStack(spacing: 5) {
+            switch mode {
+            case .scrollWithVoice:
+                page(read: 2)
+                arrow("arrow.down")
+            case .scrollByScreen:
+                page(read: 4)
+                arrow("arrow.right")
+                page(read: 0)
+            case .pagesSlide:
+                HStack(spacing: 0) {
+                    lines().frame(width: 12, alignment: .trailing).clipped()
+                    Rectangle().fill(.primary.opacity(0.4)).frame(width: 1)
+                    lines(read: 1).padding(.leading, 4).frame(width: 25, alignment: .leading).clipped()
+                }
+                .frame(width: 38, height: 34)
+                .overlay(border)
+                arrow("arrow.left")
+            case .pagesAtOnce:
+                page(read: 1)
+                    .background(RoundedRectangle(cornerRadius: 3).fill(Color(nsColor: .controlBackgroundColor)))
+                    .background(alignment: .topLeading) { page().offset(x: 7, y: 3) }
+            }
+        }
+        .frame(height: 38, alignment: .topLeading)
+        .compositingGroup()   // greyed as one: the page behind doesn't show through
+    }
+
+    private var border: some View { RoundedRectangle(cornerRadius: 3).strokeBorder(.primary.opacity(0.4)) }
+
+    private func page(read: Int? = nil) -> some View {
+        lines(read: read).frame(width: 28, height: 34).overlay(border)
+    }
+
+    private func lines(read: Int? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(0..<5, id: \.self) { i in
+                Capsule().fill(.primary.opacity(i == read ? 0.9 : 0.25)).frame(width: i == 4 ? 12 : 18, height: 2)
+            }
+        }
+        .frame(width: 18)
+    }
+
+    private func arrow(_ symbol: String) -> some View {
+        Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+    }
+}
+
+extension Book {
+    /// Whether a Chinese font matters in it: it says so, or its title, its chapters' titles or the chapter showing have
+    /// Chinese characters.
+    func hasChinese(_ document: ReaderDocument?) -> Bool {
+        func has(_ text: String) -> Bool { text.contains(where: \.isHan) }
+        return language.lowercased().hasPrefix("zh") || has(title) || sections.contains { has($0.title) }
+            || document?.segments.contains { has($0.text) } == true
+    }
+}
+
+extension ReaderSpacing {
+    var title: String { rawValue.capitalized }
+}
+
+extension ReaderWidth {
+    var title: String { rawValue.capitalized }
+}
+
+extension HighlightTint {
+    var title: String { rawValue.capitalized }
+}
+
+extension HighlightStyle {
+    var title: String {
+        switch self {
+        case .marker: "Marker"
+        case .box: "Box"
+        case .underline: "Underline"
+        case .colour: "Colour"
+        case .readSoFar: "Read so far"
+        case .spotlight: "Spotlight"
+        case .sentence: "Sentence"
+        case .off: "Off"
+        }
+    }
+}
+
+extension ChineseFont {
+    /// Its name in Chinese, which shows how it looks.
+    var chineseName: String {
+        switch self {
+        case .automatic: ""
+        case .songti: "宋体"
+        case .kaiti: "楷体"
+        case .pingfang: "苹方"
+        case .hiragino: "冬青黑体"
+        }
+    }
+}

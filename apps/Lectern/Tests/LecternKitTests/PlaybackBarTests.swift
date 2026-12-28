@@ -254,7 +254,7 @@ struct PlaybackBarTests {
         state.player.seek(to: 720)
         #expect(await tree.holds(title, "Ch. 3 · Snow-Storms, Next: Ch. 4 · Snow Banners"), "\(tree.outline(title))")
         #expect(AccessibilityTree.help(title)?.contains("the voice goes on into") == true)
-        #expect(AccessibilityTree.help(title)?.contains("Continue to Next Chapter") == true)
+        #expect(AccessibilityTree.help(title)?.contains("Continue to next chapter") == true)
     }
 
     /// Without its book listed (the connection lost, the book not stored) there is nowhere to go: the title says what

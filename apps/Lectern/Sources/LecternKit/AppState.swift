@@ -245,7 +245,7 @@ public final class AppState {
     public internal(set) var readerPlaces: [String: ReaderPlace] = [:]
     /// The Read page follows the voice (scrolling yourself stops it).
     public var readerFollow = ReaderFollow()
-    /// Sentences selected on the Read page's text (Tune This Passage makes them the passage).
+    /// Sentences selected on the Read page's text (Tune this passage makes them the passage).
     public var readerSelection: ReaderSelection?
     @ObservationIgnored public let readerMemory: ReaderMemory
     /// The chapter the Read page played last: at its end playback goes on to the next one.
@@ -264,8 +264,12 @@ public final class AppState {
     /// The chapter ("book/section") that played to its end, until another one starts or it plays again: Play starts it
     /// again, and "Next: …" shows over its page unless the next one is coming (`nextOffered`).
     public internal(set) var readerEnded: String?
-    /// The Read page shows the book's contents beside the text (its toolbar's first button).
-    public var readerShowsContents = true
+    /// The Read page shows the book's contents (its toolbar's first button, ⌘T): over the text, or beside it when they are kept.
+    public var readerShowsContents = false
+    /// The rest of the reader's ⋯ menu, saved in `readerMemory`.
+    public internal(set) var readerKeepsContents = false
+    public internal(set) var readerKeepsLibrary = false
+    public internal(set) var readerFadesToolbar = true
     /// Pages: the chapter ("book/section") to open at its last page (you turned back into it).
     @ObservationIgnored var readerOpensAtEnd: String?
     /// Chapters already asked to be aligned this session (asked once).
@@ -370,6 +374,10 @@ public final class AppState {
         libraryView = view
         libraryQuery = LibraryQuery(sort: view.sort)
         readerContinues = self.readerMemory.continuesToNextChapter
+        readerKeepsContents = self.readerMemory.keepsContentsOpen
+        readerShowsContents = readerKeepsContents
+        readerKeepsLibrary = self.readerMemory.keepsLibraryOpen
+        readerFadesToolbar = self.readerMemory.fadesToolbar
         player.rate = self.readerMemory.rate
         player.onRateChange = { [weak self] rate in self?.readerMemory.rate = rate }
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }

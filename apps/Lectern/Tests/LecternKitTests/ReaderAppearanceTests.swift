@@ -29,19 +29,6 @@ struct ReaderAppearanceTests {
         #expect(ReaderLook(theme: .grey).colorScheme == .dark && ReaderLook(theme: .paper).colorScheme == .light)
     }
 
-    /// The toolbar's two menus say what they are, not what their symbol looks like, and their whole 28 points react.
-    @Test func theToolbarsMenusAreNamedAndLargeEnough() async throws {
-        let state = PreviewData.appState(tab: .read)
-        state.changeReaderPlace(bookID: PreviewData.bookID) { $0.theme = .sepia }
-        let page = AccessibilityTree(ReaderView(book: PreviewData.book).environment(state).frame(height: 500), width: 1000, height: 500)
-        for name in ["Theme", "Reading options"] {
-            let menu = try #require(page.element(name), "\(name)")
-            let size = AccessibilityTree.frame(menu).size
-            #expect(size.width >= 28 && size.height >= 28, "\(name): \(size)")
-        }
-        #expect(AccessibilityTree.value(try #require(page.element("Theme"))) == "Sepia")
-    }
-
     /// A paragraph is drawn again only when its palette's name changes, so no two themes or tints share one.
     @Test func everyThemeAndTintHasItsOwnHighlightPalette() {
         let names = ReaderTheme.allCases.flatMap { theme in HighlightTint.allCases.map { ReaderLook(theme: theme, tint: $0).palette.name } }
@@ -165,7 +152,6 @@ struct ReaderAppearanceTests {
     @Test func anotherSizeKeepsYourPlaceInTheColumn() async throws {
         let state = PreviewData.appState(tab: .read)
         let bookID = PreviewData.bookID
-        state.readerShowsContents = false
         state.changeReaderPlace(bookID: bookID) { $0.textSize = 13 }
         await state.loadReader(bookID: bookID, sectionID: "s05")
         state.rememberReaderParagraph("s05.p004", bookID: bookID)

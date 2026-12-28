@@ -1,0 +1,556 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import LecternKit
+
+/// What stands round the text on the Read page: the library beside it, its toolbar, the contents and the Aa menu.
+@Suite("Round the text")
+@MainActor
+struct ReaderChromeTests {
+    private static let bookID = PreviewData.bookID
+
+    // MARK: The library's sidebar
+
+    /// Walks through pages as the window does; `sidebar` is what shows.
+    private struct Library {
+        var memory = SidebarMemory()
+        var sidebar = NavigationSplitViewVisibility.all
+
+        mutating func goes(reading: Bool, keepOpen: Bool = false) {
+            sidebar = memory.entered(reading: reading, current: sidebar, keepOpen: keepOpen)
+        }
+    }
+
+    @Test func readingHidesTheLibraryAndLeavingBringsItBack() {
+        var library = Library()
+        for _ in 0..<2 {   // Read, Home, Read again
+            library.goes(reading: true)
+            #expect(library.sidebar == .detailOnly)
+            library.goes(reading: true)   // another book
+            #expect(library.sidebar == .detailOnly)
+            library.goes(reading: false)
+            #expect(library.sidebar == .all)
+            library.goes(reading: false)
+            #expect(library.sidebar == .all)
+        }
+    }
+
+    @Test func aLibraryThatWasHiddenStaysHidden() {
+        var library = Library(sidebar: .detailOnly)
+        library.goes(reading: true)
+        library.goes(reading: false)
+        #expect(library.sidebar == .detailOnly)
+    }
+
+    @Test(arguments: [NavigationSplitViewVisibility.all, .detailOnly])
+    func aLibraryOpenedByHandWhileReadingStays(before: NavigationSplitViewVisibility) {
+        var library = Library(sidebar: before)
+        library.goes(reading: true)
+        library.sidebar = .doubleColumn   // its button, or ⌃⌘S
+        library.goes(reading: true)       // another book chosen in it
+        #expect(library.sidebar == .doubleColumn)
+        library.goes(reading: false)
+        #expect(library.sidebar == .doubleColumn)
+        library.goes(reading: true)       // reading starts without it again
+        #expect(library.sidebar == .detailOnly)
+    }
+
+    @Test func aLibraryKeptOpenIsLeftAlone() {
+        var library = Library()
+        library.goes(reading: true, keepOpen: true)
+        #expect(library.sidebar == .all)
+        library.sidebar = .detailOnly   // hidden by hand
+        library.goes(reading: false, keepOpen: true)
+        #expect(library.sidebar == .detailOnly)
+    }
+
+    /// The ⋯ menu's switch works at once.
+    @Test func keepingTheLibraryOpenShowsIt() {
+        var library = Library()
+        library.goes(reading: true)
+        library.sidebar = library.memory.keeps(open: true, current: library.sidebar)
+        #expect(library.sidebar == .all)
+        library.sidebar = library.memory.keeps(open: false, current: library.sidebar)
+        #expect(library.sidebar == .detailOnly)
+        library.goes(reading: false)
+        #expect(library.sidebar == .all)
+    }
+
+    /// The window says how the sidebar stands once it has changed it, however long that takes. Read, another page and Read within
+    /// a moment: what it says first is the change before.
+    @Test func whatTheWindowSaysAfterAChangeIsNotYourDoing() {
+        var library = Library()
+        func says(_ shown: NavigationSplitViewVisibility) { library.sidebar = library.memory.told(shown) }
+        says(.detailOnly)   // closed by hand
+        #expect(library.sidebar == .detailOnly)
+        says(.all)
+        library.goes(reading: true)
+        library.goes(reading: false)
+        library.goes(reading: true)
+        for shown in [NavigationSplitViewVisibility.all, .detailOnly] {
+            says(shown)
+            #expect(library.sidebar == .detailOnly)
+        }
+        says(.all)   // opened by hand
+        #expect(library.sidebar == .all)
+        library.goes(reading: false)
+        says(.detailOnly)   // nothing was changed on leaving, so this is you too
+        #expect(library.sidebar == .detailOnly)
+    }
+
+    // MARK: The toolbar steps back
+
+    @Test func theToolbarHidesOnlyWhilePlayingAndLeftAlone() {
+        func shows(playing: Bool = true, idle: Bool = true, pointerInside: Bool = false, popoverOpen: Bool = false, drawerOpen: Bool = false,
+                   focusInside: Bool = false, reduceMotion: Bool = false, voiceOver: Bool = false, offersAction: Bool = false, fades: Bool = true) -> Bool {
+            ReaderChrome.showsToolbar(playing: playing, idle: idle, pointerInside: pointerInside, popoverOpen: popoverOpen, drawerOpen: drawerOpen,
+                                      focusInside: focusInside, reduceMotion: reduceMotion, voiceOver: voiceOver, offersAction: offersAction,
+                                      fades: fades)
+        }
+        #expect(!shows())
+        #expect(shows(playing: false), "nothing plays")
+        #expect(shows(idle: false), "the pointer moved")
+        #expect(shows(pointerInside: true), "the pointer is on it")
+        #expect(shows(popoverOpen: true), "Aa is open")
+        #expect(shows(drawerOpen: true), "the contents are open")
+        #expect(shows(focusInside: true), "the keyboard is in it")
+        #expect(shows(reduceMotion: true), "Reduce Motion")
+        #expect(shows(voiceOver: true), "VoiceOver")
+        #expect(shows(offersAction: true), "Play this chapter or Tune this passage")
+        #expect(shows(fades: false), "turned off")
+    }
+
+    /// The pointer counts as left alone once it hasn't moved for the time given; text that scrolls under it isn't a movement.
+    @Test func thePointerIsIdleOnceItRested() async {
+        var place = CGPoint.zero
+        let idle = PointerIdle(PointerRest(limit: .milliseconds(80)) { place })
+        #expect(!idle.isIdle)
+        await idle.rests()
+        #expect(idle.isIdle)
+        idle.moved()
+        #expect(idle.isIdle)
+        place.x = 5
+        idle.moved()
+        #expect(!idle.isIdle)
+        await idle.rests()
+        #expect(idle.isIdle)
+        let cancelled = Task { idle.moved(); await idle.rests() }
+        place.x = 9
+        cancelled.cancel()
+        await cancelled.value
+        #expect(!idle.isIdle)   // the page went away first
+        #expect(ReaderChrome.patience == .seconds(2.5))
+    }
+
+    // MARK: What the ⋯ menu remembers
+
+    @Test func theChoicesOfTheMenuAreRemembered() {
+        withTestDefaults { defaults in
+            let first = AppState(preview: true, readerMemory: ReaderMemory(defaults: defaults))
+            #expect(!first.readerKeepsContents && !first.readerKeepsLibrary && first.readerFadesToolbar)
+            #expect(!first.readerShowsContents)
+            first.setReaderKeepsContents(true)
+            #expect(first.readerShowsContents)
+            first.setReaderKeepsLibrary(true)
+            first.setReaderFadesToolbar(false)
+            let next = AppState(preview: true, readerMemory: ReaderMemory(defaults: defaults))
+            #expect(next.readerKeepsContents && next.readerKeepsLibrary && !next.readerFadesToolbar)
+            #expect(next.readerShowsContents)   // beside the text from the start
+            next.setReaderKeepsContents(false)
+            #expect(!next.readerShowsContents)
+        }
+    }
+
+    // MARK: A look for all books
+
+    @Test func oneLookForAllBooksChangesEveryStoredPlace() {
+        withTestDefaults { defaults in
+            let memory = ReaderMemory(defaults: defaults)
+            memory.save(ReaderPlace(sectionID: "s02", view: .original, theme: .white, liveVoice: "v_1", highlight: .box), bookID: "a")
+            memory.save(ReaderPlace(sectionID: "s07", textSize: 24, advance: .pagesSlide), bookID: "b")
+            memory.saveParagraph("s02.p004", bookID: "a")
+            let state = AppState(preview: true, readerMemory: memory)
+            _ = state.readerPlace(bookID: "a")
+            state.changeReaderPlace(bookID: "c") {
+                $0 = ReaderPlace(sectionID: "s01", theme: .sepia, textSize: 20, liveVoice: "v_3", font: .georgia, highlight: .underline, tint: .blue)
+            }
+            state.useReaderLookForAllBooks(of: "c")
+
+            // The chapter, the voice, and Text or Original, which the menu doesn't show, stay each book's own.
+            func expected(_ change: (inout ReaderPlace) -> Void) -> ReaderPlace {
+                var place = ReaderPlace(theme: .sepia, textSize: 20, font: .georgia, highlight: .underline, tint: .blue)
+                change(&place)
+                return place
+            }
+            let a = expected { ($0.sectionID, $0.view, $0.liveVoice) = ("s02", .original, "v_1") }
+            let b = expected { $0.sectionID = "s07" }
+            let c = expected { ($0.sectionID, $0.liveVoice) = ("s01", "v_3") }
+            #expect(state.readerPlace(bookID: "a") == a && state.readerPlace(bookID: "b") == b && state.readerPlace(bookID: "c") == c)
+            let again = ReaderMemory(defaults: defaults)
+            #expect(again.place(bookID: "a") == a && again.place(bookID: "b") == b && again.place(bookID: "c") == c)
+            #expect(again.place(bookID: "new") == expected { _ in })
+            #expect(again.paragraph(bookID: "a") == "s02.p004")
+        }
+    }
+
+    /// Also a book already open, whose place isn't read from the store any more, and one kept in memory only.
+    @Test func oneLookForAllBooksReachesTheOpenOnes() {
+        let state = PreviewData.appState(tab: .read)
+        state.changeReaderPlace(bookID: "a") { $0.sectionID = "s02" }
+        state.changeReaderPlace(bookID: Self.bookID) { $0.theme = .black }
+        state.useReaderLookForAllBooks(of: Self.bookID)
+        #expect(state.readerPlace(bookID: "a") == ReaderPlace(sectionID: "s02", theme: .black))
+        #expect(state.readerMemory.place(bookID: "a") == ReaderPlace(sectionID: "s02", theme: .black))
+    }
+
+    @Test func backToTheUsualLook() {
+        let state = PreviewData.appState(tab: .read)
+        #expect(state.readerPlace(bookID: Self.bookID).hasUsualLook)
+        state.changeReaderPlace(bookID: Self.bookID) {
+            $0 = ReaderPlace(sectionID: "s03", view: .original, theme: .grey, textSize: 30, liveVoice: "v_1", font: .charter, chineseFont: .kaiti,
+                             spacing: .loose, width: .wide, highlight: .off, tint: .pink, advance: .pagesAtOnce, columns: .one)
+        }
+        #expect(!state.readerPlace(bookID: Self.bookID).hasUsualLook)
+        state.useUsualReaderLook(bookID: Self.bookID)
+        #expect(state.readerPlace(bookID: Self.bookID) == ReaderPlace(sectionID: "s03", view: .original, liveVoice: "v_1"))
+        #expect(state.readerPlace(bookID: Self.bookID).hasUsualLook)
+    }
+
+    // MARK: The Go menu
+
+    @Test func theReadingCommandsWorkOnReadOnly() {
+        let state = PreviewData.appState(tab: .read)
+        #expect(state.showsReadPage && state.canChangeReaderSize(1) && state.canChangeReaderSize(-1))
+        state.toggleReaderContents()
+        #expect(state.readerShowsContents)
+        state.toggleReaderContents()
+        #expect(!state.readerShowsContents)
+        state.changeReaderSize(1)
+        #expect(state.readerPlace(bookID: Self.bookID).textSize == 18)
+        state.changeReaderSize(-1)
+        #expect(state.readerPlace(bookID: Self.bookID).textSize == 17)
+        state.changeReaderPlace(bookID: Self.bookID) { $0.textSize = 30 }
+        #expect(!state.canChangeReaderSize(1) && state.canChangeReaderSize(-1))
+        state.tab = .tune
+        #expect(!state.showsReadPage && !state.canChangeReaderSize(-1))
+        state.changeReaderSize(-1)
+        #expect(state.readerPlace(bookID: Self.bookID).textSize == 30)
+        state.tab = .read
+        state.goHome()
+        #expect(!state.showsReadPage)
+    }
+
+    // MARK: The contents
+
+    /// The length beside the chapter you are in, and beside the one under the pointer, on the row's own fill.
+    @Test(arguments: ReaderTheme.allCases)
+    func theContentsAreReadable(_ theme: ReaderTheme) {
+        let colors = theme.colors
+        for isCurrent in [false, true] {
+            for hovered in [false, true] {
+                let row = ReaderContentsRow.look(isCurrent: isCurrent, hovered: hovered)
+                let text = row.detailIsInk ? colors.ink : colors.secondary
+                #expect(contrast(text, over: mix(colors.ink, into: colors.chrome, by: row.fill)) >= 4.5, "current \(isCurrent), hovered \(hovered)")
+            }
+        }
+    }
+
+    private func mix(_ top: UInt32, into bottom: UInt32, by share: Double) -> UInt32 {
+        [16, 8, 0].reduce(0) { sum, shift in
+            let (a, b) = (Double(top >> UInt32(shift) & 0xFF), Double(bottom >> UInt32(shift) & 0xFF))
+            return sum | UInt32((a * share + b * (1 - share)).rounded()) << UInt32(shift)
+        }
+    }
+
+    // MARK: On the page
+
+    /// The Read page of the demo's book, chapter 3, in a window nobody sees.
+    private func page(width: CGFloat = 1000, _ change: (AppState) async throws -> Void = { _ in }) async throws -> (state: AppState, tree: AccessibilityTree) {
+        let state = PreviewData.appState(tab: .read)
+        await state.openReaderSection("s05", bookID: Self.bookID)
+        try await change(state)
+        let book = state.selectedBook ?? PreviewData.book
+        return (state, AccessibilityTree(ReaderView(book: book).environment(state).frame(height: 556), width: width, height: 556))
+    }
+
+    private func press(_ element: NSObject) { element.perform(NSSelectorFromString("accessibilityPerformPress")) }
+
+    private func play(_ sectionID: String, on state: AppState) async throws {
+        await state.loadReader(bookID: Self.bookID, sectionID: sectionID)
+        await state.playReader(try #require(state.readerDocument(bookID: Self.bookID, sectionID: sectionID)), at: 20)
+    }
+
+    /// They say what they are, not what their symbols look like, and their whole 28 points react.
+    @Test func theToolbarsControlsAreNamedAndLargeEnough() async throws {
+        let (_, page) = try await page()
+        for name in ["Contents", "Previous section", "Next section", "Text", "Original", "Appearance", "Reading options"] {
+            let size = AccessibilityTree.frame(try #require(await page.find(name), "\(name)")).size
+            #expect(size.width >= 28 && size.height >= 28, "\(name): \(size)")
+        }
+    }
+
+    @Test func aBookWithoutItsOwnPagesHasNoSwitch() async throws {
+        let (_, page) = try await page { state in
+            state.books[try #require(state.books.firstIndex { $0.id == Self.bookID })].source = "pdf"
+        }
+        #expect(await page.find("Appearance") != nil)
+        #expect(page.element("Original") == nil)
+    }
+
+    /// A button in the toolbar has its words, also in the smallest window: beside the library, and beside the contents too. Where
+    /// they have no room there is no button.
+    @Test(arguments: [(1000.0, false, true), (700, false, true), (1000, true, true), (700, true, false)])
+    func aButtonInTheToolbarKeepsItsWords(width: Double, contents: Bool, fits: Bool) async throws {
+        let (state, page) = try await page(width: width) { state in
+            state.setReaderKeepsContents(contents)
+            try await play("s03", on: state)
+        }
+        // Nothing is pushed out.
+        let last = AccessibilityTree.frame(try #require(await page.find("Reading options"))), first = AccessibilityTree.frame(try #require(page.element("Contents")))
+        #expect(last.maxX - first.minX <= width - (contents ? 250 : 0))
+        let button = page.element("Play this chapter")
+        #expect((button != nil) == fits)
+        if let button { #expect(AccessibilityTree.frame(button).width > 130) }
+        state.stopPlayback()
+        let gone = await eventually { page.element("Play this chapter") == nil }
+        #expect(gone)
+    }
+
+    @Test func aSelectionCanBeTunedFromTheToolbar() async throws {
+        let (state, page) = try await page()
+        #expect(page.element("Tune this passage") == nil)
+        let document = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05"))
+        state.changeReaderSelection(document) { $0.drag(from: SentenceRef(segment: 3, sentence: 1), to: SentenceRef(segment: 3, sentence: 3)) }
+        let button = try #require(await page.find("Tune this passage"))
+        #expect(page.says("3 sentences"))
+        press(button)
+        #expect(await eventually { state.tab == .tune })
+    }
+
+    @Test func theContentsLieOverThePageAndCloseOnAChoice() async throws {
+        let (state, page) = try await page()
+        let text = try #require(await page.first { $0.hasPrefix("CHAPTER 3") || $0.contains("Snow-Storms") })
+        let before = AccessibilityTree.frame(text)
+        press(try #require(page.element("Contents")))
+        #expect(state.readerShowsContents)
+        let row = try #require(await page.first { $0.hasPrefix("Ch. 1") || $0.contains("The Approach") })
+        #expect(AccessibilityTree.frame(text) == before)   // nothing moves for it
+        press(row)
+        #expect(!state.readerShowsContents)
+        #expect(await eventually { state.readerPlace(bookID: Self.bookID).sectionID == "s03" })
+    }
+
+    @Test func keptContentsStayBesideThePage() async throws {
+        let (state, page) = try await page { $0.setReaderKeepsContents(true) }
+        let row = try #require(await page.first { $0.hasPrefix("Ch. 1") || $0.contains("The Approach") })
+        press(row)
+        #expect(await eventually { state.readerPlace(bookID: Self.bookID).sectionID == "s03" })
+        #expect(state.readerShowsContents)
+        press(try #require(page.element("Contents")))   // its button hides them all the same
+        #expect(!state.readerShowsContents && state.readerKeepsContents)
+    }
+
+    @Test func leavingThePageClosesTheContents() async throws {
+        let state = PreviewData.appState(tab: .read)
+        state.toggleReaderContents()
+        let window = CoverableWindow.make(width: 1000, height: 600)
+        window.contentView = NSHostingView(rootView: Tabs().environment(state).frame(width: 1000, height: 600))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(state.readerShowsContents)
+        state.tab = .tune
+        #expect(await eventually {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return !state.readerShowsContents
+        })
+    }
+
+    private struct Tabs: View {
+        @Environment(AppState.self) private var state
+        var body: some View { if state.showsReadPage, let book = state.selectedBook { ReaderView(book: book) } else { Text("Tune") } }
+    }
+
+    private func key(_ characters: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
+                                      context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+    }
+
+    /// Esc, and a click on the page, close the contents and do nothing else, whatever has the keys; ⌘= is ⌘+ without Shift.
+    @Test(arguments: ReaderLayout.allCases)
+    func theContentsCloseWithEscOrAClickOutside(_ layout: ReaderLayout) async throws {
+        let (state, page) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { $0.layout = layout } }
+        let window = try #require(page.views.first?.window)
+        #expect(await eventually { _ = page.count; return window.firstResponder is ScrollKeysView || window.firstResponder is PagedTextCanvas })
+        func opens() async {
+            state.toggleReaderContents()
+            #expect(await page.first { $0.contains("The Approach") } != nil)
+        }
+        await opens()
+        window.sendEvent(try key("\u{1B}", 53, in: window))
+        #expect(await eventually { !state.readerShowsContents })
+        await opens()
+        // A click can't be sent to SwiftUI in a window nobody sees: it is the control that lies there that counts.
+        let outside = try #require(page.element("Close contents")), area = AccessibilityTree.frame(outside)
+        #expect(area.width == 1000 && area.height == 556 - 44)
+        press(outside)
+        #expect(!state.readerShowsContents)
+        #expect(window.performKeyEquivalent(with: try key("=", 24, .command, in: window)))
+        #expect(state.readerPlace(bookID: Self.bookID).textSize == 18)
+    }
+
+    /// The book's own page has the keys once you clicked in it, and WebKit keeps the ones it has no use for.
+    @Test func theContentsCloseWithEscOverTheBooksOwnPage() async throws {
+        let (state, page) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { $0.view = .original } }
+        let window = try #require(page.views.first?.window)
+        var web: BookWebView? { page.views.lazy.compactMap { $0 as? BookWebView }.first }
+        #expect(await eventually { _ = page.count; return web != nil })
+        #expect(window.makeFirstResponder(web))
+        state.toggleReaderContents()
+        #expect(await page.first { $0.contains("The Approach") } != nil)
+        window.sendEvent(try key("\u{1B}", 53, in: window))
+        #expect(await eventually { !state.readerShowsContents })
+        #expect(window.performKeyEquivalent(with: try key("=", 24, .command, in: window)))
+        #expect(await eventually { state.readerPlace(bookID: Self.bookID).textSize == 18 })
+    }
+
+    /// While the voice reads and nobody points, the toolbar's row is only page; the text stays where it was, and the controls
+    /// are still there for the keyboard and Voice Control.
+    @Test func theToolbarFadesAndTheTextStays() async throws {
+        let (state, page) = try await page { state in
+            state.changeReaderPlace(bookID: Self.bookID) { $0.layout = .pages }   // where nothing scrolls
+            try await play("s05", on: state)
+        }
+        let host = try #require(page.views.first)
+        func inkInTheToolbar() throws -> Bool {
+            host.layoutSubtreeIfNeeded()
+            let row = NSRect(x: 0, y: host.isFlipped ? 0 : host.bounds.height - 44, width: host.bounds.width, height: 44)
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: row))
+            host.cacheDisplay(in: row, to: image)
+            let page = try #require(image.colorAt(x: 4, y: 4))
+            return stride(from: 0, to: image.pixelsWide, by: 3).contains { x in
+                stride(from: 0, to: image.pixelsHigh, by: 3).contains { y in
+                    image.colorAt(x: x, y: y).map { abs($0.greenComponent - page.greenComponent) > 0.02 } ?? false
+                }
+            }
+        }
+        let canvas = try #require(page.views.first { $0 is PagedTextCanvas }), frame = canvas.frame
+        #expect(try inkInTheToolbar())
+        try await Task.sleep(for: ReaderChrome.patience)   // not looked at meanwhile: each look draws it
+        #expect(await eventually { (try? inkInTheToolbar()) == false })
+        #expect(canvas.frame == frame)
+        #expect(page.element("Contents") != nil && page.element("Appearance") != nil)
+        state.setReaderFadesToolbar(false)
+        #expect(await eventually { (try? inkInTheToolbar()) == true })
+    }
+
+    // MARK: The window
+
+    @Test func theWindowHidesItsLibraryWhileYouRead() async throws {
+        let state = PreviewData.appState(tab: .chapters)
+        let controller = NSHostingController(rootView: StudioWindow(opensOnHome: false).environment(state))
+        controller.sizingOptions = []
+        let window = CoverableWindow.make(width: 1100, height: 700)
+        window.contentViewController = controller
+        window.setContentSize(NSSize(width: 1100, height: 700))
+        func isHidden(_ hidden: Bool) async -> Bool {
+            await eventually(within: 10) {
+                window.contentView?.layoutSubtreeIfNeeded()
+                let split = window.views.lazy.compactMap { ($0 as? NSSplitView)?.delegate as? NSSplitViewController }.first
+                return split?.splitViewItems.first?.isCollapsed == hidden
+            }
+        }
+        #expect(await isHidden(false))
+        state.tab = .read
+        #expect(await isHidden(true))
+        state.goHome()
+        #expect(await isHidden(false))
+        state.page = .book
+        #expect(await isHidden(true))
+        state.setReaderKeepsLibrary(true)
+        #expect(await isHidden(false))
+    }
+
+    // MARK: The Aa menu
+
+    private func menu(_ state: AppState, height: CGFloat = 2000) throws -> AccessibilityTree {
+        let book = try #require(state.selectedBook), section = try #require(state.readerSection(of: book))
+        let menu = ReaderAppearancePopover(book: book, document: state.readerDocument(bookID: book.id, sectionID: section.id), maxHeight: height)
+        return AccessibilityTree(menu.environment(state), width: 340, height: height)
+    }
+
+    @Test func everythingInTheMenuAppliesAtOnce() async throws {
+        let (state, _) = try await page()
+        let menu = try menu(state)
+        func chooses(_ name: String, _ change: (inout ReaderPlace) -> Void) async throws {
+            var expected = state.readerPlace(bookID: Self.bookID)
+            change(&expected)
+            let control = try #require(await menu.find(name), "\(name)")
+            #expect(AccessibilityTree.frame(control).height >= 28, "\(name)")
+            press(control)
+            #expect(state.readerPlace(bookID: Self.bookID) == expected, "\(name)")
+            #expect(await eventually { menu.element(name).map(AccessibilityTree.isSelected) == true || name.contains("text") }, "\(name)")
+        }
+        try await chooses("Paper") { $0.theme = .paper }
+        try await chooses("Larger text") { $0.textSize = 18 }
+        try await chooses("Smaller text") { $0.textSize = 17 }
+        try await chooses("Loose") { $0.spacing = .loose }
+        try await chooses("Wide") { $0.width = .wide }
+        #expect(!AccessibilityTree.isEnabled(try #require(menu.element("One"))))   // the text scrolls
+        try await chooses("Pages that slide") { $0.advance = .pagesSlide }
+        try await chooses("One") { $0.columns = .one }
+        try await chooses("Read so far") { $0.highlight = .readSoFar }
+        try await chooses("Purple") { $0.tint = .purple }
+        for name in ReaderTheme.allCases.map(\.rawValue) + AdvanceMode.allCases.map(\.title) + HighlightStyle.allCases.map(\.title)
+            + HighlightTint.allCases.map(\.title) + ["Font", "Preview"] {
+            #expect(menu.element(name) != nil, "\(name)")
+        }
+
+        press(try #require(menu.element("Use for all books")))
+        #expect(await menu.find("Used for all books") != nil)
+        #expect(state.readerPlace(bookID: "another").theme == .paper)
+        press(try #require(menu.element("Back to the usual look")))
+        #expect(state.readerPlace(bookID: Self.bookID).hasUsualLook)
+        #expect(await menu.find("Use for all books") != nil)   // another look since
+    }
+
+    /// The book's own pages only scroll, with the book's own leading.
+    @Test func originalSaysWhatDoesNotApply() async throws {
+        let (state, _) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { ($0.view, $0.advance) = (.original, .pagesSlide) } }
+        let menu = try menu(state)
+        #expect(await eventually { menu.says("Original always scrolls. Choose Text to change it.") })
+        for name in AdvanceMode.allCases.map(\.title) + ["One", "Two"] {
+            #expect(!AccessibilityTree.isEnabled(try #require(menu.element(name))), "\(name)")
+        }
+        #expect(menu.element("Loose") == nil && menu.says("The book's own"))
+        for name in ["Sepia", "Larger text", "Font", "Wide", "Box", "Green"] {
+            #expect(AccessibilityTree.isEnabled(try #require(menu.element(name))), "\(name)")
+        }
+    }
+
+    @Test func theChineseFontIsForChineseBooks() async throws {
+        let (state, _) = try await page()
+        #expect(try menu(state).element("Chinese font") == nil)
+        PreviewData.openChineseBook(on: state)
+        #expect(try menu(state).element("Chinese font") != nil)
+        // An English book that quotes some, wherever it is in the chapter.
+        var book = PreviewData.book
+        #expect(!book.hasChinese(nil))
+        book.title = "The Road to 桂林"
+        #expect(book.hasChinese(nil))
+    }
+
+    @Test func theFontsAreListedInTheirOwnFace() {
+        let fonts = ReaderAppearancePopover.fonts(hasOriginal: true)
+        #expect(fonts.map(\.value) == [nil] + ReaderFont.installed)
+        #expect(Set(fonts.dropFirst().map(\.font)).count == ReaderFont.installed.count && fonts.first?.font == nil)
+        #expect(ReaderAppearancePopover.chineseFonts.map(\.value) == ChineseFont.installed)
+    }
+
+    /// In a short window the menu is as tall as there is room, and scrolls.
+    @Test func theMenuScrollsInAShortWindow() async throws {
+        let (state, _) = try await page()
+        let menu = try menu(state, height: 420)
+        let scroll = try #require(menu.views.lazy.compactMap { $0 as? NSScrollView }.first)
+        #expect(scroll.frame.height <= 420 && scroll.frame.height > 400)
+        #expect((scroll.documentView?.frame.height ?? 0) > 700)
+    }
+}

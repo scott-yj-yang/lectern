@@ -129,7 +129,6 @@ final class ScrollPage {
 
     /// `still`: with Reduce Motion, as a window nobody sees doesn't animate. `before`: what happens before the page opens.
     init(still: Bool = false, before: (ScrollPage.Start) async -> Void = { _ in }) async throws {
-        state.readerShowsContents = false
         state.changeReaderPlace(bookID: bookID) { $0.theme = .white; $0.textSize = 17 }
         await state.loadReader(bookID: bookID, sectionID: "s05")
         document = try #require(state.readerDocument(bookID: bookID, sectionID: "s05"))
@@ -160,10 +159,10 @@ final class ScrollPage {
         return map.boxes.filter { $0.line == line }.reduce(CGRect.null) { $0.union($1.rect) }.offsetBy(dx: 0, dy: frame.minY)
     }
 
-    /// The last word on the last line of a paragraph that is all in the window.
+    /// The last word on the last line of a paragraph that is all in the window, with its highlight.
     func lastWord(in segment: Int) throws -> Word {
         let frame = try #require(try frame(segment)), height = try height()
-        let shown = try map(segment, frame).boxes.filter { $0.rect.maxY + frame.minY <= height }
+        let shown = try map(segment, frame).boxes.filter { $0.rect.maxY + frame.minY + ScreenAdvance.reach <= height }
         return Word(segment: segment, word: try #require(shown.compactMap(\.word).max()))
     }
 

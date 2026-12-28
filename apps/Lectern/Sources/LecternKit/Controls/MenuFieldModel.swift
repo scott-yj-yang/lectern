@@ -12,16 +12,19 @@ public struct MenuFieldItem<Value: Hashable>: Identifiable, Equatable {
     public var section: String?
     public var symbol: String?
     public var isEnabled: Bool
+    /// What its title is set in, about 13 pt; nil: the system's font.
+    public var font: Font?
     public var id: Value { value }
 
     public init(value: Value, title: String, detail: String? = nil, section: String? = nil, symbol: String? = nil,
-                isEnabled: Bool = true) {
+                isEnabled: Bool = true, font: Font? = nil) {
         self.value = value
         self.title = title
         self.detail = detail
         self.section = section
         self.symbol = symbol
         self.isEnabled = isEnabled
+        self.font = font
     }
 }
 

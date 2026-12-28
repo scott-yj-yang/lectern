@@ -109,6 +109,11 @@ public final class BookWebView: WKWebView {
     public fileprivate(set) var isLoadingPage = true
 
     public override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
+
+    /// Esc is the window's (it closes the contents over the page): the page has no use for it, and WebKit would keep it.
+    public override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { nextResponder?.keyDown(with: event) } else { super.keyDown(with: event) }
+    }
 }
 
 /// A `WKWebView` showing one book page.

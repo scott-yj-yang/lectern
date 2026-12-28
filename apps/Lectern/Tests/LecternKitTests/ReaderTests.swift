@@ -207,6 +207,18 @@ struct ReaderTests {
         #expect(await eventually { tree.element("Back to Playing") == nil })
     }
 
+    /// Its book is no longer listed: there is nowhere to go, and nothing offers it.
+    @Test func aVoiceWithoutAPageDoesNotOfferTheWayBack() async throws {
+        let state = PreviewData.appState(tab: .read)
+        let other = try #require(state.books.first { $0.id != PreviewData.bookID && !$0.sections.isEmpty })
+        await state.playChapter(bookID: PreviewData.bookID, sectionID: "s05", title: "3")
+        state.readerFollow.userScrolled()
+        #expect(try Self.offersBack(state, over: other.sections[0].id, bookID: other.id))
+        state.books.removeAll { $0.id == PreviewData.bookID }
+        #expect(state.player.isPlaying && !state.canReturnToPlaying)
+        #expect(try !Self.offersBack(state, over: other.sections[0].id, bookID: other.id))
+    }
+
     /// Another book's page offers it only once you scrolled away from the voice: the player's title leads there.
     @Test func anotherBooksPageDoesNotOfferTheWayBack() async throws {
         let state = PreviewData.appState(tab: .chapters)
@@ -293,6 +305,7 @@ struct ReaderTests {
         let state = PreviewData.appState(tab: .read), book = PreviewData.book
         PreviewData.setOffline(true, on: state)
         await state.openReaderSection("s05", bookID: book.id)
+        state.toggleReaderContents()
         let page = AccessibilityTree(ReaderView(book: book).environment(state), width: 1100, height: 700)
         let row = try #require(await page.first { $0.hasPrefix("7 · The Big Trees") })
         #expect(AccessibilityTree.help(row) == "7 · The Big Trees · isn't downloaded")

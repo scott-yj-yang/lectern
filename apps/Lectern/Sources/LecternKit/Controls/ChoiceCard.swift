@@ -57,8 +57,15 @@ public struct ChoiceCard: View {
     private let symbol: String?
     private let isSelected: Bool
     private let action: () -> Void
+    private var drawing: AnyView?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// `drawing` stands over the title: a picture of what the card does.
+    init(title: String, isSelected: Bool, action: @escaping () -> Void, @ViewBuilder drawing: () -> some View) {
+        self.init(title: title, isSelected: isSelected, action: action)
+        self.drawing = AnyView(drawing().accessibilityHidden(true))
+    }
 
     public init(title: String, detail: String? = nil, symbol: String? = nil, isSelected: Bool, action: @escaping () -> Void) {
         self.title = title
@@ -73,6 +80,7 @@ public struct ChoiceCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let symbol { Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 18) }
                 VStack(alignment: .leading, spacing: 2) {
+                    if let drawing { drawing.padding(.bottom, 6) }
                     // The semibold width is always reserved, so choosing a card doesn't wrap its title.
                     Text(title).fontWeight(.semibold).hidden()
                         .overlay(alignment: .topLeading) { Text(title).fontWeight(ChosenLook(chosen: isSelected).weight) }
@@ -82,7 +90,7 @@ public struct ChoiceCard: View {
                 .multilineTextAlignment(.leading)
             }
         }
-        .buttonStyle(CardStyle(isSelected: isSelected, isCentred: detail == nil))
+        .buttonStyle(CardStyle(isSelected: isSelected, isCentred: detail == nil && drawing == nil, hasDrawing: drawing != nil))
         .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: isSelected)
         .accessibilityLabel(title)
         .accessibilityValue(detail ?? "")
@@ -93,13 +101,15 @@ public struct ChoiceCard: View {
     private struct CardStyle: ButtonStyle {
         var isSelected: Bool
         var isCentred: Bool
+        /// The tick is beside it, and the title has the whole width under both.
+        var hasDrawing: Bool
 
         func makeBody(configuration: Configuration) -> some View {
             let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             ActionBody(configuration: configuration, shape: shape) { look in
                 configuration.label
                     .padding(.leading, 12)
-                    .padding(.trailing, 32)   // the tick's
+                    .padding(.trailing, hasDrawing ? 10 : 32)   // the tick's
                     .padding(.vertical, 11)
                     // As tall as the tallest card beside it, their titles on one line.
                     .frame(maxWidth: .infinity, minHeight: 56, maxHeight: .infinity, alignment: isCentred ? .leading : .topLeading)

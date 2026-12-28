@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The Go menu: Home (⇧⌘H), Rendering (⇧⌘R), Library (⇧⌘L), the current book's tabs (⌘1–4;
 /// from another page, the book you used last) and, on the Read page, the previous / next chapter
-/// (⌘[ / ⌘]), so the Studio can be moved around by keyboard.
+/// (⌘[ / ⌘]), the contents (⌘T) and the text's size (⌘+ / ⌘−), so the Studio can be moved around by keyboard.
 public struct StudioCommands: Commands {
     var state: AppState
 
@@ -31,6 +31,17 @@ public struct StudioCommands: Commands {
             Button("Next Chapter") { Task { await state.goToReaderChapter(1) } }
                 .keyboardShortcut("]", modifiers: .command)
                 .disabled(!state.canGoToReaderChapter(1))
+            Section("Reading") {
+                Button("Contents") { state.toggleReaderContents() }
+                    .keyboardShortcut("t", modifiers: .command)
+                    .disabled(!state.showsReadPage)
+                Button("Bigger") { state.changeReaderSize(1) }
+                    .keyboardShortcut("+", modifiers: .command)
+                    .disabled(!state.canChangeReaderSize(1))
+                Button("Smaller") { state.changeReaderSize(-1) }
+                    .keyboardShortcut("-", modifiers: .command)
+                    .disabled(!state.canChangeReaderSize(-1))
+            }
         }
     }
 }

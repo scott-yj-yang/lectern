@@ -166,7 +166,7 @@ extension AppState {
         return range.count(in: document.segments.map(\.sentences.count))
     }
 
-    /// Tune This Passage: the Read page's selected sentences become the book's passage (matched
+    /// Tune this passage: the Read page's selected sentences become the book's passage (matched
     /// to the section's paragraphs by id; the spoken title isn't one), and Tune opens on it.
     public func tuneReaderSelection(bookID: String) async {
         guard let selected = readerSelection, selected.bookID == bookID, let range = selected.selection.range,
@@ -404,7 +404,7 @@ extension AppState {
     /// Whether "Back to Playing" shows over the page of `section`: the voice reads another chapter of the book, or
     /// somewhere you scrolled away from.
     func offersBackToPlaying(over section: BookSection, in book: Book) -> Bool {
-        guard player.isPlaying, let (bookID, sectionID) = readerPlayingItem()?.chapter else { return false }
+        guard player.isPlaying, canReturnToPlaying, let (bookID, sectionID) = readerPlayingItem()?.chapter else { return false }
         return !readerFollow.isFollowing || (bookID == book.id && sectionID != section.id)
     }
 
@@ -453,6 +453,64 @@ extension AppState {
     public func setReaderContinues(_ on: Bool) {
         readerContinues = on
         readerMemory.continuesToNextChapter = on
+    }
+
+    // MARK: Round the page
+
+    /// The Read page shows a book.
+    var showsReadPage: Bool { page == .book && tab == .read && selectedBook != nil }
+
+    /// Shows or hides the contents (the toolbar's first button, ⌘T).
+    func toggleReaderContents() { readerShowsContents.toggle() }
+
+    /// The contents go when they were only over the text: a chapter was chosen, or something else asked for.
+    func closeReaderDrawer() {
+        if readerShowsContents, !readerKeepsContents { readerShowsContents = false }
+    }
+
+    /// Contents beside the text, from now on; off: closed, until they are asked for.
+    func setReaderKeepsContents(_ on: Bool) {
+        readerKeepsContents = on
+        readerShowsContents = on
+        readerMemory.keepsContentsOpen = on
+    }
+
+    func setReaderKeepsLibrary(_ on: Bool) {
+        readerKeepsLibrary = on
+        readerMemory.keepsLibraryOpen = on
+    }
+
+    public func setReaderFadesToolbar(_ on: Bool) {
+        readerFadesToolbar = on
+        readerMemory.fadesToolbar = on
+    }
+
+    // MARK: The look
+
+    /// Larger (1) or smaller (-1) text on the Read page (⌘+, ⌘−).
+    func canChangeReaderSize(_ step: Int) -> Bool {
+        guard showsReadPage, let id = selectedBookID else { return false }
+        let size = readerPlace(bookID: id).textSize
+        return step > 0 ? ReaderTextSize.canGrow(size) : ReaderTextSize.canShrink(size)
+    }
+
+    func changeReaderSize(_ step: Int) {
+        guard canChangeReaderSize(step), let id = selectedBookID else { return }
+        changeReaderPlace(bookID: id) {
+            $0.textSize = step > 0 ? ReaderTextSize.larger(than: $0.textSize) : ReaderTextSize.smaller(than: $0.textSize)
+        }
+    }
+
+    /// *Use for all books*: every book looks like this one from now on.
+    func useReaderLookForAllBooks(of bookID: String) {
+        let look = readerPlace(bookID: bookID)
+        readerMemory.useLook(look)
+        readerPlaces = readerPlaces.mapValues { look.dressing($0) }
+    }
+
+    /// *Back to the usual look*, for this book and new ones.
+    func useUsualReaderLook(bookID: String) {
+        changeReaderPlace(bookID: bookID) { $0 = ReaderPlace().dressing($0) }
     }
 
     // MARK: Chapters by keyboard
