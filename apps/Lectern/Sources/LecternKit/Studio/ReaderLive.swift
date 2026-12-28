@@ -188,8 +188,7 @@ extension AppState {
             } else if player.queuedPieces.isEmpty, next == session.current {   // nothing to say here: on to the next
                 if session.isLast(next) {
                     live = session
-                    if player.isPlaying { liveChapterEnded(item) }
-                    return
+                    return liveChapterEnded(item)
                 }
                 session.current = next + 1
             }
@@ -211,7 +210,9 @@ extension AppState {
         if session.plan.pieces.count - session.current <= 2 { Task { await readNextChapterAhead(after: session) } }
     }
 
+    /// Not when it was paused first (the news of the end comes after): Play then reads its last piece again.
     private func liveChapterEnded(_ item: AudioPlayer.Item) {
+        guard player.isMeantToPlay else { return }
         player.pause()
         playbackFinished(item)
     }
