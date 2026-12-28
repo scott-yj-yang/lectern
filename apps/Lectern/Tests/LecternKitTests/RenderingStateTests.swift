@@ -183,6 +183,22 @@ struct RenderingStateTests {
         #expect(await server.requests.filter { $0.httpMethod == "POST" }.count == asked)
     }
 
+    /// The Studio's Mac answers in place of its stopped service: that is no answer either.
+    @Test func aListStopsWhenTheStudiosServiceIsStopped() async throws {
+        let server = StubServer(), ids = ["b1", "b2", "b3"]
+        for id in ids {
+            try await server.on("POST /studio/books/\(id)/renders", fixture: "job")
+            await server.on("GET /studio/books/\(id)", json: try jsonText(offlineBook(id: id, rendered: [:])))
+        }
+        await server.on("POST /studio/books/b2/renders", status: 502, json: "")
+        let state = AppState(client: remoteClient(server), gpuSource: FixedGPUSource(values: []))
+        (state.status, state.connection) = (PreviewData.status, .live)
+        let done = await state.queueRenders(ids.map { RenderRequest(bookID: $0, sections: ["s01"], settings: .defaults(), fromTake: nil) })
+        #expect(done.queued == ["b1"] && done.isCutShort)
+        #expect(await server.calls("POST /studio/books/b3/renders") == 0)
+        #expect(state.alert == ConnectionCopy.studioStopped)
+    }
+
     /// A book the service refuses is no reason to stop.
     @Test func aListGoesOnAfterARefusal() async throws {
         let server = StubServer()

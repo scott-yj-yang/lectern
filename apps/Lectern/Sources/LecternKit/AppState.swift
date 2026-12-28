@@ -1869,6 +1869,8 @@ public final class AppState {
                 await reloadBook(id: r.bookID)
             } catch {
                 report(error)
+                // The Studio's Mac answered in place of its stopped service.
+                if case .http(_, ConnectionCopy.studioStopped)? = error as? APIClientError { return (queued, true) }
             }
             if case .unreachable = connection { return (queued, queued.count < wanted.count) }
         }
