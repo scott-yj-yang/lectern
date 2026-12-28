@@ -118,10 +118,16 @@ extension AppState {
         await playLive(session.document, from: target, follow: readerFollow.isFollowing, marksReading: playingMarksReading)
     }
 
-    /// What the page highlights for a document: the time in its file, or the sentence read live.
+    /// What the page highlights for a document: the time in its file, or the sentence read live. While the player still has
+    /// another render of the chapter than the page shows (it was rendered again), the same words, found by that one's times.
     func readerCursor(for document: ReaderDocument) -> PlaybackCursor? {
         guard document.isLive else {
-            return TimedText(id: document.id, segments: document.segments, audio: document.item).cursor(in: player)
+            guard let item = document.item, player.item == item else { return nil }
+            let time = player.isPlaying ? player.playbackTime() : player.currentTime   // as `TimedText.cursor`'s
+            if let loaded = readerRender, loaded.item == item, document.audio?.isSameRender(as: loaded.audio) != true {
+                return loaded.document.cursor(at: time).flatMap { document.cursor($0, of: loaded.document) }
+            }
+            return document.cursor(at: time)
         }
         guard let session = live, session.document.id == document.id, let item = document.item, player.item == item else { return nil }
         if let position = player.livePosition() { return session.cursor(piece: position.piece, time: position.time) }

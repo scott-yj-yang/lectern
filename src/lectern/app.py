@@ -248,7 +248,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
         if login.lower() not in allowed:
             raise refuse(403, NOT_ALLOWED, remote=True)
         if remote_key.value() is None:
-            raise refuse(403, "The Studio has no remote key yet: run `lectern remote-key` on the Studio.",
+            raise refuse(403, "The Studio has no remote key yet: run “lectern remote-key” on the Studio.",
                          remote=True, code="remote_not_configured")
         supplied = bearer(request)
         if remote_key.matches(supplied):

@@ -14,10 +14,10 @@ public enum Refusal: String, Sendable, Equatable, CaseIterable {
 
     public var message: String {
         switch self {
-        case .remoteKeyRequired: return "This key is the Zotero key; paste the remote key from `lectern remote-key`."
+        case .remoteKeyRequired: return "This key is the Zotero key; paste the remote key from “lectern remote-key”."
         case .localOnly: return "Only the Studio itself can do this."
-        case .browseOff: return "Browse on Studio is off; turn it on in Settings on the Studio."   // the service's own words
-        case .badRemoteKey: return "The Studio didn't accept the remote key. Paste it again from `lectern remote-key --show` on the Studio."
+        case .browseOff: return "The Studio doesn't let other Macs browse its audiobooks. Turn on “Let other Macs browse this folder” in Settings › Library on the Studio."   // the service's own words
+        case .badRemoteKey: return "The Studio didn't accept the remote key. Paste it again from “lectern remote-key --show” on the Studio."
         case .loginNotAllowed: return "Your Tailscale login isn't allowed on the Studio (allowed_tailscale_logins in its config/local.toml)."
         }
     }
@@ -41,7 +41,7 @@ public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
     case notConfigured(String)
 
     /// `notConfigured`'s copy when the Studio's answer carries no message.
-    static let notConfiguredFallback = "The Studio isn't set up for remote access yet: on the Studio, run `lectern remote-key` and add your Tailscale login to allowed_tailscale_logins (docs/TAILSCALE.md)."
+    static let notConfiguredFallback = "The Studio isn't set up for remote access yet: on the Studio, run “lectern remote-key” and add your Tailscale login to allowed_tailscale_logins (docs/TAILSCALE.md)."
 
     public var errorDescription: String? {
         switch self {
@@ -167,7 +167,7 @@ public actor APIClient {
         switch response.statusCode {
         case 200..<300: return (data, response)
         case 401, 403: throw Self.authError(status: response.statusCode, data: data, remote: isRemote)
-        default: throw APIClientError.http(status: response.statusCode, message: Self.message(from: data, status: response.statusCode))
+        default: throw APIClientError.http(status: response.statusCode, message: Self.message(from: data, status: response.statusCode, remote: isRemote))
         }
     }
 
@@ -187,8 +187,9 @@ public actor APIClient {
         return .unauthorized
     }
 
-    /// FastAPI `{"detail": "…"}` / `{"detail": [{"msg": …}]}` or the service's `{"error": {"message": …}}`.
-    static func message(from data: Data, status: Int) -> String {
+    /// FastAPI `{"detail": "…"}` / `{"detail": [{"msg": …}]}` or the service's `{"error": {"message": …}}`. A 502, 503 or
+    /// 504 without one, from another Mac, is not the service's: Tailscale Serve answers for it while it is stopped.
+    static func message(from data: Data, status: Int, remote: Bool) -> String {
         if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             if let detail = obj["detail"] as? String { return detail }
             if let details = obj["detail"] as? [[String: Any]] {
@@ -198,6 +199,7 @@ public actor APIClient {
             if let error = obj["error"] as? [String: Any], let message = error["message"] as? String { return message }
             if let message = obj["message"] as? String { return message }
         }
+        if remote, 502...504 ~= status { return ConnectionCopy.studioStopped }
         return HTTPURLResponse.localizedString(forStatusCode: status).capitalizedFirst
     }
 
@@ -495,15 +497,9 @@ public actor APIClient {
         try await get(StudioPrefs.self, "/studio/settings")
     }
 
-    /// `omitting`: wire keys left out of the body (the service changes only the keys it is sent).
-    public func updatePrefs(_ prefs: StudioPrefs, omitting keys: [String] = []) async throws -> StudioPrefs {
-        // "" would take the choice away, which no form here means, and a service from before it refuses a key it doesn't know.
-        let keys = prefs.defaultVoiceChinese.isEmpty ? keys + ["default_voice_chinese"] : keys
-        guard !keys.isEmpty else { return try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: prefs) }
-        var body = (try JSONSerialization.jsonObject(with: StudioJSON.encode(prefs)) as? [String: Any]) ?? [:]
-        for key in keys { body.removeValue(forKey: key) }
-        let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
-        return try decode(StudioPrefs.self, try await perform(request("PATCH", "/studio/settings", body: data)), "/studio/settings")
+    /// Saves one setting (the service changes only the key it is sent) and answers with all of them.
+    public func patchPrefs(_ change: PrefChange) async throws -> StudioPrefs {
+        try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: change)
     }
 
     // MARK: Voices

@@ -124,16 +124,18 @@ extension AppState {
         afterRemoving()
     }
 
-    /// "Remove All Downloads…": every stored book, and what is queued.
-    public func removeAllDownloads() {
-        guard let downloads, let offline else { return }
+    /// Settings › Downloads: every stored book, and what is queued. Returns why some of it stayed, for its row.
+    public func removeAllDownloads() -> String? {
+        guard let downloads, let offline else { return nil }
         // Stored books, and books only queued (nothing stored for them yet).
         var ids = offline.bookIDs()
         for id in (downloads.queue + [downloads.current].compactMap { $0 }).map(\.bookID) where !ids.contains(id) { ids.append(id) }
+        var failure: String?
         for id in ids {
-            do { try downloads.remove(bookID: id) } catch { report(error) }
+            do { try downloads.remove(bookID: id) } catch { failure = rowMessage(error) }
         }
         afterRemoving()
+        return failure
     }
 
     private func afterRemoving() {

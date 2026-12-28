@@ -41,6 +41,7 @@ def test_browse_is_off_for_remote_callers_until_turned_on_here(shelf):
     assert (r.status_code, r.json()["error"]["code"]) == (403, "browse_off")
     r = c.get("/studio/files/content", params={"path": f"{name}/01 – Snow.m4a"}, headers=remote_headers())
     assert (r.status_code, r.json()["error"]["code"]) == (403, "browse_off")
+    assert "“Let other Macs browse this folder” in Settings › Library" in r.json()["error"]["message"]   # the switch's name
     assert c.get("/studio/settings").json()["remote_browse"] is False
     r = c.patch("/studio/settings", json={"remote_browse": True}, headers=remote_headers())
     assert (r.status_code, r.json()["error"]["code"]) == (403, "local_only")

@@ -90,8 +90,8 @@ class LMStudio:
                for m in models for i in (m.get("loaded_instances") or [])):
             return 0.0
         if not any(m.get("key") == self.model_key or self.model_key in (m.get("variants") or []) for m in models):
-            raise LLMError("missing_model", f"LM Studio has no model '{self.model_key}'. Download it in LM Studio "
-                                            "or change llm_model in the Studio settings.")
+            raise LLMError("missing_model", f"LM Studio has no model '{self.model_key}'. Download it in LM Studio, "
+                                            "or choose another under Settings › Voice and quality › LLM for cues.")
         free = self.available_gb()
         if free < self.min_free_gb:
             raise LLMError("memory", f"Not enough free memory to load the LLM ({free:.0f} GB free, "

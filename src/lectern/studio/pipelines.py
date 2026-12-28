@@ -254,6 +254,7 @@ class StudioServices:
     gpu: object = None             # gpu.GPUSampler: GPU percent for remote callers (set by the app)
     discovery: object = None       # discover.Discovery: the Apple Books listing (set by the app)
     voice_library: object = None   # voices.VoiceLibrary: samples, names, keeping and removing (set by the app)
+    stopping: bool = False         # the server is shutting down: event streams end (set by server.build_server)
     palette_path: Path = PROJECT_ROOT / "config" / "cues.toml"
     results_dir: Path = PROJECT_ROOT / "results"
     _palette: Palette | None = None

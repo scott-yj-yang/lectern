@@ -135,12 +135,10 @@ enum Snapshot {
             library.page = .library
             host(LibraryView(importAction: {}).environment(library).overlay { DropOverlay() },
                  size: CGSize(width: 1000, height: 560), to: dir.appendingPathComponent("drop-overlay-\(suffix).png"))
-            // Settings, with the Apple Books group.
-            host(SettingsView(draft: state.prefs).environment(state), to: dir.appendingPathComponent("settings-\(suffix).png"))
+            settingsShots(suffix: suffix, to: dir)
             state.showsHome = showedHome
-            // Another Mac: the connection with a saved key and read-only folders, and the panel without service items.
+            // Another Mac: the panel without service items.
             let remote = PreviewData.appState(remote: true)
-            host(SettingsView(draft: remote.prefs, hasSavedKey: remote.remoteKeyStore.read() != nil).environment(remote), to: dir.appendingPathComponent("settings-remote-\(suffix).png"))
             host(PanelView().environment(remote), to: dir.appendingPathComponent("panel-remote-\(suffix).png"))
             browseShots(remote, suffix: suffix, to: dir)
             if appearance == .aqua { offlineLibraryShots(to: dir) }
@@ -289,10 +287,11 @@ enum Snapshot {
             if options.lists { print(SnapshotOptions.names(of: files).joined(separator: "\n")) }
             let unknown = options.unknown(among: files)
             if !unknown.isEmpty {
-                for other in SnapshotOptions.Appearance.allCases where !options.appearances.contains(other) {
+                // The names this run didn't come by: the other appearance's, and on your own books the demo's of both.
+                for other in SnapshotOptions.Appearance.allCases where !demo || !options.appearances.contains(other) {
                     files += again(SnapshotOptions.listing(other))?() ?? []
                 }
-                fail(SnapshotOptions.message(about: unknown, files: files))
+                fail(SnapshotOptions.message(about: unknown, files: files, onOwnData: demo ? [] : options.appearances))
             }
         }
         NSApp.terminate(nil)
@@ -834,12 +833,14 @@ private struct SidebarFooterGallery: View {
         importing.runningImports = 1
         let offline = PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true)
         offline.workOffline = true
+        let refused = PreviewData.appState(remote: true)
+        refused.handle(.problem(Refusal.badRemoteKey.message))
         return [("Ready", PreviewData.appState(status: quiet)), ("Rendering", PreviewData.appState()),
                 ("Reading in Zotero", PreviewData.appState(status: reading)),
                 ("Another Mac", PreviewData.appState(status: quiet, remote: true)),
                 ("Nothing loaded", PreviewData.appState(status: PreviewData.idleStatus)),
                 ("Service down", PreviewData.appState(status: nil, connection: .unreachable("down"))),
-                ("Importing", importing), ("Offline", offline)]
+                ("Key refused", refused), ("Importing", importing), ("Offline", offline)]
     }
 
     var body: some View {

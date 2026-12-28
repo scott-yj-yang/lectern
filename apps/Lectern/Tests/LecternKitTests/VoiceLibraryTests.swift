@@ -542,7 +542,7 @@ struct VoiceLibraryTests {
         state.prefs = prefs
         let change = Task { await state.setDefaultVoice(voice, language: .english) }
         #expect(await eventually { await gate.held == 1 })
-        await state.updatePrefs(prefs)
+        _ = await state.changePref(.asrCheck(false), generation: state.connectionGeneration)
         #expect(state.prefs?.outputDir == "~/second")
         await gate.open()
         await change.value
@@ -563,18 +563,12 @@ struct VoiceLibraryTests {
         #expect(await next.calls("GET /v1/audio/voices") == 0)
     }
 
-    /// "" would take the choice away, and a service from before it refuses the whole form for a key it doesn't know.
-    @Test func savingTheSettingsSendsNoEmptyMandarinVoice() async throws {
+    /// "" would take the choice away, and a service from before it refuses a key it doesn't know.
+    @Test func savingAnotherSettingSendsNoMandarinVoice() async throws {
         let server = StubServer(), client = localClient(server)
         try await server.on("PATCH /studio/settings", fixture: "settings")
-        var prefs = try decodeFixture(StudioPrefs.self, "settings")
-        _ = try await client.updatePrefs(prefs)
-        var body = bodyJSON(await server.last)
-        #expect(body?["default_voice_chinese"] == nil && body?["asr_check"] as? Bool == true)
-        prefs.defaultVoiceChinese = "drama3-zh-d3000"
-        _ = try await client.updatePrefs(prefs, omitting: ["output_dir"])
-        body = bodyJSON(await server.last)
-        #expect(body?["default_voice_chinese"] as? String == "drama3-zh-d3000" && body?["output_dir"] == nil)
+        _ = try await client.patchPrefs(.asrCheck(true))
+        #expect(bodyJSON(await server.last) as? [String: Bool] == ["asr_check": true])
     }
 
     // MARK: Making new ones

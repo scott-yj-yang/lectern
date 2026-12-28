@@ -94,6 +94,12 @@ final class AccessibilityTree {
         return all(under: host).contains { Self.label($0).contains(text) || Self.value($0)?.contains(text) == true }
     }
 
+    /// The names of the text fields; one without a name is "".
+    var textFields: [String] {
+        host.layoutSubtreeIfNeeded()
+        return all(under: host).filter { Self.text($0, "accessibilityRole") == NSAccessibility.Role.textField.rawValue }.map(Self.label)
+    }
+
     /// Whether an element held from before is still there, and says this now. Another one may have the label too, so
     /// looking for the label again doesn't tell.
     func holds(_ element: NSObject, _ label: String) async -> Bool {

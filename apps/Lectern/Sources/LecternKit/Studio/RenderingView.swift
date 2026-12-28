@@ -5,9 +5,9 @@ import SwiftUI
 /// chapters, audio, speed, time left, finish time), the GPU and memory, the queue (reorder,
 /// pause, remove) and the renders that finished.
 struct RenderingView: View {
-    /// Under this the system's card stands below the render's, which would be too narrow for its words and buttons, and a
-    /// waiting book's size below its title.
-    private static let twoColumns: CGFloat = 860
+    /// Under this the system's card stands below the render's, which would be too narrow for its times and buttons, and a
+    /// waiting book's size below its title, which would be cut off beside it.
+    private static let twoColumns: CGFloat = 950
 
     @Environment(AppState.self) private var state
     @State private var width = Self.twoColumns

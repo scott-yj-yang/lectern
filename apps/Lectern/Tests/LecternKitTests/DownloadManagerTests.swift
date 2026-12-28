@@ -298,11 +298,11 @@ import Testing
     @Test func aStudioNotSetUpForRemoteAccessStopsAndKeepsTheQueue() async throws {
         let server = StubServer(); try await stubOfflineStudio(server)
         await server.on("GET /studio/books/b_off1", status: 403,
-                        json: #"{"error":{"message":"The Studio has no remote key yet: run `lectern remote-key` on the Studio.","code":"remote_not_configured"}}"#)
+                        json: #"{"error":{"message":"The Studio has no remote key yet: run “lectern remote-key” on the Studio.","code":"remote_not_configured"}}"#)
         let (downloads, store) = offlineDownloads(server)
         downloads.downloadChapters(["s01"], bookID: "b_off1"); await downloads.idle()
         #expect(downloads.queue == [.book(bookID: "b_off1"), .chapter(bookID: "b_off1", sectionID: "s01")])
-        #expect(downloads.lastError == "The Studio has no remote key yet: run `lectern remote-key` on the Studio.")
+        #expect(downloads.lastError == "The Studio has no remote key yet: run “lectern remote-key” on the Studio.")
         #expect(try savedQueue(store).jobs == downloads.queue)
     }
 

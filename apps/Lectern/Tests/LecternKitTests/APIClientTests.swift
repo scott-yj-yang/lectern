@@ -52,7 +52,7 @@ actor StubServer {
     /// The service is back after `failAll`.
     func recover() { failure = nil }
 
-    private static func key(of request: URLRequest) -> String { "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")" }
+    static func key(of request: URLRequest) -> String { "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")" }
 
     private func rangedAnswer(_ reply: Reply, for request: URLRequest) -> (Data, HTTPURLResponse) {
         let total = reply.body.count
@@ -206,9 +206,8 @@ struct APIClientTests {
         _ = try await c.cancel(jobID: "j1")
         #expect(await server.last?.url?.path == "/studio/jobs/j1/cancel")
         #expect(try await c.palette().calibrated)
-        var prefs = try await c.prefs()
-        prefs.asrCheck = false
-        _ = try await c.updatePrefs(prefs)
+        _ = try await c.prefs()
+        _ = try await c.patchPrefs(.asrCheck(false))
         #expect(bodyJSON(await server.last)?["asr_check"] as? Bool == false)
         #expect(try await c.voices().first?.id == "drama3-narrator")
         try await c.setIdlePolicy(seconds: 1800)
@@ -301,6 +300,46 @@ struct ServiceControlTests {
     @Test func projectRootFallsBackForSwiftRun() {
         let url = ServiceControl.lecternExecutable(infoDictionary: [:])
         #expect(url.path == "/Users/scottyang/Developer/tts/.venv/bin/lectern")
+    }
+
+    /// A stand-in for `lectern` that says `output` and fails.
+    private func failingCommand(in folder: URL, saying output: String) throws -> URL {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let command = folder.appendingPathComponent("lectern")
+        try Data("#!/bin/sh\necho '\(output)'\nexit 1\n".utf8).write(to: command)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: command.path)
+        return command
+    }
+
+    /// `uv sync` and `lectern menubar --client` (docs/TAILSCALE.md) put the command on a Mac that has no service.
+    @Test func theServiceIsInstalledWithItsCommandAndItsLaunchAgent() throws {
+        let folder = tempDir()
+        let command = try failingCommand(in: folder, saying: ""), agent = folder.appendingPathComponent("agent.plist")
+        #expect(!ServiceControl.isInstalled(command: command, agent: agent))
+        try Data().write(to: agent)
+        #expect(ServiceControl.isInstalled(command: command, agent: agent))
+        try FileManager.default.removeItem(at: command)
+        #expect(!ServiceControl.isInstalled(command: command, agent: agent))
+    }
+
+    /// The agent the app looks for is the one the service's installer writes.
+    @Test func theLaunchAgentIsTheOneLecternInstallWrites() {
+        let agent = ServiceControl.launchAgent
+        #expect(agent.path.hasSuffix("/Library/LaunchAgents/local.lectern.gateway.plist"))
+        var repository = URL(filePath: #filePath)
+        for _ in 0..<5 { repository.deleteLastPathComponent() }
+        #expect(FileManager.default.fileExists(atPath: repository.appending(path: "launchd/\(agent.lastPathComponent).in").path))
+    }
+
+    /// Without the launch agent the command is still run: why it refuses is its own to say.
+    @Test func aRefusedStartSaysWhatTheCommandSaid() async throws {
+        let folder = tempDir()
+        let command = try failingCommand(in: folder, saying: "not installed: run `lectern install`")
+        let refused = await #expect(throws: ServiceControlError.self) { try await ServiceControl.run(.start, executable: command) }
+        #expect(refused?.message == "not installed: run `lectern install`")
+        let nowhere = folder.appendingPathComponent("gone")
+        let missing = await #expect(throws: ServiceControlError.self) { try await ServiceControl.run(.start, executable: nowhere) }
+        #expect(missing?.message == "Can't find the lectern command at \(nowhere.path).")
     }
 
     @Test func setStatusAlwaysSendsTheStatusNullIncluded() async throws {
