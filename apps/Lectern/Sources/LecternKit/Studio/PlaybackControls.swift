@@ -1,23 +1,28 @@
 import SwiftUI
 
-/// The player's right side: speed, what goes with the audio (the live voice, or A/B), and ✕ apart from them.
-struct PlayingControls: View {
+/// The player's right side: speed, what goes with the audio (the live voice, or A/B), and, once something plays, ✕ apart
+/// from them.
+struct PlaybackControls: View {
     @Environment(AppState.self) private var state
-    var now: NowPlaying
+    var now: NowPlaying?
+    /// The book whose chapter is read live, or would be.
+    var liveBookID: String?
     var namesTakes: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             SpeedMenu()
-            if case .live = now.kind, let bookID = now.bookID {
-                VoiceMenu(bookID: bookID)
-            } else if case .take(let id) = now.kind, let pair = state.comparedPair(for: now) {
+            if let liveBookID {
+                VoiceMenu(bookID: liveBookID)
+            } else if let now, case .take(let id) = now.kind, let pair = state.comparedPair(for: now) {
                 ABControl(playing: id, pair: pair, showsNames: namesTakes)
             }
-            Button("Stop and close the player", systemImage: "xmark") { state.stopPlayback() }
-                .buttonStyle(IconActionStyle(size: 32))
-                .help("Stop and close the player")
-                .padding(.leading, 14)   // apart, so it isn't hit by mistake
+            if now != nil {
+                Button("Stop and close the player", systemImage: "xmark") { state.stopPlayback() }
+                    .buttonStyle(IconActionStyle(size: 32))
+                    .help("Stop and close the player")
+                    .padding(.leading, 14)   // apart, so it isn't hit by mistake
+            }
         }
     }
 }

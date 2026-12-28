@@ -454,6 +454,13 @@ enum Snapshot {
         }
         await shot("player-live", 1.6)
         state.stopPlayback()
+        // Offline, a chapter that isn't downloaded on the page: with nothing playing, then while a downloaded one plays.
+        PreviewData.setOffline(true, on: state)
+        await shot("player-offline-ready", 1.2)
+        await playChapter()
+        await shot("player-offline-not-downloaded", 1.2)
+        state.stopPlayback()
+        PreviewData.setOffline(false, on: state)
         await state.openReaderSection("s05", bookID: bookID)
         state.tab = .chapters
         PreviewData.showLoading("s05", on: state)

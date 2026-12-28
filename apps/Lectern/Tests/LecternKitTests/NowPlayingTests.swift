@@ -59,6 +59,24 @@ struct NowPlayingTests {
         state.player.showPreview(item: item, title: title, duration: 100, at: time, playing: true)
     }
 
+    /// Going on is off: at the chapter's end ▶ plays it again, and the page stops offering the next one.
+    @Test(arguments: ["the player", "the chapter's row"])
+    func playAfterAChaptersEndStartsItAgain(_ button: String) async throws {
+        let state = Self.state(remoteClient(try await Self.studio()))
+        defer { state.stopPlayback() }
+        state.setReaderContinues(false)
+        await state.playChapter(bookID: "b_off1", sectionID: "s01", title: "1")
+        try #require(await eventually { state.player.duration > 0 && state.player.isPlaying })
+        state.player.seek(to: state.player.duration)
+        #expect(await eventually { state.readerEnded == "b_off1/s01" && !state.player.isPlaying })
+        if button == "the player" { await state.togglePlayback() } else {
+            await state.toggleChapter(bookID: "b_off1", sectionID: "s01", title: "1")
+        }
+        #expect(state.player.isPlaying && state.player.currentTime < 5)
+        #expect(state.readerEnded == nil)
+        #expect(state.player.item == Self.chapter("s01"))
+    }
+
     // MARK: What is playing
 
     @Test func nothingLoadedIsNothingPlaying() {

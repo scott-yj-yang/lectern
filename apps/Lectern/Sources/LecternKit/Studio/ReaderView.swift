@@ -11,7 +11,7 @@ struct ReaderView: View {
 
     var body: some View {
         let place = state.readerPlace(bookID: book.id)
-        let look = ReaderLook(theme: place.theme ?? .matching(dark: appScheme == .dark), size: place.textSize)
+        let look = ReaderLook(place, appScheme: appScheme)
         let section = state.readerSection(of: book)
         let document = section.flatMap { state.readerDocument(bookID: book.id, sectionID: $0.id) }
         HStack(spacing: 0) {
@@ -111,6 +111,13 @@ struct ReaderView: View {
 struct ReaderLook: Equatable {
     var theme: ReaderTheme
     var size: Double
+
+    init(theme: ReaderTheme, size: Double) { (self.theme, self.size) = (theme, size) }
+
+    /// A book's look: its theme (else the app's, light or dark) and its text size, no larger than `largest`.
+    init(_ place: ReaderPlace, appScheme: ColorScheme, largest: Double = .infinity) {
+        self.init(theme: place.theme ?? .matching(dark: appScheme == .dark), size: min(place.textSize, largest))
+    }
 
     /// The text's measure (points) and the margin left of it where ▶ shows.
     static let measure: CGFloat = 680
@@ -276,7 +283,7 @@ private struct ReaderToolbar: View {
                 iconButton("chevron.left", help: "Previous section (⌘[)", disabled: neighbor(-1) == nil) { go(-1) }
                 iconButton("chevron.right", help: "Next section (⌘])", disabled: neighbor(1) == nil) { go(1) }
             }
-            if let document, PlaybackBarModel.offersPage(document, nowPlaying: state.nowPlaying) {
+            if let document, PlaybackBarModel.offersPage(document, nowPlaying: state.nowPlaying, isOffline: state.isOffline) {
                 // The button's words come before the rest of the title, which the page shows too.
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {

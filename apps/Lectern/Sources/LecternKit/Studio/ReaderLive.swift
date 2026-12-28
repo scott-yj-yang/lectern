@@ -25,6 +25,10 @@ extension AppState {
         guard document.isLive, let item = document.item else { return }
         let plan = LivePlan(segments: document.segments)
         guard let index = plan.index(of: ref) ?? plan.firstIndex(atOrAfter: ref.segment) else { return }
+        if isOffline, let other = pendingPlayback?.item ?? player.item, other != item {
+            alert = Self.notDownloaded   // it can't be read now: what plays goes on
+            return
+        }
         supersedePlayback()   // a click: whatever was still loading is dropped
         if follow { readerFollow.follow() }
         startedPlaying(item, marksReading: marksReading)

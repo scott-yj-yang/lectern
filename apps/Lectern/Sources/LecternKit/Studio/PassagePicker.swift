@@ -89,8 +89,7 @@ struct PassagePicker: View {
 
     /// The reader's look for this book (its theme; text no larger than 18 pt in a sheet).
     private var look: ReaderLook {
-        let place = state.readerPlace(bookID: book.id)
-        return ReaderLook(theme: place.theme ?? .matching(dark: appScheme == .dark), size: min(place.textSize, 18))
+        ReaderLook(state.readerPlace(bookID: book.id), appScheme: appScheme, largest: 18)
     }
 
     private var text: SectionText? { sectionID.flatMap { state.sectionText(bookID: book.id, sectionID: $0) } }

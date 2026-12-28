@@ -18,6 +18,11 @@ public struct NowPlaying: Equatable, Sendable {
     /// The section the previous / next buttons play (previous restarts the chapter when there is none, or well into it).
     public var previous: String?
     public var next: String?
+
+    public var isLive: Bool {
+        if case .live = kind { return true }
+        return false
+    }
 }
 
 /// A click whose audio isn't loaded yet.
@@ -62,6 +67,14 @@ extension AppState {
             }
         }
         return now
+    }
+
+    /// The chapter that "Next: …" names in the player, near the end of the one playing.
+    func nextNamed(_ now: NowPlaying) -> BookSection? {
+        guard !now.isLoading, let id = now.next else { return nil }
+        guard PlaybackBarModel.namesNext(continues: readerContinues, isNearEnd: player.isNearEnd, live: now.isLive ? live : nil)
+        else { return nil }
+        return book(id: now.bookID)?.sections.first { $0.id == id }
     }
 
     /// A take of any book.
@@ -140,7 +153,7 @@ extension AppState {
         if await retryLivePiece() { return }
         if await restartFinishedLive() { return }
         guard player.item != nil else { return }
-        player.togglePlay()
+        toggleLoadedPlayback()
     }
 
     /// A live chapter that played to its end has no piece left to resume: it starts again. False when that isn't the case.
@@ -179,6 +192,7 @@ extension AppState {
     /// Play / pause on what the player holds, over anything still loading.
     func toggleLoadedPlayback() {
         supersedePlayback()
+        if !player.isPlaying { readerEnded = nil }   // played again after its end: the page's "Next: …" goes
         player.togglePlay()
     }
 

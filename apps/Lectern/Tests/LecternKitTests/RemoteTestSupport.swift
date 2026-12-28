@@ -93,8 +93,11 @@ func perms(_ url: URL) throws -> Int? {
 func eventually(within seconds: Double = 5, isolation: isolated (any Actor)? = #isolation,
                 _ condition: () async -> Bool) async -> Bool {
     let deadline = ContinuousClock.now + .seconds(seconds)
-    while ContinuousClock.now < deadline {
+    var looks = 0
+    // At least 100 looks: other suites can hold the main actor for seconds, and a wait that never had its turn isn't over.
+    while ContinuousClock.now < deadline || looks < 100 {
         if await condition() { return true }
+        looks += 1
         try? await Task.sleep(for: .milliseconds(10))
     }
     return await condition()

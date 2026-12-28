@@ -19,7 +19,7 @@ extension AppState {
     /// Where something needs the Studio while offline.
     public static let needsStudio = "Needs the Studio"
     /// Offline, a chapter whose audio and timings aren't stored.
-    public static let notDownloaded = "This chapter isn't downloaded."
+    public nonisolated static let notDownloaded = "This chapter isn't downloaded."
     static let offlineLog = Logger(subsystem: "local.lectern.app", category: "offline")
 
     /// The Library and the Read page work from the store: a remote app with a store (or the demo, which sets this state

@@ -8,8 +8,9 @@ enum PlaybackScrub {
         return true
     }
 
-    static func time(x: CGFloat, width: CGFloat, duration: Double) -> Double {
-        guard width > 0 else { return 0 }
+    /// The time at a point on the track (nil until the length is known: nowhere to go).
+    static func time(x: CGFloat, width: CGFloat, duration: Double) -> Double? {
+        guard width > 0, duration > 0 else { return nil }
         return min(1, max(0, x / width)) * duration
     }
 
@@ -24,6 +25,12 @@ enum PlaybackScrub {
     static func trailing(time: Double, duration: Double, showsTotal: Bool) -> String {
         guard duration > 0 else { return "–:––" }
         return showsTotal ? Format.clock(duration) : "−" + Format.clock(max(0, duration - time))
+    }
+
+    /// The same as VoiceOver says it, beside "Time left" or "Length": without the minus.
+    static func spokenTrailing(time: Double, duration: Double, showsTotal: Bool) -> String {
+        guard duration > 0 else { return "Not known yet" }
+        return Format.clock(showsTotal ? duration : max(0, duration - time))
     }
 
     /// How far an arrow key or VoiceOver moves: a fiftieth of the audio, 5 to 30 s.
@@ -77,33 +84,29 @@ struct PlaybackScrubber: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                 .gesture(drag)
                 .disabled(!canSeek)
-            Button { showsTotal.toggle() } label: {
-                ScrubTime(clock: clock, showsTotal: showsTotal)
-                    .frame(minWidth: 40, minHeight: Self.height, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(showsTotal ? "The whole length: click for the time left" : "Time left: click for the whole length")
-            .accessibilityLabel(showsTotal ? "Length" : "Time left")
+            TrailingTimeButton(clock: clock, showsTotal: $showsTotal)
         }
         .font(.system(size: 11.5).monospacedDigit())
         .foregroundStyle(look.secondary)
+        // A drag that was cancelled has no end of its own.
+        .onChange(of: dragged == nil) { _, isOver in if isOver { state.player.release(at: nil) } }
+        .onDisappear { state.player.release(at: nil) }
     }
 
     private var duration: Double { ScrubClock(player: state.player, isLoaded: isLoaded, length: length).duration }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 0)
-            .updating($dragged) { value, time, _ in
-                time = PlaybackScrub.time(x: value.location.x, width: width, duration: duration)
-            }
+            .updating($dragged) { value, time, _ in time = self.time(at: value) }
             .onChanged { value in
-                guard PlaybackScrub.seeksWhileDragging(state.player.source) else { return }
-                state.player.seek(to: PlaybackScrub.time(x: value.location.x, width: width, duration: duration))
+                guard let time = time(at: value) else { return }
+                if PlaybackScrub.seeksWhileDragging(state.player.source) { state.player.drag(to: time) } else { state.player.hold() }
             }
-            .onEnded { value in
-                state.player.seek(to: PlaybackScrub.time(x: value.location.x, width: width, duration: duration))
-            }
+            .onEnded { state.player.release(at: time(at: $0)) }
+    }
+
+    private func time(at value: DragGesture.Value) -> Double? {
+        PlaybackScrub.time(x: value.location.x, width: width, duration: duration)
     }
 
     private func seek(by steps: Double) {
@@ -126,6 +129,44 @@ private struct ScrubTime: View {
                      ?? Format.clock(clock.time))
                     .fixedSize()
             }
+    }
+}
+
+/// The time on the right: a click changes what it tells. It reads the player's clock, so it is a view of its own.
+private struct TrailingTimeButton: View {
+    var clock: ScrubClock
+    @Binding var showsTotal: Bool
+
+    var body: some View {
+        Button { showsTotal.toggle() } label: { ScrubTime(clock: clock, showsTotal: showsTotal) }
+            .buttonStyle(TimeStyle())
+            .help(showsTotal ? "The whole length: click for the time left" : "Time left: click for the whole length")
+            .accessibilityLabel(showsTotal ? "Length" : "Time left")
+            .accessibilityValue(PlaybackScrub.spokenTrailing(time: clock.time, duration: clock.duration, showsTotal: showsTotal))
+    }
+
+    /// Bare text at rest, in line with the time on the left; a tint reaches round it under the pointer.
+    private struct TimeStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View { TimeBody(configuration: configuration) }
+    }
+
+    private struct TimeBody: View {
+        var configuration: ButtonStyleConfiguration
+        @State private var hovering = false
+        @Environment(\.controlPose) private var pose
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+            let tint = configuration.isPressed || pose.pressed ? 0.18 : hovering || pose.hovered ? 0.09 : 0
+            configuration.label
+                .frame(minWidth: 40, minHeight: PlaybackScrubber.height, alignment: .leading)
+                .padding(.horizontal, 6)
+                .background { shape.fill(.primary.opacity(tint)) }
+                .contentShape([.interaction, .focusEffect], shape)
+                .overlay { if pose.focused { FocusRing(shape: shape) } }
+                .onHover { hovering = $0 }
+                .padding(.horizontal, -6)
+        }
     }
 }
 

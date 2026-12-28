@@ -1,138 +1,5 @@
 import SwiftUI
 
-/// What the player under every page shows, and what fits in it.
-enum PlaybackBarModel {
-    enum Content: Equatable {
-        case hidden
-        /// The Read page's chapter, before anything plays. `note`: what stands where the scrubber would.
-        case ready(sectionID: String, canPlay: Bool, note: String?)
-        case playing(NowPlaying)
-    }
-
-    static let notRendered = "Read live by Drama 3: not rendered yet"
-    static let nothingToRead = "Nothing to read in this section"
-
-    /// What plays (or loads) shows on every page; with nothing playing, the Read page's own chapter. `sectionID` and
-    /// `problem`: the page's chapter while its `document` isn't here yet, and why its reading can't be had.
-    static func content(nowPlaying: NowPlaying?, page: StudioPage, tab: StudioTab, document: ReaderDocument?,
-                        sectionID: String? = nil, problem: String? = nil) -> Content {
-        if let nowPlaying { return .playing(nowPlaying) }
-        guard page == .book, tab == .read, let section = document?.sectionID ?? sectionID else { return .hidden }
-        guard let document else { return .ready(sectionID: section, canPlay: false, note: problem) }
-        guard document.isPlayable else { return .ready(sectionID: section, canPlay: false, note: problem ?? nothingToRead) }
-        return .ready(sectionID: section, canPlay: true, note: document.isLive ? notRendered : nil)
-    }
-
-    /// The Read page offers its own chapter (*Play this chapter*): the bar is taken by another one, or by a take.
-    static func offersPage(_ document: ReaderDocument?, nowPlaying: NowPlaying?) -> Bool {
-        guard let document, document.isPlayable, let nowPlaying else { return false }
-        switch nowPlaying.kind {
-        case .chapter(let sectionID), .live(let sectionID):
-            return nowPlaying.bookID != document.bookID || sectionID != document.sectionID
-        case .take:
-            return true
-        }
-    }
-
-    /// The controls that show at a width. The narrowest the window allows is 700 pt.
-    struct Parts: Equatable {
-        var subtitle: Bool
-        var cover: Bool
-        /// Back and ahead 15 s, or a sentence.
-        var skips: Bool
-        /// The A/B switch names its takes.
-        var takeNames: Bool
-        /// The width of the title's column, and the least of the one across from it.
-        var side: CGFloat
-    }
-
-    static func parts(width: CGFloat) -> Parts {
-        Parts(subtitle: width >= 760, cover: width >= 720, skips: width >= 680, takeNames: width >= 960,
-              side: min(280, max(180, 180 + (width - 760) / 4)))
-    }
-
-    /// "Next: …" stands in the subtitle: in a file's last 20 s, and during the last piece of a chapter read live.
-    static func namesNext(continues: Bool, time: Double, duration: Double, live: LiveSession?) -> Bool {
-        guard continues else { return false }
-        if let live { return live.isLast(live.current) }
-        return duration > 0 && duration - time < 20
-    }
-
-    /// What the voice is doing while a chapter is read live.
-    struct LiveLine: Equatable {
-        enum State { case reading, waiting, failed }
-        var text: String
-        /// Without the note on rendering, where that doesn't fit.
-        var brief: String
-        var state: State
-
-        init(_ brief: String, note: String = "", state: State) {
-            text = brief + note
-            self.brief = brief
-            self.state = state
-        }
-    }
-
-    /// `session` nil: asked for, not begun yet.
-    static func liveLine(session: LiveSession?, isPlaying: Bool, isStarved: Bool, isOffline: Bool, voiceName: String,
-                         status: StudioStatus?) -> LiveLine {
-        if let failure = session?.failure {   // offline a retry can't help
-            return LiveLine(isOffline ? failure : "\(failure) Press ▶ to try again.", state: .failed)
-        }
-        if session == nil || (isPlaying && (isStarved || session?.isWaiting == true)) {
-            let waiting = LiveStatus.waiting(drama3Loaded: LiveStatus.drama3Loaded(status), llmLoaded: status?.llm.loaded ?? false)
-            return LiveLine(waiting, note: renderNote(status), state: .waiting)
-        }
-        return LiveLine("Read live · \(voiceName)", note: renderNote(status), state: .reading)
-    }
-
-    /// What the play button shows. Read live, a piece that couldn't be read leaves the player waiting for it: once
-    /// nothing sounds any more, the button offers to try again.
-    static func playButton(isLoading: Bool, isPlaying: Bool, isStarved: Bool, live: LiveSession?) -> PlayButton.State {
-        if isLoading { return .loading }
-        if isStarved, live?.failure != nil { return .paused }
-        return isPlaying ? .playing : .paused
-    }
-
-    /// " · Rendering pauses while you listen." while a render is under way.
-    static func renderNote(_ status: StudioStatus?) -> String {
-        LiveStatus.renderActive(status) ? " · " + LiveStatus.renderPauses : ""
-    }
-}
-
-/// The player's colours: the bar's own, the Read page's theme, or plain ones elsewhere (the menu bar panel).
-struct PlaybackLook {
-    /// The quieter text is this much of the ink, which keeps it at 4.5:1 or more on every theme (`PlaybackBarTests`).
-    static let secondaryOpacity = 0.78
-
-    var ink = Color.primary
-    /// Symbols on the ink: the play button's, the time in the scrubber's bubble.
-    var cutout = Color(nsColor: .windowBackgroundColor)
-    var accent = Tint.blue
-    var hairline = Color(nsColor: .separatorColor)
-    /// The bar's fill; it also keeps a waveform from showing through the track.
-    var background = AnyShapeStyle(Color(nsColor: .windowBackgroundColor))
-
-    var secondary: Color { ink.opacity(Self.secondaryOpacity) }
-
-    init() {}
-
-    /// On `.bar`. The label colour's own black and white: over a material the system fades it, `.primary` and
-    /// `labelColor` alike (to 70% black in light, which left the quiet text at 4.67:1).
-    init(barInDark dark: Bool) {
-        ink = dark ? .white.opacity(0.9) : .black.opacity(0.85)
-        background = AnyShapeStyle(.bar)
-    }
-
-    init(_ reader: ReaderLook) {
-        ink = reader.ink
-        cutout = reader.chrome
-        accent = reader.accent
-        hairline = reader.hairline
-        background = AnyShapeStyle(reader.chrome)
-    }
-}
-
 /// The one player, under every page of the Studio: what is playing on the left (a click goes there), the transport over
 /// the scrubber in the middle, speed, A/B or the live voice, and ✕ on the right. On the Read page, before anything
 /// plays, it offers the page's chapter. Nothing here reads the player's clock but the smallest views.
@@ -150,7 +17,8 @@ package struct PlaybackBar: View {
     package var body: some View {
         let page = readPage
         let content = PlaybackBarModel.content(nowPlaying: state.nowPlaying, page: state.page, tab: state.tab,
-                                               document: page?.document, sectionID: page?.section.id, problem: page?.problem)
+                                               document: page?.document, sectionID: page?.section.id, problem: page?.problem,
+                                               isOffline: state.isOffline)
         let shows = content != .hidden
         // The page above gets its height at once, so it is laid out once; only the bar slides, over its last lines.
         Color.clear
@@ -175,40 +43,41 @@ package struct PlaybackBar: View {
     private var readPage: ReadPage? {
         guard state.page == .book, state.tab == .read, let book = state.selectedBook,
               let section = state.readerSection(of: book) else { return nil }
-        let place = state.readerPlace(bookID: book.id)
         return ReadPage(book: book, section: section, document: state.readerDocument(bookID: book.id, sectionID: section.id),
                         problem: state.readingProblems[AppState.readingKey(book.id, section.id)],
-                        look: ReaderLook(theme: place.theme ?? .matching(dark: appScheme == .dark), size: place.textSize))
+                        look: ReaderLook(state.readerPlace(bookID: book.id), appScheme: appScheme))
     }
 
+    /// One title column, transport, line and set of controls whatever plays, or before anything does: the button that
+    /// starts a chapter is the one that then cancels and pauses it, and keeps the keyboard's and VoiceOver's focus.
     private func bar(_ content: PlaybackBarModel.Content, page: ReadPage?) -> some View {
         let look = page.map { PlaybackLook($0.look) } ?? PlaybackLook(barInDark: appScheme == .dark)
+        let now: NowPlaying? = if case .playing(let now) = content { now } else { nil }
+        let offered: ReaderDocument? = if case .ready(_, canPlay: true, _) = content { page?.document } else { nil }
+        let isLive = now?.isLive ?? (page?.document?.isLive == true)
         return GeometryReader { geo in
             let parts = PlaybackBarModel.parts(width: geo.size.width)
             HStack(spacing: 20) {
-                switch content {
-                case .hidden:
-                    EmptyView()
-                case .playing(let now):
-                    PlayingTitle(now: now, look: look, parts: parts)
-                        .frame(width: parts.side, alignment: .leading)
-                    middle(parts) {
-                        PlayingTransport(now: now, look: look, showsSkips: parts.skips)
-                    } line: {
-                        if case .live = now.kind {
-                            LiveProgress(look: look)
-                        } else {
-                            PlaybackScrubber(look: look, isLoaded: !now.isLoading, canSeek: now.canSeek, length: length(now),
-                                             showsTotal: $showsTotal)
-                                .id(now.kind)   // a drag ends with the audio it was in
-                        }
+                Group {
+                    if let now {
+                        PlayingTitle(now: now, look: look, parts: parts)
+                    } else if let page {
+                        PlaybackTitle(book: page.book.title, cover: state.covers[page.book.id], title: page.section.shortTitle,
+                                      subtitle: page.book.title, look: look, parts: parts)
+                            .accessibilityElement(children: .combine)
                     }
-                    PlayingControls(now: now, namesTakes: parts.takeNames)
-                        .fixedSize()
-                        .frame(minWidth: parts.side, alignment: .trailing)
-                case .ready(_, let canPlay, let note):
-                    if let page { ready(page, canPlay: canPlay, note: note, look: look, parts: parts) }
                 }
+                .frame(width: parts.side, alignment: .leading)
+                VStack(spacing: -4) {
+                    PlaybackTransport(now: now, offered: offered, isLive: isLive, showsSkips: parts.skips, look: look)
+                    line(content, page: page, look: look).frame(height: PlaybackScrubber.height)
+                }
+                .padding(.top, 8)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
+                PlaybackControls(now: now, liveBookID: isLive ? now?.bookID ?? offered?.bookID : nil, namesTakes: parts.takeNames)
+                    .fixedSize()
+                    .frame(minWidth: parts.side, alignment: .trailing)
             }
             .padding(.horizontal, 16)
             .frame(width: geo.size.width, height: Self.height)
@@ -222,44 +91,29 @@ package struct PlaybackBar: View {
         .accessibilityLabel("Player")
     }
 
-    /// The transport over the scrubber (or the line that stands for it).
-    private func middle(_ parts: PlaybackBarModel.Parts, @ViewBuilder transport: () -> some View,
-                        @ViewBuilder line: () -> some View) -> some View {
-        VStack(spacing: -4) {
-            transport()
-            line().frame(height: PlaybackScrubber.height)
+    /// Under the transport: the scrubber, or the words that stand for it.
+    @ViewBuilder
+    private func line(_ content: PlaybackBarModel.Content, page: ReadPage?, look: PlaybackLook) -> some View {
+        switch content {
+        case .playing(let now) where now.isLive:
+            LiveProgress(look: look)
+        case .ready(_, let canPlay, let note?):
+            PlaybackNote(line: .init(note, note: canPlay ? PlaybackBarModel.renderNote(state.status) : "", state: .reading), look: look)
+        default:
+            let track = track(content, page: page)
+            PlaybackScrubber(look: look, isLoaded: track.isLoaded, canSeek: track.canSeek, length: track.length, showsTotal: $showsTotal)
+                .id(track.audio)   // a drag ends with the audio it was in
         }
-        .padding(.top, 8)
-        .frame(maxWidth: 640)
-        .frame(maxWidth: .infinity)
     }
 
-    @ViewBuilder
-    private func ready(_ page: ReadPage, canPlay: Bool, note: String?, look: PlaybackLook, parts: PlaybackBarModel.Parts) -> some View {
-        PlaybackTitle(book: page.book.title, cover: state.covers[page.book.id], title: page.section.shortTitle,
-                      subtitle: page.book.title, look: look, parts: parts)
-            .accessibilityElement(children: .combine)
-            .frame(width: parts.side, alignment: .leading)
-        let isLive = page.document?.isLive == true
-        middle(parts) {
-            TransportRow(isLive: isLive, showsSkips: parts.skips) {
-                ReadyPlayButton(document: page.document, canPlay: canPlay, look: look)
-            }
-        } line: {
-            if let note {
-                PlaybackNote(line: .init(note, note: isLive && canPlay ? PlaybackBarModel.renderNote(state.status) : "", state: .reading),
-                             look: look)
-            } else {
-                PlaybackScrubber(look: look, isLoaded: false, canSeek: false, length: page.document?.audio?.durationS ?? 0,
-                                 showsTotal: $showsTotal)
-            }
+    /// What the scrubber stands for.
+    private func track(_ content: PlaybackBarModel.Content,
+                       page: ReadPage?) -> (audio: NowPlaying.Kind?, isLoaded: Bool, canSeek: Bool, length: Double) {
+        switch content {
+        case .playing(let now): (now.kind, !now.isLoading, now.canSeek, length(now))
+        case .ready(let sectionID, _, _): (.chapter(sectionID: sectionID), false, false, page?.document?.audio?.durationS ?? 0)
+        case .hidden: (nil, false, false, 0)
         }
-        HStack(spacing: 8) {
-            SpeedMenu()
-            if isLive { VoiceMenu(bookID: page.book.id) }
-        }
-        .fixedSize()
-        .frame(minWidth: parts.side, alignment: .trailing)
     }
 
     /// The length to show until the player knows its own.
@@ -304,7 +158,8 @@ private struct PlaybackTitle: View {
     }
 }
 
-/// The title of what is playing: a click goes to it.
+/// The title of what is playing: a click goes to it. Near the end "Next: …" is its subtitle (or stands in the title's
+/// place, when the subtitle doesn't fit).
 private struct PlayingTitle: View {
     @Environment(AppState.self) private var state
     var now: NowPlaying
@@ -312,11 +167,16 @@ private struct PlayingTitle: View {
     var parts: PlaybackBarModel.Parts
 
     var body: some View {
+        let next = state.nextNamed(now)   // it changes near the end only, not with the position
+        let hint = next.map { "Next: \($0.shortTitle)" }
         Button { Task { await state.returnToPlaying() } } label: {
-            NextTitle(now: now, look: look, parts: parts)
+            PlaybackTitle(book: state.book(id: now.bookID)?.title ?? now.title, cover: now.bookID.flatMap { state.covers[$0] },
+                          title: parts.subtitle ? now.title : hint ?? now.title, subtitle: hint ?? now.subtitle,
+                          look: look, parts: parts)
         }
         .buttonStyle(TitleActionStyle(minHeight: 54))
-        .help("Go to what's playing")
+        .help(next.map { "Go to what's playing. At the end of this chapter the voice goes on into \($0.displayTitle) (Read page, ⋯ › Continue to Next Chapter)" }
+              ?? "Go to what's playing")
     }
 }
 
@@ -347,57 +207,37 @@ struct TitleActionStyle: ButtonStyle {
     }
 }
 
-/// The playing title, with "Next: …" for its subtitle near the end (in the title's place when the subtitle doesn't
-/// fit). It reads the player's clock, so it is a view of its own.
-private struct NextTitle: View {
-    @Environment(AppState.self) private var state
-    var now: NowPlaying
-    var look: PlaybackLook
-    var parts: PlaybackBarModel.Parts
-
-    var body: some View {
-        let next = next.map { "Next: \($0)" }
-        PlaybackTitle(book: state.book(id: now.bookID)?.title ?? now.title, cover: now.bookID.flatMap { state.covers[$0] },
-                      title: parts.subtitle ? now.title : next ?? now.title, subtitle: next ?? now.subtitle,
-                      look: look, parts: parts)
-    }
-
-    private var next: String? {
-        guard !now.isLoading, let id = now.next else { return nil }
-        let isLive = if case .live = now.kind { true } else { false }
-        guard PlaybackBarModel.namesNext(continues: state.readerContinues, time: state.player.currentTime,
-                                         duration: state.player.duration, live: isLive ? state.live : nil) else { return nil }
-        return state.book(id: now.bookID)?.sections.first { $0.id == id }?.shortTitle
-    }
-}
-
 // MARK: - Transport
 
-/// Previous chapter, back, the play button, ahead, next chapter. Without actions (nothing plays) they are off.
-private struct TransportRow<Play: View>: View {
+/// Previous chapter, back, the play button, ahead, next chapter. Before anything plays only the play button is on.
+private struct PlaybackTransport: View {
     @Environment(AppState.self) private var state
+    var now: NowPlaying?
+    /// The Read page's chapter, when nothing plays and it can.
+    var offered: ReaderDocument?
     var isLive: Bool
     var showsSkips: Bool
-    var canSkip = false
-    var hasPrevious = false
-    var hasNext = false
-    /// The next chapter's title.
-    var next: String?
-    @ViewBuilder var play: Play
+    var look: PlaybackLook
 
     var body: some View {
+        let isLoaded = now?.isLoading == false
+        let isTake = if case .take? = now?.kind { true } else { false }
+        let next = now?.next.flatMap { id in state.book(id: now?.bookID)?.sections.first { $0.id == id }?.shortTitle }
         HStack(spacing: 8) {
-            button("Previous chapter", "backward.end.fill", size: 32, enabled: hasPrevious) { await state.playNeighbor(-1) }
+            // With none before it, or well into it, previous starts the chapter again.
+            button("Previous chapter", "backward.end.fill", size: 32, enabled: !isTake && (now?.previous != nil || isLoaded)) {
+                await state.playNeighbor(-1)
+            }
             if showsSkips {
                 button(isLive ? "Previous sentence" : "Back 15 seconds", isLive ? "backward.frame.fill" : "gobackward.15",
-                       size: isLive ? 32 : 36, enabled: canSkip) { state.skip(by: -15) }
+                       size: isLive ? 32 : 36, enabled: isLoaded) { state.skip(by: -15) }
             }
-            play
+            PlaybackPlayButton(now: now, offered: offered, look: look)
             if showsSkips {
                 button(isLive ? "Next sentence" : "Ahead 15 seconds", isLive ? "forward.frame.fill" : "goforward.15",
-                       size: isLive ? 32 : 36, enabled: canSkip) { state.skip(by: 15) }
+                       size: isLive ? 32 : 36, enabled: isLoaded) { state.skip(by: 15) }
             }
-            button("Next chapter", "forward.end.fill", size: 32, help: next.map { "Next chapter: \($0)" }, enabled: hasNext) {
+            button("Next chapter", "forward.end.fill", size: 32, help: next.map { "Next chapter: \($0)" }, enabled: now?.next != nil) {
                 await state.playNeighbor(1)
             }
         }
@@ -412,54 +252,30 @@ private struct TransportRow<Play: View>: View {
     }
 }
 
-private struct PlayingTransport: View {
+/// Plays and pauses what is loaded, and cancels what is loading; with nothing playing, starts the Read page's chapter
+/// from the paragraph being read.
+struct PlaybackPlayButton: View {
     @Environment(AppState.self) private var state
-    var now: NowPlaying
+    var now: NowPlaying?
+    var offered: ReaderDocument?
     var look: PlaybackLook
-    var showsSkips: Bool
 
     var body: some View {
-        let isTake = if case .take = now.kind { true } else { false }
-        let isLive = if case .live = now.kind { true } else { false }
-        TransportRow(isLive: isLive, showsSkips: showsSkips, canSkip: !now.isLoading,
-                     // With none before it, or well into it, previous starts the chapter again.
-                     hasPrevious: !isTake && (now.previous != nil || !now.isLoading), hasNext: now.next != nil,
-                     next: now.next.flatMap { id in state.book(id: now.bookID)?.sections.first { $0.id == id }?.shortTitle }) {
-            PlayingPlayButton(isLoading: now.isLoading, look: look)
+        PlayButton(state: shown, look: look, help: help) {
+            if now != nil { await state.togglePlayback() } else if let offered { await state.playPage(offered) }
         }
-    }
-}
-
-/// Play and pause of what is loaded; while it loads, a spinner that a click cancels.
-struct PlayingPlayButton: View {
-    @Environment(AppState.self) private var state
-    var isLoading: Bool
-    var look: PlaybackLook
-    var size: CGFloat = 40
-
-    var body: some View {
-        PlayButton(state: PlaybackBarModel.playButton(isLoading: isLoading, isPlaying: state.player.isPlaying,
-                                                      isStarved: state.player.isStarved, live: state.live), look: look, size: size) {
-            await state.togglePlayback()
-        }
-    }
-}
-
-/// Plays the Read page's chapter from the paragraph being read.
-private struct ReadyPlayButton: View {
-    @Environment(AppState.self) private var state
-    var document: ReaderDocument?
-    var canPlay: Bool
-    var look: PlaybackLook
-
-    var body: some View {
-        PlayButton(state: .paused, look: look, help: help) { if let document { await state.playPage(document) } }
-            .disabled(!canPlay)
+        .disabled(now == nil && offered == nil)
     }
 
-    private var help: String {
-        guard canPlay else { return document == nil ? "Play" : PlaybackBarModel.nothingToRead }
-        return document?.isLive == true ? "Read aloud from the paragraph you are reading" : "Play from the paragraph you are reading"
+    private var shown: PlayButton.State {
+        guard let now else { return .paused }
+        return PlaybackBarModel.playButton(isLoading: now.isLoading, isPlaying: state.player.isPlaying,
+                                           isStarved: state.player.isStarved, live: state.live)
+    }
+
+    private var help: String? {
+        guard now == nil, let offered else { return nil }
+        return offered.isLive ? "Read aloud from the paragraph you are reading" : "Play from the paragraph you are reading"
     }
 }
 
@@ -478,11 +294,11 @@ struct PlayButton: View {
             Label {
                 Text(title)
             } icon: {
-                switch state {
-                case .loading: LoadingArc(color: look.cutout)
-                case .playing: Image(systemName: "pause.fill")
-                case .paused: Image(systemName: "play.fill").offset(x: size / 32)   // a triangle looks centred a little right
-                }
+                // One image whatever it shows: accessibility makes the button of it, and a new one would lose VoiceOver's place.
+                Image(systemName: state == .paused ? "play.fill" : "pause.fill")
+                    .foregroundStyle(state == .loading ? .clear : look.cutout)
+                    .offset(x: state == .paused ? size / 32 : 0)   // a triangle looks centred a little right
+                    .overlay { if state == .loading { LoadingArc(color: look.cutout) } }
             }
         }
         .buttonStyle(PlayActionStyle(size: size, cutout: look.cutout))
@@ -498,17 +314,26 @@ struct PlayButton: View {
     }
 }
 
-/// A spinner in the bar's own colours (the system's draws grey on the ink, and dark on the Read page's Night theme).
+/// A spinner in the bar's own colours (the system's draws grey on the ink, and dark on the Read page's Night theme);
+/// under Reduce Motion a still hourglass.
 struct LoadingArc: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlPose) private var pose
     var color: Color
     var size: CGFloat = 16
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-            Circle()
-                .trim(from: 0, to: 0.72)
-                .stroke(color, style: StrokeStyle(lineWidth: size * 0.15, lineCap: .round))
-                .rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) * 400))
+        Group {
+            if reduceMotion || pose.still {
+                Image(systemName: "hourglass").font(.system(size: size, weight: .semibold)).foregroundStyle(color)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                    Circle()
+                        .trim(from: 0, to: 0.72)
+                        .stroke(color, style: StrokeStyle(lineWidth: size * 0.15, lineCap: .round))
+                        .rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) * 400))
+                }
+            }
         }
         .frame(width: size, height: size)
     }

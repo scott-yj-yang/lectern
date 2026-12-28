@@ -17,6 +17,15 @@ extension PreviewData {
                                                 autoplay: true, marksReading: false)
     }
 
+    /// `state` as another Mac working offline (or back at the Studio), with chapter 3 downloaded and chapter 7 not.
+    @MainActor
+    package static func setOffline(_ offline: Bool, on state: AppState) {
+        state.status?.caller = offline ? .remote : .local
+        state.workOffline = offline
+        state.chapterDownloads = offline ? ["\(bookID)/s05": .downloaded(bytes: 12_100_000)] : [:]
+        state.readingProblems = offline ? ["\(bookID)/s09": AppState.notDownloaded] : [:]
+    }
+
     /// Every state of the bar, at the widths where what fits changes.
     @MainActor
     package static func playerSamples() async -> [PlayerSample] {
@@ -48,6 +57,7 @@ extension PreviewData {
         await add("Focused", [1000], pose: ControlPose(focused: true)) { await chapter($0) }
         await add("Near the end", [1000, 700]) { await chapter($0, at: 715) }
         await add("Loading", [1000]) { showLoading("s05", on: $0) }
+        await add("Loading, Reduce Motion", [1000], pose: ControlPose(still: true)) { showLoading("s05", on: $0) }
         func take(_ state: AppState) {
             if let take = state.selectedTake { state.player.showPreview(take: take, at: 33, playing: true) }
         }
@@ -63,6 +73,14 @@ extension PreviewData {
             await live(state)
             state.player.beginLive(item: .live(bookID: bookID, sectionID: "s09"), title: "")   // no piece to play
             state.live?.failure = "The voice didn't answer in time. The service may be busy with a paper."
+        }
+        for offline in [false, true] {   // on the Read page, nothing playing
+            await add(offline ? "Ready, not downloaded" : "Ready, read live", [1000, 700]) { state in
+                setOffline(offline, on: state)
+                state.page = .book
+                state.tab = .read
+                await state.openReaderSection("s09", bookID: bookID)
+            }
         }
         await add("Long titles", [1000, 700]) { state in
             retitle(state, book: "A Thousand-Mile Walk to the Gulf, with Notes on the Flora of Florida and Cuba",

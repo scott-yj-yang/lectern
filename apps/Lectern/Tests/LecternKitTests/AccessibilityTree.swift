@@ -1,0 +1,65 @@
+import AppKit
+import SwiftUI
+
+/// A view in a window nobody sees, with the accessibility elements SwiftUI makes of it: what VoiceOver finds there. An
+/// element lives as long as the view behind it, so the same element before and after a change is the same control: a
+/// focused one keeps the focus.
+@MainActor
+final class AccessibilityTree {
+    private let window: NSWindow
+    private let host: NSView
+
+    init(_ view: some View, width: CGFloat = 1000, height: CGFloat = 200) {
+        // SwiftUI builds the elements once something asks for them as VoiceOver does.
+        let app = NSApplication.shared
+        let ask = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        if app.responds(to: ask) { _ = app.perform(ask, with: NSNumber(value: true), with: "AXEnhancedUserInterface") }
+        host = NSHostingView(rootView: view.frame(width: width))
+        window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: width, height: height), styleMask: [.titled],
+                          backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+    }
+
+    /// The first element with one of these labels (a menu's is its title).
+    func element(_ labels: String...) -> NSObject? {
+        host.layoutSubtreeIfNeeded()
+        return all(under: host).first { labels.contains(Self.label($0)) }
+    }
+
+    /// The element once it is there: a change of state reaches the view a moment later.
+    func find(_ labels: String...) async -> NSObject? {
+        var found: NSObject?
+        _ = await eventually { [self] in
+            host.layoutSubtreeIfNeeded()
+            found = all(under: host).first { labels.contains(Self.label($0)) }
+            return found != nil
+        }
+        return found
+    }
+
+    static func label(_ element: NSObject) -> String {
+        [text(element, "accessibilityLabel"), text(element, "accessibilityTitle")].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    }
+
+    static func value(_ element: NSObject) -> String? {
+        text(element, "accessibilityValue") ?? text(element, "accessibilityValueDescription")
+    }
+
+    /// Its tooltip, which VoiceOver reads as a hint.
+    static func help(_ element: NSObject) -> String? { text(element, "accessibilityHelp") }
+
+    private static func text(_ element: NSObject, _ name: String) -> String? {
+        let selector = NSSelectorFromString(name)
+        guard element.responds(to: selector), let value = element.perform(selector)?.takeUnretainedValue() else { return nil }
+        return (value as? NSAttributedString)?.string ?? value as? String
+    }
+
+    private func all(under element: NSObject) -> [NSObject] {
+        let selector = NSSelectorFromString("accessibilityChildren")
+        guard element.responds(to: selector),
+              let children = element.perform(selector)?.takeUnretainedValue() as? [NSObject] else { return [] }
+        return children.flatMap { [$0] + all(under: $0) }
+    }
+}

@@ -319,9 +319,22 @@ extension AppState {
         return player.item == new.item ? time : nil
     }
 
+    /// Whether a click can play it now.
+    func canPlay(_ document: ReaderDocument) -> Bool { PlaybackBarModel.canPlay(document, isOffline: isOffline) }
+
+    /// Why a chapter's page has nothing to play, when that is known.
+    func readingProblem(_ document: ReaderDocument) -> String? {
+        guard !canPlay(document) else { return nil }
+        return readingProblems[Self.readingKey(document.bookID, document.sectionID)] ?? (document.isPlayable ? Self.notDownloaded : nil)
+    }
+
     /// Plays the chapter on the Read page from the paragraph you are reading: the player's button while nothing plays, and
     /// the page's own *Play this chapter* while something else does.
     func playPage(_ document: ReaderDocument) async {
+        guard canPlay(document) else {   // gone offline since the button was drawn: what plays goes on
+            if isOffline { alert = Self.notDownloaded }
+            return
+        }
         let paragraph = readerMemory.paragraph(bookID: document.bookID)
         if document.isLive {
             await playLive(document, from: document.liveStart(fromParagraph: paragraph))

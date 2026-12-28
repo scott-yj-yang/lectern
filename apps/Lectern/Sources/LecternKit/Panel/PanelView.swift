@@ -63,7 +63,7 @@ struct NowPlayingRow: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(now.title).font(.system(size: 13, weight: .semibold))
                             if !now.subtitle.isEmpty {
-                                Text(now.subtitle).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                                Text(now.subtitle).font(.system(size: 11.5)).foregroundStyle(Self.look.secondary)
                             }
                         }
                         .lineLimit(1)
@@ -71,7 +71,7 @@ struct NowPlayingRow: View {
                 }
                 .buttonStyle(TitleActionStyle(minHeight: 36))
                 .help("Go to what's playing")
-                PlayingPlayButton(isLoading: now.isLoading, look: Self.look, size: 32)
+                PlaybackPlayButton(now: now, look: Self.look)
                 Button("Next chapter", systemImage: "forward.end.fill") { Task { await state.playNeighbor(1) } }
                     .buttonStyle(IconActionStyle(size: 32))
                     .disabled(now.next == nil)

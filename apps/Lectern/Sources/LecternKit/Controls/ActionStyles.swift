@@ -8,13 +8,16 @@ package struct ControlPose: Sendable, Equatable {
     package var hovered: Bool
     package var pressed: Bool
     package var focused: Bool
+    /// As under Reduce Motion, which the gallery can't turn on.
+    package var still: Bool
     /// In a `ChoiceBar`, the index of the item that is hovered or pressed.
     package var segment: Int?
 
-    package init(hovered: Bool = false, pressed: Bool = false, focused: Bool = false, segment: Int? = nil) {
+    package init(hovered: Bool = false, pressed: Bool = false, focused: Bool = false, still: Bool = false, segment: Int? = nil) {
         self.hovered = hovered
         self.pressed = pressed
         self.focused = focused
+        self.still = still
         self.segment = segment
     }
 }

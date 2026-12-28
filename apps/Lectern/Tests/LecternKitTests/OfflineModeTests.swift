@@ -131,6 +131,28 @@ import Testing
         #expect(await server.requests.filter { $0.url?.path.hasSuffix("/live") == true }.isEmpty)
     }
 
+    /// A downloaded chapter plays on when you ask for one that isn't downloaded: from the page's own button, or by a
+    /// click on one of its sentences.
+    @Test(arguments: ["Play this chapter", "a sentence"])
+    func offlineAChapterThatCannotPlayLeavesTheOnePlaying(_ how: String) async throws {
+        let (s, store) = try offlineAppState(); s.setWorkOffline(true)
+        defer { s.stopPlayback() }
+        try store.write(try m4a(seconds: 10, amplitude: 0), "chapters/s01.m4a", bookID: "b_off1")
+        try store.write(Data(#"{"id":"s02","title":"s02","paragraphs":[{"id":"s02.p001","kind":"text","text":"One. Two."}]}"#.utf8),
+                        "sections/s02.json", bookID: "b_off1")
+        await s.playChapter(bookID: "b_off1", sectionID: "s01", title: "1")
+        let playing = AudioPlayer.Item.chapter(bookID: "b_off1", sectionID: "s01")
+        #expect(s.player.item == playing && s.player.isPlaying)
+        await s.openReaderSection("s02", bookID: "b_off1")
+        let page = try #require(s.readerDocument(bookID: "b_off1", sectionID: "s02"))
+        #expect(page.isLive && page.isPlayable && !s.canPlay(page))
+        if how == "a sentence" { await s.playReader(page, segment: 0, target: nil) } else { await s.playPage(page) }
+        #expect(s.player.item == playing && s.player.isPlaying)
+        #expect(s.player.source == .file(store.chapterAudio(bookID: "b_off1", sectionID: "s01")!))
+        #expect(s.live == nil && s.nowPlaying?.isLoading == false)
+        #expect(s.alert == "This chapter isn't downloaded.")
+    }
+
     @Test func workOfflineIsOfflineWhileTheStudioAnswers() throws {
         let (s, _) = try offlineAppState()
         s.connection = .live

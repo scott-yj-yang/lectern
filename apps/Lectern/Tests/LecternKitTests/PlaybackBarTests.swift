@@ -28,67 +28,92 @@ struct PlaybackBarTests {
         ReaderDocument(bookID: bookID, text: SectionText(id: "s20", title: "", paragraphs: []), title: "")
     }
 
+    private static func content(nowPlaying: NowPlaying?, page: StudioPage, tab: StudioTab, document: ReaderDocument?,
+                                sectionID: String? = nil, problem: String? = nil, isOffline: Bool = false) -> PlaybackBarModel.Content {
+        PlaybackBarModel.content(nowPlaying: nowPlaying, page: page, tab: tab, document: document, sectionID: sectionID,
+                                 problem: problem, isOffline: isOffline)
+    }
+
+    private static func offersPage(_ document: ReaderDocument?, nowPlaying: NowPlaying?, isOffline: Bool = false) -> Bool {
+        PlaybackBarModel.offersPage(document, nowPlaying: nowPlaying, isOffline: isOffline)
+    }
+
     // MARK: What the bar shows
 
     @Test(arguments: [StudioPage.home, .rendering, .library, .book], StudioTab.allCases)
     func whatPlaysShowsOnEveryPage(_ page: StudioPage, _ tab: StudioTab) {
         for now in [Self.now(), Self.now(.take(id: "t_4")), Self.now(.live(sectionID: "s09")), Self.now(isLoading: true)] {
-            #expect(PlaybackBarModel.content(nowPlaying: now, page: page, tab: tab, document: nil) == .playing(now))
+            #expect(Self.content(nowPlaying: now, page: page, tab: tab, document: nil) == .playing(now))
         }
     }
 
     /// Another book plays while the Read page shows a chapter: the bar is the playing one's.
     @Test func onTheReadPageTheBarShowsWhatPlaysNotThePagesChapter() {
         let other = Self.now(.chapter(sectionID: "s02"), bookID: "b_other")
-        #expect(PlaybackBarModel.content(nowPlaying: other, page: .book, tab: .read, document: Self.rendered) == .playing(other))
+        #expect(Self.content(nowPlaying: other, page: .book, tab: .read, document: Self.rendered) == .playing(other))
     }
 
     @Test func nothingPlayingHidesTheBarAwayFromTheReadPage() {
         for page in [StudioPage.home, .rendering, .library] {
-            #expect(PlaybackBarModel.content(nowPlaying: nil, page: page, tab: .read, document: Self.rendered) == .hidden)
+            #expect(Self.content(nowPlaying: nil, page: page, tab: .read, document: Self.rendered) == .hidden)
         }
         for tab in [StudioTab.chapters, .tune, .render] {
-            #expect(PlaybackBarModel.content(nowPlaying: nil, page: .book, tab: tab, document: Self.rendered) == .hidden)
+            #expect(Self.content(nowPlaying: nil, page: .book, tab: tab, document: Self.rendered) == .hidden)
         }
     }
 
     @Test func onTheReadPageThePagesChapterIsReady() {
-        #expect(PlaybackBarModel.content(nowPlaying: nil, page: .book, tab: .read, document: Self.rendered)
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: Self.rendered)
             == .ready(sectionID: "s05", canPlay: true, note: nil))
-        #expect(PlaybackBarModel.content(nowPlaying: nil, page: .book, tab: .read, document: Self.live)
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: Self.live)
             == .ready(sectionID: "s09", canPlay: true, note: "Read live by Drama 3: not rendered yet"))
     }
 
     @Test func aChapterWithNothingToPlaySaysWhy() {
-        #expect(PlaybackBarModel.content(nowPlaying: nil, page: .book, tab: .read, document: Self.empty)
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: Self.empty)
             == .ready(sectionID: "s20", canPlay: false, note: "Nothing to read in this section"))
-        #expect(PlaybackBarModel.content(nowPlaying: nil, page: .book, tab: .read, document: Self.empty, problem: "Not downloaded.")
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: Self.empty, problem: "Not downloaded.")
             == .ready(sectionID: "s20", canPlay: false, note: "Not downloaded."))
         // A chapter that can play says nothing of it.
-        #expect(PlaybackBarModel.content(nowPlaying: nil, page: .book, tab: .read, document: Self.rendered, problem: "Not downloaded.")
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: Self.rendered, problem: "Not downloaded.")
             == .ready(sectionID: "s05", canPlay: true, note: nil))
     }
 
     /// While a chapter's text loads the bar stays, with nothing to press yet; a book with no chapters has no bar.
     @Test func whileThePageLoadsTheBarStays() {
-        #expect(PlaybackBarModel.content(nowPlaying: nil, page: .book, tab: .read, document: nil, sectionID: "s05")
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: nil, sectionID: "s05")
             == .ready(sectionID: "s05", canPlay: false, note: nil))
-        #expect(PlaybackBarModel.content(nowPlaying: nil, page: .book, tab: .read, document: nil, sectionID: "s05", problem: "Gone.")
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: nil, sectionID: "s05", problem: "Gone.")
             == .ready(sectionID: "s05", canPlay: false, note: "Gone."))
-        #expect(PlaybackBarModel.content(nowPlaying: nil, page: .book, tab: .read, document: nil) == .hidden)
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: nil) == .hidden)
+    }
+
+    /// Offline a chapter that isn't downloaded has its text, but only the Studio could read it aloud.
+    @Test func offlineAChapterThatIsNotDownloadedCannotPlayAndSaysSo() {
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: Self.live, problem: "This chapter isn't downloaded.", isOffline: true)
+            == .ready(sectionID: "s09", canPlay: false, note: "This chapter isn't downloaded."))
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: Self.live, isOffline: true)
+            == .ready(sectionID: "s09", canPlay: false, note: "This chapter isn't downloaded."))
+        // One that is downloaded plays, and an empty one is empty wherever you are.
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: Self.rendered, isOffline: true)
+            == .ready(sectionID: "s05", canPlay: true, note: nil))
+        #expect(Self.content(nowPlaying: nil, page: .book, tab: .read, document: Self.empty, isOffline: true)
+            == .ready(sectionID: "s20", canPlay: false, note: "Nothing to read in this section"))
     }
 
     // MARK: Play this chapter
 
     @Test func thePageOffersItsOwnChapterOnlyWhileSomethingElsePlays() {
-        #expect(!PlaybackBarModel.offersPage(Self.rendered, nowPlaying: nil))                                 // the bar does
-        #expect(!PlaybackBarModel.offersPage(Self.rendered, nowPlaying: Self.now(.chapter(sectionID: "s05"))))
-        #expect(!PlaybackBarModel.offersPage(Self.rendered, nowPlaying: Self.now(.live(sectionID: "s05"))))   // rendered since
-        #expect(PlaybackBarModel.offersPage(Self.rendered, nowPlaying: Self.now(.chapter(sectionID: "s03"))))
-        #expect(PlaybackBarModel.offersPage(Self.rendered, nowPlaying: Self.now(.chapter(sectionID: "s05"), bookID: "b_other")))
-        #expect(PlaybackBarModel.offersPage(Self.live, nowPlaying: Self.now(.take(id: "t_4"))))
-        #expect(!PlaybackBarModel.offersPage(Self.empty, nowPlaying: Self.now()))
-        #expect(!PlaybackBarModel.offersPage(nil, nowPlaying: Self.now()))
+        #expect(!Self.offersPage(Self.rendered, nowPlaying: nil))                                 // the bar does
+        #expect(!Self.offersPage(Self.rendered, nowPlaying: Self.now(.chapter(sectionID: "s05"))))
+        #expect(!Self.offersPage(Self.rendered, nowPlaying: Self.now(.live(sectionID: "s05"))))   // rendered since
+        #expect(Self.offersPage(Self.rendered, nowPlaying: Self.now(.chapter(sectionID: "s03"))))
+        #expect(Self.offersPage(Self.rendered, nowPlaying: Self.now(.chapter(sectionID: "s05"), bookID: "b_other")))
+        #expect(Self.offersPage(Self.live, nowPlaying: Self.now(.take(id: "t_4"))))
+        #expect(!Self.offersPage(Self.empty, nowPlaying: Self.now()))
+        #expect(!Self.offersPage(nil, nowPlaying: Self.now()))
+        #expect(!Self.offersPage(Self.live, nowPlaying: Self.now(), isOffline: true))      // it couldn't play
+        #expect(Self.offersPage(Self.rendered, nowPlaying: Self.now(), isOffline: true))   // downloaded
     }
 
     @Test func playThisChapterPlaysThePagesChapterInsteadOfPausingTheOther() async throws {
@@ -128,24 +153,109 @@ struct PlaybackBarTests {
         #expect(PlaybackBarModel.parts(width: 2000).side == 280)
     }
 
+    // MARK: The same controls throughout
+
+    /// Pressing Play on the Read page, and cancelling while it loads, keeps the button that was pressed (and its
+    /// neighbours): a keyboard or VoiceOver user stays where they are.
+    @Test func playingFromTheReadPageKeepsTheControls() async throws {
+        let state = PreviewData.appState(status: PreviewData.idleStatus, tab: .read)
+        await state.openReaderSection("s05", bookID: Self.bookID)
+        let tree = AccessibilityTree(PlaybackBar().environment(state))
+        let names = [["Previous chapter"], ["Back 15 seconds"], ["Ahead 15 seconds"], ["Next chapter"], ["Playback speed"]]
+        let play = try #require(await tree.find("Play"))
+        let others = names.map { tree.element($0[0]) }
+        #expect(others.allSatisfy { $0 != nil })
+        func theSame(_ label: String, _ comment: Comment) async {
+            #expect(await tree.find(label) === play, comment)
+            for (name, other) in zip(names, others) { #expect(tree.element(name[0]) === other, "\(name[0]), \(label)") }
+        }
+        PreviewData.showLoading("s05", on: state)
+        await theSame("Cancel loading", "while it loads")
+        state.supersedePlayback()
+        await theSame("Play", "cancelled")
+        await state.playPage(try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05")))
+        await theSame("Pause", "playing")
+    }
+
+    @Test func playingLiveFromTheReadPageKeepsTheControls() async throws {
+        let state = PreviewData.appState(status: PreviewData.idleStatus, tab: .read)
+        await state.openReaderSection("s09", bookID: Self.bookID)
+        let tree = AccessibilityTree(PlaybackBar().environment(state))
+        let play = try #require(await tree.find("Play"))
+        let names = ["Previous sentence", "Next sentence", "Playback speed", "Voice"]
+        let others = names.map { tree.element($0) }
+        #expect(others.allSatisfy { $0 != nil })
+        await state.playPage(try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s09")))
+        #expect(await tree.find("Pause") === play)
+        for (name, other) in zip(names, others) { #expect(tree.element(name) === other, "\(name)") }
+    }
+
+    /// VoiceOver reads the times the bar shows, not only what they are.
+    @Test func theTimeButtonSaysItsTime() async throws {
+        let state = PreviewData.appState(status: PreviewData.idleStatus)
+        await state.playChapter(bookID: Self.bookID, sectionID: "s05", title: "3")   // 12:09
+        state.player.seek(to: 9)
+        let tree = AccessibilityTree(PlaybackBar().environment(state))
+        let left = try #require(await tree.find("Time left"))
+        #expect(AccessibilityTree.value(left) == "12:00")
+        let position = try #require(tree.element("Position"))
+        #expect(AccessibilityTree.value(position) == "0:09 of 12:09")
+    }
+
     // MARK: "Next: …"
 
     @Test func theNextChapterIsNamedInTheLast20Seconds() {
-        func names(_ time: Double, of duration: Double, continues: Bool = true) -> Bool {
-            PlaybackBarModel.namesNext(continues: continues, time: time, duration: duration, live: nil)
+        #expect(AudioPlayer.isNearEnd(time: 581, duration: 600))
+        #expect(!AudioPlayer.isNearEnd(time: 579, duration: 600))
+        #expect(!AudioPlayer.isNearEnd(time: 0, duration: 0))                       // length not known yet
+        #expect(PlaybackBarModel.namesNext(continues: true, isNearEnd: true, live: nil))
+        #expect(!PlaybackBarModel.namesNext(continues: true, isNearEnd: false, live: nil))
+        #expect(!PlaybackBarModel.namesNext(continues: false, isNearEnd: true, live: nil))
+    }
+
+    /// The title is drawn again when the answer changes, not each time the position does.
+    @Test func theNextChapterIsNamedWithoutFollowingThePosition() async throws {
+        let state = PreviewData.appState(status: PreviewData.idleStatus)
+        await state.playChapter(bookID: Self.bookID, sectionID: "s05", title: "3")   // 729 s, then s06
+        let now = try #require(state.nowPlaying)
+        state.player.seek(to: 100)
+        let changes = Locked(0)
+        func follow() -> String? {
+            withObservationTracking { state.nextNamed(now)?.id } onChange: { changes.withLock { $0 += 1 } }
         }
-        #expect(names(581, of: 600))
-        #expect(!names(579, of: 600))
-        #expect(!names(581, of: 600, continues: false))
-        #expect(!names(0, of: 0))                       // length not known yet
+        #expect(follow() == nil)
+        state.player.seek(to: 101)
+        state.player.seek(to: 700)
+        #expect(changes.withLock { $0 } == 0)
+        state.player.seek(to: 720)
+        #expect(changes.withLock { $0 } == 1)
+        #expect(follow() == "s06")
+        state.player.seek(to: 721)
+        #expect(changes.withLock { $0 } == 1)
+        state.setReaderContinues(false)
+        #expect(state.nextNamed(now) == nil)
+    }
+
+    /// Named, the next chapter comes with what will happen and where to turn that off.
+    @Test func theNextChaptersNameIsExplained() async throws {
+        let state = PreviewData.appState(status: PreviewData.idleStatus)
+        await state.playChapter(bookID: Self.bookID, sectionID: "s05", title: "3")
+        let tree = AccessibilityTree(PlaybackBar().environment(state))
+        let title = try #require(await tree.find("Ch. 3 · Snow-Storms, The Yosemite"))
+        #expect(AccessibilityTree.help(title) == "Go to what's playing")
+        state.player.seek(to: 720)
+        let near = try #require(await tree.find("Ch. 3 · Snow-Storms, Next: Ch. 4 · Snow Banners"))
+        #expect(near === title)
+        #expect(AccessibilityTree.help(near)?.contains("the voice goes on into") == true)
+        #expect(AccessibilityTree.help(near)?.contains("Continue to Next Chapter") == true)
     }
 
     @Test func readLiveTheNextChapterIsNamedDuringTheLastPiece() {
         var session = Self.session
-        #expect(!PlaybackBarModel.namesNext(continues: true, time: 0, duration: 4, live: session))   // 4 s: the piece's length
+        #expect(!PlaybackBarModel.namesNext(continues: true, isNearEnd: true, live: session))   // the piece's end, not the chapter's
         session.current = session.plan.pieces.count - 1
-        #expect(PlaybackBarModel.namesNext(continues: true, time: 0, duration: 400, live: session))
-        #expect(!PlaybackBarModel.namesNext(continues: false, time: 0, duration: 400, live: session))
+        #expect(PlaybackBarModel.namesNext(continues: true, isNearEnd: false, live: session))
+        #expect(!PlaybackBarModel.namesNext(continues: false, isNearEnd: false, live: session))
     }
 
     // MARK: Live
@@ -232,7 +342,8 @@ struct PlaybackBarTests {
         #expect(PlaybackScrub.time(x: 50, width: 200, duration: 100) == 25)
         #expect(PlaybackScrub.time(x: -8, width: 200, duration: 100) == 0)
         #expect(PlaybackScrub.time(x: 260, width: 200, duration: 100) == 100)
-        #expect(PlaybackScrub.time(x: 5, width: 0, duration: 100) == 0)
+        #expect(PlaybackScrub.time(x: 5, width: 0, duration: 100) == nil)
+        #expect(PlaybackScrub.time(x: 50, width: 200, duration: 0) == nil)   // no length yet: nowhere to go, not the start
         #expect(PlaybackScrub.fraction(time: 25, duration: 100) == 0.25)
         #expect(PlaybackScrub.fraction(time: 25, duration: 0) == 0)
         #expect(PlaybackScrub.fraction(time: 120, duration: 100) == 1)
@@ -244,6 +355,9 @@ struct PlaybackBarTests {
         #expect(PlaybackScrub.trailing(time: 62, duration: 1330, showsTotal: true) == "22:10")
         #expect(PlaybackScrub.trailing(time: 0, duration: 0, showsTotal: false) == "–:––")
         #expect(PlaybackScrub.trailing(time: 0, duration: 0, showsTotal: true) == "–:––")
+        #expect(PlaybackScrub.spokenTrailing(time: 62, duration: 1330, showsTotal: false) == "21:08")   // no "minus"
+        #expect(PlaybackScrub.spokenTrailing(time: 62, duration: 1330, showsTotal: true) == "22:10")
+        #expect(PlaybackScrub.spokenTrailing(time: 0, duration: 0, showsTotal: false) == "Not known yet")
     }
 
     /// The arrow keys and VoiceOver move by a fiftieth of the audio, 5 to 30 s.
