@@ -171,6 +171,15 @@ struct RenderSentenceTests {
                 == "Wild Wool, Shasta Rambles, chapters 1–9, Summer Days and 2 more")
     }
 
+    /// The Studio was lost while books were being added.
+    @Test func howManyBooksWereAdded() {
+        func said(_ added: Int, _ books: Int, remote: Bool = true) -> String { RenderSentence.cutShort(added: added, of: books, remote: remote) }
+        #expect(said(1, 3) == "1 of 3 books was added. Add the rest once the Studio answers.")
+        #expect(said(2, 3, remote: false) == "2 of 3 books were added. Add the rest once the service is running.")
+        #expect(said(0, 3) == "None of the 3 books was added. Try again once the Studio answers.")
+        #expect(said(0, 1) == "The book wasn't added. Try again once the Studio answers.")
+    }
+
     /// Why Add to Queue is off, for rows that may be out of sight.
     @Test func whatHoldsTheButtonBack() {
         func held(_ noVoice: [String] = [], _ reading: [String] = [], _ failed: [String] = []) -> [String] {

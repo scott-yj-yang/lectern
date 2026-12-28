@@ -220,6 +220,9 @@ near a chapter's end). Click the cover or the title to go to it: the Read page a
 with the take (off while its book isn't listed: the Studio can't be reached and the book isn't
 downloaded). While something else plays, the Read page's toolbar has **Play this chapter**.
 
+A chapter rendered again while it is in the player goes on in the new render, from the same sentence. If
+the Studio doesn't answer then, the old one stays, at its place, and the next play asks again.
+
 * **Previous / next chapter** move through the book that is playing and pass over left-out sections;
   a chapter that isn't rendered is read live. Previous starts the chapter again when you are more
   than 3 s into it, or nothing comes before it. A take has no previous or next.
@@ -300,7 +303,8 @@ Home's cards and the sidebar. While a book or several are selected, the action b
 its **Add to Render Queue** opens one sheet for all of them: what to render (*Still to do* or *Every chapter*), and
 under each book the style it will be read in, with its own *Change…* (*Use it for every book in this list* gives them
 all the same one). What you change there is for these renders. A style you chose for a book stays; a book you haven't
-changed starts from this render's style next time.
+changed starts from this render's style next time. If the Studio stops answering on the way, the sheet says how many
+books were added and keeps the others, to add once it is back.
 
 **Collections.** Under *Library* the sidebar lists *All Books*, *To Read*, *Reading*, *Finished*, *In the Queue*
 (rendering or queued), *Needs Attention*, *Done* (every included chapter rendered) and *In Apple Books*, each

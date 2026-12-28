@@ -403,6 +403,44 @@ struct RenderPageTests {
         #expect(state.renderChoosing.isEmpty)       // its Render page starts anew, as after a render from there
     }
 
+    /// The service is lost after the first of three books: the sheet says how many were added and keeps the others, also
+    /// while the library is without them, and adds only those once it is back.
+    @Test func whatCouldNotBeAddedStaysInTheList() async throws {
+        let server = StubServer(), books = [PreviewData.walkBook, PreviewData.boyhoodBook, PreviewData.steepBook]
+        func path(_ book: Book) -> String { "POST /studio/books/\(book.id)/renders" }
+        for book in books {
+            await server.on(path(book), json: try jsonText(Self.queued("j_\(book.id)", book)))
+            await server.on("GET /studio/books/\(book.id)", json: try jsonText(book))
+        }
+        let second = path(books[1])
+        await server.onRequest { server, request in
+            if StubServer.key(of: request) == second, server.calls(second) == 1 { server.failAll(URLError(.cannotConnectToHost)) }
+        }
+        let state = stubbed(server, book: books[0])
+        state.books = books
+        for book in books {
+            state.takes[book.id] = []
+            state.setBookStyle(.custom(.defaults(voice: "drama3-narrator")), bookID: book.id)
+        }
+        let sheet = AccessibilityTree(AddToQueueSheet(bookIDs: books.map(\.id)).environment(state), width: 640, height: 700)
+        try #require(await sheet.find("Change how \(books[0].title) will sound") != nil)
+        press(try #require(await sheet.find("Add to Queue")))
+        #expect(await eventually(within: 5) { sheet.says("1 of 3 books was added. Add the rest once the service is running.") })
+        state.books = []
+        #expect(await eventually(within: 5) { sheet.says("Add 2 Books to the Render Queue") })
+        #expect(sheet.element("Change how \(books[0].title) will sound") == nil)
+        for book in books[1...] { #expect(sheet.element("Change how \(book.title) will sound") != nil) }
+        await server.recover()
+        (state.books, state.status, state.connection) = (books, PreviewData.idleStatus, .live)
+        let add = try #require(await sheet.find("Add to Queue"))
+        #expect(await eventually(within: 5) { AccessibilityTree.isEnabled(add) })
+        press(add)
+        #expect(await eventually(within: 5) { await server.calls(path(books[2])) == 1 })
+        let calls = (await server.calls(path(books[0])), await server.calls(second))
+        #expect(calls == (1, 2))      // the first isn't added again
+        #expect(await eventually(within: 5) { !sheet.says("was added") })
+    }
+
     @Test func aBookWhoseVoiceIsGoneHoldsBackAddToQueue() async throws {
         let sheet = AccessibilityTree(AddToQueueSheet(bookIDs: [book.id, PreviewData.secondBook.id]).environment(state), width: 640, height: 500)
         let add = try #require(await sheet.find("Add to Queue"))

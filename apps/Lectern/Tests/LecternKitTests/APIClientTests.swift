@@ -52,7 +52,7 @@ actor StubServer {
     /// The service is back after `failAll`.
     func recover() { failure = nil }
 
-    private static func key(of request: URLRequest) -> String { "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")" }
+    static func key(of request: URLRequest) -> String { "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")" }
 
     private func rangedAnswer(_ reply: Reply, for request: URLRequest) -> (Data, HTTPURLResponse) {
         let total = reply.body.count
