@@ -8,6 +8,7 @@ import Foundation
 /// whole element stands for the paragraph. It highlights the sentence being read, keeps it in
 /// view while the page follows the voice, shows a ▶ beside the hovered sentence and posts clicks,
 /// your own scrolling and the paragraph at the top back to the app (`reader` message handler).
+/// What the pointer is on shows as long as you point, as in the app's text (`PointerRest`).
 enum ReaderPageScript {
     static let worldName = "lectern-reader"
     static let handlerName = "reader"
@@ -103,7 +104,9 @@ enum ReaderPageScript {
       const marker = document.createElement("div");
       marker.id = "lectern-play";
       marker.setAttribute("aria-hidden", "true");
-      let playable = false, following = true, now = [], hover = [], hoverKey = null, markerHit = null;
+      const REST = 2000;   // ms, as PointerRest's
+      let playable = false, following = true, playing = false, now = [], hover = [], hoverKey = null, markerHit = null;
+      let pointer = null, isLetGo = false, restTimer = null, frames = [];
 
       const byPid = (pid) => document.querySelector('[data-pid="' + CSS.escape(pid) + '"]');
 
@@ -132,13 +135,54 @@ enum ReaderPageScript {
         if (top < h * 0.12 || bottom > h * 0.82) window.scrollTo({ top: Math.max(0, window.scrollY + top - h * 0.3), behavior: "smooth" });
       }
 
-      // spotlight: the page's style dims the rest of it, as long as the sentence read is on it.
-      function highlight(pid, s, follow, spotlight) {
+      // The lines of some elements' text: the pieces of a line in one, whatever markup they are in.
+      function lines(list) {
+        const lines = [];
+        for (const r of list.flatMap((e) => [...e.getClientRects()])) {
+          if (r.width < 0.5) continue;   // the space a line ends with
+          const last = lines[lines.length - 1], h = r.bottom - r.top;
+          if (last) {
+            const both = Math.min(last.bottom, r.bottom) - Math.max(last.top, r.top), [low, high] = [h, last.bottom - last.top].sort((a, b) => a - b);
+            // A raised figure is on the line; a first letter two lines high isn't.
+            if (both > low / 2 && high <= low * 2) {
+              last.left = Math.min(last.left, r.left); last.right = Math.max(last.right, r.right);
+              last.top = Math.min(last.top, r.top); last.bottom = Math.max(last.bottom, r.bottom);
+              continue;
+            }
+          }
+          lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+        }
+        return lines;
+      }
+
+      // A frame around each line of the sentence read, which only the Box style shows. Over the page and not in the
+      // text: a frame of the pieces' own would go around each word in italics.
+      function drawFrames() {
+        if (!document.body) return;
+        for (const e of frames) document.body.removeChild(e);
+        const origin = document.body.getBoundingClientRect();
+        frames = lines(now).map((line) => {
+          const e = document.createElement("lectern-frame");
+          e.setAttribute("aria-hidden", "true");
+          e.style.left = (line.left - origin.left - 2) + "px";
+          e.style.top = (line.top - origin.top - 1.5) + "px";
+          e.style.width = (line.right - line.left + 4) + "px";
+          e.style.height = (line.bottom - line.top + 3) + "px";
+          document.body.appendChild(e);
+          return e;
+        });
+      }
+
+      // spotlight: the page's style dims the rest of it, as long as the sentence read is on it. reads: the voice reads now.
+      function highlight(pid, s, follow, spotlight, reads) {
         following = follow;
+        playing = !!reads;
         for (const e of now) e.classList.remove("lectern-now");
         now = pid ? pieces(pid, s) : [];
         for (const e of now) e.classList.add("lectern-now");
         document.body.classList.toggle("lectern-spotlight", !!spotlight && now.length > 0);
+        drawFrames();
+        awaitRest();
         if (follow && now.length) keepInView(now);
       }
 
@@ -150,6 +194,7 @@ enum ReaderPageScript {
           (document.head || document.documentElement).appendChild(style);
         }
         style.textContent = css;
+        drawFrames();
       }
 
       function scrollToParagraph(pid) {
@@ -192,7 +237,31 @@ enum ReaderPageScript {
         marker.style.display = "block";
       }
 
-      document.addEventListener("mouseover", (e) => {
+      // What the pointer is on is let go by a click that starts the voice, and when the pointer has rested while the voice
+      // reads: a sentence left lit would look like the one that is read. The next movement brings it back.
+      function letGo() {
+        isLetGo = true;
+        setHover(null);
+      }
+
+      function awaitRest() {
+        if (!playing || !hover.length) { clearTimeout(restTimer); restTimer = null; return; }
+        if (restTimer === null) restTimer = setTimeout(() => { restTimer = null; letGo(); }, REST);
+      }
+
+      function pointed(e) {
+        const place = e.screenX + "," + e.screenY;   // the page also says so when it scrolls under the pointer
+        if (place !== pointer) {
+          pointer = place;
+          isLetGo = false;
+          clearTimeout(restTimer);
+          restTimer = null;
+        }
+        if (!isLetGo) point(e);
+        awaitRest();
+      }
+
+      function point(e) {
         if (e.target === marker) return;
         const hit = sentenceAt(e.target);
         if (hit) { setHover(hit); return; }
@@ -201,14 +270,20 @@ enum ReaderPageScript {
           if (e.clientX < r.left && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4) return;
         }
         setHover(null);
-      });
-      document.documentElement.addEventListener("mouseleave", () => setHover(null));
+      }
+      for (const type of ["mouseover", "mousemove"]) document.addEventListener(type, pointed);
+      document.documentElement.addEventListener("mouseleave", () => { setHover(null); awaitRest(); });
       document.addEventListener("click", (e) => {
         const hit = e.target === marker ? markerHit : sentenceAt(e.target);
         if (!hit || String(window.getSelection() || "").length) return;
         e.preventDefault();
         post({ type: "play", pid: hit.pid, s: hit.s });
+        letGo();
       }, true);
+      // The lines move with the page's width and zoom, and when something above them gets another size, like a late picture.
+      addEventListener("resize", drawFrames);
+      document.addEventListener("load", drawFrames, true);
+      if (document.body) new ResizeObserver(drawFrames).observe(document.body);
 
       const scrolled = () => { if (following) { following = false; post({ type: "scrolled" }); } };
       addEventListener("wheel", scrolled, { passive: true });

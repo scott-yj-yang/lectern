@@ -62,7 +62,8 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
         let playing = playing && cursor != nil, titlePlays = titleIndex != nil && cursor?.segment == titleIndex
         LazyVStack(alignment: .leading, spacing: look.paragraphSpacing) {
             ReaderChapterHeader(section: section, look: look, playable: titlePlayable,
-                                playing: titlePlays, voice: look.heading(isRead: titlePlays, playing: playing), play: playTitle)
+                                playing: titlePlays, voice: look.heading(isRead: titlePlays, playing: playing), isReadAloud: playing,
+                                play: playTitle)
                 .id(titleIndex ?? -1)
             notes
             ForEach(bodyIndices, id: \.self) { i in
@@ -190,18 +191,21 @@ struct ReaderChapterHeader: View {
     var playable: Bool
     var playing: Bool
     var voice: PieceLook
+    /// The voice reads the chapter now, the title or another part of it.
+    var isReadAloud = false
     var play: () -> Void
-    @State private var hovered = false
+    /// The title, while the pointer is on it.
+    @State private var pointed: TextTarget?
 
     var body: some View {
-        let label = section.label.trimmingCharacters(in: .whitespaces), palette = look.palette
+        let label = section.label.trimmingCharacters(in: .whitespaces), palette = look.palette, hovered = pointed != nil
         let isDimmed = voice.ink == .dimmed && !(hovered && playable), dimmed = look.ink.opacity(palette.dimmed)
         VStack(spacing: 10) {
             if !label.isEmpty, label != section.title {
                 Text(label.uppercased())
                     .font(look.labelFont)
                     .tracking(2)
-                    .foregroundStyle(isDimmed ? dimmed : look.secondaryInk)
+                    .foregroundStyle(isDimmed ? dimmed : voice.wash ? look.ink : look.secondaryInk)   // which is too faint on the wash
             }
             Text(section.title)
                 .spacedForHan(section.title)
@@ -226,8 +230,13 @@ struct ReaderChapterHeader: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { if playable { play() } }
-        .onHover { hovered = $0 }
+        .onTapGesture {
+            guard playable else { return }
+            play()
+            PointerRest.mouse.letGo()
+            pointed = nil
+        }
+        .pointing(.mouse, at: $pointed, playing: isReadAloud) { _ in .sentence(0) }
         .help(playable ? "Play the chapter from its title" : "")
         .frame(maxWidth: .infinity)
         .padding(.leading, ReaderLook.gutter)

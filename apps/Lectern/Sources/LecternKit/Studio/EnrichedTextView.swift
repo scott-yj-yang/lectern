@@ -187,6 +187,8 @@ struct TimedParagraph: View, Equatable {
     var click: Click = .play
     /// The sentences of this paragraph in the selection (passage picker; nil: none).
     var selected: ClosedRange<Int>? = nil
+    /// The mouse; a test has its own.
+    var pointer = PointerRest.mouse
     var tap: (TextTarget?) -> Void
 
     @State private var hovered: TextTarget?
@@ -210,15 +212,14 @@ struct TimedParagraph: View, Equatable {
         if click != .none {
             text
                 .contentShape(Rectangle())
-                .onTapGesture { point in tap(target(at: point)) }
-                .onContinuousHover { phase in
-                    let target: TextTarget?
-                    switch phase {
-                    case .active(let point): target = self.target(at: point)
-                    case .ended: target = nil
+                .onTapGesture { point in
+                    tap(target(at: point))
+                    if click == .play {   // the voice goes on from here, and the sentence would stay lit behind it
+                        pointer.letGo()
+                        hovered = nil
                     }
-                    if target != hovered { hovered = target }
                 }
+                .pointing(pointer, at: $hovered, playing: playing, find: target(at:))
                 .help(help)
                 .accessibilityAction { tap(nil) }
                 .accessibilityHint(click == .select ? "Selects this sentence" : style.accessibilityHint)

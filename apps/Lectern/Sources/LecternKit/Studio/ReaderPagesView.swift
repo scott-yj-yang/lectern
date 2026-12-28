@@ -177,6 +177,10 @@ final class PagedTextCanvas: NSView {
     private var inked: [NSRange] = []
     private var following = true
     private var hover: NSRange?
+    /// The mouse; a test has its own.
+    var pointer = PointerRest.mouse
+    /// Waits for the pointer to rest on the sentence, while the voice reads.
+    private var resting: Task<Void, Never>?
     private var opened = false
     private var pendingStart: (paragraph: String?, atEnd: Bool) = (nil, false)
     private var swipe = CGPoint.zero
@@ -301,9 +305,31 @@ final class PagedTextCanvas: NSView {
             inked.forEach(paint)
         }
         inked = []
+        if let wash = voice.wash { ink(wash, .normal) }   // a label read as the heading: its own ink is too faint there
         if let part = voice.inked { ink(part.range, part.look) }
         if voice.ink == .dimmed, let hover { ink(hover, .normal) }   // what you point at is for reading too
+        awaitRest()
         needsDisplay = true
+    }
+
+    /// Lets go of the sentence pointed at once the pointer has rested on it while the voice reads.
+    private func awaitRest() {
+        guard playing, hover != nil else {
+            resting?.cancel()
+            resting = nil
+            return
+        }
+        guard resting == nil else { return }
+        resting = Task { [weak self, pointer] in
+            guard await pointer.rested() else { return }
+            self?.letGo()
+        }
+    }
+
+    private func letGo() {
+        pointer.letGo()
+        hover = nil
+        showVoice()
     }
 
     /// The ink of what isn't read, on the lines in a range.
@@ -482,6 +508,7 @@ final class PagedTextCanvas: NSView {
         case .text:
             guard content?.playable == true, let ref = sentence(at: point) else { return }
             events?.tap(ref.segment, .sentence(ref.sentence))
+            letGo()
         }
     }
 
@@ -496,7 +523,7 @@ final class PagedTextCanvas: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let ref = content?.playable == true ? sentence(at: point) : nil
+        let ref = content?.playable == true && pointer.isPointing() ? sentence(at: point) : nil
         let range = ref.flatMap { map?.sentenceRange(segment: $0.segment, sentence: $0.sentence) }
         if range != hover {
             hover = range

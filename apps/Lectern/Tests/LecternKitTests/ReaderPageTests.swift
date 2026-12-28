@@ -110,7 +110,7 @@ struct ReaderPageTests {
         }
         let deep = String(format: "#%06x", HighlightTint.blue.deep), bright = String(format: "#%06x", HighlightTint.blue.bright)
         for style in [HighlightStyle.marker, .readSoFar, .sentence, .spotlight] { #expect(rule(style).contains("background-color: rgba(")) }
-        #expect(rule(.box).contains("box-shadow: 0 0 0 1.5px \(deep)") && rule(.box, theme: .night).contains(bright))
+        #expect(rule(.box, "lectern-frame").contains("1.5px \(deep)") && rule(.box, "lectern-frame", theme: .night).contains(bright))
         #expect(rule(.underline).contains("underline 2px \(deep)"))
         #expect(rule(.colour, ".lectern-now, .lectern-now *").contains("color: \(deep) !important"))
         for style in [HighlightStyle.box, .underline, .colour, .off] { #expect(!rule(style).contains("background-color")) }
@@ -193,6 +193,7 @@ struct ReaderPageTests {
             for (const k of list) k.parentNode = this;
             this.childNodes.splice(this.childNodes.indexOf(old), 1, ...list);
           }
+          removeChild(c) { this.childNodes.splice(this.childNodes.indexOf(c), 1); c.parentNode = null; }
           set textContent(v) { this.childNodes = []; this.appendChild(new Text(v)); }
           get textContent() { return this.childNodes.map((c) => c.nodeType === 3 ? c.data : c.textContent).join(""); }
           all() { const out = []; (function w(n) { for (const c of n.childNodes) if (c.nodeType === 1) { out.push(c); w(c); } })(this); return out; }
@@ -203,6 +204,7 @@ struct ReaderPageTests {
           querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
           addEventListener() {}
           getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, height: 0 }; }
+          getClientRects() { return [this.getBoundingClientRect()]; }
         }
         const body = new El("body"), head = new El("head"), root = new El("html", {}, [head, body]);
         var document = {
@@ -214,6 +216,8 @@ struct ReaderPageTests {
         };
         var CSS = { escape: (s) => s }, innerHeight = 800, scrollY = 0;
         function addEventListener() {}
+        class ResizeObserver { observe() {} }
+        function clearTimeout() {}
         function scrollTo() {}
         function getSelection() { return ""; }
         // A paragraph with markup the way books have it, and one whose text isn't what was read.

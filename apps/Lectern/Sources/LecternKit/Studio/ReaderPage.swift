@@ -181,25 +181,33 @@ enum ReaderPageStyle {
             """
     }
 
-    /// The sentence being read, in the look's style. A frame is a shadow and a line isn't a border: neither moves a word.
+    /// The sentence being read, in the look's style. A line isn't a border, and the frames lie over the page: neither moves a word.
     private static func highlight(_ look: ReaderLook) -> String {
         let read = look.highlight.look(word: nil, sentence: 0, inPlayingParagraph: true, highlight: .sentence(0), playing: false)
         let line = String(format: "#%06x", look.tint.line(on: look.theme))
         let wash = read.wash ? "background-color: \(look.tint.shades(on: look.theme).original.css) !important;" : ""
-        let shape = switch read.shape {
-        case .outline: "box-shadow: 0 0 0 1.5px \(line) !important;"
-        case .underline: "text-decoration: underline 2px \(line) !important; text-underline-offset: 0.25em !important; text-decoration-skip-ink: none !important;"
-        case .fill, nil: ""
-        }
+        let shape = read.shape != .underline ? ""
+            : "text-decoration: underline 2px \(line) !important; text-underline-offset: 0.25em !important; text-decoration-skip-ink: none !important;"
         var css = """
             .lectern-now { \(wash) \(shape) border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
             """
+        if read.shape == .outline {   // the script puts one around each line
+            css += "\nlectern-frame { position: absolute; pointer-events: none; z-index: 2147483646; border-radius: 4px; box-shadow: inset 0 0 0 1.5px \(line); }"
+        }
         if read.ink == .tint { css += "\n.lectern-now, .lectern-now * { color: \(line) !important; }" }
+        let ink = String(format: "#%06x", look.colors.ink)
+        if read.wash {
+            // A link's colour is made for the page and is too faint on the wash; there its line says what it is. In White it is the book's.
+            if look.theme != .white { css += "\n.lectern-now, .lectern-now * { color: \(ink) !important; }" }
+            css += "\n:any-link .lectern-now, .lectern-now :any-link { text-decoration: underline !important; }"
+        }
         guard look.highlight == .spotlight else { return css }
-        // While it plays: the rest dimmed, the sentence (and the one you point at) in full ink.
-        let ink = String(format: "#%06x", look.colors.ink), dimmed = Shade(hex: look.colors.ink, opacity: look.colors.dimmed).css
+        // While it plays: the rest dimmed, the sentence (and the one you point at) in full ink. The ink is made for the
+        // page, so White's boxes, which are the book's, have the page's colour meanwhile, as on the other themes.
+        let dimmed = Shade(hex: look.colors.ink, opacity: look.colors.dimmed).css
         return css + """
 
+            :where(body.lectern-spotlight) * { background-color: transparent !important; }
             body.lectern-spotlight, body.lectern-spotlight *:not(.lectern-now, .lectern-now *, .lectern-hover, .lectern-hover *) { color: \(dimmed) !important; }
             body.lectern-spotlight .lectern-now, body.lectern-spotlight .lectern-hover { color: \(ink) !important; }
             body.lectern-spotlight .lectern-now:not(.lectern-hover) { background-color: transparent !important; }

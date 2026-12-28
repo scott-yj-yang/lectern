@@ -25,7 +25,8 @@ extension Snapshot {
     /// Each style in a colour, so that the pictures have all of both.
     private static let highlights = Array(zip(HighlightStyle.allCases, HighlightTint.allCases + [.yellow, .yellow]))
 
-    /// Each style in White and in Night: Scroll beside Pages, English over Chinese. Then all of them on the Original page.
+    /// Each style in White and in Night: Scroll beside Pages, English over Chinese. Then all of them on the Original page,
+    /// also in both.
     private static func highlightShots(to dir: URL) async {
         let states = [ReaderLayout.scroll, .pages].map { layout in
             [PreviewData.appState(tab: .read), PreviewData.appState(tab: .read)].enumerated().map { i, state in
@@ -52,21 +53,23 @@ extension Snapshot {
                 withExtendedLifetime(window) { write(view, to: url) }
             }
         }
-        let url = dir.appendingPathComponent("read-highlight-original.png")
-        guard draws(url) else { return }
-        var originals: [AppState] = []
-        for (style, tint) in highlights {
-            let state = PreviewData.appState(tab: .read)
-            await play(state) { ($0.view, $0.theme, $0.highlight, $0.tint) = (.original, .white, style, tint) }
-            originals.append(state)
-        }
-        let grid = Grid(horizontalSpacing: 1, verticalSpacing: 1) {
-            ForEach(0..<4, id: \.self) { row in
-                GridRow { ForEach(0..<2, id: \.self) { Page(state: originals[row * 2 + $0]) } }
+        for (theme, name) in [(ReaderTheme.white, "read-highlight-original"), (.night, "read-highlight-original-night")] {
+            let url = dir.appendingPathComponent("\(name).png")
+            guard draws(url) else { continue }
+            var originals: [AppState] = []
+            for (style, tint) in highlights {
+                let state = PreviewData.appState(tab: .read)
+                await play(state) { ($0.view, $0.theme, $0.highlight, $0.tint) = (.original, theme, style, tint) }
+                originals.append(state)
             }
+            let grid = Grid(horizontalSpacing: 1, verticalSpacing: 1) {
+                ForEach(0..<4, id: \.self) { row in
+                    GridRow { ForEach(0..<2, id: \.self) { Page(state: originals[row * 2 + $0]) } }
+                }
+            }
+            let (_, window) = hosted(grid, size: CGSize(width: 1521, height: 1723))
+            await write(window, within: 6, to: url)
         }
-        let (_, window) = hosted(grid, size: CGSize(width: 1521, height: 1723))
-        await write(window, within: 6, to: url)
     }
 
     /// The Read page of a state's book.

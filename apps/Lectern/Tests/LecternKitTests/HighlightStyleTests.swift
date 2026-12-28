@@ -104,6 +104,41 @@ struct HighlightStyleTests {
         #expect(dimmed >= 4.5 && dimmed < 4.8, "dimmed text: \(dimmed)")
     }
 
+    /// "CHAPTER 3" over the title: on the page in its own quiet colour, and readable on the wash while the title is read.
+    @Test(arguments: ReaderTheme.allCases)
+    func theChapterLabelIsReadableWhileTheTitleIsRead(_ theme: ReaderTheme) throws {
+        let section = BookSection(id: "s", index: 3, label: "Chapter 3", title: "Snow", kind: .chapter, include: true, words: 9, estAudioS: 3)
+        func label(_ look: ReaderLook, isRead: Bool) throws -> Double {
+            let voice = look.heading(isRead: isRead, playing: false)
+            let renderer = ImageRenderer(content: ReaderChapterHeader(section: section, look: look, playable: true, playing: isRead, voice: voice) {}
+                .frame(width: 200).background(look.background))
+            renderer.scale = 2
+            // 36 points above the band, 8 in it, then the label.
+            let line = try #require(renderer.cgImage?.cropping(to: CGRect(x: 0, y: 45 * 2, width: 200 * 2, height: 11 * 2)))
+            let page = Self.over((0, 0, 0), look.background)
+            return try Self.contrastOfText(in: Picture(line).rows, on: voice.wash ? Self.over(page, look.palette.sentence) : page)
+        }
+        for look in HighlightTint.allCases.map({ ReaderLook(theme: theme, tint: $0) }) + [ReaderLook(theme: theme, highlight: .spotlight, tint: .pink)] {
+            let ratio = try label(look, isRead: true)
+            #expect(ratio >= 4.5, "\(look.highlight), \(look.tint): \(ratio)")
+        }
+        let quiet = try label(ReaderLook(theme: theme), isRead: false)
+        #expect(quiet >= 4.4 && quiet < contrast(theme.colors.ink, over: theme.colors.page) - 1, "not read: \(quiet)")
+    }
+
+    /// A chapter without a title has its label read, and washed, in Pages.
+    @Test func aLabelReadAsTheHeadingOfPagesIsReadable() throws {
+        let look = ReaderLook(theme: .grey, size: 24, tint: .green)
+        let rows = try Self.picture(Self.canvas(look, Self.segments, cursor: Self.cursor(), titleIndex: 0, label: "Chapter 3")).rows
+        let label = Array(rows.prefix(rows.count * 60 / 340)), ground = Self.over(Self.over((0, 0, 0), look.background), look.palette.sentence)
+        #expect(Self.contrastOfText(in: label, on: ground) >= 4.5)
+    }
+
+    /// The most contrast a picture has with what is behind its text.
+    private static func contrastOfText(in rows: [[RGB]], on ground: RGB) -> Double {
+        Set(rows.joined().map(hex)).map { contrast($0, over: hex(ground)) }.max() ?? 0
+    }
+
     /// The marker's ink is black on all of them, and lines and coloured text take the deep one only on a light page.
     @Test func eachTintHasABrightAndADeepColour() {
         for tint in HighlightTint.allCases {
@@ -233,9 +268,9 @@ struct HighlightStyleTests {
 
     private static func canvas(_ look: ReaderLook, _ segments: [TakeSegment], cursor: PlaybackCursor?, playing: Bool = true,
                                on canvas: PagedTextCanvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 400, height: 340)),
-                               titleIndex: Int? = nil, title: String = "", pages: @escaping (PagesInfo) -> Void = { _ in }) -> PagedTextCanvas {
+                               titleIndex: Int? = nil, title: String = "", label: String = "", pages: @escaping (PagesInfo) -> Void = { _ in }) -> PagedTextCanvas {
         canvas.update(PagedTextRepresentable(
-            content: PagedContent(documentID: "d", segments: segments, titleIndex: titleIndex, label: "", title: title, look: look, playable: true),
+            content: PagedContent(documentID: "d", segments: segments, titleIndex: titleIndex, label: label, title: title, look: look, playable: true),
             cursor: cursor, playing: playing, following: true, startParagraph: nil, startAtEnd: false,
             events: PagedEvents(tap: { _, _ in }, turned: {}, edge: { _ in }, top: { _ in }, pages: pages)))
         return canvas
@@ -328,6 +363,133 @@ struct HighlightStyleTests {
         let marker = Self.over((1, 1, 1), look.palette.word)
         #expect(!picture.rows.joined().contains { abs($0.b - marker.b) < 0.05 && $0.r > 0.9 })
         #expect(try picture != Self.picture(Self.canvas(look, Self.segments, cursor: nil, titleIndex: 0, title: "Fruit")))
+    }
+
+    // MARK: A pointer left where it is
+
+    /// The mouse, as a test moves it.
+    @MainActor private final class Pointer {
+        var place = CGPoint.zero
+        lazy var rest = PointerRest(limit: .milliseconds(60)) { [unowned self] in place }
+    }
+
+    /// The pointer may lie on a sentence for a whole chapter: it stays lit only as long as you point at it.
+    @Test func aRestingPointerLetsGo() async {
+        let pointer = Pointer(), rest = pointer.rest
+        #expect(rest.isPointing())
+        #expect(await rest.rested())
+        rest.letGo()
+        #expect(!rest.isPointing(), "the page scrolled under it")
+        pointer.place.x = 1
+        #expect(rest.isPointing())
+        // One that moves on isn't resting: its time starts anew with each movement.
+        var moves = [ContinuousClock.now]
+        let end = Task { await rest.rested() ? ContinuousClock.now : nil }
+        for _ in 0..<5 {
+            try? await Task.sleep(for: .milliseconds(25))
+            moves.append(.now)
+            pointer.place.x += 1
+            _ = rest.isPointing()
+        }
+        let rested = await end.value
+        #expect(rested.map { end in moves.last { $0 < end }!.duration(to: end) >= .milliseconds(60) } == true)
+        let cancelled = Task { await PointerRest(limit: .seconds(60)).rested() }
+        cancelled.cancel()
+        #expect(await !cancelled.value)
+    }
+
+    /// In Pages, with the page's own events.
+    @Test(arguments: [HighlightStyle.spotlight, .marker])
+    func theSentenceUnderARestingPointerIsLetGoInPages(_ style: HighlightStyle) async throws {
+        let look = ReaderLook(theme: .white, highlight: style), pointer = Pointer()
+        let (window, other) = (CoverableWindow.make(width: 400, height: 340), CoverableWindow.make(width: 400, height: 340))
+        let canvases = [window, other].map { window in
+            let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 400, height: 340))
+            window.contentView = canvas
+            return canvas
+        }
+        let canvas = canvases[0]
+        canvas.pointer = pointer.rest
+        /// The page now, and as it is with no pointer on it.
+        func update(playing: Bool) throws -> Picture {
+            for canvas in canvases { _ = Self.canvas(look, Self.segments, cursor: Self.cursor(), playing: playing, on: canvas) }
+            return try Self.picture(canvases[1])
+        }
+        func event(_ type: NSEvent.EventType, x: CGFloat) throws -> NSEvent {
+            pointer.place.x = x
+            return try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: 340 - 52), modifierFlags: [], timestamp: 0,
+                                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0))
+        }
+        // "Plum apple fig." is pointed at, the sentence after it is read. Paused it stays.
+        let paused = try update(playing: false)
+        #expect(try Self.picture(canvas) == paused)
+        canvas.mouseMoved(with: try event(.mouseMoved, x: 70))
+        #expect(try Self.picture(canvas) != paused)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try Self.picture(canvas) != paused)
+        // The voice starts.
+        let plain = try update(playing: true)
+        #expect(await eventually(within: 5) { (try? Self.picture(canvas)) == plain })
+        // Moved, it shows again, until it rests or a click plays from it.
+        canvas.mouseMoved(with: try event(.mouseMoved, x: 72))
+        #expect(try Self.picture(canvas) != plain)
+        #expect(await eventually(within: 5) { (try? Self.picture(canvas)) == plain })
+        canvas.mouseMoved(with: try event(.mouseMoved, x: 74))
+        #expect(try Self.picture(canvas) != plain)
+        canvas.mouseUp(with: try event(.leftMouseUp, x: 74))
+        #expect(try Self.picture(canvas) == plain)
+    }
+
+    /// And in Scroll. (A click can't be sent to a SwiftUI text without a window on screen.)
+    @Test func theSentenceUnderARestingPointerIsLetGoInScroll() async throws {
+        let look = ReaderLook(theme: .white, highlight: .spotlight), pointer = Pointer(), recorder = TextHitRecorder()
+        func paragraph(playing: Bool, pointer: PointerRest) -> some View {
+            TimedParagraph(sourceID: "d", index: 0, segment: Self.segments[0], mode: .plain, style: look.textStyle,
+                           highlight: Self.cursor().highlight(forSegment: 0), playing: playing, recorder: recorder, pointer: pointer) { _ in }
+                .frame(width: 400, height: 200, alignment: .topLeading)
+                .background(look.background)
+        }
+        let window = CoverableWindow.make(width: 400, height: 200)
+        let host = NSHostingView(rootView: paragraph(playing: false, pointer: pointer.rest))
+        window.contentView = host
+        func picture() throws -> Picture {
+            host.layoutSubtreeIfNeeded()
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            return try Picture(#require(image.cgImage))
+        }
+        /// The pointer on "Plum apple fig.", as AppKit tells the view.
+        func point(x: CGFloat, enters: Bool = false) throws {
+            pointer.place.x = x
+            let (place, time) = (NSPoint(x: x, y: 190), ProcessInfo.processInfo.systemUptime)
+            if enters {
+                host.updateTrackingAreas()
+                let area = try #require(host.trackingAreas.first)
+                host.mouseEntered(with: try #require(NSEvent.enterExitEvent(
+                    with: .mouseEntered, location: place, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)))
+            }
+            host.mouseMoved(with: try #require(NSEvent.mouseEvent(
+                with: .mouseMoved, location: place, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 0, pressure: 0)))
+        }
+        // Paused it stays.
+        let paused = try picture()
+        try point(x: 60, enters: true)
+        #expect(await eventually(within: 5) { (try? picture()) != paused })
+        let hovered = try picture()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try picture() == hovered)
+        // The voice starts: it goes, and is back with the next movement, not with the text scrolling under the pointer.
+        host.rootView = paragraph(playing: true, pointer: pointer.rest)
+        #expect(await eventually(within: 5) { !pointer.rest.isPointing() })
+        host.rootView = paragraph(playing: false, pointer: pointer.rest)
+        #expect(await eventually(within: 5) { (try? picture()) == paused })
+        try point(x: 60)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(try picture() == paused)
+        try point(x: 62)
+        #expect(await eventually(within: 5) { (try? picture()) == hovered })
     }
 
     /// The sentence you point at shows, also when it is the one being read, unless the style colours all of it already.
