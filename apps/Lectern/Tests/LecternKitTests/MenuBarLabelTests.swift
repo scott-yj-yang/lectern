@@ -63,6 +63,17 @@ struct MenuBarLabelTests {
         #expect(MenuBarLabelModel(status: s, connection: .live).symbols == ["book", "pause.fill"])
     }
 
+    /// Somebody heard a voice's sample: the render waits, and nobody is reading.
+    @Test func waitingAfterAVoicesSampleIsAPlainPause() throws {
+        let s = try status("status") {
+            $0.job = try? self.job(phase: .enrich, status: .waiting, reason: .zotero, progress: 0.41)
+            $0.job?.message = "Paused for a voice's sample; goes on after a quiet minute"
+        }
+        let m = MenuBarLabelModel(status: s, connection: .live)
+        #expect(m.symbols == ["pause.circle"] && m.accessibilityLabel == "Lectern, 41%")
+        #expect(s.job?.isHeldForZotero == false)
+    }
+
     @Test func finishedJobFallsBackToMemoryState() throws {
         let s = try status("status") { $0.job = try? self.job(phase: .package, status: .done, progress: 1.0); $0.models.busy = nil }
         let m = MenuBarLabelModel(status: s, connection: .live)

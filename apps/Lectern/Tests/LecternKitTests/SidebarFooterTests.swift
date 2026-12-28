@@ -30,6 +30,14 @@ import Testing
         #expect(line(held) == ("Drama 3 in memory", .ready))
     }
 
+    @Test func makingVoices() {
+        var s = PreviewData.status
+        s.job = PreviewData.voicesJob
+        #expect(line(s) == ("Making voices", .busy))
+        s.job?.status = .paused
+        #expect(line(s) == ("Drama 3 in memory", .ready))
+    }
+
     @Test func readingInZoteroComesBeforeTheRender() {
         var s = PreviewData.status
         s.zotero.active = true

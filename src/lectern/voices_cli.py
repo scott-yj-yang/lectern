@@ -1,22 +1,15 @@
-"""`lectern voices`: make, check, measure and keep new 44.1 kHz Drama 3 reference voices
-(spec docs/superpowers/specs/2026-12-15-voice-design-design.md).
+"""`lectern voices`: make, check, measure and keep new 44.1 kHz Drama 3 reference voices, in English or Mandarin
+(spec docs/superpowers/specs/2026-12-15-voice-design-design.md). How a voice is made and kept is in `voicemaking.py`.
 
-Two methods:
-- `drama`: a no-reference Drama 3 take per seed (Drama 3 picks the voice);
-- `qwen`: a Qwen3-TTS VoiceDesign take from a written description (24 kHz), re-voiced by Drama 3 at 44.1 kHz.
-
-Every take is checked with the Studio's pinned Whisper (an exact transcript), measured (pitch, pace, level, the
-12-16 kHz band) and recorded in the candidates folder (`[studio] voice_candidates_dir`, git-ignored, 0700/0600).
-`lectern voices page` writes a listening page; `lectern voices add` keeps a voice in `config/voices.local.toml`.
-Logs carry ids, seeds and counts only."""
+`lectern voices design` makes takes through the running service into the candidates folder (`[studio]
+voice_candidates_dir`, git-ignored, 0700/0600); `lectern voices page` writes a listening page; `lectern voices add`
+keeps a voice in `config/voices.local.toml`. Logs carry ids, seeds and counts only."""
 
 from __future__ import annotations
 
 import argparse
 import html
-import io
 import json
-import logging
 import os
 import sys
 import time
@@ -24,35 +17,15 @@ import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Callable, Iterable, Protocol
-
-import numpy as np
-from scipy.io import wavfile
+from typing import Callable, Iterable
 
 from .config import PROJECT_ROOT, Settings, expand_path, load_settings
-from .voicelab import measure, pitch_band
+from .voicemaking import (FIRST_SEED, GROUPS, PASSAGE_FILES, CandidateStore, Service, ServiceError, Transcribe,
+                          add_voice, candidate_id, candidate_line, decode_wav, design_drama, design_qwen, measured, pace,
+                          passage, write_private)
 
-log = logging.getLogger("lectern.voices")
-
-DRAMA = "drama3-bf16"
-QWEN = "qwen3-voicedesign"
-PASSAGE_FILE = PROJECT_ROOT / "voices" / "narrator.txt"
-REVOICE_TRIES = 3
 HTTP_TIMEOUT_S = 1900          # the service waits up to 1800 s for batch work (it waits out OpenReader's hold-off)
 BUSY = ("running", "waiting")
-
-Transcribe = Callable[[np.ndarray, int], str]
-
-
-class ServiceError(Exception):
-    def __init__(self, status: int, message: str, *, timed_out: bool = False):
-        super().__init__(message)
-        self.status, self.message, self.timed_out = status, message, timed_out
-
-
-class Service(Protocol):
-    def post_wav(self, path: str, body: dict) -> bytes: ...
-    def get_json(self, path: str) -> dict: ...
 
 
 class HttpService:
@@ -95,150 +68,7 @@ def make_transcriber(settings: Settings) -> Transcribe:
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     from .studio.checks import Checker
 
-    checker = Checker(settings.studio["asr_repo"], settings.studio["asr_revision"])
-    return lambda audio, sr: checker.transcribe(audio, sr)
-
-
-# ---- files -------------------------------------------------------------------------------
-
-def _write_private(path: Path, data: bytes) -> None:
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-    os.chmod(path, 0o600)
-
-
-def _decode(data: bytes) -> tuple[np.ndarray, int]:
-    sr, a = wavfile.read(io.BytesIO(data))
-    if a.dtype == np.int16:
-        a = a.astype(np.float32) / 32768.0
-    elif a.dtype == np.int32:
-        a = a.astype(np.float32) / 2147483648.0
-    else:
-        a = a.astype(np.float32)
-    return (a if a.ndim == 1 else a.mean(axis=1)), int(sr)
-
-
-class CandidateStore:
-    """`candidates.json` and the takes, one record per id: `d<seed>` (Drama 3) or `q<n>` (Qwen)."""
-
-    def __init__(self, folder: Path):
-        self.folder = Path(folder)
-        self.file = self.folder / "candidates.json"
-        data = json.loads(self.file.read_text()) if self.file.exists() else {}
-        self.records: dict[str, dict] = dict(data.get("candidates") or {})
-
-    def ensure(self) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        os.chmod(self.folder, 0o700)
-
-    def wav(self, cid: str) -> Path:
-        return self.folder / f"{cid}.wav"
-
-    def next_qwen_id(self) -> str:
-        n = max((int(k[1:]) for k in self.records if k.startswith("q") and k[1:].isdigit()), default=0)
-        return f"q{n + 1:04d}"
-
-    def put(self, record: dict) -> None:
-        self.records[record["id"]] = record
-        self.save()
-
-    def save(self) -> None:
-        """Atomically, after every take: a run stopped midway leaves a valid file."""
-        self.ensure()
-        part = self.file.with_name("candidates.json.part")
-        _write_private(part, json.dumps({"version": 1, "candidates": self.records}, indent=1).encode())
-        os.replace(part, self.file)
-
-
-def _measured(audio: np.ndarray, sr: int, text: str, transcribe: Transcribe) -> dict:
-    m = measure(audio, sr, text, transcribe(audio, sr))
-    return {**m, "band": pitch_band(m["f0_hz"])}
-
-
-def _post(service: Service, path: str, body: dict) -> bytes:
-    """One retry when the service timed out (batch work waits out OpenReader's hold-off)."""
-    try:
-        return service.post_wav(path, body)
-    except ServiceError as e:
-        if not e.timed_out:
-            raise
-        return service.post_wav(path, body)
-
-
-def _line(rec: dict) -> str:
-    f0 = f"{rec['f0_hz']:.0f} Hz" if rec.get("f0_hz") else "  ? Hz"
-    return f"{rec['id']:7s} {f0:>7s}  {rec.get('band', '?'):7s} {rec.get('wpm', 0):>3} wpm  {rec['status']}"
-
-
-# ---- the two methods ---------------------------------------------------------------------
-
-def design_drama(service: Service, store: CandidateStore, transcribe: Transcribe, text: str, seeds: Iterable[int],
-                 out: Callable[[str], None] = lambda s: None) -> list[str]:
-    """A no-reference Drama 3 take per seed not already in the store."""
-    store.ensure()
-    made = []
-    for seed in seeds:
-        cid = f"d{seed}"
-        if cid in store.records:
-            continue
-        data = _post(service, "/admin/design-voice", {"text": text, "seed": seed, "model": DRAMA})
-        path = store.wav(cid)
-        _write_private(path, data)
-        audio, sr = _decode(data)
-        m = _measured(audio, sr, text, transcribe)
-        rec = {"id": cid, "method": "drama", "seed": seed, "file": path.name, "sample_rate": sr, **m,
-               "status": "candidate" if m["usable"] else "rejected", "made_at": round(time.time())}
-        store.put(rec)
-        out(_line(rec))
-        made.append(cid)
-    log.info("voices: %d drama takes made", len(made))
-    return made
-
-
-def design_qwen(service: Service, store: CandidateStore, transcribe: Transcribe, text: str, descriptions: list[str],
-                seeds_per: int, revoice: bool = True, out: Callable[[str], None] = lambda s: None) -> list[str]:
-    """For each description and seed: a Qwen VoiceDesign take (24 kHz) which must transcribe exactly, then Drama 3
-    re-voices it at 44.1 kHz (up to REVOICE_TRIES seeds) unless `revoice` is off."""
-    store.ensure()
-    made = []
-    for description in descriptions:
-        for _ in range(seeds_per):
-            cid = store.next_qwen_id()
-            n = int(cid[1:])
-            src = store.folder / f"{cid}-src.wav"
-            data = _post(service, "/admin/design-voice", {"text": text, "seed": n, "model": QWEN,
-                                                          "instruct": description})
-            _write_private(src, data)
-            audio, sr = _decode(data)
-            source = _measured(audio, sr, text, transcribe)
-            rec = {"id": cid, "method": "qwen", "description": description, "seed": n, "source": src.name,
-                   "source_sample_rate": sr, "source_measures": source, "made_at": round(time.time())}
-            if not source["usable"]:
-                rec.update(file=src.name, sample_rate=sr, **source, status="rejected")
-            elif not revoice:
-                rec.update(file=src.name, sample_rate=sr, **source, status="candidate")
-            else:
-                rec.update(status="revoice_failed", usable=False)
-                for attempt in range(REVOICE_TRIES):
-                    rseed = n * 100 + attempt
-                    data = _post(service, "/admin/revoice", {"model": DRAMA, "candidate": src.name, "ref_text": text,
-                                                             "text": text, "seed": rseed})
-                    path = store.wav(cid)
-                    _write_private(path, data)
-                    audio, sr = _decode(data)
-                    m = _measured(audio, sr, text, transcribe)
-                    rec.update(file=path.name, sample_rate=sr, revoice_seed=rseed, revoice_tries=attempt + 1, **m)
-                    if m["usable"]:
-                        rec["status"] = "candidate"
-                        break
-                if rec["status"] != "candidate":
-                    rec.update(status="revoice_failed", usable=False)
-            store.put(rec)
-            out(_line(rec))
-            made.append(cid)
-    log.info("voices: %d qwen takes made", len(made))
-    return made
+    return Checker(settings.studio["asr_repo"], settings.studio["asr_revision"]).transcribe
 
 
 def import_old(store: CandidateStore, transcribe: Transcribe, folder: Path, text: str,
@@ -252,29 +82,31 @@ def import_old(store: CandidateStore, transcribe: Transcribe, folder: Path, text
     for f in sorted(Path(folder).glob("seed*.wav")):
         if not f.stem[4:].isdigit() or f"drama3-{int(f.stem[4:])}" in in_use:
             continue
-        cid = f"d{int(f.stem[4:])}"
+        cid = candidate_id("drama", int(f.stem[4:]))
         if cid in store.records:
             continue
         data = f.read_bytes()
-        _write_private(store.wav(cid), data)
-        audio, sr = _decode(data)
-        m = _measured(audio, sr, text, transcribe)
-        rec = {"id": cid, "method": "drama", "seed": int(f.stem[4:]), "file": store.wav(cid).name, "sample_rate": sr,
-               **m, "status": "candidate" if m["usable"] else "rejected", "imported": True,
-               "made_at": round(time.time())}
+        write_private(store.wav(cid), data)
+        audio, sr = decode_wav(data)
+        m = measured(audio, sr, text, transcribe)
+        rec = {"id": cid, "method": "drama", "language": "english", "seed": int(f.stem[4:]),
+               "file": store.wav(cid).name, "sample_rate": sr, **m,
+               "status": "candidate" if m["usable"] else "rejected", "imported": True, "made_at": round(time.time())}
         store.put(rec)
-        out(_line(rec))
+        out(candidate_line(rec))
         made.append(cid)
     return made
 
 
-QUEUE_KINDS = ("render", "calibrate")   # what holding the queue stops (studio.jobs.QUEUE_KINDS); takes still run
+# What holding the queue stops (studio.jobs.QUEUE_KINDS); takes, and voices made in the app, still run.
+QUEUE_KINDS = ("render", "calibrate")
 
 
 def studio_busy(service: Service) -> bool:
-    """A Studio render or take is running or would run: making voices then would wait behind it, or meet the LLM's
-    phase (invariant 2). A held queue's renders don't count: only the one that was running says "held", so the
-    queue's own `held` flag decides for the rest."""
+    """A Studio job is running or would run: making voices then would wait behind it, meet a render's LLM phase
+    (invariant 2), or make the same Drama 3 seeds as a job that makes voices. One paused by hand doesn't count: the
+    numbers of its described voices are reserved (`CandidateStore.reserve_qwen`). A held queue's renders don't either:
+    only the one that was running says "held", so the queue's own `held` flag decides for the rest."""
     held = bool(service.get_json("/studio/queue").get("held"))
     for job in service.get_json("/studio/jobs").get("jobs", []):
         status = job.get("status")
@@ -291,7 +123,6 @@ BAND_TITLES = (("lower", "Lower pitch (often heard as male)"),
                ("middle", "Middle pitch (often heard as androgynous)"),
                ("higher", "Higher pitch (often heard as female)"),
                ("unknown", "Pitch not measured"))
-GROUPS = ("male", "female", "non-binary")
 
 
 def render_page(store: CandidateStore) -> str:
@@ -314,63 +145,16 @@ def render_page(store: CandidateStore) -> str:
         for r in rows:
             f0 = f"{r['f0_hz']:.0f} Hz" if r.get("f0_hz") else "? Hz"
             how = "Drama 3 seed" if r["method"] == "drama" else "Qwen description, re-voiced" if r.get("revoice_seed") is not None else "Qwen description"
+            language = "Mandarin · " if r.get("language") == "chinese" else ""
+            speed, unit = pace(r)
             desc = f"<br>{html.escape(r['description'])}" if r.get("description") else ""
             parts.append(
                 f'<div class="c"><code>{html.escape(r["id"])}</code>'
                 f'<audio controls preload="none" src="{html.escape(r["file"])}"></audio>'
-                f'<div class="m">{f0} · {r.get("wpm", "?")} wpm · {r.get("rms_dbfs", "?")} dBFS · '
+                f'<div class="m">{language}{f0} · {"?" if speed is None else speed} {unit} · {r.get("rms_dbfs", "?")} dBFS · '
                 f'12–16 kHz {r.get("hf_12_16_db", "?")} dB · {how}{desc}</div></div>')
     parts.append("</body></html>")
     return "\n".join(parts)
-
-
-def _toml_str(value: str) -> str:
-    # A JSON string is a TOML basic string, except that TOML also forbids a raw DEL.
-    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
-
-
-def add_voice(store: CandidateStore, cid: str, group: str, label: str | None, *, designed_dir: Path,
-              local_toml: Path, ref_text: str, in_use: Iterable[str] = ()) -> str:
-    """Keep a usable candidate as the Drama 3 voice `drama3-<id>`: its take and transcript copied to `designed_dir`
-    (0600), and a `[voices.…]` block added to `local_toml` (git-ignored, 0600). The owner names the group. `in_use`:
-    the voice ids the service already has (voices.toml's too), since an id in both lists stops it at start."""
-    if group not in GROUPS:
-        raise ValueError(f"group must be one of {', '.join(GROUPS)}")
-    rec = store.records.get(cid)
-    if rec is None:
-        raise ValueError(f"no candidate {cid}")
-    if rec.get("status") != "candidate":
-        raise ValueError(f"{cid} isn't usable ({rec.get('status')})")
-    vid = f"drama3-{cid}"
-    before = local_toml.read_text() if local_toml.exists() else (
-        "# Voices made on this Mac with `lectern voices add` (git-ignored). "
-        "Loaded after voices.toml; `lectern restart` to use them.\n")
-    if vid in tomllib.loads(before).get("voices", {}) or vid in set(in_use):
-        raise ValueError(f"{vid} is already added")
-    designed_dir = Path(designed_dir)
-    wav, txt = designed_dir / f"{cid}.wav", designed_dir / f"{cid}.txt"
-
-    def where(p: Path) -> str:
-        return str(p.relative_to(PROJECT_ROOT)) if p.is_relative_to(PROJECT_ROOT) else str(p)
-
-    label = label or f"Drama 3 · {cid} ({group}{', designed' if rec['method'] == 'qwen' else ''})"
-    block = (f"\n[voices.{vid}]\nmodel = {_toml_str(DRAMA)}\nlabel = {_toml_str(label)}\n"
-             f"ref_audio = {_toml_str(where(wav))}\nref_text_file = {_toml_str(where(txt))}\n"
-             f"# {rec['method']} {cid}: {rec.get('f0_hz')} Hz, {rec.get('wpm')} wpm; group chosen by ear: {group}\n")
-    after = before + block
-    try:   # a list the service can't read stops `lectern restart` and every `lectern` command: check it first
-        tomllib.loads(after)
-    except tomllib.TOMLDecodeError as e:
-        raise ValueError(f"that label can't be written to the voice list ({e})") from None
-    designed_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(designed_dir, 0o700)
-    _write_private(wav, (store.folder / rec["file"]).read_bytes())
-    _write_private(txt, (ref_text.strip() + "\n").encode())
-    part = local_toml.with_name(local_toml.name + ".part")
-    _write_private(part, after.encode())
-    os.replace(part, local_toml)
-    log.info("voices: added %s", vid)
-    return vid
 
 
 # ---- the command -------------------------------------------------------------------------
@@ -378,8 +162,10 @@ def add_voice(store: CandidateStore, cid: str, group: str, label: str | None, *,
 def add_parsers(sp) -> None:
     d = sp.add_parser("design", help="make candidate voices: --method drama (seeds) or qwen (descriptions)")
     d.add_argument("--method", choices=("drama", "qwen"), required=True)
+    d.add_argument("--language", choices=tuple(PASSAGE_FILES), default="english",
+                   help="what the voice reads: chinese is the Mandarin passage")
     d.add_argument("--count", type=int, default=12, help="drama: how many seeds")
-    d.add_argument("--first-seed", type=int, default=3000, help="drama: the first seed")
+    d.add_argument("--first-seed", type=int, default=FIRST_SEED, help="drama: the first seed")
     d.add_argument("--describe", help="qwen: one voice, described in English")
     d.add_argument("--descriptions", type=Path, help='qwen: a TOML file with descriptions = ["…", "…"]')
     d.add_argument("--seeds", type=int, default=1, help="qwen: takes per description")
@@ -421,29 +207,28 @@ def run(a, *, settings: Settings | None = None, service: Service | None = None,
             print(json.dumps({"candidates": rows}, indent=1))
         else:
             for rec in rows:
-                print(_line(rec))
+                print(candidate_line(rec))
         return 0
     if cmd == "page":
         if not store.records:
             return _err("no candidates yet: `lectern voices design --method drama --count 12` first")
         store.ensure()
         page = store.folder / "index.html"
-        _write_private(page, render_page(store).encode())
+        write_private(page, render_page(store).encode())
         print(page)
         return 0
     if cmd == "add":
         try:
-            vid = add_voice(store, a.id, a.group, a.label, designed_dir=expand_path("voices/designed"),
-                            local_toml=settings.config_dir / "voices.local.toml", ref_text=PASSAGE_FILE.read_text(),
-                            in_use=settings.voices)
+            vid = add_voice(store, a.id, a.group, a.label,
+                            designed_dir=expand_path(str(settings.studio["designed_voices_dir"])),
+                            local_toml=settings.config_dir / "voices.local.toml", in_use=settings.voices)
         except ValueError as e:
             return _err(str(e))
         print(f"added {vid}: `lectern restart` to use it")
         return 0
     out = (lambda s: None) if getattr(a, "json", False) else print
-    text = PASSAGE_FILE.read_text().strip()
     if cmd == "import":
-        made = import_old(store, transcribe or make_transcriber(settings), a.folder, text, out=out,
+        made = import_old(store, transcribe or make_transcriber(settings), a.folder, passage("english"), out=out,
                           in_use=settings.voices)
         print(json.dumps({"imported": made}) if a.json else f"{len(made)} imported -> {store.folder}")
         return 0
@@ -451,21 +236,22 @@ def run(a, *, settings: Settings | None = None, service: Service | None = None,
         service = service or HttpService(settings)
         try:
             if studio_busy(service):
-                return _err("The Studio is rendering or has work queued: pause or wait for it first "
+                return _err("The Studio is rendering, making voices or has work queued: pause or wait for it first "
                             "(`lectern studio jobs`), then make voices.")
         except ServiceError as e:
             return _err(f"The Lectern service isn't answering ({e.message}): `lectern status`, `lectern start`.")
         transcribe = transcribe or make_transcriber(settings)
+        text = passage(a.language)
         try:
             if a.method == "drama":
                 made = design_drama(service, store, transcribe, text, range(a.first_seed, a.first_seed + a.count),
-                                    out=out)
+                                    out=out, language=a.language)
             else:
                 descriptions = _descriptions(a)
                 if not descriptions:
                     return _err("--method qwen needs --describe \"…\" or --descriptions FILE")
                 made = design_qwen(service, store, transcribe, text, descriptions, a.seeds,
-                                   revoice=not a.no_revoice, out=out)
+                                   revoice=not a.no_revoice, out=out, language=a.language)
         except ServiceError as e:
             return _err(f"stopped: the service answered {e.status}: {e.message} (the takes so far are kept)")
         usable = sum(1 for c in made if store.records[c]["status"] == "candidate")

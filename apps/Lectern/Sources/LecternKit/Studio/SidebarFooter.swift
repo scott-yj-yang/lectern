@@ -38,6 +38,8 @@ enum ServiceSummary {
             ("Zotero: reading now", .busy)
         } else if s.job?.kind == .render && s.job?.status == .running {
             ("Rendering", .busy)
+        } else if s.job?.kind == .voices && s.job?.status == .running {
+            ("Making voices", .busy)
         } else if s.llm.loaded {
             ("LLM: loaded", .busy)
         } else if !s.models.loaded.isEmpty {

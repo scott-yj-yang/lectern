@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Go menu: Home (⇧⌘H), Rendering (⇧⌘R), Library (⇧⌘L), the current book's tabs (⌘1–4;
+/// The Go menu: Home (⇧⌘H), Rendering (⇧⌘R), Voices (⇧⌘V), Library (⇧⌘L), the current book's tabs (⌘1–4;
 /// from another page, the book you used last) and, on the Read page, the previous / next chapter
 /// (⌘[ / ⌘]), so the Studio can be moved around by keyboard.
 public struct StudioCommands: Commands {
@@ -16,6 +16,8 @@ public struct StudioCommands: Commands {
                 .keyboardShortcut("h", modifiers: [.command, .shift])
             Button("Rendering") { state.goRendering() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Voices") { state.goVoices() }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
             Button("Library") { state.goLibrary() }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
             Divider()

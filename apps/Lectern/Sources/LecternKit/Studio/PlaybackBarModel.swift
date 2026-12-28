@@ -32,13 +32,13 @@ enum PlaybackBarModel {
         return .ready(sectionID: section, canPlay: true, note: document.isLive ? notRendered : nil)
     }
 
-    /// The Read page offers its own chapter (*Play this chapter*): the bar is taken by another one, or by a take.
+    /// The Read page offers its own chapter (*Play this chapter*): the bar is taken by another one, a take or a voice's sample.
     static func offersPage(_ document: ReaderDocument?, nowPlaying: NowPlaying?, isOffline: Bool) -> Bool {
         guard let document, canPlay(document, isOffline: isOffline), let nowPlaying else { return false }
         switch nowPlaying.kind {
         case .chapter(let sectionID), .live(let sectionID):
             return nowPlaying.bookID != document.bookID || sectionID != document.sectionID
-        case .take:
+        case .take, .sample:
             return true
         }
     }

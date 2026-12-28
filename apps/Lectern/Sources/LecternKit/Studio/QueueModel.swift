@@ -271,6 +271,23 @@ public enum QueueText {
         return parts.joined(separator: " · ")
     }
 
+    /// Under a render that waits its turn, begun or not: what it comes after. `now`: the job the Studio is at. nil: it is
+    /// under way, or Pause or Pause Queue stopped it midway, and where it is says more. Its phase doesn't tell: the
+    /// service has a new render at its first one from the start.
+    static func starts(_ job: JobSummary, after now: JobSummary?, held: Bool) -> String? {
+        let begun = job.startedAt != nil
+        guard job.status == .queued || (job.isPausedByUser && !begun) else { return nil }
+        if held || job.isPausedByUser { return begun ? nil : "Not started yet" }
+        let starts = begun ? "Goes on" : "Starts"
+        guard let now, now.id != job.id, now.isUnderWay else { return "\(starts) in a moment" }
+        switch now.kind {
+        case .voices: return "\(starts) once the new voices are made"
+        case .take: return "\(starts) after the sample take"
+        case .align: return "\(starts) once a chapter is timed for the reader"
+        default: return "\(starts) when the render before it finishes"
+        }
+    }
+
     /// The Rendering page's subtitle: "3 renders · queue finishes ≈ Tue 9:40 PM".
     public static func summary(_ queue: RenderQueue?, now: Date = Date(), calendar: Calendar = .current,
                                locale: Locale = .current) -> String {

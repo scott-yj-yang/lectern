@@ -226,6 +226,7 @@ enum Snapshot {
                                          to: dir.appendingPathComponent("library-add-to-queue-style-\(suffix).png"))
                 }
                 window.setContentSize(size)
+                if demo { await voiceShots(state: state, window: window, suffix: suffix, to: dir) { await shot($0, wait: $1) } }
                 if demo, appearance == .aqua {
                     // A first launch: no books yet.
                     let (books, takes, jobs, status) = (state.books, state.takes, state.jobs, state.status)

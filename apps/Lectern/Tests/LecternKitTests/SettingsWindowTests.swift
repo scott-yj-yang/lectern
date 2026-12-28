@@ -220,9 +220,9 @@ import Testing
         let unread = tree(state, .voice)
         #expect(await says(unread, "Narrator"))
         #expect(!unread.says("no longer there"))
-        state.voices = PreviewData.voices.filter { $0.id != PreviewData.prefs.defaultVoice }
+        state.voices = PreviewData.offeredVoices.filter { $0.id != PreviewData.prefs.defaultVoice }
         let gone = tree(state, .voice)
-        #expect(await says(gone, "no longer there"))
+        #expect(await says(gone, "The voice “Narrator” is no longer there."))
     }
 
     @Test func aPinnedModelIsKeptLoaded() async {

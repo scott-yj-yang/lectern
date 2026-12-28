@@ -265,6 +265,9 @@ struct RenderPageTests {
         #expect(!page.says("Queued, #2"))
         state.queue = RenderQueue(jobs: [QueuedJob(job: job, position: 2, words: 8_100)])
         #expect(await eventually(within: 5) { page.says("Queued, #2. Starts after the render before it.") })
+        var midway = job   // it stepped aside, or the service was started again
+        midway.startedAt = 60
+        #expect(RenderSentence.waiting(QueuedJob(job: midway, position: 1, words: 8_100), held: false) == "Queued, #1. Goes on next.")
         var running = job
         (running.status, running.startedAt) = (.running, 60)
         state.merge(running)

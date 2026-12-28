@@ -2,7 +2,8 @@
 2026-12-03-audiobook-studio.md, "API contract"). Callers on this Mac use OpenReader's Bearer token; other Macs
 come through Tailscale Serve from an allowed login with the remote key (`authorize_studio` in app.py).
 Endpoints that take or change Studio paths stay local-only (403 `local_only` for remote callers): importing a
-book by its path (`POST /studio/books`), and changing `output_dir`, `apple_books_dir` or `remote_browse` in `PATCH /studio/settings`."""
+book by its path (`POST /studio/books`), and changing `output_dir`, `apple_books_dir` or `remote_browse` in `PATCH /studio/settings`.
+So does what changes the voice library (voices_api.py)."""
 
 from __future__ import annotations
 
@@ -26,10 +27,12 @@ from .library_api import build_library_router
 from .pages import epub_resource, section_page
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, QueueFull
 from .pipelines import NotRendered, StudioServices
+from .voices import book_language
+from .voices_api import build_voices_router
 
 VERSION = "0.2.0"
 SETTINGS_KEYS = ("batch_holdoff_s", "enrich_holdoff_s", "output_dir", "asr_check", "llm_model", "default_voice",
-                 "discover_apple_books", "apple_books_dir", "discover_interval_s", "remote_browse")
+                 "default_voice_chinese", "discover_apple_books", "apple_books_dir", "discover_interval_s", "remote_browse")
 DISCOVERY_KEYS = ("discover_apple_books", "apple_books_dir", "discover_interval_s")
 LOCAL_ONLY_SETTINGS = ("output_dir", "apple_books_dir", "remote_browse")   # the Studio's folders and who may browse them: changed only on the Studio
 
@@ -113,6 +116,7 @@ class SettingsBody(BaseModel):
     asr_check: bool | None = None
     llm_model: str | None = None
     default_voice: str | None = None
+    default_voice_chinese: str | None = None    # "": as default_voice
     discover_apple_books: bool | None = None
     apple_books_dir: str | None = None
     discover_interval_s: int | None = Field(default=None, ge=60, le=86400)
@@ -151,7 +155,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                     for s in book.sections]
         words = book.words_included
         return {"id": book.id, "title": book.title, "author": book.author, "language": book.language,
-                "source": book.source, "added_at": meta.get("added_at", 0.0),
+                "text_language": book_language(book), "source": book.source, "added_at": meta.get("added_at", 0.0),
                 "updated_at": services.book_updated_at(book.id), "has_cover": store.cover(book.id) is not None,
                 "status": meta.get("status", "new"), "words_included": words,
                 "est_audio_s": round(words / 155 * 60, 1), "sections": sections,
@@ -175,7 +179,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                    "pinned": v["pinned"]} for k, v in st["loaded_models"].items()]
         policy = (st.get("policy") or {}).get("drama3-bf16") or next(iter((st.get("policy") or {}).values()), {})
         llm_now = llm_state()
-        idle = runtime.interactive_idle_s()
+        idle = runtime.reading_idle_s()   # a voice's sample is no reading
         mem = st["memory"]
         active = manager().active()
         return {
@@ -186,7 +190,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
                        "llm_gb": llm_now["gb"]},
             "llm": {"model": llm.model_key, "identifier": getattr(llm, "identifier", "atts-enricher"),
                     "loaded": llm_now["loaded"], "reachable": llm_now["reachable"]},
-            "zotero": {"active": st["queue_depth"] > 0 or (st.get("busy_lane") == "interactive")
+            "zotero": {"active": st["queue_depth"] > 0 or (st.get("busy_lane") == "interactive" and not runtime.sampling)
                        or idle < float(settings.studio.get("batch_holdoff_s", 60)),
                        "last_request_s_ago": None if idle == float("inf") else round(idle, 1),
                        "queued": st["queue_depth"]},
@@ -251,7 +255,7 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
 
     @router.get("/books")
     async def books():
-        return {"books": [book_json(b) for b in await asyncio.to_thread(store.books)]}
+        return {"books": await asyncio.to_thread(lambda: [book_json(b) for b in store.books()])}
 
     @router.post("/books")
     async def import_book(body: ImportBody, request: Request):
@@ -664,8 +668,9 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
             target = Path(changes["apple_books_dir"]).expanduser().resolve()
             if not target.is_relative_to(Path.home().resolve()):
                 raise api_error(400, "The Apple Books folder must be inside your home folder.", param="apple_books_dir")
-        if "default_voice" in changes and changes["default_voice"] not in settings.voices:
-            raise api_error(400, f"Unknown voice '{changes['default_voice']}'.", param="default_voice")
+        for key, known in (("default_voice", settings.voices), ("default_voice_chinese", {"", *settings.voices})):
+            if key in changes and changes[key] not in known and changes[key] != settings.studio.get(key):   # one that is gone may stay
+                raise api_error(400, f"Unknown voice '{changes[key]}'.", param=key)
         woke = any(k in changes and changes[k] != settings.studio.get(k) for k in DISCOVERY_KEYS)
         settings.studio.update(changes)
         if "batch_holdoff_s" in changes:
@@ -692,4 +697,5 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
 
     # reading status, tags and the Apple Books listing (library_api.py), under the same guards
     router.include_router(build_library_router(services, api_error, book_json))
+    router.include_router(build_voices_router(services, api_error, local_only))
     return router

@@ -234,7 +234,7 @@ struct BookStyleLoadingTests {
     func aLoadCutShortIsDoneAgain(_ backBeforeItEnds: Bool) async throws {
         let server = await server(), gate = Gate()
         try await server.on("GET /studio/palette", fixture: "palette")
-        try await server.on("GET /v1/audio/voices", fixture: "voices")
+        try await server.on("GET /v1/audio/voices", fixture: "offered_voices")
         let state = app(server, holding: "/studio/palette", at: gate)
         state.handle(.event(.status(PreviewData.status)))
         let load = try #require(state.studioDataTask)
@@ -254,7 +254,7 @@ struct BookStyleLoadingTests {
     /// The palette or the voices fail once: they alone are asked for again. A service without the route is not.
     @Test(arguments: ["GET /studio/palette", "GET /v1/audio/voices"])
     func aPaletteOrVoicesThatFailedAreReadAgain(_ route: String) async throws {
-        let server = await server(), fixtures = ["GET /studio/palette": "palette", "GET /v1/audio/voices": "voices"]
+        let server = await server(), fixtures = ["GET /studio/palette": "palette", "GET /v1/audio/voices": "offered_voices"]
         for (route, name) in fixtures { try await server.on(route, fixture: name) }
         await server.on(route, status: 500, json: Self.failure)
         let state = app(server)

@@ -192,6 +192,9 @@ public struct LiveSession: Equatable, Sendable {
     /// The piece to play hasn't come back yet.
     public var isWaiting: Bool { ready[current] == nil }
 
+    /// The piece to play is here or on its way.
+    var isAskedFor: Bool { ready[current] != nil || inFlight.contains(current) }
+
     /// The last piece of the chapter.
     public func isLast(_ piece: Int) -> Bool { piece == plan.pieces.count - 1 }
 

@@ -110,6 +110,23 @@ struct NowPlayingTests {
                                                previous: nil, next: nil))
     }
 
+    @Test func aVoicesSampleSaysWhoseItIsAndInWhichLanguage() throws {
+        let state = Self.state(remoteClient(StubServer()))
+        state.voiceLibrary = try decodeFixture(VoiceLibrary.self, "voices")
+        func show(_ id: String, _ language: VoiceLanguage) -> NowPlaying? {
+            Self.show(state, .sample(id: id, language: language))
+            return state.nowPlaying
+        }
+        let now = try #require(show("drama3-2008", .english))
+        #expect(now == NowPlaying(kind: .sample(id: "drama3-2008", language: .english), bookID: nil, title: "Voice 2008",
+                                  subtitle: "Sample in English", isLoading: false, canSeek: true, previous: nil, next: nil))
+        #expect(now.canSkip && !now.canPlayPrevious && !now.canPlayNext)
+        let candidate = show("zh-d3001", .chinese)
+        #expect(candidate?.title == "Voice 3001" && candidate?.subtitle == "Sample in Mandarin")
+        #expect(show("gone", .english)?.title == "Player's title")
+        #expect(state.canReturnToPlaying)   // to the Voices page
+    }
+
     @Test func aSectionOrBookThatIsGoneKeepsThePlayersTitle() {
         let state = Self.state(remoteClient(StubServer()))
         Self.show(state, Self.chapter("s99"))
@@ -1199,6 +1216,66 @@ struct NowPlayingTests {
         #expect(state.player.item == Self.live("s01") && state.player.isPlaying)
     }
 
+    // MARK: Another voice for a chapter that isn't being read
+
+    /// While the player shows ▶, choosing a voice starts nothing and asks the Studio for nothing. Play then reads on in it,
+    /// from the sentence it had come to.
+    @Test(arguments: ["paused", "stopped by the Mac", "a piece refused"])
+    func anotherVoiceWaitsForPlay(_ stopped: String) async throws {
+        let server = StubServer()
+        let pieces = "/studio/books/b_off1/sections/s01/live"
+        await server.on("POST " + pieces, json: Self.soundingPiece)
+        if stopped == "a piece refused" { await server.on("POST " + pieces, status: 503, json: #"{"error": {"message": "Server busy."}}"#) }
+        let state = Self.state(remoteClient(server))
+        defer { state.stopPlayback() }
+        state.books = Self.books(rendered: [])
+        state.sectionTexts["b_off1/s01"] = Self.text("s01")
+        let place = SentenceRef(segment: 2, sentence: 1)
+        await state.playLive(try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01")), from: place)
+        if stopped == "a piece refused" {
+            try #require(state.live?.failure == "Server busy.")
+            await server.on("POST " + pieces, json: Self.soundingPiece)
+        } else {
+            try #require(await eventually { state.liveRequests.isEmpty && state.player.isPlaying && Self.sentence(state) == place })
+            if stopped == "paused" { await state.playOrPause() } else {   // as when the headphones go
+                state.player.player.pause()
+                state.player.tick(state.player.playbackTime(), rate: 0)
+            }
+        }
+        #expect(state.playButton == .paused)
+        let before = await server.requests.count
+        for voice in ["drama3-2008", "drama3-other"] { await state.setLiveVoice(voice, bookID: "b_off1") }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(state.playButton == .paused && !state.player.isPlaying && state.player.player.rate == 0)
+        #expect(state.player.item == Self.live("s01") && Self.sentence(state) == place)
+        #expect(await server.requests.count == before && state.liveRequests.isEmpty)
+        await state.playOrPause()
+        #expect(await eventually { state.player.isPlaying && !state.player.isStarved && Self.sentence(state) == place })
+        let asked = await server.requests.dropFirst(before).filter { $0.url?.path == pieces }.map(bodyJSON)
+        #expect(asked.contains { $0?["paragraph_id"] as? String == "s01.p002" })
+        #expect(asked.allSatisfy { $0?["voice"] as? String == "drama3-other" })
+    }
+
+    /// Its end stays its end: the next one is still offered, and Play starts it again, in the new voice.
+    @Test func anotherVoiceAfterALiveChaptersEndLeavesItEnded() async throws {
+        let server = StubServer()
+        await server.on("POST /studio/books/b_off1/sections/s01/live", json: Self.soundingPiece)
+        let state = Self.state(remoteClient(server))
+        defer { state.stopPlayback() }
+        state.books = Self.books(rendered: ["s02", "s03"])
+        state.setReaderContinues(false)
+        state.sectionTexts["b_off1/s01"] = Self.text("s01")
+        await state.playReader(try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01")), segment: 3, target: nil)
+        try #require(await eventually { !state.player.isStarved })
+        state.player.endPlayingPiece()
+        try #require(await eventually { state.readerEnded == "b_off1/s01" })
+        await state.setLiveVoice("drama3-other", bookID: "b_off1")
+        let book = state.books[0]
+        #expect(!state.player.isPlaying && state.nextOffered(over: book.sections[0], in: book)?.id == "s02")
+        await state.playOrPause()
+        #expect(state.player.isPlaying && state.live?.current == 0 && state.live?.requestedVoice == "drama3-other")
+    }
+
     // MARK: A chapter read live whose text is another by now
 
     /// The sentence read live, or waited for.
@@ -1235,8 +1312,8 @@ struct NowPlayingTests {
         await state.skipLiveSentence(-1)
         let before = SentenceRef(segment: last - 1, sentence: document.segments[last - 1].sentences.count - 1)
         #expect(Self.sentence(state) == before)
-        await state.setLiveVoice("drama3-other", bookID: id)
-        #expect(state.live?.requestedVoice == "drama3-other" && Self.sentence(state) == before)
+        await state.setLiveVoice("drama3-2008", bookID: id)
+        #expect(state.live?.requestedVoice == "drama3-2008" && Self.sentence(state) == before)
         #expect(state.player.item == item && state.player.title == title && state.player.isPlaying)
     }
 

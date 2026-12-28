@@ -49,6 +49,7 @@ import Testing
         (.batchHoldoffS(75), #"{"batch_holdoff_s":75}"#), (.enrichHoldoffS(150), #"{"enrich_holdoff_s":150}"#),
         (.outputDir("~/Books/Audio"), #"{"output_dir":"~/Books/Audio"}"#), (.asrCheck(false), #"{"asr_check":false}"#),
         (.llmModel("mine"), #"{"llm_model":"mine"}"#), (.defaultVoice("nova"), #"{"default_voice":"nova"}"#),
+        (.defaultVoiceChinese("nova"), #"{"default_voice_chinese":"nova"}"#),
         (.discoverAppleBooks(false), #"{"discover_apple_books":false}"#), (.appleBooksDir("~/Mine"), #"{"apple_books_dir":"~/Mine"}"#),
         (.discoverIntervalS(600), #"{"discover_interval_s":600}"#), (.remoteBrowse(true), #"{"remote_browse":true}"#),
     ]

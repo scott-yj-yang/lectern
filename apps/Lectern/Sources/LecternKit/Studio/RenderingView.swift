@@ -71,7 +71,7 @@ private struct QueueControlButton: View {
         switch control {
         case .pauseQueue:
             Button { Task { await state.setQueueHeld(true) } } label: { Label("Pause Queue", systemImage: "pause.fill") }
-                .help("The render stops after its paragraph and nothing new starts until you resume (takes still run)")
+                .help("The render stops after its paragraph and nothing new starts until you resume; sample takes and new voices are still made")
         case .resumeQueue:
             Button { Task { await state.setQueueHeld(false) } } label: { Label("Resume Queue", systemImage: "play.fill") }
                 .help("Go on with the render that stopped and the ones after it")
@@ -140,6 +140,7 @@ private struct NowRenderingCard: View {
     private func content(_ entry: QueuedJob) -> some View {
         let job = entry.job
         let book = state.book(id: job.bookId)
+        let turn = QueueText.starts(job, after: state.currentJob, held: held)
         return RenderingCard(title: heading(job), detail: job.startedAt.map { "started \(Format.when($0, now: state.now))" } ?? "") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .top, spacing: 14) {
@@ -147,12 +148,12 @@ private struct NowRenderingCard: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(job.displayTitle).font(.system(size: 18, weight: .semibold)).lineLimit(2)
                         Text(subtitle(job)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                        Text(currentLine(job)).font(.system(size: 12.5)).lineLimit(1).padding(.top, 3)
+                        Text(turn ?? currentLine(job)).font(.system(size: 12.5)).lineLimit(1).padding(.top, 3)
                     }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 0) {
                         Text(Format.percent(job.progress)).font(.system(size: 30, weight: .light)).monospacedDigit()
-                        Text(job.phase?.title ?? "Waiting").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(turn == nil ? job.phase?.title ?? "Waiting" : "Waiting").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
                 StyleStrip(job: job)
@@ -203,7 +204,7 @@ private struct NowRenderingCard: View {
         case .extract?: return "Reading the book"
         case .enrich?: return "Adding delivery cues (LLM)"
         case .package?: return "Packaging chapter files and the .m4b"
-        default: return job.status == .queued ? "Starts when the render before it finishes" : (job.phase?.title ?? "")
+        default: return job.phase?.title ?? ""
         }
     }
 
@@ -213,7 +214,7 @@ private struct NowRenderingCard: View {
             return "Queue paused: this render stopped after its paragraph. Resume the queue to go on."
         }
         if held && job.status == .queued {
-            return "Queue paused: this render starts when you resume the queue."
+            return "Queue paused: this render \(job.startedAt == nil ? "starts" : "goes on") when you resume the queue."
         }
         switch job.status {
         case .paused where job.pauseReason == .user:
@@ -227,8 +228,8 @@ private struct NowRenderingCard: View {
     }
 
     private func stateIcon(_ job: JobSummary) -> String {
+        if job.isHeldForZotero { return "book.pages" }
         switch (job.status, job.pauseReason) {
-        case (_, .zotero?): return "book.pages"
         case (.failed, _): return "exclamationmark.triangle.fill"
         case (_, .llmUnavailable?), (_, .memory?): return "exclamationmark.triangle.fill"
         case (.waiting, _): return "hourglass"
@@ -514,7 +515,7 @@ private struct QueueCard: View {
         } content: {
             VStack(alignment: .leading, spacing: 6) {
                 if queue.held {
-                    Label("The queue is paused. Nothing new starts until you resume it; sample takes still run.",
+                    Label("The queue is paused. Nothing new starts until you resume it; sample takes and new voices are still made.",
                           systemImage: "pause.circle.fill")
                         .font(.system(size: 12))
                         .foregroundStyle(Tint.orange)

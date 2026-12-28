@@ -410,6 +410,7 @@ extension AppState {
 
     /// A chapter the Read page played came to its end: on with the next chapter (`continueReading`).
     func playbackFinished(_ item: AudioPlayer.Item) {
+        if case .sample = item { return playSampleToFollow(item) }
         guard item == readerItem else { return }
         Task { await continueReading(after: item) }
     }

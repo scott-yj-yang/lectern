@@ -68,15 +68,6 @@ struct StyleCardTests {
         #expect(StyleText.line(style, takes: [Self.take("t4", 4)], voices: Self.voices) == "Scott · Natural, 55 · From take 4")
     }
 
-    @Test func theVoicesToChooseFrom() {
-        func items(_ voices: [Voice], _ current: String) -> [String] {
-            StyleText.voiceItems(voices, current: current).map { [$0.title, $0.detail].compactMap { $0 }.joined(separator: " | ") }
-        }
-        #expect(items(PreviewData.voices, "drama3-gone")
-                == ["Narrator (BF16)", "Voice 2008 | female", "Voice 2009 | male", "Voice 2005 | male, lighter", "Narrator (8-bit, faster)"])
-        #expect(items([], "drama3-narrator") == ["Narrator"])   // not loaded yet
-    }
-
     @Test func theDetailsInWords() {
         var advanced = AdvancedSettings(paragraphPauseS: 0.75, sentencePauseS: 0.6)
         #expect(StyleText.pauses(advanced) == "Paragraphs 0.75 s, sentences 0.6 s")

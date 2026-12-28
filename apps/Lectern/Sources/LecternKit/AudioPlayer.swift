@@ -12,17 +12,20 @@ public final class AudioPlayer {
         case chapter(bookID: String, sectionID: String)
         /// A chapter read live (live-reading round): `piece` says which of its pieces is playing.
         case live(bookID: String, sectionID: String)
+        /// A voice reading its sample in a language, or a new voice (a candidate) reading its own. `short`: the short
+        /// sentences in a voice's own language, where its sample is the recording it was made from (`StudioVoice.shortSample`).
+        case sample(id: String, language: VoiceLanguage, short: Bool = false)
 
         public var isLive: Bool {
             if case .live = self { return true }
             return false
         }
 
-        /// The chapter it plays (rendered or live); nil for a take.
+        /// The chapter it plays (rendered or live); nil for a take or a sample.
         public var chapter: (bookID: String, sectionID: String)? {
             switch self {
             case .chapter(let bookID, let sectionID), .live(let bookID, let sectionID): return (bookID, sectionID)
-            case .take: return nil
+            case .take, .sample: return nil
             }
         }
     }
@@ -337,11 +340,13 @@ public final class AudioPlayer {
 
     // MARK: Live pieces
 
-    /// Starts a live chapter (or jumps in it): nothing queued yet, playing as soon as a piece comes.
-    public func beginLive(item: Item, title: String) {
+    /// Starts a live chapter (or jumps in it): nothing queued yet, playing as soon as a piece comes. `playing` false: only
+    /// once Play is pressed.
+    public func beginLive(item: Item, title: String, playing: Bool = true) {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
         clearPieces()
+        if !playing { player.pause() }
         player.removeAllItems()
         dropSource()
         isPreview = false
@@ -356,7 +361,7 @@ public final class AudioPlayer {
         waveform = []
         piece = nil
         isStarved = true
-        (isPlaying, isMeantToPlay) = (true, true)
+        (isPlaying, isMeantToPlay) = (playing, playing)
     }
 
     /// The pieces queued, the playing one first.

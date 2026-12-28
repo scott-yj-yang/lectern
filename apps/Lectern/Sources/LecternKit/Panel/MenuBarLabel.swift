@@ -28,7 +28,7 @@ public struct MenuBarLabelModel: Hashable, Sendable {
             let percent = Format.percent(job.progress)
             if job.isHeldForZotero {
                 self.init(symbols: ["book", "pause.fill"], text: percent)
-            } else if job.status == .paused {
+            } else if job.status == .paused || job.status == .waiting {
                 self.init(symbols: ["pause.circle"], text: percent)
             } else if job.phase == .enrich {
                 self.init(symbols: ["sparkles"], text: percent)

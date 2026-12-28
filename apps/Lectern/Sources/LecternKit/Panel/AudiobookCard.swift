@@ -43,7 +43,11 @@ private struct JobContent: View {
     var body: some View {
         CardLabel(title: job.kind.title, detail: startedText)
         HStack(spacing: 10) {
-            BookCover(title: job.displayTitle, image: job.bookId.flatMap { state.covers[$0] }, width: 34)
+            if job.kind == .voices {
+                VoiceMark(width: 34)
+            } else {
+                BookCover(title: job.displayTitle, image: job.bookId.flatMap { state.covers[$0] }, width: 34)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(job.displayTitle)
                     .font(.system(size: 13, weight: .semibold)).lineLimit(1)
@@ -72,7 +76,7 @@ private struct JobContent: View {
             } else {
                 Button("❚❚ Pause") { Task { await state.pause(job) } }.disabled(!job.status.isActive)
             }
-            playButton
+            if job.kind != .voices { playButton }   // no book, no chapters
             Button("Open Studio", action: openStudio).buttonStyle(PanelButtonStyle(prominent: true))
         }
         .buttonStyle(PanelButtonStyle())
@@ -117,6 +121,7 @@ private struct JobContent: View {
 
     private var subtitle: String {
         var parts: [String] = []
+        if job.kind == .voices { return "You hear each one before you keep it" }
         if job.kind == .calibrate { return "Testing which cues Drama 3 follows on this Mac" }
         if let author = job.author, !author.isEmpty { parts.append(author) }
         if let s = job.settings {
@@ -174,6 +179,7 @@ enum PauseText {
     static func describe(_ job: JobSummary) -> String {
         switch job.pauseReason {
         case .zotero?:
+            if let message = job.message { return message }   // it was a voice's sample, not Zotero
             return job.status == .waiting ? "Waiting for a quiet minute in Zotero" : "Paused: you're reading in Zotero"
         case .take?: return job.message ?? "Paused for a sample take"
         case .user?: return "Paused by you"

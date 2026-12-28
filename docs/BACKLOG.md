@@ -21,9 +21,16 @@ words or characters correctly.
   - the plausibility check on audio length;
   - the front-matter titles;
   - word timing: the aligner's result is mapped by character, and the reader highlights one Han character at a time.
+- **Done since (28 December 2026):** voices made from Mandarin speech, a default voice for Chinese books, and symbols
+  read in Chinese inside Chinese text (see *Voices for Chinese books* in `docs/AUDIOBOOKS.md`).
 - **Still open:**
   - a measured narration pace for Han characters (estimates still use 155 a minute);
   - whether Drama 3's Mandarin is good enough (not measured);
+  - whether the voice's language matters. *Hypothesis:* Chinese read in a voice made from Mandarin speech sounds less
+    accented than in one made from English speech. *Experiment that would test it:* the same Chinese passages with the same
+    settings and seeds, in several voices of each language with similar pitch; the owner rates the accent without knowing
+    which voice is which, and Whisper's character errors are compared. Two voices differ in more than their language, so
+    one pair can't settle it;
   - Japanese and Korean;
   - setting the book's language for PDFs.
 
@@ -107,6 +114,18 @@ This is a sketch, not a plan.
   - Whisper is told the book's language;
   - Chinese is scored by character error rate.
 - **A short Chinese test book** that runs through ingest, then the render plan, then estimates, then sentence spans.
+
+## Voices page: loose ends
+
+*Noted on 2026-12-28, when the page was built.*
+
+- **No time left while voices are made.** The page shows "Voice 3 of 12" and a bar. The job never sets `eta_s`
+  (`src/lectern/studio/voice_job.py`), though the app shows it when it is there (`CandidateList.swift`). To settle: the time
+  per voice has to come from finished ones, and differs between the two methods.
+- **A reference recording that isn't a WAV may not play.** The service sends a voice's recording as it is
+  (`recording`, `src/lectern/studio/voices_api.py`), and the app saves whatever isn't a WAV as `.m4a` (`downloadAudio`,
+  `APIClient.swift`). An MP3 or FLAC added by hand would get the wrong name. Read in the code, not
+  tried. The work: name the file from the answer's `Content-Type`, with a test.
 
 ## Paper reading: narrate the main text of an academic paper
 

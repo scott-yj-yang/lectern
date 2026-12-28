@@ -182,7 +182,7 @@ struct APIClientTests {
         try await server.on("GET /studio/palette", fixture: "palette")
         try await server.on("GET /studio/settings", fixture: "settings")
         try await server.on("PATCH /studio/settings", fixture: "settings")
-        try await server.on("GET /v1/audio/voices", fixture: "voices")
+        try await server.on("GET /v1/audio/voices", fixture: "offered_voices")
         await server.on("POST /studio/policy", json: #"{"policy":[]}"#)
         await server.on("POST /admin/warmup", json: #"{"voice":"drama3-narrator"}"#)
         await server.on("POST /admin/unload", json: #"{"unloaded":["drama3-bf16"]}"#)

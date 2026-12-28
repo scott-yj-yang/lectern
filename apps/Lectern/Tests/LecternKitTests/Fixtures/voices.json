@@ -1,9 +1,23 @@
 {
   "voices": [
-    {"id": "drama3-narrator", "name": "Drama 3 · Narrator (BF16)", "model": "drama3-bf16"},
-    {"id": "drama3-2008", "name": "Drama 3 · Voice 2008 (female)", "model": "drama3-bf16"},
-    {"id": "drama3-2009", "name": "Drama 3 · Voice 2009 (male)", "model": "drama3-bf16"},
-    {"id": "drama3-2005", "name": "Drama 3 · Voice 2005 (male, lighter)", "model": "drama3-bf16"},
-    {"id": "drama3-narrator-int8", "name": "Drama 3 · Narrator (8-bit, faster)", "model": "drama3-int8"}
-  ]
+    {"id": "drama3-narrator", "name": "Drama 3 · Narrator (BF16)", "language": "english", "band": "unknown", "f0_hz": null, "made": "builtin", "description": "", "default_for": ["english"], "removable": false, "used_by": ["default"], "samples": {"english": "ready", "chinese": "missing"}, "short_sample": "missing"},
+    {"id": "drama3-2008", "name": "Drama 3 · Voice 2008 (female)", "language": "english", "band": "unknown", "f0_hz": null, "made": "builtin", "description": "", "default_for": [], "removable": false, "used_by": [], "samples": {"english": "ready", "chinese": "missing"}, "short_sample": "missing"},
+    {"id": "drama3-2009", "name": "Drama 3 · Voice 2009 (male)", "language": "english", "band": "unknown", "f0_hz": null, "made": "builtin", "description": "", "default_for": [], "removable": false, "used_by": [], "samples": {"english": "ready", "chinese": "missing"}, "short_sample": "missing"},
+    {"id": "drama3-2005", "name": "Drama 3 · Voice 2005 (male, lighter)", "language": "english", "band": "unknown", "f0_hz": null, "made": "builtin", "description": "", "default_for": [], "removable": false, "used_by": [], "samples": {"english": "ready", "chinese": "missing"}, "short_sample": "missing"},
+    {"id": "drama3-narrator-int8", "name": "Drama 3 · Narrator (8-bit, faster)", "language": "english", "band": "unknown", "f0_hz": null, "made": "builtin", "description": "", "default_for": [], "removable": false, "used_by": [], "samples": {"english": "ready", "chinese": "missing"}, "short_sample": "missing"},
+    {"id": "drama3-zh-d3000", "name": "Linden", "language": "chinese", "band": "middle", "f0_hz": 170.0, "made": "drama", "description": "", "default_for": ["chinese"], "removable": true, "used_by": ["render", "default"], "samples": {"english": "missing", "chinese": "ready"}, "short_sample": "ready"},
+    {"id": "drama3-q0001", "name": "Harbour", "language": "english", "band": "higher", "f0_hz": 230.0, "made": "qwen", "description": "A bright, quick voice in its twenties", "default_for": [], "removable": true, "used_by": [], "samples": {"english": "ready", "chinese": "missing"}, "short_sample": "missing"}
+  ],
+  "candidates": [
+    {"id": "zh-d3001", "language": "chinese", "method": "drama", "seed": 3001, "description": "", "band": "higher", "f0_hz": 215.0, "pace": 200, "pace_unit": "cpm", "seconds": 22.5, "status": "candidate", "reason": null, "made_at": 1798416360},
+    {"id": "zh-d3000", "language": "chinese", "method": "drama", "seed": 3000, "description": "", "band": "middle", "f0_hz": 170.0, "pace": 200, "pace_unit": "cpm", "seconds": 22.5, "status": "kept", "reason": null, "made_at": 1798416300},
+    {"id": "d3000", "language": "english", "method": "drama", "seed": 3000, "description": "", "band": "lower", "f0_hz": 120.0, "pace": 150, "pace_unit": "wpm", "seconds": 18.8, "status": "candidate", "reason": null, "made_at": 1798416240},
+    {"id": "q0001", "language": "english", "method": "qwen", "seed": 1, "description": "A bright, quick voice in its twenties", "band": "higher", "f0_hz": 230.0, "pace": 150, "pace_unit": "wpm", "seconds": 18.8, "status": "kept", "reason": null, "made_at": 1798416180},
+    {"id": "q0002", "language": "english", "method": "qwen", "seed": 2, "description": "A bright, quick voice in its twenties", "band": "higher", "f0_hz": 230.0, "pace": 150, "pace_unit": "wpm", "seconds": 18.8, "status": "revoice_failed", "reason": "said a word wrong", "made_at": 1798416120},
+    {"id": "d3001", "language": "english", "method": "drama", "seed": 3001, "description": "", "band": "lower", "f0_hz": 120.0, "pace": 150, "pace_unit": "wpm", "seconds": 18.8, "status": "rejected", "reason": "said a word wrong", "made_at": 1798416060},
+    {"id": "d3002", "language": "english", "method": "drama", "seed": 3002, "description": "", "band": "middle", "f0_hz": 160.0, "pace": 150, "pace_unit": "wpm", "seconds": 18.8, "status": "discarded", "reason": null, "made_at": 1798416000}
+  ],
+  "defaults": {"english": "drama3-narrator", "chinese": "drama3-zh-d3000"},
+  "languages": ["english", "chinese"],
+  "can_design": {"drama": true, "qwen": false}
 }

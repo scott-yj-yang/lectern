@@ -5,6 +5,7 @@
     enrich/<key>.json           enrichment cache (shared by takes and renders)
     takes/<take_id>/            take.json, take.m4a, units/
     jobs/<job_id>/              state.json, events.jsonl, cues.json, units/
+    voices/                     names.json, samples/ (made by voices.VoiceLibrary)
 """
 
 from __future__ import annotations

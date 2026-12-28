@@ -4,6 +4,10 @@ Principles: expand symbols into the words a careful reader would say; never
 paraphrase, summarize or reorder; never drop words (only invisible characters,
 and author-year citations when explicitly enabled); keep every number, sign,
 negation and relation. No language model is involved. Disabled by default.
+
+Text that is mostly Chinese gets no English words: a symbol with a set Chinese
+reading is read that way, and the rest (Greek letters, units, abbreviations,
+exponents) stays as written.
 """
 
 from __future__ import annotations
@@ -13,6 +17,10 @@ import tomllib
 from functools import lru_cache
 from pathlib import Path
 
+from .text_units import HAN, mostly_chinese
+
+# Part of the audio cache's keys, beside the spoken text itself. A rule that changes what is said for some text
+# already changes that text's key: raising this only throws away audio that is still right.
 NORMALIZER_VERSION = 1
 
 _LIGATURES = {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"}
@@ -38,6 +46,34 @@ MATH = {
     "⇒": "implies", "⟹": "implies", "→": "to", "≪": "much less than", "≫": "much greater than",
     "′": "prime", "″": "double prime", "‰": "per mille", "∘": "composed with",
 }
+
+MATH_CHINESE = str.maketrans({
+    "≤": "小于等于", "⩽": "小于等于", "≥": "大于等于", "⩾": "大于等于", "≠": "不等于", "≈": "约等于", "±": "正负",
+    "÷": "除以", "∞": "无穷大", "→": "到",
+})
+_DASH = "[–~～∼〜]"
+_CHINESE_RANGE = re.compile(rf"(?:(?<=[\d%％°℃℉])|(?<=°[CF]))\s*{_DASH}\s*(?=[-−]?\d)")
+# -10～-5, whose hyphen is a minus. After a word (歼-20～30架, 图-3～5) only when the range ends below zero, has a unit that
+# can be, or follows a place or time where it is cold (夜里-10～5, but 下午-3～5点), or a word that a value follows (在-5～5以内).
+_UNIT_WITH_A_SIGN = r"°\s*[CF]|(?:[摄华]氏)?度|[°℃℉%％‰]|[毫微千]?伏|分贝|[毫厘]?米|(?:[mkμµ]?V|dB|[mc]?m)(?![A-Za-z])"
+_RANGE_AFTER_HYPHEN = re.compile(
+    rf"(?<![A-Za-z\d)）\]%％°℃℉])-(?=\d+(?:\.\d+)?\s*(?P<unit>{_UNIT_WITH_A_SIGN})?\s*{_DASH}\s*(?P<below>[-−])?\d++(?:\.\d++)?"
+    rf"\s*(?:(?P<end_unit>{_UNIT_WITH_A_SIGN})|(?P<clock>[点时日号月年]))?)")
+_BEFORE_A_SIGN = re.compile(
+    r"(?:[夜晚晨午]|(?<!公)里|[室屋舱车箱洞]内|[室户屋窗舱]外|[早晚山海地]上|[山地水冰]下|[夜日]间|[白今明昨冬春夏秋]天|"
+    r"[冬春夏秋]季|山[顶区]|[南北]方|当地|气温|温度|[高低]温|海拔|[在从自]|(?<![合条公])约|最[高低])$")
+# Beside a number, a letter or a bracket, or between measures and Chinese numerals (长×宽×高, 两×三, 三米×四米). Else it is a
+# cross, or stands for a name left out, as ×× does. 个 is no unit here: a cross follows it (打了三个×两个√).
+_CHINESE_TIMES = re.compile(r"(?<!×)×(?!×)(?:(?<=[\dA-Za-z)）\]]×)|(?<=[\dA-Za-z)）\]]\s×)|(?=\s?[\dA-Za-z(（\[]))")
+_FACTOR = ("(?:[长宽高厚深底边〇零一二两三四五六七八九十百千万亿半]|半径|直径|面积|体积|[长宽高厚深速密]度|身高|体重|时间|质量|重量|数量|"
+           "单价|[个次人天]数)")
+_NUMBER_WITH_UNIT = (r"[\d〇零一二两三四五六七八九十百千万亿半](?:(?:平方|立方)?(?:[毫厘分千]?米|公[里分尺])|[英市]?[寸尺]|[丈里元吨天]|"
+                     r"公?斤|[千毫]?克|毫?升|小时|分钟)")
+_CHINESE_PRODUCT = re.compile(rf"((?:{_FACTOR}|{_NUMBER_WITH_UNIT})\s?)×(?=\s?{_FACTOR})")
+_SIGN_FOLLOWS = "为是于到至"                  # 降到-5度
+_MINUS_OR_HYPHEN = re.compile(r"−|-(?=[\d∞])")
+_EXPONENT_BEFORE = re.compile(r"(?:\^[(（]?|\d[eE])$")   # 10^−4, 3e−4
+_AFTER_A_VALUE = ")）]%％°℃℉"
 
 _SUPER = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
 _SUB = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
@@ -143,6 +179,49 @@ def _math(t: str) -> str:
     return t
 
 
+def _chinese_range_sign(m: re.Match) -> str:
+    """A range's first hyphen: 负, or still a hyphen after a word when nothing says that it can begin below zero."""
+    before = m.string[max(0, m.start() - 3): m.start()]
+    if not HAN.match(before[-1:]) or m["below"] or m["unit"] or m["end_unit"]:
+        return "负"
+    return "负" if _BEFORE_A_SIGN.search(before) and not m["clock"] else "-"
+
+
+def _chinese_minus(m: re.Match) -> str:
+    """负 for a sign, 减 for a subtraction. A hyphen is a sign only where nothing stands before it: 歼-20, 10-20 and
+    2019-2020 keep theirs."""
+    t, start, end = m.string, m.start(), m.end()
+    if _EXPONENT_BEFORE.search(t, max(0, start - 2), start):
+        return m.group()
+    before, after = t[start - 1: start] or " ", t[end: end + 1] or " "
+    word = HAN.match(before) is not None
+    value = before in _AFTER_A_VALUE or (before.isalnum() and not word)
+    if before in _SIGN_FOLLOWS:
+        return "负"
+    if m.group() == "-":
+        return "-" if word or value else "负"
+    if word:                                     # 气温是−3度, but 收入−成本
+        return "负" if after.isdigit() or after == "∞" else "减"
+    return "减" if value or after.isspace() else "负"
+
+
+def _chinese_math(t: str) -> str:
+    t = _CHINESE_RANGE.sub("到", _RANGE_AFTER_HYPHEN.sub(_chinese_range_sign, t))
+    t = _MINUS_OR_HYPHEN.sub(_chinese_minus, t)
+    t = re.sub(r"(?<=[\w)\]）%％])(\s*)[=＝](?=\s*[\w(（.])", r"\1等于", t)
+    number_or_letter = r"(?=\s*(?:负?[\d.(（]|[A-Za-z](?![A-Za-z>＞])))"
+    t = re.sub(r"(?<=[\w)）%％])(\s*)[<＜]" + number_or_letter, r"\1小于", t)
+    t = re.sub(r"(?<=[\w)）%％])(\s*)[>＞]" + number_or_letter, r"\1大于", t)
+    t = _CHINESE_PRODUCT.sub(r"\1乘以", t)
+    return _CHINESE_TIMES.sub("乘以", t).translate(MATH_CHINESE)
+
+
+def _chinese_degrees(t: str) -> str:
+    t = re.sub(r"°\s*C(?![A-Za-z])|℃", "摄氏度", t)
+    t = re.sub(r"°\s*F(?![A-Za-z])|℉", "华氏度", t)
+    return t.replace("°", "度")
+
+
 def _greek(t: str) -> str:
     def name(m: re.Match) -> str:
         before = m.string[m.start() - 1] if m.start() > 0 else " "
@@ -169,8 +248,11 @@ def _pronunciations(t: str, path: Path) -> str:
     return t
 
 
-def normalize(text: str, options: dict, dictionary_path: Path | None = None) -> str:
+def normalize(text: str, options: dict, dictionary_path: Path | None = None, *, chinese: bool | None = None) -> str:
+    """`chinese`: whether the text is part of mostly Chinese text (None: decided from the text itself)."""
     t = text
+    if chinese is None:
+        chinese = mostly_chinese(text)
     if options.get("unicode_cleanup", True):
         t = _unicode_cleanup(t)
     t = re.sub(r"\s*\n\s*", " ", t)
@@ -179,16 +261,22 @@ def normalize(text: str, options: dict, dictionary_path: Path | None = None) -> 
     if options.get("citations", False):
         t = _CITATION.sub("", t)
         t = _NUMERIC_CITATION.sub("", t)
-    if options.get("scientific_notation", True):
-        t = _scientific_notation(t)
-    if options.get("units", True):
-        t = _units(t)
-    if options.get("abbreviations", True):
-        t = _abbreviations(t)
-    if options.get("math_symbols", True):
-        t = _math(t)
-    if options.get("greek", True):
-        t = _greek(t)
+    if chinese:
+        if options.get("math_symbols", True):
+            t = _chinese_math(t)
+        if options.get("units", True):
+            t = _chinese_degrees(t)
+    else:
+        if options.get("scientific_notation", True):
+            t = _scientific_notation(t)
+        if options.get("units", True):
+            t = _units(t)
+        if options.get("abbreviations", True):
+            t = _abbreviations(t)
+        if options.get("math_symbols", True):
+            t = _math(t)
+        if options.get("greek", True):
+            t = _greek(t)
     if options.get("pronunciations", True) and dictionary_path is not None:
         t = _pronunciations(t, dictionary_path)
     t = re.sub(r"[ \t]{2,}", " ", t)

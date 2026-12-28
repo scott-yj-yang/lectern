@@ -11,12 +11,14 @@ public struct ControlsShown: Equatable, Sendable {
     public var folderSettingsEditable: Bool
     /// The Browse on Studio switch in Settings (`remote_browse`): the Studio's to change, read-only from another Mac.
     public var browseSwitchEditable: Bool
+    /// Making, keeping, renaming and removing voices.
+    public var voiceChanges: Bool
 }
 
 extension ControlsShown {
     public init(remote: Bool) {
         self.init(serviceControls: !remote, finderActions: !remote, folderSettingsEditable: !remote,
-                  browseSwitchEditable: !remote)
+                  browseSwitchEditable: !remote, voiceChanges: !remote)
     }
 }
 

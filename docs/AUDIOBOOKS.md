@@ -12,7 +12,7 @@ Built with Fish Audio.
 The Studio opens on **Home**: the book you worked on last (*Continue*: Tune, Render, Show in Finder),
 your library (while it is empty, a drop area for the first book), what is running, and whether Drama 3,
 the LLM and Zotero are busy. While a render runs or waits, it opens on **Rendering** instead (below). *Go* menu: ⇧⌘H Home,
-⇧⌘R Rendering, ⇧⌘L Library, ⌘1–4 Chapters / Read / Tune / Render.
+⇧⌘R Rendering, ⇧⌘V Voices, ⇧⌘L Library, ⌘1–4 Chapters / Read / Tune / Render.
 
 The row under the sidebar has *Import book…*, the service's status and Settings. The status is a dot and a
 symbol; its tooltip says it in words (*Drama 3 in memory*, *Rendering*, *Zotero: reading now*, *Service not
@@ -28,9 +28,8 @@ has *Connection settings…*. From another Mac these are the Studio's; offline, 
    sections are switched off automatically; check the **Chapters** tab and override any row.
 2. **Tune** — pick a passage (*Choose…*, *Surprise me*, or *Tune This Passage* on the Read page;
    see *Choosing a passage* below), then set:
-   * **Voice** — any Drama 3 voice the service offers (the BF16 narrator by default). To make more —
-     from Drama 3's own random voices or from a written description — and listen before keeping
-     them, see `lectern voices` in `voices/README.md`;
+   * **Voice** — any Drama 3 voice the service offers (the BF16 narrator by default), those of the book's
+     language first, each with its pitch and a ▶ to hear it. To make more, see [Voices](#voices) below;
    * **Expressiveness** — Monotone (0–20) · Natural (21–60) · Slightly lively (61–100): click a level, or
      drag the slider under the three for an exact number. The reading is shaped by **timing, not
      tone**: the LLM may only add pauses (Monotone and up), long pauses (Natural and up) and a slower
@@ -45,8 +44,8 @@ has *Connection settings…*. From another Mac these are the Studio's; offline, 
      types of cue the LLM may add (pauses, pace).
 
    These settings are **per book**. A book you haven't changed starts from its newest render, else its newest
-   starred take, else the default voice at expressiveness 35; until the Studio has read those, the controls and
-   *Generate* are off. *Use These Settings for the Next Take* copies a take's settings here.
+   starred take, else the default voice for its language at expressiveness 35; until the Studio has read
+   those, the controls and *Generate* are off. *Use These Settings for the Next Take* copies a take's settings here.
 
    *Generate* makes a numbered take (about 1½–2 minutes for a paragraph: the LLM adds cues, then
    Drama 3 reads). The enriched text shows each cue where it landed — gray: a pause, underlined: a
@@ -76,7 +75,7 @@ has *Connection settings…*. From another Mac these are the Studio's; offline, 
    and where they come from; ▶ plays the take they are from) and press *Render Now*, or *Add to Queue* when
    something else is queued or the queue is paused. **Change…** opens the style: *From a take* or *Custom*;
    nothing changes before *Use This Style*, and what you once set under *Custom* is offered there again. Each book has its own
-   style, starting from its last render, else its newest starred take, else the default voice; a style you
+   style, starting from its last render, else its newest starred take, else the default voice for its language; a style you
    choose is the book's until you quit Lectern, and for good once a render has used it. If the last render or
    the takes can't be read, nothing is guessed, and *Use the default style* is yours to press. A style whose
    voice is gone says so, and the button becomes *Choose a voice*. Phases: Extract →
@@ -114,13 +113,14 @@ has *Connection settings…*. From another Mac these are the Studio's; offline, 
 
 ## The render queue and the Rendering page
 
-Renders run **one at a time, in queue order**; takes you generate while a book renders go first,
-between two paragraphs. The **Rendering** page (sidebar, with a live badge) shows:
+Renders run **one at a time, in queue order**; takes you generate and voices you make while a book
+renders go first, between two paragraphs. The **Rendering** page (sidebar, with a live badge) shows:
 
 * **Now rendering** — the book, its phase, the chapters done / in progress (failed paragraphs
   marked; ▶ plays a finished one), audio narrated, speed (× real time and words a minute),
   time left and the finish time if nothing pauses it; *Pause*, *Cancel…*, *Open Book*, *Show in
-  Finder*. Under the title is **how it is read**: voice, level, your direction (click it for all of
+  Finder*. A render that waits its turn says what it comes after (*Starts once the new voices are made*; *Goes on …* when
+  part of it is done). Under the title is **how it is read**: voice, level, your direction (click it for all of
   its text; its tooltip says when a plain read doesn't follow it), pauses, whether chapter titles are read,
   the cue types, and the take the style came from. The Render page shows the same while the book renders. A render queued by an older version
   shows only what it recorded.
@@ -132,7 +132,7 @@ between two paragraphs. The **Rendering** page (sidebar, with a live badge) show
   Drag a row (or use the arrows, *Run Next*, *Remove*) to reorder; the running render always
   finishes first. Pause one render (*Paused by you*: it is skipped and has no times until you
   resume it) or the whole queue with **Pause Queue** — the paragraph being read finishes, then
-  nothing new starts until *Resume Queue*. The queue and its pause survive restarts. When you
+  nothing new starts until *Resume Queue*; takes and new voices are still made. The queue and its pause survive restarts. When you
   paused every render, the first one shows at the top with its **Resume** button and the page's
   button becomes **Resume All** (each render goes back in line where it was and picks up at the
   paragraph where it stopped).
@@ -202,7 +202,7 @@ timed, a click plays from the start of its paragraph.
 and Drama 3 reads it now, the way OpenReader reads a paper in Zotero: the book's words with no
 cues, no LLM and no job, with the usual sentence and paragraph pauses. The sentence being read is
 highlighted and the page follows it. It reads with the book's voice (its last render or take, else
-the default voice; the player's voice menu picks another), a few sentences at a time, asking for the
+the default voice for its language; the player's voice menu picks another), a few sentences at a time, asking for the
 next ones while one plays, so it goes on without gaps; the player's two buttons beside play step by
 sentence. If the chapter's render finishes while you listen, live reading goes on to the chapter's end
 as before. Live reading is Zotero-like work: it goes before renders, which pause while you listen
@@ -218,7 +218,8 @@ is there before that too, and offers the chapter shown, from the paragraph you a
 what is *playing*, whatever page you are on: the cover, the chapter or take, and the book (*Next: …*
 near a chapter's end). Click the cover or the title to go to it: the Read page at the voice, or Tune
 with the take (off while its book isn't listed: the Studio can't be reached and the book isn't
-downloaded). While something else plays, the Read page's toolbar has **Play this chapter**.
+downloaded). A voice's sample plays here too; its title goes to the Voices page. While something else
+plays, the Read page's toolbar has **Play this chapter**.
 
 A chapter rendered again while it is in the player goes on in the new render, from the same sentence. If
 the Studio doesn't answer then, the old one stays, at its place, and the next play asks again.
@@ -232,7 +233,9 @@ the Studio doesn't answer then, the old one stays, at its place, and the next pl
   whole length instead of the time left. A chapter read live has no bar to drag: a line says what
   the voice is doing and how far into the chapter it is.
 * **Speed:** 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75 or 2×, for everything it plays, and remembered.
-* **Voice** (a chapter read live): the book's voice, or another Drama 3 voice.
+* **Voice** (a chapter read live): the book's voice, which the list names, or another Drama 3 voice. ▶ in its list plays a
+  voice's sample; choose a voice there and the reading goes on where it was. If it was paused, it stays paused until you
+  press ▶.
 * **A/B** (when the take in the player is one of the two you compare): switches to the other at the
   same place in the text.
 * **✕** stops and closes the player (on the Read page it goes back to offering that chapter).
@@ -274,6 +277,63 @@ Previous, next and going on pass over the others, and on the Read page of a chap
 downloaded the play button is off and the player says so. *Work Offline* stops live reading and
 audio streamed from the Studio; a downloaded file plays on. When the Studio just stops answering, a
 stream plays until it fails by itself.
+
+## Voices
+
+**Voices** (sidebar, ⇧⌘V) is where you hear every voice, make new ones and keep those you like. The voices are listed by
+the language of the speech they were made from and by pitch (*lower*, *middle*, *higher*), the open book's language first.
+The pitch is measured from the voice's recording and says nothing else about it: listen.
+
+* **Hearing a voice.** ▶ plays its sample in the player. *Samples in* (**English** / **中文**) sets the language for every
+  row. In its own language a voice plays the recording it was made from. In the other one it reads two short sentences; the
+  Studio makes that sample the first time you ask, which takes a moment, and keeps it.
+* **Comparing two.** Tick them and press **Play both**: one and then the other, saying the same two sentences.
+* **⋯** (or a right-click) has *Use for "…"* (the open book: its next render, its next take, and reading it live, where a paused
+  chapter stays paused), *Use as the default for English* or *Mandarin*, *Rename…* and *Remove…*. A default reads the books
+  in its language that have no voice yet. Lectern tells the language from a book's text, not from its tag; every text
+  that isn't Chinese counts as English here, and without a default for Mandarin, Chinese books get the English one.
+  *Settings › Voice and quality* has the same two, and there a default for Mandarin can be taken back.
+* **Remove…** works for voices added on this Mac, not for those that come with Lectern. It is off while the voice is a
+  default, or while a render or take that isn't finished, or a failed render, uses it; the menu says which. The recording is
+  set aside, not deleted. If Zotero reads with the voice, choose another one there first: with a voice that is gone it stops
+  reading.
+* **Find a voice** comes with more than 12 voices. It looks through the new voices as well, and shows only what it finds.
+
+### New voices
+
+**New voices…** makes 1 to 12 at a time. Choose the language (a Mandarin voice is made from Mandarin speech) and how:
+
+* **Surprise me**: Drama 3 makes up a different voice each time.
+* **Describe a voice**: say in plain words what it should sound like, for example *"Calm and clear, like a museum guide, in
+  their thirties."* Qwen3-TTS VoiceDesign makes a voice from that, and Drama 3 reads it again.
+
+A way whose model isn't installed on the Studio is off and says so; nothing is downloaded. New voices go before renders, which
+wait at the next paragraph; Zotero still goes first. Each one is listed at the top of the page as soon as it is made, with its
+pitch and pace:
+
+* **Keep…** gives it a name and adds it to your voices. It can read at once, in Zotero too.
+* **Discard** takes it off the list.
+* One that said a word wrong, was too slow or too fast, or was clipped can't be kept. It is under *3 weren't usable*, with the
+  reason.
+* **Cancel** stops the job; the voices made so far stay.
+* If making them breaks off, the page says how many were made. **Resume** makes the rest, **Dismiss** leaves it for good.
+
+New voices from before the last batch, and those made with `lectern voices`, stand under your voices as *New voices made
+earlier*, by language and pitch. **Discard all…** takes them off the list together; their recordings stay on the Studio.
+
+From another Mac you can listen, compare and choose voices and defaults. Making, keeping, discarding, renaming and removing
+voices is done on the Studio; offline the page says **Needs the Studio**. `lectern voices` makes voices from a terminal
+([voices/README.md](../voices/README.md)).
+
+### Voices for Chinese books
+
+The voices that come with Lectern were made from English speech. Drama 3 has no language setting: it goes by the voice's
+recording and the text. So when a voice and a book differ in language, the voice menus say *This voice was made from English
+speech. Chinese may sound accented.*, with **See Mandarin voices** when you have some. When you have none, Tune and the player
+offer **Make Mandarin voices…**
+
+That a voice made from Mandarin speech sounds less accented is a hypothesis; it hasn't been measured. To judge by ear, tick a
+voice of each language, choose **中文** and press **Play both**.
 
 ## The Library
 
@@ -517,7 +577,7 @@ code}}`; the app maps `code` to its message:
 |---|---|
 | 403 `remote_not_configured` | remote access is off: the allowed-logins list is empty, the request did not come through Serve from your own (untagged) device, or the Studio has no remote key yet (the app shows the Studio's own message, which says which) |
 | 403 `remote_key_required` | the request carried the API token (the Zotero key); the Studio needs the remote key |
-| 403 `local_only` | only the Studio itself can do this (import by path, change its folders or `remote_browse`) |
+| 403 `local_only` | only the Studio itself can do this (import by path, change its folders or `remote_browse`, make, keep, discard, rename or remove voices) |
 | 403 `browse_off` | Browse on Studio is switched off on the Studio (`remote_browse`, changeable only there) |
 | 403, no code | this Tailscale login is not in the allowed list |
 | 401, no code | a missing or wrong key (`WWW-Authenticate: Bearer`) |
@@ -568,6 +628,60 @@ ahead) counts as made now, so the change still applies. `GET/PATCH /settings` al
 `discover_apple_books` (bool), `apple_books_dir` (inside your home folder) and `discover_interval_s`
 (60–86400).
 
+### The voices API
+
+All under `/studio`. Listing and hearing voices work from another Mac; the rows marked *this Mac* answer 403
+`local_only` there. Nothing needs `lectern restart`: a kept voice reads at once, also for Zotero.
+
+| Method and path | Does |
+|---|---|
+| `GET /voices` | `{voices, candidates, defaults: {english, chinese}, languages, can_design: {drama, qwen}}` |
+| `GET /voices/{id}/sample?language=english\|chinese&short=true` | the audio: the reference recording itself in the voice's own language, else its stored sample; 404 `sample_missing`. `short` (optional): the stored two sentences in the voice's own language too, so that two voices can be compared saying the same words |
+| `POST /voices/{id}/sample` `{language, short?}` | makes that sample unless it is there → the voice. Two short sentences, on the same lane as Zotero's requests, one sample at a time. It never unloads a model that is read with: 409 `model_in_use` when the voice's own model has no room beside it |
+| `POST /voices/make` `{language, method: "drama"\|"qwen", count, descriptions?}` | *this Mac*: queues a job that makes candidates → its summary (below); 409 `model_missing` when a model of that method isn't installed |
+| `GET /voices/candidates/{id}/audio` | a candidate take |
+| `POST /voices/candidates/{id}/keep` `{name}` | *this Mac*: makes it a voice → the voice; 409 `already_kept`, `candidate_not_usable` |
+| `POST /voices/candidates/{id}/discard` | *this Mac*: marks it → the candidate (its file stays in the candidates folder) |
+| `PATCH /voices/{id}` `{name}` | *this Mac*: 1–60 characters; `GET /v1/audio/voices` shows the name too |
+| `DELETE /voices/{id}` | *this Mac*: only a voice made here (409 `voice_not_removable`), and not while a default or a render uses it: an unfinished one, or a failed one with chapters left to read that no later render has made (409 `voice_in_use`, with `used_by` in the error) |
+
+Other refusals: 404 `voice_not_found`, `candidate_not_found`, `candidate_audio_missing` (it is gone); 400 `invalid_name`;
+409 `voice_list_unreadable` (`config/voices.local.toml`) or `candidates_unreadable` (`candidates.json`) when that file can't be
+read, for example after an edit by hand (it is left as it is); 503 `sample_failed`, `queue_full` or `insufficient_memory`: try
+again.
+
+A voice is `{id, name, language, band: "lower"|"middle"|"higher"|"unknown", f0_hz, made: "builtin"|"drama"|"qwen",
+description, default_for: [language], removable, used_by: ["render"|"default"], samples: {english, chinese:
+"ready"|"missing"}, short_sample: "ready"|"missing"}`; `short_sample` is about the two short sentences in the voice's own
+language, where its sample is the whole recording it was made from. The pitch is measured once, in the background: until then `f0_hz` is null and the band `unknown`.
+A candidate is `{id, language, method, seed, description, band, f0_hz, pace, pace_unit: "wpm"|"cpm", seconds, status:
+"candidate"|"rejected"|"revoice_failed"|"kept"|"discarded", reason, made_at}`.
+
+**Making voices** is a job of kind `voices`. `count` (1–12) is how many candidates in all. `drama`: Drama 3 picks a voice
+for each seed and takes no description (400 `description_not_used`). `qwen`: 1–6 `descriptions` of at most 500 characters
+(none: 400 `description_missing`), used in turn, so no more of them than voices (400 `too_few_voices`); Drama 3 reads each
+of Qwen's voices again at 44.1 kHz. The first seeds that no take, voice or other job in that language has are chosen when
+the job is made. The numbers of described voices are also written to `candidates.json` then (`reserved`), as
+`lectern voices design` does before each one: a job and the command never make two voices under one number, and a number
+isn't used again when its voice was never made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3 of 12".
+
+* A render that waits behind it is `queued`. Its `phase` is "extract" from the start, so `started_at` (null) says that nothing
+  of it has begun.
+* It runs after takes and chapter timings and before renders: a render steps aside at a paragraph, with `pause_reason:
+  "take"` as for a take and the `message` "Paused while new voices are made". Holding the render queue doesn't hold it.
+* A render that waits after a voice's sample has `pause_reason: "zotero"` with a `message` that says so; without a
+  `message` it is Zotero.
+* When Zotero asks for speech, the take under way stops before its next frame and is made again after the hold-off.
+* Every take is checked with the Studio's Whisper, also when the check of rendered paragraphs is off. One that can't be a
+  reference is listed with its `reason`: "said a word wrong", "too slow", "too fast", "clipped".
+* Pause, cancel and a restart keep the finished candidates. After a restart it goes on by itself. While it runs or waits
+  to run, `lectern voices design` refuses: both would make the same Drama 3 seeds. Pause it to use the command first, and
+  give the command another `--first-seed`, or it makes the seeds the job has left.
+
+`GET/PATCH /settings` also carry `default_voice_chinese`: the voice for books whose text is Chinese and that have none
+yet (`""`: the default voice). What a book is in is worked out from its text, not from its language tag, and sent as
+`text_language` (`"english"` or `"chinese"`) with every book.
+
 ## Zotero always goes first
 
 * Zotero/OpenReader requests jump ahead of any Studio work; a book paragraph that is being generated
@@ -575,8 +689,9 @@ ahead) counts as made now, so the change still applies. `GET/PATCH /settings` al
 * While you read in Zotero, the Studio waits; it resumes 60 s after your last sentence (*Wait before
   narrating* in Settings › Performance).
 * A render only swaps Drama 3 out for the LLM after 5 min without Zotero use (*Wait before loading the
-  LLM*, in the same place). If you start reading while the LLM is loaded, the service unloads it and
-  loads Drama 3 (≈ 20–30 s, like the first sentence after an idle unload); enrichment continues later.
+  LLM*, in the same place); after a voice's sample the shorter wait is enough. If you start reading while
+  the LLM is loaded, the service unloads it and loads Drama 3 (≈ 20–30 s, like the first sentence after an
+  idle unload); enrichment continues later.
 * The LLM and Drama 3 BF16 are never in memory together (≈ 30 GB + ≈ 77 GB would not fit well in
   128 GB). The Studio only ever loads or unloads the LM Studio instance named `atts-enricher`
   (with a 15-minute TTL, so a crash cannot leave it behind); your own LM Studio chats are untouched.
@@ -645,10 +760,14 @@ a paragraph above 12 % is regenerated once.
 the Studio's word counts and cue budget. Chinese sentences can touch without a space.
 The LLM receives the original text, including its punctuation. A request that would exceed
 the model context loses its read-only lead-in first, then splits into smaller requests.
+Symbols are read in Chinese in a paragraph that is at least half Chinese (`±3` as 正负3, `37°C` as 37摄氏度, `10–20` as
+10到20, 长×宽 as 长乘以宽). The hyphen of `-10～5` is read as a minus before a unit such as 度 or after a word such as 夜里,
+not in names like 歼-20～30. Greek letters, units, abbreviations and exponents are given to the voice as they are written.
 Whisper checks Mandarin by character, ignoring punctuation and spaces. Word timing is by
 character too: the Studio highlights Chinese one character at a time (embedded Latin words
 whole). Chinese chapters rendered before this version are timed when first opened.
 The duration estimate still uses the default narration pace, so treat it as approximate.
+Which voice reads: [Voices for Chinese books](#voices-for-chinese-books).
 
 If an earlier Chinese render paused during enrichment with a context-length error, use
 **Resume** after updating the service. Lectern keeps the selected sections and voice,
@@ -713,7 +832,7 @@ row goes back to its old value and says why.
 
 | Category | Rows |
 |---|---|
-| **Voice and quality** | *Default voice* (reads a book until you choose another for it), *Check every paragraph with Whisper* (redoes a paragraph once if words are missing or wrong), *LLM for cues* (its LM Studio key) |
+| **Voice and quality** | *Default voice* (reads a book until you choose another for it), *Default voice for Mandarin* (the same for a book in Chinese; *Same as the default voice* when it has none of its own), *Check every paragraph with Whisper* (redoes a paragraph once if words are missing or wrong), *LLM for cues* (its LM Studio key) |
 | **Library** | *Audiobooks folder*, *Let other Macs browse this folder* ([Browse on Studio](#browse-on-studio)); for [Apple Books](#books-from-apple-books): *Find books in Apple Books*, *Folder*, *Last scan*, *Removed books* |
 | **Performance** | *Wait before narrating* and *Wait before loading the LLM* ([how long Zotero must be quiet](#zotero-always-goes-first)), *Unload Drama 3 when idle* (also in the menu bar panel) |
 | **Connection** | *This Mac* (*Service address*) or *Another Mac* (*Studio address*, *Remote key*), and the *Status*. Nothing changes until you press *Connect* ([the Studio from another Mac](#using-the-studio-from-another-mac)) |
@@ -732,7 +851,9 @@ them offers it: they lead to *Connection settings…*, to use another Mac's.
 | Finished audiobooks | `~/Audiobooks/` (*Audiobooks folder* in Settings › Library) |
 | Cue palette / calibration report | `config/cues.toml` / `results/cues/<run>/` |
 | Sample comparisons | `results/audiobook-samples/<run>/index.html` (older runs in `_archive/`) |
-| Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/lectern.toml`) |
+| Voices you kept; new ones to keep or discard | `voices/designed/` and `config/voices.local.toml`; `voices/candidates/` (in Lectern's own folder, git-ignored) |
+| Names given to voices; samples and measured pitch | `studio/voices/names.json`; `studio/voices/samples/` |
+| Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/lectern.toml`); when Drama 3 is unloaded, in `config/local.toml` |
 | Apple Books listing | `studio/discovery.json` (0600; `[studio]` `discover_apple_books`, `apple_books_dir`, `discover_interval_s`, `discover_quick_check_s`) |
 | Reading status and tags | `studio/library.json` (0600) |
 | Word-timing model | `~/.cache/huggingface/hub/models--mlx-community--Qwen3-ForcedAligner-0.6B-8bit` (`studio.aligner_*`) |

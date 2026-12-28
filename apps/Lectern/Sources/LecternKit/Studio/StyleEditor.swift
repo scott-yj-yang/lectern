@@ -159,7 +159,7 @@ struct StyleEditor: View {
                                     draft.useEarlier()
                                 }
                             }
-                            StyleControls(settings: $draft.custom, voices: state.voices, palette: state.palette, detailsExpanded: $detailsExpanded)
+                            StyleControls(settings: $draft.custom, language: book.textLanguage, palette: state.palette, detailsExpanded: $detailsExpanded)
                         }
                     }
                 }

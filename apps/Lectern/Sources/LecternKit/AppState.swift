@@ -30,7 +30,7 @@ public enum RenderPage: Equatable, Sendable {
 
 /// What the Studio's detail area shows (the sidebar's selection).
 public enum StudioPage: Hashable, Sendable {
-    case home, rendering, library
+    case home, rendering, voices, library
     /// The selected book's tab.
     case book
 }
@@ -126,6 +126,22 @@ public final class AppState {
     public var palette: Palette?
     public var voices: [Voice] = []
 
+    // Voices page (`Studio/Voices`)
+    public var voicesPage = VoicesPageState()
+    /// The player's list of voices for live reading, while it is open.
+    var choosingLiveVoice: LiveVoiceChoice?
+    /// Compare: what plays once the first voice's sample has come to its end, until something else is asked for.
+    @ObservationIgnored var sampleToFollow: (after: AudioPlayer.Item, sample: VoiceSample)?
+    /// The Studio's voices and the new ones to choose from; nil until read.
+    public var voiceLibrary: VoiceLibrary?
+    /// Why they couldn't be read last (`voicesNeedUpdate`: a service from before the page).
+    public internal(set) var voiceLibraryProblem: String?
+    /// The reads of `voiceLibrary` so far, and the newest one that has been shown.
+    @ObservationIgnored var voiceReads = (asked: 0, shown: 0)
+    /// The same for the voice menus' list (`voices`), once a newer one is known to be there.
+    @ObservationIgnored var menuReads = (asked: 0, shown: 0)
+    @ObservationIgnored var voiceRefreshTask: Task<Void, Never>?
+
     // Render
     /// Per book: its style, once changed (`bookStyle`).
     private var bookStyles: [String: BookStyle] = [:]
@@ -205,7 +221,7 @@ public final class AppState {
         }
     }
     /// Where `libraryView` is remembered (nil: in memory only; only the app passes the standard defaults, and a snapshot
-    /// run lets go of them: `keepLibraryViewInMemory`).
+    /// run lets go of them: `keepLibraryViewInMemory`), and `DismissedJobs`.
     @ObservationIgnored private(set) var libraryDefaults: UserDefaults?
     /// The cover-size slider is being dragged: `libraryView` is saved when the drag ends (`libraryCoverSizeEditing`),
     /// or at the first change that isn't the width.
@@ -309,6 +325,9 @@ public final class AppState {
     var pendingPlayback: PendingPlayback?
     /// Bumped by every click to play and every stop: an answer for an older one plays nothing.
     @ObservationIgnored var playbackRequest = 0
+    /// The Studio making or sending the voice's sample last asked for. It makes one at a time, so one that nobody waits for
+    /// any more is cancelled, as live reading's requests are.
+    @ObservationIgnored var sampleRequest: Task<URL, any Error>?
 
     // Offline library (remote only)
     /// The downloaded books of the Studio connected now (nil: this Mac's service, or no base given). Paths only until
@@ -374,8 +393,8 @@ public final class AppState {
     /// only in previews).
     /// `offlineBase`: where a remote client's downloads are stored (nil: no offline library; only the running app
     /// passes `OfflineStore.defaultBase`).
-    /// `defaults`: where the Library's view settings are remembered (nil: in memory only; only the running app passes
-    /// `.standard`, so no test or preview writes to this Mac's preferences).
+    /// `defaults`: where the Library's view settings and dismissed jobs are remembered (nil: in memory only; only the
+    /// running app passes `.standard`, so no test or preview writes to this Mac's preferences).
     public init(client: APIClient = APIClient(), preview: Bool = false, gpuSource: (any GPUUtilizationSource)? = nil,
                 gpuHistory: [Double] = [], readerMemory: ReaderMemory? = nil,
                 remoteKeyStore: RemoteKeyStore = .standard, offlineBase: URL? = nil, defaults: UserDefaults? = nil) {
@@ -387,6 +406,7 @@ public final class AppState {
                               history: gpuHistory)
         self.readerMemory = readerMemory ?? ReaderMemory(defaults: preview ? nil : .standard)
         self.libraryDefaults = defaults
+        voicesPage.dismissedJobs = DismissedJobs.load(defaults, at: client.baseURL)
         let view = LibraryViewSettings.load(defaults)
         libraryView = view
         libraryQuery = LibraryQuery(sort: view.sort)
@@ -440,6 +460,13 @@ public final class AppState {
         status = nil
         prefs = nil
         voices = []
+        voiceLibrary = nil
+        voiceLibraryProblem = nil
+        voicesPage = VoicesPageState()
+        voicesPage.dismissedJobs = DismissedJobs.load(libraryDefaults, at: client.baseURL)
+        choosingLiveVoice = nil
+        voiceRefreshTask?.cancel()
+        voiceRefreshTask = nil
         palette = nil
         alert = nil
         connectionProblem = nil
@@ -610,7 +637,7 @@ public final class AppState {
                     if loadedStudioData {
                         if jobsToRetry || prefs == nil { await loadJobsAndPrefs() }
                         if paletteToRetry { await loadPalette() }
-                        if voicesToRetry { await loadVoices() }
+                        if voicesToRetry { await loadVoiceMenus() }
                     } else if await loadStudioData(), losses == studioDataLosses, !Task.isCancelled {
                         loadedStudioData = true   // a connection lost on the way may have cost the palette or the voices
                     }
@@ -644,6 +671,7 @@ public final class AppState {
             let done = job.chapters.filter { $0.status == .done && !before.contains($0.sectionId) }.map(\.sectionId)
             if previous != nil, !done.isEmpty { refreshReadings(bookID: bookID, sectionIDs: done) }
         }
+        if job.kind == .voices { voicesJobChanged(job, from: previous) }
         guard job.isQueueKind else { return }
         // A new render, one that started, stopped or finished, or a chapter done: the queue and
         // the book's chapter states change.
@@ -683,8 +711,9 @@ public final class AppState {
         let generation = connectionGeneration
         async let booksTask: Bool = refreshBooks()
         async let paletteTask: Void = loadPalette()
-        async let voicesTask: Void = loadVoices()
+        async let voicesTask: Void = loadVoiceMenus()
         async let jobsTask: Void = loadJobsAndPrefs()
+        Task { await loadVoiceLibrary() }   // on its own: nothing here waits for it
         let loaded = await booksTask
         _ = await (paletteTask, voicesTask, jobsTask)
         // Another service now (`adopt`): answers from the old one are dropped.
@@ -701,9 +730,17 @@ public final class AppState {
         paletteToRetry = retry
     }
 
-    private func loadVoices() async {
-        guard let retry = await read({ try await $0.voices() }, store: { voices = $0 }) else { return }
-        voicesToRetry = retry
+    /// `voices`, for the menus. A failed read leaves what is there. Of reads that overlap (a voice kept or renamed meanwhile)
+    /// the last one asked for counts.
+    func loadVoiceMenus() async {
+        menuReads.asked += 1
+        let asked = menuReads.asked
+        guard let retry = await read({ try await $0.voices() }, store: {
+            guard asked > menuReads.shown else { return }
+            menuReads.shown = asked
+            voices = $0
+        }) else { return }
+        if asked == menuReads.asked { voicesToRetry = retry }
     }
 
     /// Whether what couldn't be read is to be read again with the next status, without a word: not from a service that
@@ -738,6 +775,7 @@ public final class AppState {
             // The list wins over what was kept from before a reconnect (jobs may have finished, been
             // cancelled or re-saved while the app wasn't listening).
             for job in list where !deletedJobs.contains(job.id) { jobs[job.id] = job }
+            keepDismissals(for: list)
             jobsLoaded = true
             failedReads[.jobs] = nil
             jobsToRetry = false
@@ -873,6 +911,7 @@ public final class AppState {
 
     public func goHome() { go(.home) }
     public func goRendering() { go(.rendering) }
+    public func goVoices() { go(.voices) }
     public func goLibrary() { go(.library) }
 
     private func go(_ page: StudioPage) {
@@ -1293,6 +1332,7 @@ public final class AppState {
     /// A sheet or a question is open over the Studio's pages: what ends on its own meanwhile leaves the page behind it as it is.
     private var showsSheet: Bool {
         styleEdit != nil || queueSheetBookIDs != nil || tagSheet != nil || browsing != nil || deletingBookIDs != nil
+            || voicesPage.sheet != nil
     }
 
     /// Imports a book and shows it, unless a sheet is open.
@@ -1678,19 +1718,22 @@ public final class AppState {
     }
 
     /// The Studio's default style, for you to choose instead of waiting for the book's. It needs the settings' voice.
-    var defaultStyle: BookStyle? {
-        prefs.map { BookStyle(source: .standard, settings: .defaults(voice: $0.defaultVoice)) }
+    func defaultStyle(_ bookID: String) -> BookStyle? {
+        prefs.map { BookStyle(source: .standard, settings: .defaults(voice: $0.defaultVoice(for: textLanguage(bookID)))) }
     }
+
+    /// The language a book's voice should speak.
+    func textLanguage(_ bookID: String?) -> VoiceLanguage { book(id: bookID)?.textLanguage ?? .english }
 
     /// The default style for the book's renders.
     func useDefaultStyle(_ bookID: String) {
-        guard let style = defaultStyle, !styleIsKnown(bookID) else { return }
+        guard let style = defaultStyle(bookID), !styleIsKnown(bookID) else { return }
         setBookStyle(style, bookID: bookID)
     }
 
     /// The default style for the book's next take in Tune.
     func useDefaultTuneDraft(_ bookID: String) {
-        guard let style = defaultStyle, !tuneDraftIsKnown(bookID) else { return }
+        guard let style = defaultStyle(bookID), !tuneDraftIsKnown(bookID) else { return }
         tuneDrafts[bookID] = style.settings
     }
 
@@ -1706,7 +1749,7 @@ public final class AppState {
     }
 
     private func initialStyle(_ bookID: String) -> BookStyle {
-        .initial(bookID: bookID, jobs: Array(jobs.values), takes: takes(for: bookID), prefs: prefs)
+        .initial(bookID: bookID, jobs: Array(jobs.values), takes: takes(for: bookID), prefs: prefs, language: textLanguage(bookID))
     }
 
     // MARK: - Playback
