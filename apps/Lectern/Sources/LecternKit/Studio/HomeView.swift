@@ -490,7 +490,9 @@ private struct RunningJob: View {
 
     var body: some View {
         Button {
-            if let id = job.bookId { Task { await state.open(bookID: id, tab: job.kind == .take ? .tune : (job.kind == .align ? .read : .render)) } }
+            if job.kind == .voices {
+                state.goVoices()
+            } else if let id = job.bookId { Task { await state.open(bookID: id, tab: job.kind == .take ? .tune : (job.kind == .align ? .read : .render)) } }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {

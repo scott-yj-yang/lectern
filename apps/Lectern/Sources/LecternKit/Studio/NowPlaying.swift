@@ -144,6 +144,7 @@ extension AppState {
     /// requests are cancelled, and the player lets go of its pieces). Returns the request, to check after each wait.
     func newPlaybackRequest() -> Int {
         supersedePlayback()
+        sampleToFollow = nil
         stopLive()
         if player.item?.isLive == true { player.stop() }
         return playbackRequest
@@ -314,14 +315,16 @@ extension AppState {
         }
     }
 
-    /// Whether what plays has a page to go to: its book is listed, and a take still is too.
+    /// Whether what plays has a page to go to: its book is listed, and a take still is too. A voice's is the Voices page.
     var canReturnToPlaying: Bool {
-        guard let now = nowPlaying, book(id: now.bookID) != nil else { return false }
+        guard let now = nowPlaying else { return false }
+        if now.isSample { return !isOffline }
+        guard book(id: now.bookID) != nil else { return false }
         if case .take(let id) = now.kind { return take(id: id) != nil }
         return true
     }
 
-    /// Goes to what is playing: the Read page at the voice, or Tune with the take.
+    /// Goes to what is playing: the Read page at the voice, Tune with the take, or the Voices page.
     public func returnToPlaying() async {
         guard canReturnToPlaying else { return }
         switch pendingPlayback?.item ?? player.item {
@@ -333,7 +336,11 @@ extension AppState {
         case .take(let id)?:
             guard let take = take(id: id) else { return }
             await open(take: take)
-        case .sample?, nil:
+        case .sample(let id, let language)?:
+            // Its row shows it as playing. A new voice's own language is no choice of yours.
+            if voiceLibrary?.voices.contains(where: { $0.id == id }) == true { voicesPage.language = language }
+            goVoices()
+        case nil:
             return
         }
     }

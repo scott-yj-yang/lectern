@@ -58,11 +58,15 @@ struct VoiceMenu: View {
     var body: some View {
         let chosen = state.liveVoice(bookID: bookID)
         let voices = state.voices.filter { $0.model.hasPrefix("drama3") }
+        let items = StyleText.voiceItems(voices, library: state.voiceLibrary?.voices ?? [], first: state.textLanguage(bookID), current: "")
         Menu {
             Picker("Voice", selection: Binding(get: { chosen }, set: { voice in Task { await state.setLiveVoice(voice, bookID: bookID) } })) {
                 Text("The Book's Voice").tag(String?.none)
-                if !voices.isEmpty { Divider() }
-                ForEach(voices) { Text($0.name).tag(String?.some($0.id)) }
+                if !voices.isEmpty {
+                    ForEach(MenuFieldModel.rows(items, query: "")) { section in
+                        Section(section.title ?? "") { ForEach(section.items) { Text($0.title).tag(String?.some($0.value)) } }
+                    }
+                }
             }
             .pickerStyle(.inline)
             .labelsHidden()

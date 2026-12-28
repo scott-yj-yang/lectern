@@ -654,7 +654,10 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var title: String
     public var author: String
+    /// As the file is tagged, which is often wrong: `textLanguage` is what its text is in.
     public var language: String
+    /// The language its voice should speak: Chinese when most of its text is, else English.
+    public var textLanguage: VoiceLanguage
     public var source: String
     public var addedAt: Double
     public var hasCover: Bool
@@ -666,14 +669,15 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     /// Newest of: added, a take, a job created or finished (render queue round).
     public var updatedAt: Double?
 
-    public init(id: String, title: String, author: String, language: String = "en", source: String = "epub",
-                addedAt: Double = 0, hasCover: Bool = false, status: BookStatus = .new, wordsIncluded: Int = 0,
+    public init(id: String, title: String, author: String, language: String = "en", textLanguage: VoiceLanguage = .english,
+                source: String = "epub", addedAt: Double = 0, hasCover: Bool = false, status: BookStatus = .new, wordsIncluded: Int = 0,
                 estAudioS: Double = 0, sections: [BookSection] = [], output: OutputInfo = OutputInfo(),
                 updatedAt: Double? = nil) {
         self.id = id
         self.title = title
         self.author = author
         self.language = language
+        self.textLanguage = textLanguage
         self.source = source
         self.addedAt = addedAt
         self.hasCover = hasCover
@@ -691,6 +695,9 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Untitled"
         author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? "en"
+        let textLanguage = (try? c.decodeIfPresent(VoiceLanguage.self, forKey: .textLanguage)) ?? .unknown
+        // a service from before the Voices page doesn't say it: the tag is all there is
+        self.textLanguage = textLanguage != .unknown ? textLanguage : VoiceLanguage(tag: language)
         source = try c.decodeIfPresent(String.self, forKey: .source) ?? "epub"
         addedAt = try c.decodeIfPresent(Double.self, forKey: .addedAt) ?? 0
         hasCover = try c.decodeIfPresent(Bool.self, forKey: .hasCover) ?? false

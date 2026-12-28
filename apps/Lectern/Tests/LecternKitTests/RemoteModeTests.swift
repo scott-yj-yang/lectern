@@ -293,7 +293,7 @@ import Testing
 
     @Test func whatIsShownAndSaidRemotely() {
         #expect(ControlsShown(remote: true) == ControlsShown(serviceControls: false, finderActions: false, folderSettingsEditable: false,
-                                                            browseSwitchEditable: false))
+                                                            browseSwitchEditable: false, voiceChanges: false))
         #expect(ControlsShown(remote: false).serviceControls)
         #expect(ConnectionCopy.serviceDownTitle(remote: true) == "Can't reach the Studio")
         #expect(ConnectionCopy.unreachable(remote: true) == "The Studio isn't answering. Check that it is awake and connected to Tailscale.")

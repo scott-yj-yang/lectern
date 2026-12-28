@@ -1,0 +1,236 @@
+import Foundation
+
+// The pure parts of the Voices page and the voice menus: their words, what is listed where, names, ticks, estimates.
+
+/// What the page keeps while you are elsewhere in the Studio.
+public struct VoicesPageState: Equatable, Sendable {
+    /// The language samples are played in.
+    public var language: VoiceLanguage = .english
+    package var ticks = VoiceTicks()
+    public var sheet: VoiceSheet?
+
+    public init() {}
+}
+
+public enum VoiceSheet: Identifiable, Equatable, Sendable {
+    /// New voices…, opened for this language.
+    case new(VoiceLanguage)
+    case keep(VoiceCandidate)
+    case rename(StudioVoice)
+
+    public var id: String {
+        switch self {
+        case .new: "new"
+        case .keep(let candidate): "keep:\(candidate.id)"
+        case .rename(let voice): "rename:\(voice.id)"
+        }
+    }
+}
+
+// MARK: - Words
+
+enum VoiceText {
+    static func pitch(_ band: VoiceBand) -> String {
+        band == .unknown ? "pitch not measured yet" : "\(band.title.lowercased()) pitch"
+    }
+
+    /// "Mandarin, lower pitch"
+    static func sound(_ language: VoiceLanguage, _ band: VoiceBand) -> String { "\(language.title), \(pitch(band))" }
+
+    /// "Mandarin, lower pitch, made with Drama 3"
+    static func line(_ voice: StudioVoice) -> String {
+        [sound(voice.language, voice.band), made(voice)].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    private static func made(_ voice: StudioVoice) -> String? {
+        switch voice.made {
+        case .builtin: voice.removable ? "added by hand" : "comes with Lectern"
+        case .drama: "made with Drama 3"
+        case .qwen: voice.description.map { "made from “\($0)”" } ?? "made from a description"
+        case .unknown: nil
+        }
+    }
+
+    /// "Mandarin, higher pitch, 262 characters a minute"
+    static func line(_ candidate: VoiceCandidate) -> String {
+        [sound(candidate.language, candidate.band), pace(candidate), candidate.description.map { "from “\($0)”" }]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    private static func pace(_ candidate: VoiceCandidate) -> String? {
+        guard let pace = candidate.pace else { return nil }
+        switch candidate.paceUnit {
+        case .wpm: return "\(Int(pace.rounded())) words a minute"
+        case .cpm: return "\(Int(pace.rounded())) characters a minute"
+        case .unknown: return nil
+        }
+    }
+
+    /// What the job that makes voices is at: "Voice 3 of 12".
+    static func progress(_ job: JobSummary) -> String {
+        switch job.status {
+        case .running: job.current ?? ""
+        case .queued: "Starts in a moment"
+        default: PauseText.describe(job)
+        }
+    }
+
+    /// Why Remove is off; empty when it isn't.
+    static func reasonsToStay(_ voice: StudioVoice) -> [String] {
+        guard voice.removable else { return ["It comes with Lectern"] }
+        return voice.usedBy.map { use in
+            switch use {
+            case .render: "An unfinished render or take uses it"
+            case .default:
+                // The service's own default is no language's.
+                voice.defaultFor.isEmpty ? "It is the voice Zotero uses by default"
+                    : "It is the default for " + voice.defaultFor.map(\.title).joined(separator: " and ")
+            case .unknown: "The Studio still uses it"
+            }
+        }
+    }
+
+    /// Said of a voice made from speech in another language than the book's text. That it sounds accented isn't known.
+    static func languageNote(voice: VoiceLanguage, book: VoiceLanguage) -> String? {
+        guard voice != book, voice != .unknown, book != .unknown else { return nil }
+        return "This voice was made from \(voice.title) speech. \(book == .chinese ? "Chinese" : book.title) may sound accented."
+    }
+}
+
+// MARK: - Names
+
+enum VoiceNames {
+    static let limit = 60
+
+    /// Trees, stones, water and weather: they say nothing of a voice.
+    static let all = [
+        "Alder", "Basalt", "Cedar", "Delta", "Ember", "Flint", "Grove", "Heath", "Inlet", "Juniper", "Kelp", "Larch", "Meadow", "Nettle",
+        "Orchard", "Pebble", "Quartz", "Reed", "Sorrel", "Thicket", "Upland", "Vale", "Willow", "Yarrow", "Birch", "Cove", "Drift", "Fjord",
+        "Glade", "Harbor", "Lichen", "Marsh", "Prairie", "Ridge", "Slate", "Tundra",
+    ]
+
+    /// A name no voice has; the same one each time it is asked, and another for the next seed.
+    static func suggestion(for candidate: VoiceCandidate, taken: [String]) -> String {
+        let start = candidate.seed ?? candidate.id.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
+        let turned = all.indices.map { all[(start % all.count + all.count + $0) % all.count] }
+        return turned.first { !isTaken($0, taken) }
+            ?? (2...).lazy.map { "\(turned[0]) \($0)" }.first { !isTaken($0, taken) } ?? turned[0]
+    }
+
+    /// What is wrong with a name, in words; nil also for an empty one, which needs none.
+    static func problem(_ name: String, taken: [String]) -> String? {
+        let name = trimmed(name)
+        if name.unicodeScalars.count > limit { return "A name can be at most \(limit) characters long." }
+        if !name.isEmpty, let other = taken.first(where: { isSame($0, name) }) { return "Another voice is called \(other)." }
+        return nil
+    }
+
+    static func isUsable(_ name: String, taken: [String]) -> Bool { !trimmed(name).isEmpty && problem(name, taken: taken) == nil }
+
+    static func trimmed(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private static func isTaken(_ name: String, _ taken: [String]) -> Bool { taken.contains { isSame($0, name) } }
+    private static func isSame(_ a: String, _ b: String) -> Bool { a.caseInsensitiveCompare(b) == .orderedSame }
+}
+
+// MARK: - New voices
+
+/// The voices to keep or discard: the last batch, those from before, and what wasn't usable.
+struct NewVoiceList: Equatable {
+    /// Of the last batch, as they came: one that comes in moves none of the others.
+    var fresh: [VoiceCandidate]
+    /// The newest first.
+    var earlier: [VoiceCandidate]
+    var rejected: [VoiceCandidate]
+    private var noneUsable: Bool
+
+    /// `jobs`: those that make voices. The last batch is what came since the first of the unfinished ones was asked for, or
+    /// since the newest; voices made with the command line have no job.
+    init(_ candidates: [VoiceCandidate], jobs: [JobSummary]) {
+        let began = jobs.filter(\.status.isActive).map(\.createdAt).min() ?? jobs.map(\.createdAt).max()
+        let sorted = candidates.sorted { ($0.madeAt, $0.id) < ($1.madeAt, $1.id) }
+        let batch = began.map { began in sorted.filter { $0.madeAt >= began } }
+        let isRejected = { (c: VoiceCandidate) in c.status == .rejected || c.status == .revoiceFailed }
+        fresh = (batch ?? []).filter { $0.status == .candidate }
+        earlier = sorted.filter { $0.status == .candidate && (began == nil || $0.madeAt < began!) }.reversed()
+        rejected = (batch ?? sorted).filter(isRejected)
+        noneUsable = batch.map { !$0.isEmpty && $0.allSatisfy(isRejected) } ?? false
+    }
+
+    /// Nothing to decide on, and nothing to say.
+    var isEmpty: Bool { fresh.isEmpty && earlier.isEmpty && !noneUsable }
+
+    /// A few from before stand open while there is no new batch over them.
+    var opensEarlier: Bool { fresh.isEmpty && earlier.count <= 6 }
+
+    /// "3 weren't usable"
+    var rejectedTitle: String {
+        if noneUsable { return rejected.count == 1 ? "The last one wasn't usable" : "None of the last \(rejected.count) were usable" }
+        return rejected.count == 1 ? "1 wasn't usable" : "\(rejected.count) weren't usable"
+    }
+}
+
+enum VoiceEstimate {
+    /// Two takes further apart than this weren't made one after the other.
+    private static let longest = 120.0
+
+    static func seconds(_ count: Int, method: VoiceOrigin, candidates: [VoiceCandidate]) -> Double {
+        Double(count) * (measured(method, candidates) ?? usual(method))
+    }
+
+    /// "About 2 min"
+    static func text(_ count: Int, method: VoiceOrigin, candidates: [VoiceCandidate]) -> String {
+        "About \(Format.duration(max(60, seconds(count, method: method, candidates: candidates))))"
+    }
+
+    /// The usual time from one take of this method to the next, once there are a few to go by.
+    private static func measured(_ method: VoiceOrigin, _ candidates: [VoiceCandidate]) -> Double? {
+        let times = candidates.filter { $0.method == method }.map(\.madeAt).sorted()
+        let gaps = zip(times.dropFirst(), times).map(-).filter { $0 > 0 && $0 <= longest }.sorted()
+        return gaps.count >= 3 ? gaps[gaps.count / 2] : nil
+    }
+
+    /// Before any were made: Drama 3 reads at 0.58 of real time and Qwen at 0.28 (`results/BENCHMARKS.md`), the passage is
+    /// about 20 s long, and Drama 3 reads it again in a voice of Qwen's. A guess on top: 3 s to check a take.
+    private static func usual(_ method: VoiceOrigin) -> Double { method == .qwen ? 24 : 15 }
+}
+
+// MARK: - The list
+
+/// The voices ticked to be compared, at most two.
+package struct VoiceTicks: Equatable, Sendable {
+    private var ids: [String] = []
+
+    /// A third takes the place of the one ticked first.
+    package mutating func toggle(_ id: String) {
+        ids = contains(id) ? ids.filter { $0 != id } : (ids + [id]).suffix(2)
+    }
+
+    func contains(_ id: String) -> Bool { ids.contains(id) }
+
+    /// Those still there, in the order they were ticked.
+    func voices(in voices: [StudioVoice]) -> [StudioVoice] { ids.compactMap { id in voices.first { $0.id == id } } }
+}
+
+extension VoiceLibrary {
+    /// More voices than this get a filter field.
+    static let filterAbove = 12
+
+    /// Those with this in their name or in the line under it.
+    func voices(matching query: String) -> [StudioVoice] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? voices : voices.filter {
+            MenuFieldModel.has(query, name(of: $0.id) ?? $0.name) || MenuFieldModel.has(query, VoiceText.line($0))
+        }
+    }
+
+    /// Every voice's name as it is shown, except this one's.
+    func names(except id: String? = nil) -> [String] { voices.filter { $0.id != id }.map { name(of: $0.id) ?? $0.name } }
+}
+
+extension StudioPrefs {
+    /// The voice of a book that has none of its own.
+    func defaultVoice(for language: VoiceLanguage) -> String {
+        language == .chinese ? defaultVoiceChinese.nilIfEmpty ?? defaultVoice : defaultVoice
+    }
+}

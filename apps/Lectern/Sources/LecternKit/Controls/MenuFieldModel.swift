@@ -68,6 +68,8 @@ package struct MenuFieldList<Value: Hashable> {
     private(set) var sections: [MenuFieldSection<Value>]
     /// The row ⏎ chooses. Nil when the current value can't be chosen: ⏎ right after opening never changes the value.
     private(set) var highlighted: Value?
+    /// The row in the middle of the list as it opens.
+    let opening: Value
     /// The highlight went where a key took it, so it has to be in sight. The pointer only takes it to rows that are.
     private(set) var followsKeys = false
 
@@ -80,12 +82,14 @@ package struct MenuFieldList<Value: Hashable> {
     /// Letters typed with less than this between them are one word.
     private static var typingPause: TimeInterval { 1 }
 
-    package init(items: [MenuFieldItem<Value>], selection: Value) {
+    /// `at`: opens at this row instead of the current value.
+    package init(items: [MenuFieldItem<Value>], selection: Value, at: Value? = nil) {
         self.items = items
         self.selection = selection
+        opening = at ?? selection
         showsSearch = items.count > MenuFieldModel.searchAbove
         sections = MenuFieldModel.rows(items, query: "")
-        highlighted = start
+        highlighted = at ?? start
     }
 
     private var rows: [MenuFieldItem<Value>] { sections.flatMap(\.items) }

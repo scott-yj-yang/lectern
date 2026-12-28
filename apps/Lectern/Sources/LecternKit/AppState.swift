@@ -30,7 +30,7 @@ public enum RenderPage: Equatable, Sendable {
 
 /// What the Studio's detail area shows (the sidebar's selection).
 public enum StudioPage: Hashable, Sendable {
-    case home, rendering, library
+    case home, rendering, voices, library
     /// The selected book's tab.
     case book
 }
@@ -123,7 +123,10 @@ public final class AppState {
     public var palette: Palette?
     public var voices: [Voice] = []
 
-    // Voices page (`VoiceLibrary.swift`)
+    // Voices page (`Studio/Voices`)
+    public var voicesPage = VoicesPageState()
+    /// Compare: what plays once the first voice's sample has come to its end, until something else is asked for.
+    @ObservationIgnored var sampleToFollow: (after: AudioPlayer.Item, voice: StudioVoice, language: VoiceLanguage)?
     /// The Studio's voices and the new ones to choose from; nil until read.
     public var voiceLibrary: VoiceLibrary?
     /// Why they couldn't be read last (`voicesNeedUpdate`: a service from before the page).
@@ -429,6 +432,7 @@ public final class AppState {
         voices = []
         voiceLibrary = nil
         voiceLibraryProblem = nil
+        voicesPage = VoicesPageState()
         voiceRefreshTask?.cancel()
         voiceRefreshTask = nil
         palette = nil
@@ -831,6 +835,7 @@ public final class AppState {
 
     public func goHome() { go(.home) }
     public func goRendering() { go(.rendering) }
+    public func goVoices() { go(.voices) }
     public func goLibrary() { go(.library) }
 
     private func go(_ page: StudioPage) {
@@ -1614,19 +1619,22 @@ public final class AppState {
     }
 
     /// The Studio's default style, for you to choose instead of waiting for the book's. It needs the settings' voice.
-    var defaultStyle: BookStyle? {
-        prefs.map { BookStyle(source: .standard, settings: .defaults(voice: $0.defaultVoice)) }
+    func defaultStyle(_ bookID: String) -> BookStyle? {
+        prefs.map { BookStyle(source: .standard, settings: .defaults(voice: $0.defaultVoice(for: textLanguage(bookID)))) }
     }
+
+    /// The language a book's voice should speak.
+    func textLanguage(_ bookID: String?) -> VoiceLanguage { book(id: bookID)?.textLanguage ?? .english }
 
     /// The default style for the book's renders.
     func useDefaultStyle(_ bookID: String) {
-        guard let style = defaultStyle, !styleIsKnown(bookID) else { return }
+        guard let style = defaultStyle(bookID), !styleIsKnown(bookID) else { return }
         setBookStyle(style, bookID: bookID)
     }
 
     /// The default style for the book's next take in Tune.
     func useDefaultTuneDraft(_ bookID: String) {
-        guard let style = defaultStyle, !tuneDraftIsKnown(bookID) else { return }
+        guard let style = defaultStyle(bookID), !tuneDraftIsKnown(bookID) else { return }
         tuneDrafts[bookID] = style.settings
     }
 
@@ -1642,7 +1650,7 @@ public final class AppState {
     }
 
     private func initialStyle(_ bookID: String) -> BookStyle {
-        .initial(bookID: bookID, jobs: Array(jobs.values), takes: takes(for: bookID), prefs: prefs)
+        .initial(bookID: bookID, jobs: Array(jobs.values), takes: takes(for: bookID), prefs: prefs, language: textLanguage(bookID))
     }
 
     // MARK: - Playback

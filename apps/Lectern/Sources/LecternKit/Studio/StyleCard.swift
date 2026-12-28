@@ -52,14 +52,17 @@ public enum StyleText {
         return "The voice “\(voice(id, in: voices))” is no longer there."
     }
 
-    /// The voices to choose from: "Voice 2008", with "female" beside it. Until the list is loaded only the one in use, which
-    /// a list without it doesn't offer.
-    static func voiceItems(_ voices: [Voice], current: String) -> [MenuFieldItem<String>] {
+    /// The voices to choose from: by language, `first` before the others, then from lower to higher, with that beside the
+    /// name. `library` knows it; without it (an older service) they are listed as they come. Until the voices are loaded only
+    /// the one in use, which a list without it doesn't offer.
+    static func voiceItems(_ voices: [Voice], library: [StudioVoice], first: VoiceLanguage, current: String) -> [MenuFieldItem<String>] {
         guard !voices.isEmpty else { return [MenuFieldItem(value: current, title: voice(current, in: []))] }
-        return voices.map { voice in
-            let title = self.voice(voice.id, in: voices)
-            let rest = whole(voice).dropFirst(title.count).trimmingCharacters(in: CharacterSet(charactersIn: " ()"))
-            return MenuFieldItem(value: voice.id, title: title, detail: rest.nilIfEmpty)
+        let known = VoiceGroups.make(library, first: first).flatMap(\.voices).filter { voice in voices.contains { $0.id == voice.id } }
+        let others = voices.filter { voice in !known.contains { $0.id == voice.id } }
+        return known.map {
+            MenuFieldItem(value: $0.id, title: voice($0.id, in: voices), detail: VoiceText.sound($0.language, $0.band), section: $0.language.title)
+        } + others.map {
+            MenuFieldItem(value: $0.id, title: voice($0.id, in: voices), section: known.isEmpty ? nil : "Other voices")
         }
     }
 
@@ -166,7 +169,7 @@ struct UnknownStyleLine: View {
                 if failure == .style {
                     Button("Use the default style", action: useDefault)
                         .buttonStyle(SecondaryActionStyle())
-                        .disabled(state.defaultStyle == nil)
+                        .disabled(state.prefs == nil)
                 }
             }
         } else {

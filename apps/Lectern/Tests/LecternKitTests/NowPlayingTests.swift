@@ -124,7 +124,7 @@ struct NowPlayingTests {
         let candidate = show("c_chinese_drama_2032", .chinese)
         #expect(candidate?.title == "Voice 2032" && candidate?.subtitle == "Sample in Mandarin")
         #expect(show("gone", .english)?.title == "Player's title")
-        #expect(!state.canReturnToPlaying)
+        #expect(state.canReturnToPlaying)   // to the Voices page
     }
 
     @Test func aSectionOrBookThatIsGoneKeepsThePlayersTitle() {

@@ -635,7 +635,7 @@ public enum PreviewData {
         state.setTuneDraft(settings, bookID: bookID)
         state.setBookStyle(BookStyle(source: .custom, settings: settings), bookID: bookID)
         state.palette = palette
-        state.voices = voices
+        state.voices = offeredVoices
         state.voiceLibrary = voiceLibrary
         state.prefs = prefs
         state.libraryInfo = libraryInfo

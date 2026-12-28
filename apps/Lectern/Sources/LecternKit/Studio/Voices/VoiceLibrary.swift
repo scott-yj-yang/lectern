@@ -14,6 +14,12 @@ public enum VoiceLanguage: String, LenientStringEnum, CaseIterable {
         case .unknown: return "Another language"
         }
     }
+
+    /// Of a book tagged like this ("zh-Hant"): Chinese or, for every other language, English.
+    init(tag: String) {
+        let code = tag.lowercased().prefix { $0.isLetter }
+        self = ["zh", "zho", "chi", "cmn", "yue"].contains(code) ? .chinese : .english
+    }
 }
 
 public enum VoiceBand: String, LenientStringEnum, CaseIterable {
@@ -346,19 +352,55 @@ extension AppState {
     /// it is ready unless something else was started, or the player stopped, since.
     public func playSample(voice: StudioVoice, language: VoiceLanguage) async {
         await listen(to: .sample(id: voice.id, language: language), title: voice.name, seconds: 9) { request in
-            // As listed now: made since the row was drawn, it isn't asked for again.
-            if (self.voiceLibrary?.voices.first { $0.id == voice.id } ?? voice).hasSample(in: language) {
-                do {
-                    return try await self.fromService { try await $0.sampleAudio(voiceID: voice.id, language: language) }
-                } catch APIClientError.http(404, _) {}   // no longer there: made again
-            }
-            try await self.fromService { try await $0.makeSample(voiceID: voice.id, language: language) }
-            if let i = self.voiceLibrary?.voices.firstIndex(where: { $0.id == voice.id }) {
-                self.voiceLibrary?.voices[i].samples[language.rawValue] = .ready
-            }
-            guard request == self.playbackRequest else { throw CancellationError() }
-            return try await self.fromService { try await $0.sampleAudio(voiceID: voice.id, language: language) }
+            try await self.sampleFile(voice, language, request)
         }
+    }
+
+    /// Compare: plays one voice's sample, then the other's once that has come to its end, unless something else was asked for
+    /// since. Both are there before the first one starts, so there is no wait between them.
+    public func compareVoices(_ first: StudioVoice, _ second: StudioVoice, language: VoiceLanguage) async {
+        let item = AudioPlayer.Item.sample(id: first.id, language: language)
+        await listen(to: item, title: first.name, seconds: 9) { request in
+            self.sampleToFollow = (item, second, language)
+            if !self.isListed(second, withSampleIn: language) { try await self.makeSample(second, language) }
+            guard request == self.playbackRequest else { throw CancellationError() }
+            return try await self.sampleFile(first, language, request)
+        }
+    }
+
+    /// The sample `item` came to its end.
+    func playSampleToFollow(_ item: AudioPlayer.Item) {
+        guard let next = sampleToFollow, next.after == item, pendingPlayback == nil else { return }
+        Task { await playSample(voice: next.voice, language: next.language) }
+    }
+
+    private func sampleFile(_ voice: StudioVoice, _ language: VoiceLanguage, _ request: Int) async throws -> URL {
+        if isListed(voice, withSampleIn: language) {
+            do {
+                return try await fromService { try await $0.sampleAudio(voiceID: voice.id, language: language) }
+            } catch APIClientError.http(404, _) {}   // no longer there: made again
+        }
+        try await makeSample(voice, language)
+        guard request == playbackRequest else { throw CancellationError() }
+        return try await fromService { try await $0.sampleAudio(voiceID: voice.id, language: language) }
+    }
+
+    /// As listed now: made since the row was drawn, it isn't asked for again.
+    private func isListed(_ voice: StudioVoice, withSampleIn language: VoiceLanguage) -> Bool {
+        (voiceLibrary?.voices.first { $0.id == voice.id } ?? voice).hasSample(in: language)
+    }
+
+    private func makeSample(_ voice: StudioVoice, _ language: VoiceLanguage) async throws {
+        try await fromService { try await $0.makeSample(voiceID: voice.id, language: language) }
+        if let i = voiceLibrary?.voices.firstIndex(where: { $0.id == voice.id }) {
+            voiceLibrary?.voices[i].samples[language.rawValue] = .ready
+        }
+    }
+
+    /// What a sample's own ▶ shows.
+    func sampleState(_ item: AudioPlayer.Item) -> PlayButton.State {
+        if let pending = pendingPlayback { return pending.item == item ? .loading : .paused }
+        return player.item == item && player.isPlaying ? .playing : .paused
     }
 
     /// Plays a new voice, to decide whether to keep it.
@@ -377,7 +419,7 @@ extension AppState {
         if !toggleListening(Self.item(candidate)) { await playCandidate(candidate) }
     }
 
-    private static func item(_ candidate: VoiceCandidate) -> AudioPlayer.Item { .sample(id: candidate.id, language: candidate.language) }
+    static func item(_ candidate: VoiceCandidate) -> AudioPlayer.Item { .sample(id: candidate.id, language: candidate.language) }
 
     /// False when `item` is neither loading nor loaded.
     private func toggleListening(_ item: AudioPlayer.Item) -> Bool {

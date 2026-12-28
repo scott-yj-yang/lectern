@@ -51,7 +51,7 @@ struct VoiceLibraryTests {
     private nonisolated static let sample = "/studio/voices/drama3-2008/sample"
 
     /// A second of silence as the service stores a sample: WAV.
-    private static let wav: Data = {
+    static let wav: Data = {
         let url = tempDir().appending(path: "silence.wav")
         let file = try! AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 24_000,
                                                                AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16])
@@ -64,7 +64,7 @@ struct VoiceLibraryTests {
     }()
 
     /// A Studio with the fixture's voices. "drama3-2008" has its English sample, and gets its Mandarin one when asked.
-    private static func studio() async throws -> StubServer {
+    static func studio() async throws -> StubServer {
         let server = StubServer()
         try await server.on(list, fixture: "voices")
         try await server.on("GET /v1/audio/voices", fixture: "offered_voices")
@@ -74,17 +74,17 @@ struct VoiceLibraryTests {
         return server
     }
 
-    private static func state(_ client: APIClient) async -> AppState {
+    static func state(_ client: APIClient) async -> AppState {
         let state = AppState(client: client, gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
         await state.loadVoiceLibrary()
         return state
     }
 
-    private static func voice(_ state: AppState, _ id: String = "drama3-2008") throws -> StudioVoice {
+    static func voice(_ state: AppState, _ id: String = "drama3-2008") throws -> StudioVoice {
         try #require(state.voiceLibrary?.voices.first { $0.id == id })
     }
 
-    private static func candidate(_ state: AppState) throws -> VoiceCandidate { try #require(state.voiceLibrary?.candidates.first) }
+    static func candidate(_ state: AppState) throws -> VoiceCandidate { try #require(state.voiceLibrary?.candidates.first) }
 
     /// A client whose POST for a sample waits for `gate`.
     private static func slowMaker(_ server: StubServer, _ gate: RequestGate) -> APIClient {

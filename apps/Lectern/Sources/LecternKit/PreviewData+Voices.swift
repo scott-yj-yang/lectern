@@ -15,6 +15,7 @@ extension PreviewData {
             demoVoice("drama3-chinese-fern", "Fern", .chinese, .higher, 221, made: .drama),
             demoVoice("drama3-chinese-slate", "Slate", .chinese, .middle, 156, made: .qwen,
                       description: "Calm and clear, like a museum guide."),
+            demoVoice("drama3-narrator-int8", "Drama 3 · Narrator (8-bit, faster)", .english, .lower, 108),
         ],
         candidates: [
             VoiceCandidate(id: "c_chinese_drama_2032", language: .chinese, method: .drama, seed: 2032, band: .higher, f0Hz: 214.9,
@@ -28,6 +29,15 @@ extension PreviewData {
         defaults: .init(english: "drama3-narrator", chinese: "drama3-chinese-linden"),
         languages: [.english, .chinese],
         canDesign: .init(drama: true, qwen: true))
+
+    /// The voice menus': those that come with Lectern and those kept.
+    static let offeredVoices = voices + voiceLibrary.voices.filter { voice in !voices.contains { $0.id == voice.id } }
+        .map { Voice(id: $0.id, name: $0.name, model: "drama3-bf16") }
+
+    /// A job making voices, a third of the way.
+    public static let voicesJob = JobSummary(id: "j_voices_demo", kind: .voices, bookId: nil, bookTitle: nil, author: nil, status: .running,
+                                             phase: .voices, phases: ["voices": PhaseProgress(done: 3, total: 9)], progress: 0.33,
+                                             current: "Voice 4 of 9", etaS: 130, createdAt: now.timeIntervalSince1970 - 300, settings: nil)
 
     /// Its own language's sample is its reference, always there. Only voices made on this Mac can be removed.
     private static func demoVoice(_ id: String, _ name: String, _ language: VoiceLanguage, _ band: VoiceBand, _ f0Hz: Double,
