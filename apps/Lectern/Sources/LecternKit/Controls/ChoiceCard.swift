@@ -34,6 +34,22 @@ struct ChosenTick: View {
     }
 }
 
+/// What a card that can be chosen is drawn on.
+struct CardSurface: View {
+    var isSelected: Bool
+    var look: ActionLook
+    var radius: CGFloat = 10
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let chosen = ChosenLook(chosen: isSelected, look: look)
+        shape.fill(Color(nsColor: .controlBackgroundColor))
+        shape.fill(Tint.blue.opacity(chosen.accent))
+        shape.fill(.primary.opacity(chosen.shade))
+        shape.strokeBorder(isSelected ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(.primary.opacity(0.14)), lineWidth: isSelected ? 1.5 : 1)
+    }
+}
+
 /// Put `choiceCards(_:)` round the cards of one choice.
 public struct ChoiceCard: View {
     private let title: String
@@ -81,7 +97,6 @@ public struct ChoiceCard: View {
         func makeBody(configuration: Configuration) -> some View {
             let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             ActionBody(configuration: configuration, shape: shape) { look in
-                let look = ChosenLook(chosen: isSelected, look: look)
                 configuration.label
                     .padding(.leading, 12)
                     .padding(.trailing, 32)   // the tick's
@@ -90,21 +105,16 @@ public struct ChoiceCard: View {
                     .frame(maxWidth: .infinity, minHeight: 56, maxHeight: .infinity, alignment: isCentred ? .leading : .topLeading)
                     .foregroundStyle(.primary)
                     .overlay(alignment: .topTrailing) {
-                        if look.showsTick { ChosenTick().font(.system(size: 15)).padding(10).transition(.opacity) }
+                        if ChosenLook(chosen: isSelected).showsTick { ChosenTick().font(.system(size: 15)).padding(10).transition(.opacity) }
                     }
-                    .background {
-                        shape.fill(Color(nsColor: .controlBackgroundColor))
-                        shape.fill(Tint.blue.opacity(look.accent))
-                        shape.fill(.primary.opacity(look.shade))
-                        shape.strokeBorder(isSelected ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(.primary.opacity(0.14)),
-                                           lineWidth: isSelected ? 1.5 : 1)
-                    }
+                    .background { CardSurface(isSelected: isSelected, look: look) }
             }
         }
     }
 }
 
-private struct ChosenCard: PreferenceKey {
+/// The title of the chosen card, for `choiceCards(_:)`.
+struct ChosenCard: PreferenceKey {
     static var defaultValue: String? { nil }
     static func reduce(value: inout String?, nextValue: () -> String?) { value = value ?? nextValue() }
 }

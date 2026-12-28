@@ -7,8 +7,9 @@ import SwiftUI
 struct DirectionField: View {
     @Binding var text: String
     @FocusState private var focused: Bool
-    @State private var anchor = Anchor()
+    @State private var box = DirectionBox()
     @State private var clickedBeside = false
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         TextField("Your direction", text: $text,
@@ -22,13 +23,16 @@ struct DirectionField: View {
             .onChange(of: focused) { cursorToEnd() }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(AnchorView(anchor: anchor, click: focusAtEnd))
+            .background(DirectionBoxView(box: box, click: click))
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.06)))
             .background { if focused { returns } }
     }
 
+    /// A field that is off isn't clicked.
+    private var click: (() -> Void)? { isEnabled ? { focusAtEnd() } : nil }
+
     /// The field's editor, while it has the cursor.
-    private var editor: NSTextView? { anchor.window?.firstResponder as? NSTextView }
+    private var editor: NSTextView? { box.window?.firstResponder as? NSTextView }
 
     /// A click in the box beside the text.
     private func focusAtEnd() {
@@ -69,17 +73,23 @@ struct DirectionField: View {
 }
 
 /// Under the field: it takes the clicks in the box beside the text, and says which window the box is in.
-private final class Anchor: NSView {
-    var click: () -> Void = {}
+final class DirectionBox: NSView {
+    /// nil while the field is off.
+    var click: (() -> Void)? {
+        didSet { if (click == nil) != (oldValue == nil) { window?.invalidateCursorRects(for: self) } }
+    }
 
-    override func mouseDown(with event: NSEvent) { click() }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .iBeam) }
+    override func hitTest(_ point: NSPoint) -> NSView? { click == nil ? nil : super.hitTest(point) }
+    override func mouseDown(with event: NSEvent) { click?() }
+    override func resetCursorRects() { if click != nil { addCursorRect(bounds, cursor: .iBeam) } }
 }
 
-private struct AnchorView: NSViewRepresentable {
-    let anchor: Anchor
-    let click: () -> Void
+private struct DirectionBoxView: NSViewRepresentable {
+    let box: DirectionBox
+    let click: (() -> Void)?
 
-    func makeNSView(context: Context) -> Anchor { anchor }
-    func updateNSView(_ view: Anchor, context: Context) { view.click = click }
+    func makeNSView(context: Context) -> DirectionBox { box }
+    func updateNSView(_ view: DirectionBox, context: Context) { view.click = click }
+    /// What it does holds the view's state, which holds the box.
+    static func dismantleNSView(_ view: DirectionBox, coordinator: ()) { view.click = nil }
 }

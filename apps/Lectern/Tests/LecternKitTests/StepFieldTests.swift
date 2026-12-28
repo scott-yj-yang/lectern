@@ -359,3 +359,39 @@ import Testing
         #expect(tree.count == 1)
     }
 }
+
+/// A button leaves the focus in the field, so it takes what is half typed there before it reads the value.
+@Suite(.typing) @MainActor struct TypedNumberTests {
+    private let model = Model()
+
+    private var window: TypingWindow {
+        TypingWindow(StepField("Paragraph pause", value: Binding(get: { model.pause }, set: { model.pause = $0; model.writes += 1 }),
+                               in: 0.2...3, step: 0.05, format: .seconds))
+    }
+
+    @Test func aHalfTypedNumberIsTakenOnce() async {
+        let window = window
+        #expect(await window.edit())
+        window.type("1.5")
+        #expect(model.pause == 0.75)
+        TypedNumber.take()
+        #expect(model.pause == 1.5)   // at once: the button reads it next
+        window.settle()
+        TypedNumber.take()
+        window.leave()
+        #expect(model.pause == 1.5 && model.writes == 1)
+    }
+
+    @Test func nothingIsTakenOfAFieldThatIsGone() async {
+        let window = window
+        #expect(await window.edit())
+        window.type("2")
+        window.window.contentView = NSView()
+        window.settle()
+        TypedNumber.take()
+        #expect(model.pause == 0.75 || model.writes == 1)
+        let writes = model.writes
+        TypedNumber.take()
+        #expect(model.writes == writes)
+    }
+}

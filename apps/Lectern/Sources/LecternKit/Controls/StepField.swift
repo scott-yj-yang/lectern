@@ -132,6 +132,24 @@ struct HoldRepeat {
     }
 }
 
+/// The number half typed in a `StepField`, which takes it when it loses the focus. A click on a button, or its shortcut,
+/// leaves the focus where it is: a button that uses such a value takes the number first.
+@MainActor
+enum TypedNumber {
+    private static var field: UUID?
+    private static var commit: () -> Void = {}
+
+    static func take() { commit() }
+
+    /// One at a time: there is one focus.
+    fileprivate static func isTyped(in id: UUID, commit: @escaping () -> Void) { (field, self.commit) = (id, commit) }
+
+    fileprivate static func isDone(in id: UUID) {
+        guard field == id else { return }
+        (field, commit) = (nil, {})
+    }
+}
+
 /// Give it an `.id` where the same field goes on to show another thing's value (another book's). What is half typed is
 /// dropped then; without one it would go along whenever both values are the same.
 public struct StepField: View {
@@ -144,6 +162,7 @@ public struct StepField: View {
 
     /// What is being typed; nil shows the value.
     @State private var draft: String?
+    @State private var id = UUID()
     @FocusState private var isEditing: Bool
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlPose) private var pose
@@ -171,6 +190,8 @@ public struct StepField: View {
         .fixedSize()
         .onChange(of: isEditing) { if !isEditing { commit() } }
         .onChange(of: value) { draft = nil }
+        .onChange(of: draft) { if draft == nil { TypedNumber.isDone(in: id) } else { TypedNumber.isTyped(in: id, commit: commit) } }
+        .onDisappear { TypedNumber.isDone(in: id) }
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(format.text(value))

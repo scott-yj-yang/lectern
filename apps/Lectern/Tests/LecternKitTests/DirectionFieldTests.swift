@@ -20,7 +20,7 @@ private struct Sheet: View {
             ScrollView {
                 StyleControls(settings: Binding(get: { settings },
                                                 set: { settings = $0; writes.all.append($0.direction) }),
-                              voices: [], palette: nil, showsAdvanced: false, advancedExpanded: .constant(false))
+                              voices: [], palette: nil, advancedExpanded: .constant(false))
                     .padding(14)
             }
             Button("Add to Queue") { writes.presses += 1 }.keyboardShortcut(.defaultAction)
@@ -93,6 +93,7 @@ private struct Sheet: View {
         try pressReturn(window)
         #expect(!editor.hasMarkedText())
         #expect(editor.string == "Calm ni")
+        #expect(writes.all.last == "Calm ni")   // what is shown is what is kept
         #expect(writes.presses == 0)
     }
 
@@ -110,6 +111,32 @@ private struct Sheet: View {
         try #require(window.editor?.selectedRange == NSRange(location: 4, length: 0))
         window.type("!")
         #expect(writes.all.last == "Calm!")
+    }
+
+    /// The box beside the text of a field that is off: AppKit finds nothing of ours there.
+    @Test func aFieldThatIsOffTakesNoClick() throws {
+        let box = DirectionBox(frame: NSRect(x: 0, y: 0, width: 100, height: 60))
+        box.click = {}
+        #expect(box.hitTest(NSPoint(x: 5, y: 5)) === box)
+        box.click = nil
+        #expect(box.hitTest(NSPoint(x: 5, y: 5)) == nil)
+        let window = TypingWindow(DirectionField(text: .constant("Calm")).disabled(true))
+        #expect(try boxes(window).map { $0.click == nil } == [true])
+        #expect(try boxes(sheet("Calm").0).map { $0.click == nil } == [false])
+    }
+
+    /// What a click does holds the view's state, and that holds the box: gone from the window, both must go.
+    @Test func theBoxGoesWithItsField() async throws {
+        weak var box: DirectionBox?
+        let shown = Switch()
+        let window = TypingWindow(OnAndOff(shown: shown))
+        box = try #require(boxes(window).first)
+        shown.isOn = false
+        #expect(await eventually { window.settle(); return box == nil })
+    }
+
+    private func boxes(_ window: TypingWindow) throws -> [DirectionBox] {
+        views(try #require(window.window.contentView)).compactMap { $0 as? DirectionBox }
     }
 
     @Test func alongDirectionGrowsTheBox() throws {
@@ -143,6 +170,14 @@ private struct Sheet: View {
         #expect(state.tuneDraft(other.id).direction == before)
         #expect(try field(window).stringValue == before)
     }
+}
+
+@MainActor @Observable
+private final class Switch { var isOn = true }
+
+private struct OnAndOff: View {
+    var shown: Switch
+    var body: some View { if shown.isOn { DirectionField(text: .constant("Calm")) } }
 }
 
 @MainActor @Observable
