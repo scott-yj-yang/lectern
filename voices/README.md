@@ -38,7 +38,7 @@ Two ways to make a voice, both ending in a 44.1 kHz Drama 3 reference of the nar
 Every take must transcribe exactly (the Studio's Whisper), read at 120–185 words a minute (Mandarin: 160–300 characters;
 simplified or traditional characters both count as exact) and not clip; its pitch,
 pace, level and 12–16 kHz energy are recorded in `candidates/candidates.json`. The tool refuses while the Studio is
-rendering or making voices (hold the queue, or wait). Its takes are batch work: they wait for Zotero's requests and the hold-off after
+rendering or making voices (hold the queue, pause the voices job, or wait). Its takes are batch work: they wait for Zotero's requests and the hold-off after
 them, though a take already under way finishes first.
 
 Then `lectern voices page` writes `candidates/index.html`: the usable takes grouped by measured pitch (lower, middle,

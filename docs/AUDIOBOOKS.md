@@ -567,7 +567,9 @@ A candidate is `{id, language, method, seed, description, band, f0_hz, pace, pac
 for each seed and takes no description (400 `description_not_used`). `qwen`: 1–6 `descriptions` of at most 500 characters
 (none: 400 `description_missing`), used in turn, so no more of them than voices (400 `too_few_voices`); Drama 3 reads each
 of Qwen's voices again at 44.1 kHz. The first seeds that no take, voice or other job in that language has are chosen when
-the job is made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3 of 12".
+the job is made. The numbers of described voices are also written to `candidates.json` then (`reserved`), as
+`lectern voices design` does before each one: a job and the command never make two voices under one number, and a number
+isn't used again when its voice was never made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3 of 12".
 
 * It runs after takes and chapter timings and before renders: a render steps aside at a paragraph, with `pause_reason:
   "take"` as for a take. Holding the render queue doesn't hold it.
@@ -575,7 +577,7 @@ the job is made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3
 * Every take is checked with the Studio's Whisper, also when the check of rendered paragraphs is off. One that can't be a
   reference is listed with its `reason`: "said a word wrong", "too slow", "too fast", "clipped".
 * Pause, cancel and a restart keep the finished candidates. After a restart it goes on by itself. While it runs or waits
-  to run, `lectern voices design` refuses: both would choose the same seeds.
+  to run, `lectern voices design` refuses: both would make the same Drama 3 seeds. Pause it to use the command first.
 
 `GET/PATCH /settings` also carry `default_voice_chinese`: the voice for books whose text is Chinese and that have none
 yet (`""`: the default voice). What a book is in is worked out from its text, not from its language tag, and sent as

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import stat
 import threading
@@ -16,7 +17,9 @@ import pytest
 from conftest import LOCAL_URL, TOKEN, FakeEngine, lectern_logs, remote_headers
 
 from lectern import voicemaking as vm
+from lectern import voices_cli
 from lectern.runtime import Preempted
+from lectern.voicelab import median_f0
 
 from .test_api_studio import _import, _wait_job
 from .test_pipelines import FakeLLM
@@ -281,6 +284,86 @@ def test_what_a_cancelled_job_never_made_is_free_again(studio, gate):
     _wait_job(studio, first["id"])
     assert _wait_job(studio, _make(studio, "drama", 1)["id"])["status"] == "done"
     assert set(_takes(studio)) == {"d3000", "d3001", "d3002", "d3003"}
+
+
+# ---- beside `lectern voices design` ---------------------------------------------------------------------
+
+@pytest.fixture
+def pitched(monkeypatch):
+    """Qwen's voice is as low or high as its description (110 or 230 Hz), and Drama 3 reads it again at that pitch."""
+    design, clone, plain = FakeEngine.design, FakeEngine.clone, FakeEngine.synthesize
+    pitch = threading.local()
+
+    def synthesize(self, text, voice):
+        audio = plain(self, text, voice)
+        hz = getattr(pitch, "hz", None)
+        t = np.arange(len(audio)) / self.sample_rate
+        return audio if voice is not None or hz is None else (0.3 * np.sin(2 * np.pi * hz * t)).astype(np.float32)
+
+    def at(hz, real, self, *args, **kw):
+        pitch.hz = hz
+        try:
+            return real(self, *args, **kw)
+        finally:
+            pitch.hz = None
+    monkeypatch.setattr(FakeEngine, "synthesize", synthesize)
+    monkeypatch.setattr(FakeEngine, "design", lambda self, text, seed, instruct=None, *a, **kw: at(
+        {CALM: 110, BRIGHT: 230}[instruct], design, self, text, seed, instruct, *a, **kw))
+    monkeypatch.setattr(FakeEngine, "clone", lambda self, text, ref_audio, *a, **kw: at(
+        median_f0(*vm.decode_wav(ref_audio.read_bytes())), clone, self, text, ref_audio, *a, **kw))
+
+
+def _command(c, settings, *options, transcribe=None) -> int:
+    """`lectern voices design`, with this service."""
+    class Service:
+        def post_wav(self, path, body):
+            r = c.post(path, json=body)
+            if r.status_code != 200:
+                raise vm.ServiceError(r.status_code, r.text)
+            return r.content
+
+        def get_json(self, path):
+            return c.get(path).json()
+    parser = argparse.ArgumentParser()
+    voices_cli.add_parsers(parser.add_subparsers(dest="voices_cmd", required=True))
+    return voices_cli.run(parser.parse_args(["design", *options]), settings=settings, service=Service(),
+                          transcribe=transcribe or Whisper().transcribe)
+
+
+def _heard(c) -> dict[str, tuple]:
+    """Each candidate's description, and the pitch of the recording it plays."""
+    def hz(cid):
+        r = c.get(f"/studio/voices/candidates/{cid}/audio")
+        return round(median_f0(*vm.decode_wav(r.content)), -1)
+    return {t["id"]: (t["description"], hz(t["id"])) for t in _all(c)["candidates"]}
+
+
+@pytest.mark.parametrize("options", [(), ("--no-revoice",)])
+def test_a_voice_asked_for_while_the_command_makes_one(studio, settings, pitched, options):
+    """The command has Qwen's take, and is checking it, when the app is asked for a voice: both voices are made."""
+    asked = []
+
+    def transcribe(audio, sr, *, language):
+        if not asked:
+            asked.append(_make(studio, "qwen", 1, descriptions=[BRIGHT]))
+            assert _wait_job(studio, asked[0]["id"])["status"] == "done"
+        return ENGLISH
+    assert _command(studio, settings, "--method", "qwen", "--describe", CALM, *options, transcribe=transcribe) == 0
+    assert _heard(studio) == {"q0001": (CALM, 110), "q0002": (BRIGHT, 230)}
+
+
+def test_the_command_leaves_a_paused_jobs_voices_to_it(studio, settings, pitched, gate):
+    """Pausing the job is what the command asks for when it refuses."""
+    job = _make(studio, "qwen", 2, descriptions=[BRIGHT])
+    _until(lambda: gate.started)
+    studio.post(f"/studio/jobs/{job['id']}/pause")
+    gate.open.set()
+    assert _wait_job(studio, job["id"])["status"] == "paused" and _takes(studio) == {}
+    assert _command(studio, settings, "--method", "qwen", "--describe", CALM) == 0
+    assert _heard(studio) == {"q0003": (CALM, 110)}
+    studio.post(f"/studio/jobs/{job['id']}/resume")
+    assert _until(lambda: _job(studio, job)["status"] == "done")
+    assert _heard(studio) == {"q0001": (BRIGHT, 230), "q0002": (BRIGHT, 230), "q0003": (CALM, 110)}
 
 
 # ---- stopping and going on ------------------------------------------------------------------------------

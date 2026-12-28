@@ -181,6 +181,23 @@ def test_no_revoice_keeps_the_qwen_take(store):
     assert not [c for c in service.calls if c[1] == "/admin/revoice"]
 
 
+def test_two_runs_at_once_never_share_a_number(store):
+    """Each in its own process, on one folder: a number is taken before its voice is made, also when it never is."""
+    class Meanwhile(Transcripts):
+        def __call__(self, audio, sr, *, language):
+            if not self.languages:
+                other = vc.CandidateStore(store.folder)
+                with pytest.raises(vc.ServiceError):
+                    vc.design_qwen(FakeService(fail_on_seed=2), other, Transcripts(), PASSAGE, ["A husky voice"], 1)
+                assert vc.design_qwen(FakeService(), other, Transcripts(), PASSAGE, ["A bright voice"], 1) == ["q0003"]
+            return super().__call__(audio, sr, language=language)
+    assert vc.design_qwen(FakeService(), store, Meanwhile(), PASSAGE, ["A calm voice"], 2) == ["q0001", "q0004"]
+    assert {cid: rec["description"] for cid, rec in vc.CandidateStore(store.folder).records.items()} == {
+        "q0001": "A calm voice", "q0003": "A bright voice", "q0004": "A calm voice"}
+    assert vc.CandidateStore(store.folder).reserved == {"q0002"}
+    assert vc.design_qwen(FakeService(), store, Transcripts(), MANDARIN, ["A calm voice"], 1, language="chinese") == ["zh-q0001"]
+
+
 def _args(**kw):
     base = {"voices_cmd": "design", "method": "drama", "count": 2, "first_seed": 3000, "describe": None,
             "descriptions": None, "seeds": 1, "no_revoice": False, "json": False, "language": "english"}
@@ -215,7 +232,7 @@ def test_a_held_queue_lets_voices_be_made(settings, tmp_path):
 
 
 def test_design_refuses_while_voices_are_being_made(settings, tmp_path, capsys):
-    """Both would choose the same seeds. Holding the render queue doesn't hold that job."""
+    """Both would make the same Drama 3 seeds. Holding the render queue doesn't hold that job."""
     settings.studio["voice_candidates_dir"] = str(tmp_path / "candidates")
     for status in ("queued", "running", "waiting"):
         service = FakeService(jobs=[{"kind": "voices", "status": status, "pause_reason": None}], held=True)

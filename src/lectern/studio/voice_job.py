@@ -40,19 +40,23 @@ def make_voices(services, language: str, method: str, count: int, descriptions: 
     if missing:
         name = "Qwen VoiceDesign, which makes a voice from a description," if QWEN in missing else "Drama 3"
         raise VoiceError(409, "model_missing", f"{name} isn't installed on this Mac. Run `lectern doctor` to see what is.")
+
+    def choose(taken: set[str]) -> list[int]:
+        return list(islice(_unused(services, language, method, taken), count))
     with _choosing:
-        takes = [{"id": candidate_id(method, n, language), "seed": n}
-                 for n in islice(_unused(services, language, method), count)]
+        store = services.voice_library.candidates()
+        numbers = store.reserve_qwen(language, choose) if method == "qwen" else choose(set(store.records))
+        takes = [{"id": candidate_id(method, n, language), "seed": n} for n in numbers]
         for take, description in zip(takes, cycle(descriptions or ())):
             take["description"] = description
         return services.manager.submit("voices", None, {"language": language, "method": method, "takes": takes},
                                        phases={"voices": count})
 
 
-def _unused(services, language: str, method: str) -> Iterator[int]:
-    """The seeds (Drama 3's) or numbers (Qwen's) that no take, no voice and no other job in this language has. What a
-    cancelled job didn't make is free again; a failed one may be resumed."""
-    taken = set(services.voice_library.candidates().records)
+def _unused(services, language: str, method: str, taken: set[str]) -> Iterator[int]:
+    """The seeds (Drama 3's) or numbers (Qwen's) that no take (`taken`), no voice and no other job in this language has.
+    A seed that a cancelled job didn't make is free again; a failed job may be resumed."""
+    taken = set(taken)
     for job in services.manager.jobs():
         if job.kind == "voices" and job.status not in ("done", "cancelled"):
             taken |= {take["id"] for take in job.payload["takes"]}

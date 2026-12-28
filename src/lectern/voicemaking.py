@@ -104,16 +104,17 @@ def voice_id(cid: str) -> str:
 
 
 class CandidateStore:
-    """`candidates.json` and the takes, one record per id (`candidate_id`). A record without `language` is English."""
+    """`candidates.json` and the takes, one record per id (`candidate_id`). A record without `language` is English.
+    `reserved`: the Qwen ids given out for takes that have no record (yet)."""
 
     def __init__(self, folder: Path):
         self.folder = Path(folder)
         self.file = self.folder / "candidates.json"
-        self.records: dict[str, dict] = self._read()
+        self.records, self.reserved = self._read()
 
-    def _read(self) -> dict[str, dict]:
+    def _read(self) -> tuple[dict[str, dict], set[str]]:
         data = json.loads(self.file.read_text()) if self.file.exists() else {}
-        return dict(data.get("candidates") or {})
+        return dict(data.get("candidates") or {}), set(data.get("reserved") or ())
 
     def ensure(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -128,21 +129,38 @@ class CandidateStore:
         path = self.folder / name
         return path if name and Path(name).name == name and path.is_file() else None
 
+    def reserve_qwen(self, language: str, choose: Callable[[set[str]], list[int]]) -> list[int]:
+        """Numbers for new Qwen takes: `choose` picks them, given the ids already taken. From then on no other run or job
+        on this folder gets them, also when their takes are never made: two descriptions under one number would write
+        over each other. Drama 3 needs none of this: a seed is the same voice whoever makes it."""
+        self.ensure()
+        with locked(self.folder):
+            records, self.reserved = self._read()
+            self.records = {**self.records, **records}
+            numbers = choose(self.records.keys() | self.reserved)
+            self.reserved |= {candidate_id("qwen", n, language) for n in numbers}
+            self.save()
+        return numbers
+
     def next_qwen_number(self, language: str = "english") -> int:
+        """The number after the last one, reserved."""
         ids = re.compile(("zh-" if language == "chinese" else "") + r"q(\d+)")
-        return max((int(m[1]) for k in self.records if (m := ids.fullmatch(k))), default=0) + 1
+        return self.reserve_qwen(language, lambda taken: [
+            max((int(m[1]) for k in taken if (m := ids.fullmatch(k))), default=0) + 1])[0]
 
     def put(self, record: dict) -> None:
         self.ensure()
         with locked(self.folder):   # another process may have changed other records since this one read them
-            self.records = {**self.records, **self._read(), record["id"]: record}
+            records, reserved = self._read()
+            self.records, self.reserved = {**self.records, **records, record["id"]: record}, reserved - {record["id"]}
             self.save()
 
     def save(self) -> None:
         """Atomically, after every take: a run stopped midway leaves a valid file."""
         self.ensure()
         part = self.file.with_name("candidates.json.part")
-        write_private(part, json.dumps({"version": 1, "candidates": self.records}, indent=1).encode())
+        write_private(part, json.dumps({"version": 1, "reserved": sorted(self.reserved), "candidates": self.records},
+                                       indent=1).encode())
         os.replace(part, self.file)
 
 
