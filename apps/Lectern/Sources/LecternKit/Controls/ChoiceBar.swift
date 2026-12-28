@@ -43,7 +43,7 @@ struct ChoiceSegmentLook: Equatable {
     enum Fill: Equatable { case clear, hover, pressed, raised }
 
     var fill: Fill
-    var isSemibold: Bool
+    var weight: Font.Weight
     var opacity: Double
 
     init(selected: Bool, hovered: Bool, pressed: Bool, enabled: Bool) {
@@ -56,7 +56,7 @@ struct ChoiceSegmentLook: Equatable {
         } else {
             fill = .clear
         }
-        isSemibold = selected
+        weight = selected ? .semibold : .regular
         opacity = enabled ? 1 : 0.4
     }
 }
@@ -84,12 +84,20 @@ public struct ChoiceBar<Value: Hashable>: View {
             ForEach(items) { item in
                 Button { selection = item.value } label: { content(item) }
                     .buttonStyle(SegmentStyle(selected: item.value == selection, height: size.height,
-                                              pill: pill, pose: pose, title: item.title))
+                                              posed: pose.segment.map { items.indices.contains($0) && items[$0].value == item.value } == true,
+                                              pose: pose))
+                    .matchedGeometryEffect(id: item.value, in: pill)  // where the pill goes when this one is chosen
                     .focusable(false)  // the bar is one stop for the keyboard; ← → move inside it
                     .disabled(!item.isEnabled)
-                    .optionalHelp(item.help)
+                    .help(item.help ?? "")  // an empty one shows no tooltip; a `.help` on the whole bar wins over these
                     .accessibilityLabel(item.title)
                     .accessibilityAddTraits(item.value == selection ? .isSelected : [])
+            }
+        }
+        // One pill behind the whole row, so that sliding it never passes over another segment's label.
+        .background {
+            if items.contains(where: { $0.value == selection }) {
+                SelectionPill().matchedGeometryEffect(id: selection, in: pill, isSource: false)
             }
         }
         .padding(2)
@@ -117,7 +125,7 @@ public struct ChoiceBar<Value: Hashable>: View {
             if let symbol = item.symbol { Image(systemName: symbol).imageScale(.medium).accessibilityHidden(true) }
             // The semibold width is always reserved, so choosing a segment doesn't move its neighbours.
             Text(item.title).fontWeight(.semibold).hidden()
-                .overlay { Text(item.title).fontWeight(item.value == selection ? .semibold : .regular) }
+                .overlay { SegmentTitle(title: item.title) }
         }
         .font(.system(size: size == .compact ? 12.5 : 13))
         .lineLimit(1)
@@ -126,9 +134,8 @@ public struct ChoiceBar<Value: Hashable>: View {
     private struct SegmentStyle: ButtonStyle {
         var selected: Bool
         var height: CGFloat
-        var pill: Namespace.ID
+        var posed: Bool
         var pose: ControlPose
-        var title: String
 
         func makeBody(configuration: Configuration) -> some View {
             Segment(style: self, configuration: configuration)
@@ -140,14 +147,13 @@ public struct ChoiceBar<Value: Hashable>: View {
         var configuration: ButtonStyleConfiguration
         @State private var hovering = false
         @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.colorScheme) private var scheme
 
         var body: some View {
-            let posed = style.pose.segment == style.title
-            let look = ChoiceSegmentLook(selected: style.selected, hovered: hovering || (posed && style.pose.hovered),
-                                         pressed: configuration.isPressed || (posed && style.pose.pressed),
+            let look = ChoiceSegmentLook(selected: style.selected, hovered: hovering || (style.posed && style.pose.hovered),
+                                         pressed: configuration.isPressed || (style.posed && style.pose.pressed),
                                          enabled: isEnabled)
             configuration.label
+                .environment(\.segmentWeight, look.weight)
                 .padding(.horizontal, 11)
                 .frame(height: style.height)
                 .foregroundStyle(style.selected || look.fill != .clear ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
@@ -159,22 +165,34 @@ public struct ChoiceBar<Value: Hashable>: View {
 
         @ViewBuilder private func background(_ fill: ChoiceSegmentLook.Fill) -> some View {
             switch fill {
-            case .clear: EmptyView()
+            case .clear, .raised: EmptyView()  // the raised pill is the bar's, not the segment's
             case .hover: Capsule(style: .circular).fill(.primary.opacity(0.08))
             case .pressed: Capsule(style: .circular).fill(.primary.opacity(0.15))
-            case .raised:
-                Capsule(style: .circular)
-                    .fill(scheme == .dark ? Color.white.opacity(0.22) : Color.white)
-                    .overlay(Capsule(style: .circular).strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
-                    .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.18), radius: 1.5, y: 1)
-                    .matchedGeometryEffect(id: "selection", in: style.pill)
             }
         }
     }
 }
 
-private extension View {
-    @ViewBuilder func optionalHelp(_ text: String?) -> some View {
-        if let text { help(text) } else { self }
+/// The raised pill under the selected segment.
+private struct SelectionPill: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Capsule(style: .circular)
+            .fill(scheme == .dark ? Color.white.opacity(0.22) : Color.white)
+            .overlay(Capsule(style: .circular).strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
+            .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.18), radius: 1.5, y: 1)
     }
+}
+
+/// A segment's text, in the weight its look asks for.
+private struct SegmentTitle: View {
+    var title: String
+    @Environment(\.segmentWeight) private var weight
+
+    var body: some View { Text(title).fontWeight(weight) }
+}
+
+private extension EnvironmentValues {
+    @Entry var segmentWeight = Font.Weight.regular
 }

@@ -1,3 +1,4 @@
+import SwiftUI
 import Testing
 @testable import LecternKit
 
@@ -48,9 +49,10 @@ private func items(_ values: [Int], disabled: Set<Int> = []) -> [ChoiceItem<Int>
 
     @Test func selectedIsRaisedAndSemiboldNotJustColoured() {
         #expect(look(selected: true).fill == .raised)
-        #expect(look(selected: true).isSemibold)
+        #expect(look(selected: true).weight == .semibold)  // the view takes its text weight from here
         #expect(look().fill == .clear)
-        #expect(!look().isSemibold)
+        #expect(look().weight == .regular)
+        #expect(look(hovered: true, pressed: true).weight == .regular)
     }
 
     @Test func hoverAndPressTintAnUnselectedSegment() {
@@ -63,6 +65,24 @@ private func items(_ values: [Int], disabled: Set<Int> = []) -> [ChoiceItem<Int>
         let off = look(hovered: true, pressed: true, enabled: false)
         #expect(off.fill == .clear)
         #expect(off.opacity < look().opacity)
+    }
+
+    /// White on the primary button's blue under its black overlay (composited in sRGB, as drawn).
+    private func contrastWithWhite(shade: Double) -> Double {
+        let blue = Tint.blue.resolve(in: EnvironmentValues())
+        func linear(_ c: Float) -> Double {
+            let v = Double(c) * (1 - shade)
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(blue.red) + 0.7152 * linear(blue.green) + 0.0722 * linear(blue.blue)
+        return 1.05 / (luminance + 0.05)
+    }
+
+    @Test func thePrimaryButtonDarkensVisiblyAndStaysReadable() {
+        let shades = [ActionLook.normal, .hover, .pressed].map(PrimaryActionStyle.shade)
+        #expect(shades[1] - shades[0] >= 0.08)
+        #expect(shades[2] - shades[1] >= 0.08)
+        for shade in shades { #expect(contrastWithWhite(shade: shade) >= 4.5) }
     }
 
     @Test func everyTargetIsAtLeast28Points() {

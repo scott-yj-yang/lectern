@@ -466,8 +466,8 @@ private struct ControlsGallery: View {
         VStack(alignment: .leading, spacing: 14) {
             heading("Choice bar, regular and compact")
             row("Selected") { ChoiceBar("Step", selection: .constant(2), items: Self.steps) }
-            row("Hover") { bar(ControlPose(hovered: true, segment: "Read")) }
-            row("Pressed") { bar(ControlPose(pressed: true, segment: "Read")) }
+            row("Hover") { bar(ControlPose(hovered: true, segment: 1)) }
+            row("Pressed") { bar(ControlPose(pressed: true, segment: 1)) }
             row("Focused") { bar(ControlPose(focused: true)) }
             row("Disabled") { ChoiceBar("Step", selection: .constant(2), items: Self.steps).disabled(true) }
             row("Compact") { ChoiceBar("Step", selection: .constant(0), items: Self.steps, size: .compact) }

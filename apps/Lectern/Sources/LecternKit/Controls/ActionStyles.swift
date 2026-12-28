@@ -4,14 +4,14 @@ import SwiftUI
 
 /// A control drawn as if it were hovered, pressed or focused, for the snapshot gallery, which has no pointer and no
 /// keyboard. Nothing sets it in the app.
-public struct ControlPose: Sendable, Equatable {
-    public var hovered: Bool
-    public var pressed: Bool
-    public var focused: Bool
-    /// In a `ChoiceBar`, the title of the segment that is hovered or pressed.
-    public var segment: String?
+package struct ControlPose: Sendable, Equatable {
+    package var hovered: Bool
+    package var pressed: Bool
+    package var focused: Bool
+    /// In a `ChoiceBar`, the index of the item that is hovered or pressed.
+    package var segment: Int?
 
-    public init(hovered: Bool = false, pressed: Bool = false, focused: Bool = false, segment: String? = nil) {
+    package init(hovered: Bool = false, pressed: Bool = false, focused: Bool = false, segment: Int? = nil) {
         self.hovered = hovered
         self.pressed = pressed
         self.focused = focused
@@ -20,7 +20,7 @@ public struct ControlPose: Sendable, Equatable {
 }
 
 extension EnvironmentValues {
-    @Entry public var controlPose = ControlPose()
+    @Entry package var controlPose = ControlPose()
 }
 
 /// The keyboard focus ring as the gallery draws it (in the app the system draws its own).
@@ -38,6 +38,17 @@ public struct PrimaryActionStyle: ButtonStyle {
 
     public init() {}
 
+    /// How much black lies over the blue. An overlay, not `.brightness`: a layer filter is not drawn into snapshots.
+    /// Even at rest it is darkened, since white on `Tint.blue` itself is only 3.6:1; measured in the gallery, white on
+    /// these is 4.6, 5.5 and 7.1:1.
+    nonisolated static func shade(_ look: ActionLook) -> Double {
+        switch look {
+        case .normal: 0.14
+        case .hover: 0.24
+        case .pressed: 0.36
+        }
+    }
+
     public func makeBody(configuration: Configuration) -> some View {
         ActionBody(configuration: configuration, shape: RoundedRectangle(cornerRadius: 9, style: .continuous)) { look in
             configuration.label
@@ -48,7 +59,8 @@ public struct PrimaryActionStyle: ButtonStyle {
                 .foregroundStyle(.white)
                 .background {
                     RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Tint.blue)
-                        .brightness(look == .pressed ? -0.14 : look == .hover ? 0.07 : 0)
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(.black.opacity(Self.shade(look))))
                 }
         }
     }
