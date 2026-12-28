@@ -1432,7 +1432,7 @@ public final class AppState {
             if case .download = source {   // kept in `audioFiles` (the A/B prefetch fills it too): downloaded once
                 if let cached = audioFiles[take.id] { source = .file(cached) } else {
                     awaitPlayback(.take(take.id), title: take.displayName, bookID: take.bookId, autoplay: autoplay,
-                                  request: request)
+                                  marksReading: true, request: request)
                     let file = try await fromService { try await $0.downloadAudio(path: path) }
                     audioFiles[take.id] = file
                     source = .file(file)
@@ -1457,7 +1457,7 @@ public final class AppState {
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
         let shown = book(id: bookID)?.sections.first { $0.id == sectionID }?.shortTitle ?? title
-        awaitPlayback(item, title: shown, bookID: bookID, request: request)
+        awaitPlayback(item, title: shown, bookID: bookID, marksReading: false, request: request)
         await loadReading(bookID: bookID, sectionID: sectionID, quiet: true)   // the file plays without it
         guard request == playbackRequest else { return }
         if let reading = reading(bookID: bookID, sectionID: sectionID), reading.isPlayable {

@@ -619,6 +619,45 @@ struct NowPlayingTests {
         #expect(await Self.patches(server) == 0)
     }
 
+    // MARK: Fix round 2
+
+    @Test(arguments: ["next", "previous"])
+    func pressingNextWhileAListChapterLoadsStillDoesNotMark(_ how: String) async throws {
+        let server = try await Self.studio()
+        let gate = RequestGate()
+        let state = Self.state(gatedClient(server, holding: "/studio/books/b_off1/sections/s02/reading", gate: gate))
+        defer { state.stopPlayback() }
+        Self.listsTheYosemite(state)
+        let listed = Task { await state.playChapter(bookID: "b_off1", sectionID: "s02", title: "2") }
+        #expect(await eventually { await gate.held == 1 })
+        await state.playNeighbor(how == "next" ? 1 : -1)
+        await gate.open()
+        await listed.value
+        #expect(state.player.item == Self.chapter(how == "next" ? "s03" : "s01"))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await Self.patches(server) == 0)
+    }
+
+    @Test(arguments: ["loads", "play pressed"])
+    func theOfferedNextChapterShowsAsLoadingAndPlayDropsIt(_ how: String) async throws {
+        let server = try await Self.studio()
+        let gate = RequestGate()
+        let state = Self.state(gatedClient(server, holding: "/studio/books/b_off1/sections/s02/reading", gate: gate))
+        defer { state.stopPlayback() }
+        Self.listsTheYosemite(state)
+        await state.playChapter(bookID: "b_off1", sectionID: "s01", title: "1")
+        let offered = Task { await state.playOffered("s02", bookID: "b_off1") }
+        #expect(await eventually { await gate.held == 1 })
+        #expect(state.nowPlaying?.kind == .chapter(sectionID: "s02"))
+        #expect(state.nowPlaying?.isLoading == true)
+        if how == "play pressed" { await state.togglePlayback() }
+        await gate.open()
+        await offered.value
+        #expect(state.player.item == Self.chapter(how == "loads" ? "s02" : "s01"))
+        #expect(state.nowPlaying?.isLoading == false)
+        if how == "loads" { #expect(await eventually { await Self.patches(server) == 1 }) }   // a start on the Read page
+    }
+
     /// Offline, s01 and s03 stored (s02 not).
     private func offlineWithTwoStored() throws -> AppState {
         let (state, store) = try offlineAppState()

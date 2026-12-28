@@ -101,7 +101,7 @@ extension AppState {
 
     /// `request` has to wait for the service: what plays pauses, and the player shows what is coming.
     func awaitPlayback(_ item: AudioPlayer.Item, title: String, bookID: String, autoplay: Bool = true,
-                       marksReading: Bool = true, request: Int) {
+                       marksReading: Bool, request: Int) {
         guard request == playbackRequest else { return }
         if player.isPlaying { player.pause() }
         pendingPlayback = PendingPlayback(item: item, title: title, bookID: bookID, autoplay: autoplay,

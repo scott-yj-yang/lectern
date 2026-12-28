@@ -379,8 +379,12 @@ extension AppState {
 
     /// A click on that "Next: …": the page goes there and it plays from its start.
     func playOffered(_ sectionID: String, bookID: String) async {
+        guard let section = book(id: bookID)?.sections.first(where: { $0.id == sectionID }) else { return }
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
+        awaitPlayback(section.rendered == nil ? .live(bookID: bookID, sectionID: sectionID)
+                          : .chapter(bookID: bookID, sectionID: sectionID),
+                      title: section.shortTitle, bookID: bookID, marksReading: true, request: request)
         _ = await playFromStart(sectionID, bookID: bookID, movePage: true, marksReading: true, request: request)
     }
 
