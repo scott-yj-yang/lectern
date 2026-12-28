@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Read: the book like in Books, and its rendered chapters played from any sentence with the
 /// text following the voice (reader round). Contents on the left; the chapter in the middle,
-/// as Lectern's text or the EPUB's own page; a player for the chapter's audio below.
+/// as Lectern's text or the EPUB's own page. The window's player (`PlaybackBar`) plays it.
 struct ReaderView: View {
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var appScheme
@@ -35,7 +35,6 @@ struct ReaderView: View {
                     if let section { chapterEnded(section: section, look: look, inset: inset) }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                ReaderPlayerBar(book: book, document: document, look: look)
             }
         }
         .background(look.background)
@@ -92,13 +91,7 @@ struct ReaderView: View {
     @ViewBuilder private func backToPlaying(look: ReaderLook, inset: CGFloat) -> some View {
         let playing = state.readerPlayingItem()
         if state.readerFollow.showsBackToPlaying(playing: playing != nil && state.player.isPlaying) {
-            Button {
-                if let (bookID, sectionID) = playing?.chapter, bookID == book.id,
-                   state.readerSection(of: book)?.id != sectionID {
-                    Task { await state.openReaderSection(sectionID, bookID: book.id) }
-                }
-                state.readerFollow.follow()
-            } label: {
+            Button { Task { await state.returnToPlaying() } } label: {
                 Label("Back to Playing", systemImage: "speaker.wave.2.fill")
                     .font(.system(size: 12, weight: .medium))
                     .padding(.horizontal, 14).padding(.vertical, 7)
@@ -265,8 +258,8 @@ struct ReaderContentsRow: View {
     }
 }
 
-/// Contents toggle and chapter arrows · Tune This Passage (while sentences are selected) ·
-/// Text | Original · Scroll | Pages · A− A+ · Light, Sepia, Dark · ⋯.
+/// Contents toggle and chapter arrows · Play this chapter (while something else plays) · Tune This Passage (while
+/// sentences are selected) · Text | Original · Scroll | Pages · A− A+ · Light, Sepia, Dark · ⋯.
 private struct ReaderToolbar: View {
     @Environment(AppState.self) private var state
     var book: Book
@@ -283,11 +276,22 @@ private struct ReaderToolbar: View {
                 iconButton("chevron.left", help: "Previous section (⌘[)", disabled: neighbor(-1) == nil) { go(-1) }
                 iconButton("chevron.right", help: "Next section (⌘])", disabled: neighbor(1) == nil) { go(1) }
             }
-            Text(section?.shortTitle ?? "")
-                .font(.system(size: 12))
-                .foregroundStyle(look.secondaryInk)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if let document, PlaybackBarModel.offersPage(document, nowPlaying: state.nowPlaying) {
+                // The button's words come before the rest of the title, which the page shows too.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        chapterTitle.frame(minWidth: 110, idealWidth: 110, maxWidth: .infinity, alignment: .leading)
+                        playPage(document).labelStyle(.titleAndIcon).fixedSize()
+                    }
+                    HStack(spacing: 8) {
+                        chapterTitle.frame(maxWidth: .infinity, alignment: .leading)
+                        playPage(document).labelStyle(.iconOnly).fixedSize()
+                    }
+                }
+                .layoutPriority(1)
+            } else {
+                chapterTitle.frame(maxWidth: .infinity, alignment: .leading)
+            }
             if place.view == .text, let document, let count = state.readerSelectedSentences(in: document) {
                 tuneSelection(count: count)
             }
@@ -323,6 +327,21 @@ private struct ReaderToolbar: View {
         .frame(height: 40)
         .background(look.background)
         .overlay(alignment: .bottom) { Rectangle().fill(look.hairline).frame(height: 1) }
+    }
+
+    private var chapterTitle: some View {
+        Text(section?.shortTitle ?? "")
+            .font(.system(size: 12))
+            .foregroundStyle(look.secondaryInk)
+            .lineLimit(1)
+    }
+
+    /// Something else is playing: this page's chapter, a click away.
+    private func playPage(_ document: ReaderDocument) -> some View {
+        Button("Play this chapter", systemImage: "play.fill") { Task { await state.playPage(document) } }
+            .buttonStyle(SecondaryActionStyle())
+            .foregroundStyle(look.ink)
+            .help("Play this chapter from the paragraph you are reading")
     }
 
     /// "2 sentences  [Tune This Passage]": the selection, made the passage Tune reads (the count

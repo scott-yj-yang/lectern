@@ -187,7 +187,7 @@ struct ReaderTests {
         #expect(state.player.currentTime == doc.segments[3].sentences[0].t0)
         #expect(state.readerPlayingItem() == doc.item)
         // The play button pauses the chapter playing.
-        await state.toggleReader(doc)
+        await state.togglePlayback()
         #expect(!state.player.isPlaying)
     }
 

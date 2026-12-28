@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The Studio's three buttons: the one main action, the quiet ones, and the round symbol-only ones.
+// The Studio's buttons: the one main action, the quiet ones, the round symbol-only ones, and play.
 
 /// A control drawn as if it were hovered, pressed or focused, for the snapshot gallery, which has no pointer and no
 /// keyboard. Nothing sets it in the app.
@@ -69,8 +69,12 @@ public struct PrimaryActionStyle: ButtonStyle {
 /// A quiet fill: everything beside the main action.
 public struct SecondaryActionStyle: ButtonStyle {
     public static let height: CGFloat = 28
+    public let height: CGFloat
 
-    public init() {}
+    /// Never lower than 28 pt.
+    public init(height: CGFloat = Self.height) {
+        self.height = max(height, Self.height)
+    }
 
     public func makeBody(configuration: Configuration) -> some View {
         ActionBody(configuration: configuration, shape: RoundedRectangle(cornerRadius: 8, style: .continuous)) { look in
@@ -78,7 +82,7 @@ public struct SecondaryActionStyle: ButtonStyle {
                 .font(.system(size: 13, weight: .medium))
                 .lineLimit(1)
                 .padding(.horizontal, 12)
-                .frame(height: Self.height)
+                .frame(height: height)
                 .foregroundStyle(.primary)
                 .background {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -109,9 +113,35 @@ public struct IconActionStyle: ButtonStyle {
     }
 }
 
+/// Play and pause: a filled circle in the text's colour with the symbol cut out of it, the first thing one sees.
+public struct PlayActionStyle: ButtonStyle {
+    public let size: CGFloat
+    private let cutout: Color
+
+    /// `cutout`: the colour behind the button, which the symbol shows. Never smaller than 28 pt.
+    public init(size: CGFloat = 40, cutout: Color = Color(nsColor: .windowBackgroundColor)) {
+        self.size = max(size, 28)
+        self.cutout = cutout
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        ActionBody(configuration: configuration, shape: Circle()) { look in
+            configuration.label
+                .labelStyle(.iconOnly)
+                .font(.system(size: (size * 0.42).rounded(), weight: .bold))
+                .frame(width: size, height: size)
+                .foregroundStyle(cutout)
+                .background {
+                    Circle().fill(.primary)
+                        .overlay(Circle().fill(cutout.opacity(look == .pressed ? 0.36 : look == .hover ? 0.2 : 0)))
+                }
+        }
+    }
+}
+
 enum ActionLook: Equatable { case normal, hover, pressed }
 
-/// What the three styles share: hover, press, disabled, focus and the whole shape as the target.
+/// What the styles share: hover, press, disabled, focus and the whole shape as the target.
 private struct ActionBody<S: InsettableShape, Content: View>: View {
     var configuration: ButtonStyleConfiguration
     var shape: S

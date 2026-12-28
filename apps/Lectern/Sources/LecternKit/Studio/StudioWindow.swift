@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The "Audiobook Studio" window: sidebar (Home, then the library); Home, or a book's
-/// Chapters | Read | Tune | Render. It opens on Home.
+/// Chapters | Read | Tune | Render; under every page, the player (`PlaybackBar`). It opens on Home.
 public struct StudioWindow: View {
     @Environment(AppState.self) private var state
     private let opensOnHome: Bool
@@ -19,13 +19,19 @@ public struct StudioWindow: View {
             LibrarySidebar(importAction: importWithPanel)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 300)
         } detail: {
-            detail
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if let alert = state.alert {
-                        AlertBanner(text: alert) { state.alert = nil }
-                            .padding(.horizontal, 16).padding(.top, 8)
+            // Stacked, not a bottom safe-area inset: Tune's inspector doesn't pass one on, so the bar would cover the
+            // text's last lines and the Generate button.
+            VStack(spacing: 0) {
+                detail
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if let alert = state.alert {
+                            AlertBanner(text: alert) { state.alert = nil }
+                                .padding(.horizontal, 16).padding(.top, 8)
+                        }
                     }
-                }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PlaybackBar()
+            }
         }
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
@@ -75,9 +81,10 @@ public struct StudioWindow: View {
         }
         .onAppear {
             AppActivation.bringToFront()
-            if opensOnHome { state.openLandingPage() }
+            if opensOnHome { state.studioOpened() }
         }
         .onDisappear {
+            state.studioClosed()
             Task {
                 try? await Task.sleep(for: .milliseconds(300))
                 AppActivation.returnToMenuBarIfNoWindows()

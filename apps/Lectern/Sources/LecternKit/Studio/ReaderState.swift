@@ -187,8 +187,7 @@ extension AppState {
 
     // MARK: Playback
 
-    /// What the Read page's player shows: the chapter it played last while that is loaded, else
-    /// the chapter on the page.
+    /// The chapter the player holds, once it has started playing (nil: none, a take, or still loading).
     public func readerPlayingItem() -> AudioPlayer.Item? {
         guard let readerItem, player.item == readerItem else { return nil }
         return readerItem
@@ -320,17 +319,10 @@ extension AppState {
         return player.item == new.item ? time : nil
     }
 
-    /// The player bar's play button: pauses or resumes the chapter playing (a live piece that
-    /// couldn't be read is asked for again); else plays this chapter from the paragraph you are reading.
-    public func toggleReader(_ document: ReaderDocument) async {
+    /// Plays the chapter on the Read page from the paragraph you are reading: the player's button while nothing plays, and
+    /// the page's own *Play this chapter* while something else does.
+    func playPage(_ document: ReaderDocument) async {
         let paragraph = readerMemory.paragraph(bookID: document.bookID)
-        if pendingPlayback != nil, pendingPlayback?.item == document.item { return supersedePlayback() }
-        if readerPlayingItem()?.isLive == true, await retryLivePiece() { return }
-        if readerPlayingItem()?.isLive == true, await restartFinishedLive() { return }
-        if readerPlayingItem() != nil || (document.item != nil && player.item == document.item) {
-            toggleLoadedPlayback()
-            return
-        }
         if document.isLive {
             await playLive(document, from: document.liveStart(fromParagraph: paragraph))
         } else {

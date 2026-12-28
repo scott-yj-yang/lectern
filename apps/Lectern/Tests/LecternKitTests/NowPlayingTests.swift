@@ -338,6 +338,21 @@ struct NowPlayingTests {
         #expect(state.live?.failure == nil)
     }
 
+    /// While a piece still sounds, pause pauses, though one ahead of it couldn't be read; play then asks for it again.
+    @Test func pauseStillPausesWhenALivePieceAheadFailed() async throws {
+        let state = PreviewData.appState(tab: .read)
+        state.sectionTexts["\(PreviewData.bookID)/s09"] = PreviewData.bigTreesText
+        let document = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s09"))
+        await state.playReader(document, segment: 1, target: nil)
+        #expect(state.player.isPlaying && !state.player.isStarved)
+        state.live?.failure = "Server busy."
+        await state.togglePlayback()
+        #expect(!state.player.isPlaying)
+        #expect(state.live?.failure == "Server busy.")
+        await state.togglePlayback()
+        #expect(state.player.isPlaying && state.live?.failure == nil)
+    }
+
     @Test func skippingALiveChapterStepsASentence() async throws {
         let state = PreviewData.appState(tab: .read)
         state.sectionTexts["\(PreviewData.bookID)/s09"] = PreviewData.bigTreesText
@@ -804,8 +819,7 @@ struct NowPlayingTests {
         #expect(state.live == nil)
     }
 
-    @Test(arguments: ["the player", "the Read page"])
-    func playAfterAFinishedLiveChapterStartsItAgain(_ from: String) async throws {
+    @Test func playAfterAFinishedLiveChapterStartsItAgain() async throws {
         let server = StubServer()
         try await server.on("POST /studio/books/b_off1/sections/s01/live", fixture: "live_piece")
         let state = Self.state(remoteClient(server))
@@ -821,7 +835,7 @@ struct NowPlayingTests {
             return state.readerEnded != nil
         })
         #expect(!state.player.isPlaying)
-        if from == "the player" { await state.togglePlayback() } else { await state.toggleReader(document) }
+        await state.togglePlayback()
         #expect(state.player.queuedPieces.first == 0)
         #expect(state.readerEnded == nil && state.player.isPlaying)
     }

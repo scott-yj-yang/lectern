@@ -63,6 +63,7 @@ enum Snapshot {
             let suffix = appearance == .darkAqua ? "dark" : "light"
             panel(state: state, to: dir.appendingPathComponent("panel-\(suffix).png"))
             host(ControlsGallery(), to: dir.appendingPathComponent("controls-\(suffix).png"))
+            host(PlayerGallery(samples: await PreviewData.playerSamples()), to: dir.appendingPathComponent("player-gallery-\(suffix).png"))
             host(menuBarStates, to: dir.appendingPathComponent("menubar-icons-\(suffix).png"))
             // The window's sidebar is vibrant and doesn't draw into a bitmap; draw it alone too
             // (on Home, where the Studio opens).
@@ -218,6 +219,7 @@ enum Snapshot {
                     state.renderAdvancedExpanded = false
                 }
                 state.setRenderPage(.automatic, bookID: bookID)
+                if demo { await playerShots(state: state, window: window, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot) }
                 state.tab = .tune
                 if demo, appearance == .aqua {
                     // The Tune tab while Take 7 is being generated.
@@ -417,6 +419,75 @@ enum Snapshot {
         state.player.stop()
     }
 
+    /// The player under every page: a chapter, one read live, a take with its A/B pair, one still loading, the Read page
+    /// before anything plays, the smallest window; then other pages while a chapter plays, and the menu bar panel.
+    private static func playerShots(state: AppState, window: NSWindow, light: Bool, suffix: String, to dir: URL,
+                                    shot: (String, Double) async -> Void) async {
+        let bookID = PreviewData.bookID
+        let size = NSSize(width: 1240, height: 740)
+        let smallest = NSSize(width: 1000, height: 600)   // the window's `minWidth`, `minHeight`
+        func playChapter() async {
+            await state.playChapter(bookID: bookID, sectionID: "s05", title: "")
+            state.player.seek(to: 256)
+        }
+        state.tab = .read
+        await state.openReaderSection("s05", bookID: bookID)
+        await shot("player-ready", 1.6)
+        await playChapter()
+        await shot("player-chapter", 1.6)
+        // Another chapter on the page: it offers its own.
+        await state.openReaderSection("s03", bookID: bookID)
+        await shot("player-another-chapter", 1.6)
+        window.setContentSize(smallest)
+        await shot("player-another-chapter-narrow", 1.2)
+        window.setContentSize(size)
+        if light {
+            state.changeReaderPlace(bookID: bookID) { $0.theme = .sepia }
+            await shot("player-sepia", 1.2)
+            state.changeReaderPlace(bookID: bookID) { $0.theme = nil }
+        }
+        state.stopPlayback()
+        await state.openReaderSection("s09", bookID: bookID)
+        await shot("player-ready-live", 1.6)
+        if let doc = state.readerDocument(bookID: bookID, sectionID: "s09"), doc.segments.count > 2 {
+            await state.playReader(doc, segment: 2, target: .sentence(5))
+        }
+        await shot("player-live", 1.6)
+        state.stopPlayback()
+        await state.openReaderSection("s05", bookID: bookID)
+        state.tab = .chapters
+        PreviewData.showLoading("s05", on: state)
+        await shot("player-loading", 1.2)
+        state.stopPlayback()
+        // Other pages while a chapter plays.
+        await playChapter()
+        await shot("player-chapters", 1.2)
+        state.tab = .tune
+        await shot("player-tune", 1.2)
+        state.tab = .render
+        state.setRenderPage(.setup, bookID: bookID)
+        await shot("player-render", 1.2)
+        state.setRenderPage(.automatic, bookID: bookID)
+        state.goHome()
+        await shot("player-home", 1.2)
+        state.goLibrary()
+        await shot("player-library", 1.2)
+        state.goRendering()
+        await shot("player-rendering", 1.2)
+        host(PanelView().environment(state), to: dir.appendingPathComponent("panel-playing-\(suffix).png"))
+        state.stopPlayback()
+        state.page = .book
+        state.tab = .tune
+        if let take = state.selectedTake {
+            state.player.showPreview(take: take, at: 33.0, playing: true)
+            await shot("player-take-ab", 1.2)
+            window.setContentSize(smallest)
+            await shot("player-narrow", 1.2)
+            window.setContentSize(size)
+            state.stopPlayback()
+        }
+    }
+
     private static func write(_ view: NSView?, to url: URL) {
         guard let view, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
@@ -442,6 +513,26 @@ enum Snapshot {
 
     private static func webViews(in view: NSView) -> [WKWebView] {
         (view as? WKWebView).map { [$0] } ?? view.subviews.flatMap(webViews(in:))
+    }
+}
+
+/// The player in every state and at the widths where what fits changes (`player-gallery-{light,dark}.png`).
+private struct PlayerGallery: View {
+    var samples: [PreviewData.PlayerSample]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(Array(samples.enumerated()), id: \.offset) { _, sample in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(sample.name), \(Int(sample.width)) pt").font(.caption).foregroundStyle(.secondary)
+                    PlaybackBar()
+                        .environment(sample.state)
+                        .environment(\.controlPose, sample.pose)
+                        .frame(width: sample.width)
+                }
+            }
+        }
+        .padding(24)
     }
 }
 
@@ -472,7 +563,7 @@ private struct ControlsGallery: View {
             row("Disabled") { ChoiceBar("Step", selection: .constant(2), items: Self.steps).disabled(true) }
             row("Compact") { ChoiceBar("Step", selection: .constant(0), items: Self.steps, size: .compact) }
             row("One off") { ChoiceBar("Level", selection: .constant(1), items: Self.mixed) }
-            heading("Actions: primary, secondary, icon (32 and 40)")
+            heading("Actions: primary, secondary, icon (32 and 40), play")
             ForEach(Self.poses, id: \.0) { name, pose in
                 row(name) {
                     HStack(spacing: 14) {
@@ -480,7 +571,8 @@ private struct ControlsGallery: View {
                         Button("Change…") {}.buttonStyle(SecondaryActionStyle())
                         Button("Play sample", systemImage: "play.fill") {}.buttonStyle(SecondaryActionStyle())
                         Button("Back 15 seconds", systemImage: "gobackward.15") {}.buttonStyle(IconActionStyle())
-                        Button("Play", systemImage: "play.fill") {}.buttonStyle(IconActionStyle(size: 40))
+                        Button("Next", systemImage: "forward.end.fill") {}.buttonStyle(IconActionStyle(size: 40))
+                        Button("Play", systemImage: "play.fill") {}.buttonStyle(PlayActionStyle())
                     }
                     .environment(\.controlPose, pose)
                     .disabled(name == "Disabled")

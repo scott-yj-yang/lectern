@@ -318,6 +318,10 @@ public final class AppState {
     @ObservationIgnored let isPreview: Bool
     /// The window just opened on Home: switch to Rendering if the jobs that arrive show a render.
     @ObservationIgnored private var awaitingLanding = false
+    /// The Studio window is open.
+    @ObservationIgnored private var studioIsOpen = false
+    /// The window about to open shows what is playing, not its landing page.
+    @ObservationIgnored private var opensAtPlaying = false
     @ObservationIgnored private var queueRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var pendingBookReloads: Set<String> = []
     @ObservationIgnored private var bookReloadTask: Task<Void, Never>?
@@ -755,6 +759,21 @@ public final class AppState {
     public func openLandingPage() {
         page = StudioLanding.opensOnRendering(jobs: Array(jobs.values), queue: queue) ? .rendering : .home
         awaitingLanding = page == .home && !loadedStudioData
+    }
+
+    /// The Studio window opened: at what is playing when that was asked for, else on its landing page.
+    public func studioOpened() {
+        studioIsOpen = true
+        if opensAtPlaying { opensAtPlaying = false } else { openLandingPage() }
+    }
+
+    public func studioClosed() { studioIsOpen = false }
+
+    /// The menu bar panel's now-playing row: the Studio at what is playing. `openWindow` brings the window up.
+    public func showPlayingInStudio(_ openWindow: () -> Void) async {
+        opensAtPlaying = !studioIsOpen   // first: the window may appear before `openWindow` returns
+        openWindow()
+        await returnToPlaying()
     }
 
     private func settleLanding() {

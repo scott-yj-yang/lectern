@@ -3,7 +3,7 @@ import Foundation
 /// What is playing, whatever page or book shows (the persistent player). It holds nothing that changes many times a
 /// second (no position, no play state): page bodies read it.
 public struct NowPlaying: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable { case chapter(sectionID: String), live(sectionID: String), take(id: String) }
+    public enum Kind: Hashable, Sendable { case chapter(sectionID: String), live(sectionID: String), take(id: String) }
     public var kind: Kind
     /// A take's own book, not the selected one (nil: the take is no longer listed).
     public var bookID: String?
@@ -69,6 +69,13 @@ extension AppState {
         takes.values.lazy.flatMap { $0 }.first { $0.id == id }
     }
 
+    /// The takes compared, when the one playing is one of them (the player's A/B switch).
+    func comparedPair(for now: NowPlaying) -> (a: Take, b: Take)? {
+        guard case .take(let id) = now.kind, let pair = comparedTakes(bookID: now.bookID),
+              pair.a.id == id || pair.b.id == id else { return nil }
+        return pair
+    }
+
     /// Offline, only stored chapters play (nil: online, any chapter, rendered or read live).
     func playableOffline(in book: Book) -> Set<String>? {
         guard isOffline else { return nil }
@@ -125,10 +132,11 @@ extension AppState {
 
     // MARK: Actions
 
-    /// Pauses or resumes what is loaded. While something is loading, drops it. A live piece that couldn't be read is
-    /// asked for again; a chapter read live to its end starts again.
+    /// Pauses or resumes what is loaded. While something is loading, drops it. With nothing sounding, a live piece that
+    /// couldn't be read is asked for again; a chapter read live to its end starts again.
     public func togglePlayback() async {
         if pendingPlayback != nil { return supersedePlayback() }
+        if player.isPlaying, !player.isStarved { return player.togglePlay() }   // a piece ahead may have failed: still pause
         if await retryLivePiece() { return }
         if await restartFinishedLive() { return }
         guard player.item != nil else { return }

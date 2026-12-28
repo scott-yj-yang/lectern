@@ -15,9 +15,6 @@ struct RenderView: View {
             } else {
                 RenderSetup(book: book)
             }
-            if state.player.item != nil, state.player.takeID == nil {
-                PlayerBar(take: nil)
-            }
         }
     }
 }
