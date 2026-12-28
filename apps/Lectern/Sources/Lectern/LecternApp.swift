@@ -8,11 +8,12 @@ import SwiftUI
 /// or opening the app again while it runs, shows the Studio window. Development: `--demo` shows
 /// built-in sample data (The Yosemite, 41% narrated) instead of talking to the service;
 /// `--snapshot DIR` writes PNGs of the panel and the Studio tabs, then quits. A snapshot run adds
-/// no menu bar item (it opens its own Studio window), so it never shows a second icon.
+/// no menu bar item (it opens its own Studio window), so it never shows a second icon, and it stays
+/// off the screen.
 @main
 struct LecternApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var inserted = Snapshot.directory == nil
+    @State private var inserted = Snapshot.options == nil
 
     var body: some Scene {
         MenuBarExtra(isInserted: $inserted) {
@@ -125,14 +126,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             systemPlayback = .ofThisMac(state)
             systemPlayback?.start()
         }
-        if let snapshot = Snapshot.directory {
+        if let options = Snapshot.options {
             // No menu bar item to open the Studio from: its own window, then the snapshots.
             guard Snapshot.visibleStatusItems().isEmpty else { exit(1) }
             Snapshot.openWindow(state: state)
-            Task {
-                try? await Task.sleep(for: .seconds(3))  // let the first status and books arrive
-                await Snapshot.run(state: state, to: snapshot)
-            }
+            Task { await Snapshot.run(state: state, to: options.directory ?? URL(fileURLWithPath: "/dev/null")) }
         }
         DistributedNotificationCenter.default().addObserver(forName: SecondLaunch.openStudioInRunningCopy, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { StudioRequests.open(reason: "second launch") }
