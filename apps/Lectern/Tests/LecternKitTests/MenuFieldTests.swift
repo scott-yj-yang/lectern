@@ -421,7 +421,7 @@ private struct Focusable: View {
 }
 
 /// The open list, without the popover round it (which needs a window on the screen).
-@Suite @MainActor struct MenuFieldKeysTests {
+@Suite(.typing) @MainActor struct MenuFieldKeysTests {
     private let choices = Choices()
 
     private func open(_ titles: [String], disabled: Set<String> = [], selection: String) -> TypingWindow {

@@ -47,7 +47,7 @@ private let fileTypes: Set<NSPasteboard.PasteboardType> = [.fileURL, .URL, .init
 
     /// Once it has settled: a text view that is there from the start registers its file types again half a second after
     /// it appears, so nothing earlier than that counts.
-    @Test func theDirectionBoxTakesNoFilesAtRest() async throws {
+    @Test(.typing) func theDirectionBoxTakesNoFilesAtRest() async throws {
         let hosted = Hosted(InspectorView(book: PreviewData.book).environment(PreviewData.appState()))
         func taking() -> [NSView] { hosted.views(NSView.self).filter { !fileTypes.isDisjoint(with: $0.registeredDraggedTypes) } }
         try await Task.sleep(for: .milliseconds(1500))

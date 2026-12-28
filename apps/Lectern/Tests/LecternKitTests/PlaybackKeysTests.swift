@@ -130,7 +130,7 @@ struct PlaybackKeysTests {
         override func keyDown(with event: NSEvent) { keys += 1 }
     }
 
-    @Test func inATextFieldSpaceIsASpace() throws {
+    @Test(.typing) func inATextFieldSpaceIsASpace() throws {
         let keys = Keys(TextField("Find", text: .constant("")))
         _ = try #require(keys.focus(NSTextField.self))
         #expect(keys.window.firstResponder is NSText)

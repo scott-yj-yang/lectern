@@ -22,6 +22,7 @@ final class AccessibilityTree {
         host.layoutSubtreeIfNeeded()
     }
 
+    /// How many elements there are.
     var count: Int {
         host.layoutSubtreeIfNeeded()
         return all(under: host).count
@@ -80,9 +81,6 @@ final class AccessibilityTree {
     static func isSelected(_ element: NSObject) -> Bool {
         element.responds(to: NSSelectorFromString("isAccessibilitySelected")) && element.value(forKey: "accessibilitySelected") as? Bool == true
     }
-
-    /// How many elements there are.
-    var count: Int { all(under: host).count }
 
     private static func text(_ element: NSObject, _ name: String) -> String? {
         let selector = NSSelectorFromString(name)

@@ -219,7 +219,7 @@ import Testing
 }
 
 /// A field that goes on to another book while something is half typed.
-@Suite @MainActor struct StepFieldSwitchTests {
+@Suite(.typing) @MainActor struct StepFieldSwitchTests {
     private struct Page: View {
         var shelf: Shelf
         var hasID: Bool
@@ -274,7 +274,7 @@ import Testing
     var writes = 0
 }
 
-@Suite @MainActor struct StepFieldKeysTests {
+@Suite(.typing) @MainActor struct StepFieldKeysTests {
     private let model = Model()
 
     private func field() -> some View {

@@ -1,8 +1,49 @@
 import AppKit
 import SwiftUI
+import Testing
 
-/// A window nobody sees, whose keys come as from the keyboard. Once something has the focus a test must not wait
-/// (`await`) between keys: another test's window can take the focus meanwhile.
+/// For a test, or a suite, that has the focus in a text field: such tests take turns, whatever suites they are in. SwiftUI
+/// edits all the text fields of a process in one text view. A field that gets the focus takes it from the one that has it,
+/// in another test's window too, and that one's focus is gone.
+struct Typing: SuiteTrait, TestTrait, TestScoping {
+    @TaskLocal static var isMyTurn = false
+
+    let isRecursive = true
+
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        await Turns.typing.take()
+        do {
+            try await Self.$isMyTurn.withValue(true, operation: function)
+        } catch {
+            await Turns.typing.pass()
+            throw error
+        }
+        await Turns.typing.pass()
+    }
+
+    private actor Turns {
+        static let typing = Turns()
+
+        private var isTaken = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func take() async {
+            if isTaken { await withCheckedContinuation { waiting.append($0) } }
+            isTaken = true
+        }
+
+        /// To the one that has waited longest.
+        func pass() {
+            if waiting.isEmpty { isTaken = false } else { waiting.removeFirst().resume() }
+        }
+    }
+}
+
+extension Trait where Self == Typing {
+    static var typing: Self { Self() }
+}
+
+/// A window nobody sees, whose keys come as from the keyboard.
 @MainActor
 final class TypingWindow {
     enum Key: UInt16 {

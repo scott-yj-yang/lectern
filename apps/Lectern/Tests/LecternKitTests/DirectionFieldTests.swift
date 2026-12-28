@@ -28,7 +28,7 @@ private struct Sheet: View {
     }
 }
 
-@Suite @MainActor struct DirectionFieldTests {
+@Suite(.typing) @MainActor struct DirectionFieldTests {
     private func sheet(_ direction: String) -> (TypingWindow, Writes) {
         var settings = StyleSettings.defaults(voice: "drama3-narrator")
         settings.direction = direction
@@ -106,7 +106,6 @@ private struct Sheet: View {
         target.mouseDown(with: try #require(NSEvent.mouseEvent(
             with: .leftMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
-        // No waiting from here on: another test's window could take the focus.
         window.settle()
         try #require(window.editor?.selectedRange == NSRange(location: 4, length: 0))
         window.type("!")
