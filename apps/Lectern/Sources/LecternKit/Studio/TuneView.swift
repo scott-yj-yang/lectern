@@ -147,7 +147,7 @@ private struct TakeIdentity: View {
     private var details: String {
         var parts: [String] = []
         if take.hasCustomName { parts.append("Take \(take.number)") }
-        parts.append(take.styleLine)
+        parts.append(StyleText.level(take.settings))
         parts.append(state.voiceName(take.settings.voice))
         if let d = take.durationS { parts.append(Format.clock(d)) }
         parts.append(Format.when(take.createdAt, now: state.now))

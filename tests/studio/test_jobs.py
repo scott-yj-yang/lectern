@@ -612,6 +612,7 @@ def test_takes_are_read_with_no_lock_held(tmp_path, monkeypatch):
         job.user_paused = True          # stays where it is once the queue goes on
         said(m.release)
         said(m._event, job, "Something happened")
+        said(m.publish_take, "t_ab_001")
         said(m.cancel, job.id)
     finally:
         m.stop()

@@ -63,7 +63,7 @@ extension AppState {
 
     /// Loads a chapter's reading, and its text when it has nothing to play.
     public func loadReader(bookID: String, sectionID: String) async {
-        await loadReading(bookID: bookID, sectionID: sectionID)
+        await refreshReading(bookID: bookID, sectionID: sectionID)
         if reading(bookID: bookID, sectionID: sectionID)?.isPlayable != true {
             await loadSection(bookID: bookID, sectionID: sectionID)
         }
@@ -135,8 +135,21 @@ extension AppState {
     func refreshReadings(bookID: String, sectionIDs: [String]) {
         guard !isPreview else { return }
         for sectionID in sectionIDs where readings[Self.readingKey(bookID, sectionID)] != nil {
-            Task { await loadReading(bookID: bookID, sectionID: sectionID) }
+            Task { await refreshReading(bookID: bookID, sectionID: sectionID) }
         }
+    }
+
+    /// Reads a chapter's reading again. When the Studio has another render of it than the file in the player, that one
+    /// goes on in its place: now if it plays, else once it is to play. A stream finds out for itself (`onChanged`).
+    private func refreshReading(bookID: String, sectionID: String) async {
+        await loadReading(bookID: bookID, sectionID: sectionID)
+        guard !isOffline, staleRender == nil, let loaded = readerRender, player.item == loaded.item,
+              loaded.item == .chapter(bookID: bookID, sectionID: sectionID),
+              let fresh = reading(bookID: bookID, sectionID: sectionID), fresh.isPlayable,
+              fresh.audio?.isSameRender(as: loaded.audio) == false else { return }
+        if case .stream? = player.source { return }
+        staleRender = (loaded.document, isReloading: false)
+        reloadToPlay()
     }
 
     // MARK: Selecting a passage
@@ -233,7 +246,7 @@ extension AppState {
             finishPlayback(request)
             startedPlaying(item, marksReading: marksReading)
             player.showPreview(item: item, title: title, duration: audio.durationS, at: seconds, playing: autoplay)
-            readerRender = (item, audio)
+            readerRender = (item, audio, document)
             return
         }
         guard let source else {
@@ -259,7 +272,7 @@ extension AppState {
             if try await load(source, item: item, title: title, startAt: seconds, autoplay: autoplay, onChanged: onChanged,
                               confirm: confirm, marksReading: marksReading, request: request) {
                 startedPlaying(item, marksReading: marksReading)
-                readerRender = (item, audio)
+                readerRender = (item, audio, document)
             }
         } catch {
             if request == playbackRequest { report(error) }

@@ -424,11 +424,14 @@ class StudioServices:
             take = self.store.read_json(f"takes/{take_id}/take.json")
             if take is None:
                 raise KeyError(take_id)
+            name = take.get("name")
             if "favorite" in fields:
                 take["favorite"] = bool(fields["favorite"])
             if "name" in fields:
                 take["name"] = (fields["name"] or "").strip() or None
             self.store.write_json(f"takes/{take_id}/take.json", take)
+        if take.get("name") != name:
+            self.manager.publish_take(take_id)
         return self.take(take_id)
 
     def delete_take(self, take_id: str) -> None:
@@ -446,6 +449,7 @@ class StudioServices:
             self.manager.forget(job.id)
             shutil.rmtree(self.store.path(f"jobs/{job.id}"), ignore_errors=True)
         shutil.rmtree(self.store.path(f"takes/{take_id}"), ignore_errors=True)
+        self.manager.publish_take(take_id)
 
     def align_take(self, take_id: str) -> dict:
         """Word timings for a finished take's units that need them (takes made before word

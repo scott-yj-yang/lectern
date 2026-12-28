@@ -61,9 +61,6 @@ public enum TakesLibrary {
 }
 
 extension Take {
-    /// "Lively 55"
-    public var styleLine: String { "\(settings.level.title) \(settings.expressiveness)" }
-
     /// The start of your direction in quotes, cut at a word ("“Calm and unhurried, like a…”");
     /// nil without direction.
     public func directionExcerpt(limit: Int = 48) -> String? {

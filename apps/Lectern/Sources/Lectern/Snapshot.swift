@@ -396,6 +396,11 @@ enum Snapshot {
         let unread = PreviewData.unreadStyleState()
         host(RenderView(book: unread.selectedBook ?? book).environment(unread), size: small,
              to: dir.appendingPathComponent("studio-render-unread-\(suffix).png"))
+        // A render that waits behind another one, as the service tells of it: its chapters aren't known yet.
+        let waiting = PreviewData.appState(tab: .render)
+        for id in Array(waiting.jobs.keys) where waiting.jobs[id]?.status == .queued { waiting.jobs[id]?.chapters = [] }
+        host(RenderView(book: PreviewData.secondBook).environment(waiting), size: small,
+             to: dir.appendingPathComponent("studio-render-queued-\(suffix).png"))
         // Add to Queue held back by two of its books, and why.
         unread.setBookStyle(.custom(.defaults(voice: "drama3-grandfather")), bookID: book.id)
         host(AddToQueueSheet(bookIDs: [book.id, unread.selectedBook?.id ?? ""]).environment(unread),

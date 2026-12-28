@@ -514,6 +514,35 @@ def test_a_render_says_which_take_it_was_started_from(api):
     says(None)
 
 
+def test_a_renamed_or_deleted_take_is_told_to_the_renders_from_it(api):
+    """A waiting render sends no events of its own: the app would go on showing the take's old name."""
+    c, tmp_path = api
+    book, take = _make_take(c, tmp_path)
+    c.post("/studio/queue/hold")
+    render = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01"], "from_take": take["id"]}).json()
+    c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s02"]})   # from no take: says nothing
+    manager = c.app.state.studio.manager
+    live = manager.subscribe()
+
+    def told():
+        events = []
+        while not live.empty():
+            events.append(live.get_nowait())
+        return [(e["id"], e["from_take"]) for e in events]
+
+    try:
+        c.patch(f"/studio/takes/{take['id']}", json={"name": "Warm, slower"})
+        assert told() == [(render["id"], {"id": take["id"], "name": "Warm, slower"})]
+        c.patch(f"/studio/takes/{take['id']}", json={"favorite": True})
+        assert told() == []                                                      # the name is the same
+        c.patch(f"/studio/takes/{take['id']}", json={"name": None})
+        assert told() == [(render["id"], {"id": take["id"], "name": "Take 1"})]
+        assert c.delete(f"/studio/takes/{take['id']}").status_code == 200
+        assert told() == [(render["id"], {"id": take["id"], "name": None})]
+    finally:
+        manager.unsubscribe(live)
+
+
 def test_only_a_render_from_a_take_says_so(api):
     c, tmp_path = api
     book, take = _make_take(c, tmp_path)

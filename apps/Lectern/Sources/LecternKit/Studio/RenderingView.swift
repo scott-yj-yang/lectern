@@ -5,18 +5,24 @@ import SwiftUI
 /// chapters, audio, speed, time left, finish time), the GPU and memory, the queue (reorder,
 /// pause, remove) and the renders that finished.
 struct RenderingView: View {
+    /// Under this the system's card stands below the render's, which would be too narrow for its words and buttons.
+    private static let twoColumns: CGFloat = 860
+
     @Environment(AppState.self) private var state
+    @State private var width = Self.twoColumns
 
     var body: some View {
         let queue = state.liveQueue
+        let isNarrow = width < Self.twoColumns
+        let cards = isNarrow ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header(queue)
-                HStack(alignment: .top, spacing: 16) {
+                cards {
                     NowRenderingCard(entry: queue.current, held: queue.held)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                     SystemCard()
-                        .frame(width: 300)
+                        .frame(maxWidth: isNarrow ? .infinity : 300)
                 }
                 QueueCard(queue: queue)
                 HistoryCard()
@@ -26,6 +32,7 @@ struct RenderingView: View {
             .frame(maxWidth: 1180, alignment: .topLeading)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task {
             // While the page shows: the queue's order and estimates every few seconds.
             while !Task.isCancelled {
@@ -52,22 +59,23 @@ struct RenderingView: View {
 private struct QueueControlButton: View {
     @Environment(AppState.self) private var state
     var control: QueueControl
+    /// The same button is on the page already.
+    var isQuiet = false
 
     var body: some View {
+        if isQuiet || control == .pauseQueue { button.buttonStyle(SecondaryActionStyle()) } else { button.buttonStyle(PrimaryActionStyle()) }
+    }
+
+    @ViewBuilder private var button: some View {
         switch control {
         case .pauseQueue:
             Button { Task { await state.setQueueHeld(true) } } label: { Label("Pause Queue", systemImage: "pause.fill") }
-                .controlSize(.regular)
                 .help("The render stops after its paragraph and nothing new starts until you resume (takes still run)")
         case .resumeQueue:
             Button { Task { await state.setQueueHeld(false) } } label: { Label("Resume Queue", systemImage: "play.fill") }
-                .controlSize(.regular)
-                .buttonStyle(.borderedProminent)
                 .help("Go on with the render that stopped and the ones after it")
         case .resumeAll:
             Button { Task { await state.resumeAll() } } label: { Label("Resume All", systemImage: "play.fill") }
-                .controlSize(.regular)
-                .buttonStyle(.borderedProminent)
                 .help("Resume every render you paused, in queue order; each picks up where it stopped")
         }
     }
@@ -121,7 +129,7 @@ private struct NowRenderingCard: View {
                     Text("Nothing is rendering").font(.system(size: 17, weight: .semibold))
                     Text("Choose chapters on a book's Render page, or pick books in the Library and add them to the render queue. Renders run one after another; Zotero always goes first.")
                         .font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button("Open Library") { state.goLibrary() }.padding(.top, 4)
+                    Button("Open Library") { state.goLibrary() }.buttonStyle(SecondaryActionStyle()).padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity, minHeight: 180, alignment: .topLeading)
             }
@@ -159,7 +167,7 @@ private struct NowRenderingCard: View {
                 }
                 stats(entry)
                 Divider()
-                RenderChapterList(job: job, book: book)
+                RenderChapterList(job: job)
                 actions(job, book: book)
             }
         }
@@ -279,7 +287,7 @@ private struct NowRenderingCard: View {
         HStack(spacing: 8) {
             if job.isPausedByUser {
                 Button { Task { await state.resume(job) } } label: { Label("Resume", systemImage: "play.fill") }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(PrimaryActionStyle())
             } else if job.status == .paused {
                 Button { Task { await state.resume(job) } } label: { Label("Resume", systemImage: "play.fill") }
             } else if job.status.isActive {
@@ -304,16 +312,13 @@ private struct NowRenderingCard: View {
                 .help(abbreviateHome(folder))
             }
         }
-        .controlSize(.small)
+        .buttonStyle(SecondaryActionStyle(height: job.isPausedByUser ? PrimaryActionStyle.height : SecondaryActionStyle.height))
     }
 }
 
-/// The running render's chapters in two columns: ✓ done (length, play, failed paragraphs),
-/// ◐ running (%), ○ pending.
+/// The running render's chapters, and how many of them are done.
 private struct RenderChapterList: View {
-    @Environment(AppState.self) private var state
     var job: JobSummary
-    var book: Book?
 
     var body: some View {
         let done = job.chapters.filter { $0.status == .done }
@@ -328,59 +333,9 @@ private struct RenderChapterList: View {
                 Text(job.kind == .calibrate ? "Calibration reads probe sentences, not chapters." : "The chapters appear once the text is ready.")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
             } else {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)], alignment: .leading, spacing: 2) {
-                    ForEach(job.chapters) { row($0) }
-                }
+                JobChapterGrid(bookID: job.bookId, chapters: job.chapters)
             }
         }
-    }
-
-    private func row(_ c: ChapterProgress) -> some View {
-        let item = AudioPlayer.Item.chapter(bookID: job.bookId ?? "", sectionID: c.sectionId)
-        let playing = state.player.item == item && state.player.isPlaying
-        return HStack(spacing: 7) {
-            Group {
-                switch c.status {
-                case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Tint.green)
-                case .running: Image(systemName: "circle.lefthalf.filled").foregroundStyle(Tint.blue)
-                default: Image(systemName: "circle").foregroundStyle(.tertiary)
-                }
-            }
-            .font(.system(size: 11))
-            .frame(width: 14)
-            Text(c.listTitle).lineLimit(1).foregroundStyle(c.status == .pending ? .secondary : .primary)
-            if c.failedUnits > 0 {
-                Label("\(c.failedUnits)", systemImage: "exclamationmark.triangle.fill")
-                    .labelStyle(.titleAndIcon)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Tint.orange)
-                    .help(([("\(c.failedUnits) paragraph\(c.failedUnits == 1 ? "" : "s") failed the speech check")] + ChapterStateText.issueLines(c.issues)).joined(separator: "\n"))
-            }
-            Spacer(minLength: 6)
-            switch c.status {
-            case .done:
-                Button {
-                    if let id = job.bookId { Task { await state.toggleChapter(bookID: id, sectionID: c.sectionId, title: c.title) } }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(c.durationS.map(Format.clock) ?? "")
-                        Image(systemName: playing ? "pause.fill" : "play.fill").imageScale(.small)
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(playing ? "Pause" : "Play this chapter")
-            case .running:
-                ProgressBar(fraction: c.progress, height: 4).frame(width: 46)
-                Text(Format.percent(c.progress)).foregroundStyle(Tint.blue).frame(width: 34, alignment: .trailing)
-            default:
-                Text("—").foregroundStyle(.tertiary)
-            }
-        }
-        .font(.system(size: 12))
-        .monospacedDigit()
-        .padding(.vertical, 3)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -553,7 +508,7 @@ private struct QueueCard: View {
     var body: some View {
         let upNext = queue.upNext
         RenderingCard(title: "Up next", detail: detail(upNext)) {
-            if queue.held { QueueControlButton(control: .resumeQueue).controlSize(.small) }
+            if queue.held { QueueControlButton(control: .resumeQueue, isQuiet: true) }
         } content: {
             VStack(alignment: .leading, spacing: 6) {
                 if queue.held {
@@ -687,7 +642,7 @@ private struct QueueRow: View {
             .frame(width: Self.sizeWidth, alignment: .leading)
             times(job)
                 .frame(width: Self.timeWidth, alignment: .leading)
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 Button { Task { await state.move(job.id, .up) } } label: { Image(systemName: "chevron.up") }
                     .disabled(!QueueOrder.canMoveUp(job.id, in: ids, pinned: pinned))
                     .help("Move Up")
@@ -699,14 +654,15 @@ private struct QueueRow: View {
                 Menu {
                     menuItems(job, ids: ids, pinned: pinned)
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Label("More for \(job.displayTitle)", systemImage: "ellipsis")
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                .help("More")
                 .accessibilityLabel("More for \(job.displayTitle)")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(IconActionStyle(size: 28))
             .frame(width: Self.actionsWidth, alignment: .trailing)
         }
         .frame(minHeight: Self.lineHeight)
@@ -763,7 +719,9 @@ private struct QueueRow: View {
         if job.isPausedByUser {
             HStack(spacing: 6) {
                 Label("Paused by you", systemImage: "pause.circle.fill").foregroundStyle(.secondary)
-                Button("Resume") { Task { await state.resume(job) } }.controlSize(.mini)
+                Button("Resume") { Task { await state.resume(job) } }
+                    .buttonStyle(SecondaryActionStyle(padding: 8))
+                    .accessibilityLabel("Resume \(job.displayTitle)")
             }
             .font(.system(size: 11.5))
         } else {
@@ -853,12 +811,15 @@ private struct HistoryRow: View {
                             state.setRenderPage(.progress(jobID: job.id), bookID: id)
                         }
                     }
+                    .buttonStyle(SecondaryActionStyle())
                     .help("This render's chapters and log on the book's Render page")
+                    .accessibilityLabel("Report of \(job.displayTitle)")
                 }
                 if state.controls.finderActions, let folder = job.output?.folder {
                     Button { Finder.reveal(URL(fileURLWithPath: (folder as NSString).expandingTildeInPath)) } label: {
                         Image(systemName: "folder")
                     }
+                    .buttonStyle(IconActionStyle(size: 28))
                     .help("Show in Finder")
                     .accessibilityLabel("Show \(job.displayTitle) in Finder")
                 }
@@ -866,11 +827,11 @@ private struct HistoryRow: View {
                     Button { ExportMenu.openInBooks(URL(fileURLWithPath: (m4b as NSString).expandingTildeInPath)) } label: {
                         Image(systemName: "book")
                     }
+                    .buttonStyle(IconActionStyle(size: 28))
                     .help("Open in Books")
                     .accessibilityLabel("Open \(job.displayTitle) in Books")
                 }
             }
-            .controlSize(.small)
             .frame(width: 150, alignment: .trailing)
         }
         .padding(.horizontal, 8)

@@ -134,7 +134,7 @@ public struct AddToQueueSheet: View {
             Button("Cancel") { dismiss() }
                 .buttonStyle(SecondaryActionStyle(height: PrimaryActionStyle.height, padding: 16))
                 .keyboardShortcut(.cancelAction)
-            Button(adding ? "Adding…" : RenderAction.addToQueue.title) { add(chosen) }
+            Button(adding ? RenderAction.addToQueue.busyTitle : RenderAction.addToQueue.title) { add(chosen) }
                 .buttonStyle(PrimaryActionStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(chosen.isEmpty || !held.isEmpty || adding || !state.serviceUp)

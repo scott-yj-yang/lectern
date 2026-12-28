@@ -141,6 +141,9 @@ a file is being dragged over the window. A 600 pt high snapshot guards the overl
   cue types, and the take it came from. One line of pills, wrapping; the full direction in a popover. On waiting rows the
   strip is one compact line, expandable.
 - The job summary gains `from_take` (id and name). Everything else is already sent.
+- `src/lectern/studio/jobs.py` changed (live events are sent after the queue's lock is released and read the take's
+  file): `bench/priority_test.py` is **still owed** (CLAUDE.md invariant 1). It needs the live service with no book
+  rendering; the result goes into `results/PRIORITY.md`.
 
 ## Phase 4: Settings
 

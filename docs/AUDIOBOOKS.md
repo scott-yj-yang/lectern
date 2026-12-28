@@ -67,7 +67,7 @@ Studio's; offline, importing is off.
    (paragraph.sentence). A take reads exactly the sentences you selected.
 
    The **Takes** tab (next to *Style*) is the takes library: takes grouped by chapter and passage,
-   newest first, each with its level, voice, direction, length, time, word errors and cue count.
+   newest first, each with its level, length, voice, direction, time, word errors and cue count.
    Rename a take, star it, delete it, or show only this passage / favourites. To compare, mark two
    takes of the same passage **A** and **B** (the A/B button on each row); ⌘B switches between them
    at the same word (when it does: *The player*, below). *Render the book with Take 4 →* under the list
@@ -107,6 +107,10 @@ Studio's; offline, importing is off.
    render again. The lines above the button say how many chapters, how much audio, when it will be ready
    behind what is already queued, and which rendered chapters will be replaced; *Details* has the time each
    step takes, the pauses, chapter titles and cue types, and the output folder.
+
+   Once you press the button the page shows that render: while it waits, its place in the queue, about when it
+   starts and the chapters it will read; then its progress. A chapter that is still in the player when a new
+   render of it is ready goes on in the new one: at once while it plays, else when you press ▶.
 
 ## The render queue and the Rendering page
 
@@ -520,7 +524,7 @@ when `ioreg` gives no value). The cost of sampling is unmeasured; a hypothesis t
 A job's summary (`GET /jobs`, `GET /queue`, the routes that change a job, and the SSE `job` events) says how a
 render is read: `settings`, and `from_take`, the take its style was started from, as `{"id", "name"}` or `null`.
 `name` is the take's own name, else "Take 4", and `null` when the take was deleted or can't be read. Jobs of
-other kinds have `from_take: null`.
+other kinds have `from_take: null`. Renaming or deleting a take sends a `job` event for each render started from it.
 
 The log records each refusal as `remote=True|False`, the status and the code; never the login or a key.
 

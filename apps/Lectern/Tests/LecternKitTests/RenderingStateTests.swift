@@ -83,6 +83,31 @@ struct RenderingStateTests {
         #expect(state.queue?.held == true)  // the service's answer replaced the guess
     }
 
+    /// A waiting render sends no events: a read of the queue brings the name its take has now. The rest of a job is newer
+    /// where the events left it.
+    @Test func aRenamedOrDeletedTakeShowsInTheQueue() async throws {
+        let server = StubServer()
+        func answer(_ name: String) async {
+            await server.on("GET /studio/queue", json: #"{"held":false,"jobs":[{"id":"j_1","kind":"render","status":"queued","position":1,"settings":{"voice":"v","expressiveness":35},"from_take":{"id":"t_1","name":\#(name)}}]}"#)
+        }
+        await answer(#""Warm, slower""#)
+        let state = stubState(server)
+        await state.refreshQueue()
+        func strip() throws -> String {
+            let job = try #require(state.liveQueue.jobs.first?.job)
+            return StyleStripModel.parts(job, voiceName: { $0 }, compact: false).last?.text ?? ""
+        }
+        state.jobs["j_1"]?.current = "Said by an event"
+        #expect(try strip() == "From “Warm, slower”")
+        await answer(#""Cool, faster""#)
+        await state.refreshQueue()
+        #expect(try strip() == "From “Cool, faster”")
+        await answer("null")
+        await state.refreshQueue()
+        #expect(try strip() == "From a deleted take")
+        #expect(state.jobs["j_1"]?.current == "Said by an event")
+    }
+
     /// A service from before the queue answers 404: the queue is derived from the jobs and
     /// queue controls say why they can't work.
     @Test func olderServiceWithoutTheQueue() async {

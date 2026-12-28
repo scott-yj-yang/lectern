@@ -319,4 +319,46 @@ struct ReloadTests {
         #expect(await eventually { await server.calls("GET \(Self.route)") > calls && state.player.isPlaying })
         #expect(state.player.item == Self.item && state.alert == nil)
     }
+
+    // MARK: On the Studio's own Mac
+
+    /// The chapter's file is replaced in place, which nobody tells the player: the render's own event does. Paused, the
+    /// new one comes with the next Play, wherever it is pressed; playing, it goes on in it at once.
+    @Test(arguments: ["the player", "the chapter's row", "nothing"])
+    func renderedAgainHereTheNewOnePlays(_ button: String) async throws {
+        let file = tempDir().appending(path: "01.m4a")
+        try LongSilence.audio.write(to: file)
+        func reading(_ reading: SectionReading) async throws {
+            var here = reading
+            here.audio?.file = file.path
+            await server.on("GET \(Self.readingPath)", json: try PlaybackRoutingTests.json(here))
+        }
+        func job(_ status: JobStatus, _ chapter: ChapterStatus) -> JobSummary {
+            JobSummary(id: "j_2", kind: .render, bookId: "b_1", bookTitle: "B", author: nil, status: status, phase: .narrate, phases: [:],
+                       progress: 0, createdAt: 1, chapters: [ChapterProgress(sectionId: "s01", title: "1", status: chapter, progress: 0, durationS: nil)])
+        }
+        let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
+        defer { state.stopPlayback() }
+        state.books = [offlineBook(id: "b_1", rendered: ["s01": "j_1"])]
+        try await reading(Self.old)
+        await state.playChapter(bookID: "b_1", sectionID: "s01", title: "1")
+        try #require(state.readerRender?.audio.jobId == "j_1" && state.player.source == .file(URL(fileURLWithPath: file.path)))
+        state.player.seek(to: 120)                          // its second sentence
+        if button != "nothing" { state.player.pause() }
+
+        state.merge(job(.running, .running))
+        try LongSilence.audio.write(to: file, options: .atomic)
+        try await reading(Self.new)
+        state.merge(job(.running, .done))
+        try #require(await answered(state))
+        if button != "nothing" {
+            #expect(!state.player.isPlaying && state.readerRender?.audio.jobId == "j_1")   // it waits for you
+            if button == "the player" { await state.togglePlayback() } else {
+                await state.toggleChapter(bookID: "b_1", sectionID: "s01", title: "1")
+            }
+        }
+        #expect(await reloaded(state))
+        #expect(state.player.isPlaying)
+        #expect((150..<300).contains(state.player.currentTime))
+    }
 }

@@ -245,6 +245,13 @@ class JobManager:
         take_id = job.payload.get("from_take") if job.kind == "render" else None
         return {"id": take_id, "name": self.store.take_name(take_id)} if take_id else None
 
+    def publish_take(self, take_id: str) -> None:
+        """The take was renamed or deleted: tell the event streams, for each render started from it. Reads its file, so
+        never under a lock."""
+        with self._cv:
+            jobs = [j for j in self._jobs.values() if j.kind == "render" and j.payload.get("from_take") == take_id]
+        self._publish(*jobs)
+
     def jobs(self) -> list[JobRecord]:
         return sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
 
