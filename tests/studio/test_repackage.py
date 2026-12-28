@@ -188,13 +188,17 @@ def test_chapters_are_repackaged_in_parallel_up_to_package_workers(studio, monke
     services.settings.studio["package_workers"] = 2          # before anything creates the pool
     book, render = _rendered_book3(studio)
     lock, running, peak, real = threading.Lock(), [0], [0], pipelines.package_chapter_file
+    together = threading.Event()
 
     def spy(*a, **kw):
         with lock:
             running[0] += 1
             peak[0] = max(peak[0], running[0])
+            if running[0] == 2:
+                together.set()
         try:
-            time.sleep(0.3)
+            together.wait(20)
+            time.sleep(0.1)                               # a third one at once would have started by now
             return real(*a, **kw)
         finally:
             with lock:
@@ -402,7 +406,7 @@ def test_a_repackage_waits_for_the_chapters_a_paused_render_still_packages(studi
     again = services.start_render(book.id, STYLE, None, None)
     assert started.wait(20)
     assert wait_done(manager, again.id, 60).status == "paused"
-    opener = threading.Timer(1.5, gate.set)         # late enough that a repackage that doesn't wait starts first
+    opener = threading.Timer(0.5, gate.set)         # late enough that a repackage that doesn't wait starts first
     opener.start()
     try:
         job = wait_done(manager, services.start_repackage(book.id).id, 60)

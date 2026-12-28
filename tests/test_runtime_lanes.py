@@ -49,12 +49,12 @@ def test_interactive_runs_before_queued_batch(rt):
 
 
 def test_batch_waits_for_holdoff(rt):
-    rt.batch_holdoff_s = 0.5
+    rt.batch_holdoff_s = 0.2
     rt.submit("zotero", lambda: None).future.result(5)
     done_at = time.monotonic()
     started = []
     rt.submit("book", lambda: started.append(time.monotonic()), lane="batch").future.result(5)
-    assert started[0] - done_at >= 0.45
+    assert started[0] - done_at >= 0.18
 
 
 def test_preempt_flag_set_while_batch_runs(rt):

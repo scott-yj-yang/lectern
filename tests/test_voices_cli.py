@@ -23,8 +23,10 @@ MANDARIN = vm.passage("chinese")
 
 
 def wav(f0: float, sr: int, minutes: float = WORDS / 150) -> bytes:
+    """A take of this length. After 2 s it goes on 40 dB down, too quiet to be tracked for its pitch (nearly all the time
+    of these tests went there)."""
     t = np.arange(int(sr * minutes * 60)) / sr
-    audio = (0.3 * np.sin(2 * np.pi * f0 * t) * 32767).astype(np.int16)
+    audio = (0.3 * np.sin(2 * np.pi * f0 * t) * np.where(t < 2, 1, 0.01) * 32767).astype(np.int16)
     buf = io.BytesIO()
     wavfile.write(buf, sr, audio)
     return buf.getvalue()

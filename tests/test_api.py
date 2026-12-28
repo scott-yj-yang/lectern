@@ -266,14 +266,9 @@ def _runtime(client):
     return client.app.state.runtime
 
 
-def _wait_unloaded(client, key, timeout=5.0):
-    import time
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if key not in _runtime(client).engines:
-            return True
-        time.sleep(0.02)
-    return False
+def _worker_idle(client):
+    """Everything queued on the GPU worker so far (an unload or a load that the test's last step asked for) is done."""
+    _runtime(client).submit("test:marker", lambda: None).future.result(5)
 
 
 def test_idle_unload_after_timeout(client):
@@ -283,7 +278,8 @@ def test_idle_unload_after_timeout(client):
     client.post("/admin/policy", json={"idle_unload_s": 1})
     rt.last_used["drama3-bf16"] -= 5          # pretend the last request was 5 s ago
     rt.idle_sweep()
-    assert _wait_unloaded(client, "drama3-bf16")
+    _worker_idle(client)
+    assert "drama3-bf16" not in rt.engines
     assert "idle" in client.get("/admin/status").json()["last_unload"]["reason"]
 
 
@@ -293,7 +289,7 @@ def test_never_unload_when_idle_is_zero(client):
     rt = _runtime(client)
     rt.last_used["drama3-bf16"] -= 10_000
     rt.idle_sweep()
-    import time; time.sleep(0.2)
+    _worker_idle(client)
     assert "drama3-bf16" in rt.engines
 
 
@@ -305,11 +301,12 @@ def test_memory_pressure_releases_idle_model(client, monkeypatch):
     monkeypatch.setattr(runtime_mod, "memory_pressure_level", lambda: "warn")
     rt.last_used["drama3-bf16"] -= 300                               # idle 5 min under "warn": kept
     rt.idle_sweep()
-    import time; time.sleep(0.2)
+    _worker_idle(client)
     assert "drama3-bf16" in rt.engines
     monkeypatch.setattr(runtime_mod, "memory_pressure_level", lambda: "critical")
     rt.idle_sweep()                                                  # same 5 min under "critical": released
-    assert _wait_unloaded(client, "drama3-bf16")
+    _worker_idle(client)
+    assert "drama3-bf16" not in rt.engines
     assert "pressure" in client.get("/admin/status").json()["last_unload"]["reason"]
 
 
@@ -318,7 +315,7 @@ def test_unloaded_model_is_not_reloaded_automatically(client):
     client.post("/admin/unload", json={})
     rt = _runtime(client)
     rt.idle_sweep()
-    import time; time.sleep(0.2)
+    _worker_idle(client)
     assert rt.engines == {}
     # ...until the next request, which loads it again
     r = client.post("/v1/audio/speech", json={**OPENREADER_BODY, "input": "Load again on demand."})
