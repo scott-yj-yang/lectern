@@ -23,8 +23,8 @@ struct QueuePicks: Equatable {
     }
 }
 
-/// Add to Render Queue: which chapters, and how each of the books will sound. What is changed here is for these renders;
-/// the books keep their styles.
+/// Add to Render Queue: which chapters, and how each of the books will sound. What is changed here is for these renders. A
+/// style chosen for a book stays; a book without one starts from its newest render's next time, which is then this one.
 public struct AddToQueueSheet: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
@@ -74,6 +74,7 @@ public struct AddToQueueSheet: View {
             footer(entries).padding(20)
         }
         .frame(width: 640)
+        .interactiveDismissDisabled(adding)
         .sheet(item: $editing) { entry in
             StyleEditor(book: entry.book, draft: StyleDraft(entry.style, choosingVoice: entry.voiceIsGone(state.voices)),
                         hasOthers: books.count > 1) { draft, forEveryBook in
@@ -134,7 +135,8 @@ public struct AddToQueueSheet: View {
             Button("Cancel") { dismiss() }
                 .buttonStyle(SecondaryActionStyle(height: PrimaryActionStyle.height, padding: 16))
                 .keyboardShortcut(.cancelAction)
-            Button(adding ? "Adding…" : RenderAction.addToQueue.title) { add(chosen) }
+                .disabled(adding)       // it would only close the sheet: the books are added all the same
+            Button(adding ? RenderAction.addToQueue.busyTitle : RenderAction.addToQueue.title) { add(chosen) }
                 .buttonStyle(PrimaryActionStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(chosen.isEmpty || !held.isEmpty || adding || !state.serviceUp)

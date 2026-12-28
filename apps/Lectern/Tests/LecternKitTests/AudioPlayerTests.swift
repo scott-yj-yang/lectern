@@ -156,11 +156,48 @@ struct AudioPlayerTests {
         #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < LongSilence.half })
     }
 
+    /// A file cut short ends before its length says: the first such end may be an old one, the next at that place is the end.
+    @Test func anEndThatComesAgainIsTheEnd() async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        func endsEarly() {
+            player.seek(to: 1)
+            player.player.pause()
+            player.didEnd()
+        }
+        endsEarly()
+        #expect(ends.count == 0 && player.isPlaying)
+        endsEarly()
+        #expect(ends.count == 1 && !player.isPlaying)
+        player.play()             // again, and the first one may be old again
+        endsEarly()
+        #expect(ends.count == 1 && player.isPlaying)
+    }
+
+    /// AVPlayer may say late that it plays, but not for long: after that it has stopped, though it never left the place.
+    @Test(arguments: ["Play", "the thumb let go"])
+    func aStopWhereItStartedIsAStop(_ start: String) async throws {
+        let player = try await playing(Ends())
+        defer { player.stop() }
+        if start == "Play" {
+            player.pause()
+            player.play()
+        } else {
+            player.drag(to: player.duration)
+            try #require(await eventually { player.ranOut })
+            player.release(at: 100)
+        }
+        player.player.pause()
+        #expect(player.goesOn)
+        #expect(await eventually(within: 3) { !player.goesOn })
+    }
+
     /// What takes its place plays on when it was cut off, not when AVPlayer stopped by itself.
     @Test func whatFailsWasPlayingWhatStoppedWasNot() async throws {
         let player = try await playing(Ends())
         defer { player.stop() }
-        try #require(await eventually { player.currentTime > 0.5 })
+        try #require(await eventually { player.currentTime > 1.1 })   // well past its start
         #expect(player.goesOn)
         player.player.pause()
         #expect(!player.goesOn)

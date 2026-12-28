@@ -140,6 +140,8 @@ public final class AppState {
     /// What to read again with each status; unlike the marks, kept until it is read.
     private var takesToRetry: Set<String> = []
     private var jobsToRetry = false
+    private var paletteToRetry = false
+    private var voicesToRetry = false
     private var deletedJobs: Set<String> = []
     public var renderDetailsExpanded = false
     /// Render's style editor (nil: closed).
@@ -154,8 +156,12 @@ public final class AppState {
     public var renderChoosing: Set<String> = []
     var chapterSearches: [String: String] = [:]
     public var renderLeftOutExpanded = false
+    /// Books whose render was asked for and isn't answered yet: asking again would make the same chapters twice.
+    private(set) var startingRenders: Set<String> = []
 
     // Queue
+    /// The Rendering page's waiting renders whose settings are shown, by job id, until the window closes.
+    package var openQueueSettings: Set<String> = []
     /// The last `GET /studio/queue` (nil until read, or when the service has no queue route).
     public var queue: RenderQueue?
     /// False when the service answers 404 to `/studio/queue` (older than the render queue).
@@ -257,9 +263,10 @@ public final class AppState {
     @ObservationIgnored var readerMarksReading = true
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
     /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking.
-    @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio)? { didSet { staleRender = nil } }
-    /// The chapter loaded, once the Studio was seen to have another render of it: a stream then has no more than its buffer.
-    /// Its reload is on its way, or was called off and comes when it is to play again (`reloadToPlay`).
+    @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio, document: ReaderDocument)? { didSet { staleRender = nil } }
+    /// The chapter loaded, once the Studio was seen to have another render of it: a stream then has no more than its buffer,
+    /// and a file is the old one. Its reload is on its way, or comes when it is to play again (`reloadToPlay`): it was
+    /// called off, or nothing played.
     @ObservationIgnored var staleRender: (document: ReaderDocument, isReloading: Bool)?
     /// At a chapter's end, go on into the next one (the reader's ⋯ menu; saved in `readerMemory`).
     public internal(set) var readerContinues = true
@@ -458,13 +465,17 @@ public final class AppState {
         prefsFailed = false
         takesToRetry = []
         jobsToRetry = false
+        paletteToRetry = false
+        voicesToRetry = false
         deletedJobs = []
         takesRetryTask?.cancel()
         takesRetryTask = nil
         renderSelections = [:]
         renderPages = [:]
         renderChoosing = []
+        startingRenders = []
         chapterSearches = [:]
+        openQueueSettings = []
 
         jobs = [:]
         queue = nil
@@ -590,13 +601,16 @@ public final class AppState {
             statusGPU.update(s.gpuPercent)
             if let job = s.job { merge(job) }
             retryTakes()
-            if !s.isLegacy && (!loadedStudioData || jobsToRetry || prefs == nil) && studioDataTask == nil && !isOffline {
+            let retries = jobsToRetry || prefs == nil || paletteToRetry || voicesToRetry
+            if !s.isLegacy && (!loadedStudioData || retries) && studioDataTask == nil && !isOffline {
                 // Retried on every status until it succeeds (the service may still be starting). With the library
-                // read, only the jobs and settings are asked for again.
+                // read, only what is missing is asked for again.
                 studioDataTask = Task {
                     let losses = studioDataLosses
                     if loadedStudioData {
-                        await loadJobsAndPrefs()
+                        if jobsToRetry || prefs == nil { await loadJobsAndPrefs() }
+                        if paletteToRetry { await loadPalette() }
+                        if voicesToRetry { await loadVoices() }
                     } else if await loadStudioData(), losses == studioDataLosses, !Task.isCancelled {
                         loadedStudioData = true   // a connection lost on the way may have cost the palette or the voices
                     }
@@ -668,20 +682,43 @@ public final class AppState {
     public func loadStudioData() async -> Bool {
         let generation = connectionGeneration
         async let booksTask: Bool = refreshBooks()
-        async let paletteTask = try? client.palette()
-        async let voicesTask = try? client.voices()
+        async let paletteTask: Void = loadPalette()
+        async let voicesTask: Void = loadVoices()
         async let jobsTask: Void = loadJobsAndPrefs()
         let loaded = await booksTask
-        let (paletteRead, voicesRead, _) = await (paletteTask, voicesTask, jobsTask)
+        _ = await (paletteTask, voicesTask, jobsTask)
         // Another service now (`adopt`): answers from the old one are dropped.
         guard generation == connectionGeneration else { return false }
-        if let p = paletteRead { palette = p }
-        if let v = voicesRead { voices = v }
         await refreshQueue()
         guard generation == connectionGeneration else { return false }
         settleLanding()
         if loaded { awaitingLanding = false }
         return loaded
+    }
+
+    private func loadPalette() async {
+        guard let retry = await read({ try await $0.palette() }, store: { palette = $0 }) else { return }
+        paletteToRetry = retry
+    }
+
+    private func loadVoices() async {
+        guard let retry = await read({ try await $0.voices() }, store: { voices = $0 }) else { return }
+        voicesToRetry = retry
+    }
+
+    /// Whether what couldn't be read is to be read again with the next status, without a word: not from a service that
+    /// doesn't have it (404). nil: its answer no longer counts.
+    private func read<T>(_ request: (APIClient) async throws -> T, store: (T) -> Void) async -> Bool? {
+        do {
+            store(try await fromService(request))
+            return false
+        } catch is CancellationError {
+            return nil
+        } catch APIClientError.http(404, _) {
+            return false
+        } catch {
+            return Task.isCancelled ? nil : true
+        }
     }
 
     /// The jobs and the Studio settings, stored as soon as they arrive (the library takes longer): a book's style
@@ -856,7 +893,11 @@ public final class AppState {
         if opensAtPlaying { opensAtPlaying = false } else { openLandingPage() }
     }
 
-    public func studioClosed() { studioIsOpen = false }
+    public func studioClosed() {
+        studioIsOpen = false
+        openQueueSettings = []
+        styleEdit = nil
+    }
 
     /// The menu bar panel's now-playing row: the Studio at what is playing. `openWindow` brings the window up.
     public func showPlayingInStudio(_ openWindow: () -> Void) async {
@@ -1249,6 +1290,12 @@ public final class AppState {
         covers[bookID] = image
     }
 
+    /// A sheet or a question is open over the Studio's pages: what ends on its own meanwhile leaves the page behind it as it is.
+    private var showsSheet: Bool {
+        styleEdit != nil || queueSheetBookIDs != nil || tagSheet != nil || browsing != nil || deletingBookIDs != nil
+    }
+
+    /// Imports a book and shows it, unless a sheet is open.
     public func importBook(at url: URL) async {
         let ext = url.pathExtension.lowercased()
         guard ext == "epub" || ext == "pdf" else {
@@ -1264,11 +1311,17 @@ public final class AppState {
             guard generation == connectionGeneration else { return }   // another service now
             replace(book)
             if book.hasCover { await loadCover(bookID: book.id) }
-            guard generation == connectionGeneration else { return }
+            guard generation == connectionGeneration, !showsSheet else { return }
             await open(bookID: book.id, tab: .chapters)
         } catch {
             report(error)
         }
+    }
+
+    /// Imports books one after another, into the Studio they were chosen for.
+    func importBooks(at urls: [URL]) async {
+        let generation = connectionGeneration
+        for url in urls where generation == connectionGeneration { await importBook(at: url) }
     }
 
     public func deleteBook(_ id: String) async {
@@ -1281,6 +1334,8 @@ public final class AppState {
             books.removeAll { $0.id == id }
             takes[id] = nil
             renderSelections[id] = nil
+            renderChoosing.remove(id)
+            renderPages[id] = nil
             chapterSearches[id] = nil
             tuneDrafts[id] = nil
             bookStyles[id] = nil
@@ -1305,9 +1360,10 @@ public final class AppState {
         }
     }
 
-    /// Deletes books one after another (after you confirmed).
+    /// Deletes books one after another (after you confirmed). Another Studio connected meanwhile may have the same files.
     public func deleteBooks(_ ids: [String]) async {
-        for id in ids { await deleteBook(id) }
+        let generation = connectionGeneration
+        for id in ids where generation == connectionGeneration { await deleteBook(id) }
     }
 
     /// "Add to Render Queue…" for these books: loads their takes (for the style) and shows the sheet.
@@ -1315,7 +1371,8 @@ public final class AppState {
         guard !bookIDs.isEmpty else { return }
         queueSheetBookIDs = bookIDs
         guard !isPreview else { return }
-        Task { for id in bookIDs where takes[id] == nil { await loadTakes(bookID: id) } }
+        let generation = connectionGeneration
+        Task { for id in bookIDs where generation == connectionGeneration && takes[id] == nil { await loadTakes(bookID: id) } }
     }
 
     /// "Delete…" for these books: shows the confirmation.
@@ -1777,14 +1834,17 @@ public final class AppState {
     public func startRender(book: Book) async {
         let sections = renderSelection(for: book).ordered
         let style = bookStyle(book.id)
-        guard !sections.isEmpty, styleIsKnown(book.id), hasVoice(style.settings) else { return }
+        guard !sections.isEmpty, styleIsKnown(book.id), hasVoice(style.settings), !startingRenders.contains(book.id) else { return }
+        startingRenders.insert(book.id)
+        defer { startingRenders.remove(book.id) }   // once its chapters are known to be in a render
         let r = style.request(bookID: book.id, sections: sections)
         do {
             let job = try await fromService { try await $0.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake) }
             merge(job)
             renderSelections[book.id] = nil  // the next setup offers what is still not rendered
             renderChoosing.remove(book.id)
-            setRenderPage(.automatic, bookID: book.id)
+            // The page shows the render just added, also behind another one of the same book.
+            setRenderPage(renderJob(bookID: book.id)?.id == job.id ? .automatic : .progress(jobID: job.id), bookID: book.id)
             await reloadBook(id: book.id)  // its sections now show as queued
             await refreshQueue()
         } catch {
@@ -1792,15 +1852,17 @@ public final class AppState {
         }
     }
 
-    /// Queues one render per request (Add to Render Queue), each with its sections spelled out.
-    /// Returns how many were queued.
+    /// Queues one render per request (Add to Render Queue), each with its sections spelled out; none of them on another
+    /// Studio connected meanwhile. Returns how many were queued.
     @discardableResult
     public func queueRenders(_ requests: [RenderRequest]) async -> Int {
+        let generation = connectionGeneration
         var queued = 0
-        for r in requests where !r.sections.isEmpty {
+        for r in requests where generation == connectionGeneration && !r.sections.isEmpty {
             do {
                 merge(try await fromService { try await $0.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake) })
                 renderSelections[r.bookID] = nil
+                renderChoosing.remove(r.bookID)
                 queued += 1
                 await reloadBook(id: r.bookID)
             } catch {
@@ -1839,8 +1901,12 @@ public final class AppState {
             let fresh = try await fromService { try await $0.queue() }
             queue = fresh
             queueSupported = true
-            // Jobs the stream hasn't told us about yet (the stream stays the newer source for the rest).
-            for entry in fresh.jobs where jobs[entry.id] == nil && !deletedJobs.contains(entry.id) { jobs[entry.id] = entry.job }
+            // Jobs the stream hasn't told us about yet (the stream stays the newer source for the rest, but for the take's
+            // name: a take renamed or deleted says nothing of the renders from it on an older service).
+            for entry in fresh.jobs where !deletedJobs.contains(entry.id) {
+                guard let known = jobs[entry.id] else { jobs[entry.id] = entry.job; continue }
+                if known.fromTake != entry.job.fromTake { jobs[entry.id]?.fromTake = entry.job.fromTake }
+            }
         } catch APIClientError.http(404, _) {
             queueSupported = false
             queue = nil

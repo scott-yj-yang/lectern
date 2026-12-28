@@ -53,7 +53,7 @@ private struct StudioDropDelegate: DropDelegate {
         leave()
         if !books.isEmpty {
             state.bookDrags = []
-            Task { for url in books { await state.importBook(at: url) } }
+            Task { await state.importBooks(at: books) }
             return true
         }
         guard let queue, let provider = info.itemProviders(for: [.utf8PlainText]).first else { return false }

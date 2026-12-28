@@ -34,7 +34,6 @@ private struct RenderSetup: View {
     var book: Book
 
     var body: some View {
-        @Bindable var state = state
         VStack(spacing: 0) {
             if let job = state.renderJob(bookID: book.id) {
                 LastRenderBanner(job: job) { state.setRenderPage(.progress(jobID: job.id), bookID: book.id) }
@@ -48,14 +47,6 @@ private struct RenderSetup: View {
                 }
             }
         }
-        .sheet(item: $state.styleEdit) { edit in
-            if let book = state.book(id: edit.bookID) {
-                StyleEditor(book: book, draft: StyleDraft(state.styleState(book.id), choosingVoice: edit.choosingVoice)) { draft, _ in
-                    state.use(draft, bookID: book.id)
-                }
-            }
-        }
-        .onDisappear { state.styleEdit = nil }
     }
 }
 
@@ -164,8 +155,9 @@ private struct RenderDetails: View {
                     row("Reading aloud", "About \(Format.duration(plan.narrateS(secondsPerWord: state.liveQueue.secondsPerWord)))")
                 }
                 row("Pauses", StyleText.pauses(advanced))
-                row("Chapter titles", advanced.readTitles ? "Read aloud" : "Not read")
-                row("Cue types", StyleText.cueTypes(advanced, choices: state.palette?.cueTypeChoices ?? CueTypeChoice.timingDefaults))
+                row("Chapter titles", StyleText.titles(advanced))
+                row("Cue types", StyleText.cueTypes(advanced, isPlain: plan.settings.expressiveness <= 0,
+                                                    choices: state.palette?.cueTypeChoices ?? CueTypeChoice.timingDefaults))
             }
             row("Folder", outputFolder(book: book, prefs: state.prefs))
         }
@@ -200,11 +192,20 @@ private struct RenderProgress: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(summaryLine)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
+            VStack(alignment: .leading, spacing: 8) {
+                StyleStrip(job: job)
+                if !summaryLine.isEmpty { Text(summaryLine).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
+            if job.status == .queued {
+                let queue = state.liveQueue
+                Label(RenderSentence.waiting(queue.jobs.first { $0.id == job.id }, held: queue.held, now: state.now),
+                      systemImage: queue.held ? "pause.circle.fill" : "clock")
+                    .font(.system(size: 13))
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+            }
             if job.status == .paused || job.status == .waiting || job.status == .failed {
                 Label(job.status == .failed ? (job.message ?? "The render failed.") : PauseText.describe(job),
                       systemImage: job.status == .failed ? "exclamationmark.triangle.fill" : "pause.circle.fill")
@@ -218,7 +219,7 @@ private struct RenderProgress: View {
                 .padding(.top, 12)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    ChapterGrid(book: book, job: job)
+                    JobChapterGrid(bookID: book.id, chapters: chapters)
                     if !job.events.isEmpty { EventLog(events: job.events) }
                 }
                 .padding(.horizontal, 18)
@@ -235,13 +236,17 @@ private struct RenderProgress: View {
         }
     }
 
+    /// The job's own, or before it has any (it finds them when it starts) the sections that say they are in it.
+    private var chapters: [ChapterProgress] {
+        if !job.chapters.isEmpty { return job.chapters }
+        return book.sections.filter { $0.renderState?.jobId == job.id }.map {
+            ChapterProgress(sectionId: $0.id, title: $0.label.isEmpty ? $0.title : "\($0.label). \($0.title)",
+                            status: .pending, progress: 0, durationS: nil)
+        }
+    }
+
     private var summaryLine: String {
         var parts: [String] = []
-        if let s = job.settings {
-            parts.append(state.voiceName(s.voice))
-            parts.append(ChapterStateText.style(s))
-            if !s.direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("your direction") }
-        }
         if let started = job.startedAt { parts.append("started \(Format.time(started))") }
         switch job.status {
         case .running, .waiting: parts.append("Mac kept awake")
@@ -249,16 +254,16 @@ private struct RenderProgress: View {
         case .cancelled: parts.append("cancelled")
         default: break
         }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: " · ").capitalizedFirst
     }
 
     private var footer: some View {
         HStack(spacing: 8) {
             if job.status.isActive {
                 if job.status == .paused {
-                    Button("▶ Resume") { Task { await state.resume(job) } }
+                    Button { Task { await state.resume(job) } } label: { Label("Resume", systemImage: "play.fill") }
                 } else {
-                    Button("❚❚ Pause") { Task { await state.pause(job) } }
+                    Button { Task { await state.pause(job) } } label: { Label("Pause", systemImage: "pause.fill") }
                 }
                 Button("Cancel") { confirmCancel = true }
                 Button("Set Up Another…", action: newRender)
@@ -270,17 +275,20 @@ private struct RenderProgress: View {
                 .help("Every render: the queue, GPU and history")
             Spacer()
             if state.controls.finderActions {
-                Button {
-                    revealOutput()
-                } label: {
-                    Label(outputFolder(book: book, prefs: state.prefs, job: job), systemImage: "arrow.right")
-                        .labelStyle(ArrowFirstLabelStyle())
+                let folder = outputFolder(book: book, prefs: state.prefs, job: job)
+                Button { revealOutput() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder")
+                        Text(folder).lineLimit(1).truncationMode(.middle)
+                    }
+                    .font(.system(size: 12))
                 }
-                .buttonStyle(.link)
+                .buttonStyle(DisclosureStyle(isWide: false))
                 .help("Show in Finder")
+                .accessibilityLabel("Show \(folder) in Finder")
             }
         }
-        .controlSize(.small)
+        .buttonStyle(SecondaryActionStyle())
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
     }
@@ -290,16 +298,6 @@ private struct RenderProgress: View {
         var url = URL(fileURLWithPath: path, isDirectory: true)
         while !FileManager.default.fileExists(atPath: url.path), url.path != "/" { url.deleteLastPathComponent() }
         NSWorkspace.shared.open(url)
-    }
-}
-
-private struct ArrowFirstLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 4) {
-            configuration.icon.imageScale(.small)
-            configuration.title.lineLimit(1).truncationMode(.middle)
-        }
-        .font(.system(size: 11.5))
     }
 }
 
@@ -356,72 +354,6 @@ private struct PhaseTiles: View {
         case "package": return done ? ".m4b + chapter files ready" : ".m4b + chapter files"
         default: return "\(p.done) of \(p.total)"
         }
-    }
-}
-
-/// Two columns of chapters: ✓ finished (play), ◐ running (%), ○ pending.
-private struct ChapterGrid: View {
-    @Environment(AppState.self) private var state
-    var book: Book
-    var job: JobSummary
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], alignment: .leading, spacing: 4) {
-            ForEach(chapters) { chapter in row(chapter) }
-        }
-    }
-
-    /// The job's chapters, or the book's included sections before the job reports any.
-    private var chapters: [ChapterProgress] {
-        if !job.chapters.isEmpty { return job.chapters }
-        return book.includedSections.map {
-            ChapterProgress(sectionId: $0.id, title: $0.label.isEmpty ? $0.title : "\($0.label). \($0.title)",
-                            status: .pending, progress: 0, durationS: nil)
-        }
-    }
-
-    private func row(_ c: ChapterProgress) -> some View {
-        let playing = state.player.item == .chapter(bookID: book.id, sectionID: c.sectionId) && state.player.isPlaying
-        return HStack(spacing: 7) {
-            Group {
-                switch c.status {
-                case .done: Text("✓").foregroundStyle(Tint.green)
-                case .running: Text("◐").foregroundStyle(Tint.blue)
-                default: Text("○").foregroundStyle(.tertiary)
-                }
-            }
-            .frame(width: 16)
-            Text(c.listTitle).lineLimit(1).foregroundStyle(c.status == .pending ? .tertiary : .primary)
-            if c.failedUnits > 0 {
-                Label("\(c.failedUnits)", systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Tint.orange)
-                    .help((["\(c.failedUnits) paragraph\(c.failedUnits == 1 ? "" : "s") failed the speech check"]
-                           + ChapterStateText.issueLines(c.issues)).joined(separator: "\n"))
-            }
-            Spacer(minLength: 6)
-            switch c.status {
-            case .done:
-                Button {
-                    Task { await state.toggleChapter(bookID: book.id, sectionID: c.sectionId, title: c.title) }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(c.durationS.map(Format.clock) ?? "")
-                        Image(systemName: playing ? "pause.fill" : "play.fill").imageScale(.small)
-                    }
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(playing ? "Pause" : "Play this chapter")
-            case .running:
-                Text(Format.percent(c.progress)).foregroundStyle(.secondary)
-            default:
-                Text("—").foregroundStyle(.tertiary)
-            }
-        }
-        .font(.system(size: 12))
-        .monospacedDigit()
-        .padding(.vertical, 3)
     }
 }
 

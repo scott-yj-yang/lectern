@@ -164,9 +164,12 @@ extension Voice {
     }
 }
 
-/// Lays children out left to right and wraps to the next line when the width runs out
-/// (check badges in Tune).
+/// Lays children out left to right and wraps to the next line when the width runs out (check badges in Tune, a render's
+/// settings). A child wider than a whole line gets that line's width.
 struct FlowLayout: Layout {
+    /// A window asks for the least size with no width at all; text broken at every letter would make it taller than the screen.
+    private static let narrowestLine: CGFloat = 240
+
     var spacing: CGFloat = 8
     var lineSpacing: CGFloat = 6
 
@@ -182,12 +185,17 @@ struct FlowLayout: Layout {
         for row in arrange(width: bounds.width, subviews: subviews) {
             var x = bounds.minX
             for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
+                let size = size(of: subviews[index], in: bounds.width)
                 subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
             y += row.height + lineSpacing
         }
+    }
+
+    private func size(of subview: LayoutSubview, in width: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified), line = max(width, Self.narrowestLine)
+        return ideal.width > line ? subview.sizeThatFits(ProposedViewSize(width: line, height: nil)) : ideal
     }
 
     private struct Row {
@@ -200,7 +208,7 @@ struct FlowLayout: Layout {
         var rows: [Row] = []
         var row = Row()
         for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
+            let size = size(of: subviews[index], in: width)
             if !row.indices.isEmpty, row.width + spacing + size.width > width {
                 rows.append(row)
                 row = Row()

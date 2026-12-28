@@ -107,7 +107,8 @@ class JobRecord:
         known = {f for f in cls.__dataclass_fields__}
         return cls(**{k: v for k, v in d.items() if k in known})
 
-    def to_summary(self) -> dict:
+    def to_summary(self, from_take: dict | None) -> dict:
+        """What the app is told of the job. Only the manager can say `from_take`: ask `JobManager.summary`."""
         return {"id": self.id, "kind": self.kind, "book_id": self.book_id, "book_title": self.book_title,
                 "author": self.author, "status": self.status, "pause_reason": self.pause_reason,
                 "message": self.message, "phase": self.phase, "phases": self.phases, "progress": self.progress,
@@ -115,8 +116,8 @@ class JobRecord:
                 "queue_pos": self.queue_pos or self.created_at, "audio_done_s": round(self.audio_done_s, 1),
                 "audio_total_s": round(self.audio_total_s, 1), "created_at": self.created_at,
                 "started_at": self.started_at, "finished_at": self.finished_at,
-                "settings": self.payload.get("settings"), "take_id": self.take_id, "output": self.output,
-                "chapters": self.chapters, "events": self.events[-20:],
+                "settings": self.payload.get("settings"), "from_take": from_take, "take_id": self.take_id,
+                "output": self.output, "chapters": self.chapters, "events": self.events[-20:],
                 "stats": {"narrate_s": round(float(self.stats.get("narrate_s", 0.0)), 1),
                           "narrate_words": int(self.stats.get("narrate_words", 0))}}
 
@@ -173,6 +174,7 @@ class JobManager:
         self._llm_interrupted = threading.Event()
         self._llm_lock = threading.Lock()          # held while our LLM is being loaded
         self._save_lock = threading.Lock()         # job thread, API threads and the GPU worker all save
+        self._publish_lock = threading.Lock()      # a job's last live event is its latest state
         self._subscribers: list[queue.Queue] = []
         self._caffeinate: subprocess.Popen | None = None
         self._jobs: dict[str, JobRecord] = {}
@@ -226,12 +228,29 @@ class JobManager:
                         payload=payload, take_id=take_id, book_title=book_title, author=author, queue_pos=time.time())
         with self._cv:
             self._jobs[job.id] = job
-            self._save(job)
+            self._write(job)
             self._cv.notify_all()
+        self._publish(job)
         return job
 
     def job(self, job_id: str) -> JobRecord:
         return self._jobs[job_id]
+
+    def summary(self, job: JobRecord) -> dict:
+        """What every route says of a job, as its live events do."""
+        return job.to_summary(self._from_take(job))
+
+    def _from_take(self, job: JobRecord) -> dict | None:
+        """The take a render was started from, as it is called now. Reads its file, so never under a lock."""
+        take_id = job.payload.get("from_take") if job.kind == "render" else None
+        return {"id": take_id, "name": self.store.take_name(take_id)} if take_id else None
+
+    def publish_take(self, take_id: str) -> None:
+        """The take was renamed or deleted: tell the event streams, for each render started from it. Reads its file, so
+        never under a lock."""
+        with self._cv:
+            jobs = [j for j in self._jobs.values() if j.kind == "render" and j.payload.get("from_take") == take_id]
+        self._publish(*jobs)
 
     def jobs(self) -> list[JobRecord]:
         return sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
@@ -268,8 +287,9 @@ class JobManager:
             ordered = first + [j for j in current if j.id not in set(job_ids)]
             for i, job in enumerate(ordered):
                 job.queue_pos = float(i + 1)
-                self._save(job)
+                self._write(job)
             self._cv.notify_all()
+        self._publish(*ordered)
         return self.queue_order()
 
     def hold(self) -> None:
@@ -283,11 +303,12 @@ class JobManager:
         with self._cv:
             self._held = False
             self.store.write_json("queue.json", {"held": False})
-            for job in self._jobs.values():
-                if job.pause_reason == "held" and job.status == "queued":
-                    job.pause_reason = None
-                    self._save(job)
+            stopped = [j for j in self._jobs.values() if j.pause_reason == "held" and j.status == "queued"]
+            for job in stopped:
+                job.pause_reason = None
+                self._write(job)
             self._cv.notify_all()
+        self._publish(*stopped)
 
     def pause(self, job_id: str) -> JobRecord:
         job = self._jobs[job_id]
@@ -296,8 +317,9 @@ class JobManager:
                 job.user_paused = True
                 if job.id != self._active:
                     job.status, job.pause_reason = "paused", "user"
-                self._save(job)
+                self._write(job)
                 self._cv.notify_all()
+        self._publish(job)
         return job
 
     def resume(self, job_id: str) -> JobRecord:
@@ -306,8 +328,9 @@ class JobManager:
             job.user_paused = False
             if job.status in ("paused", "failed"):   # a failed job resumes from its next undone step
                 job.status, job.pause_reason, job.message, job.finished_at = "queued", None, None, None
-            self._save(job)
+            self._write(job)
             self._cv.notify_all()
+        self._publish(job)
         return job
 
     def cancel(self, job_id: str) -> JobRecord:
@@ -317,8 +340,9 @@ class JobManager:
                 job.cancel_requested = True
                 if job.id != self._active:
                     job.status, job.finished_at = "cancelled", time.time()
-                self._save(job)
+                self._write(job)
                 self._cv.notify_all()
+        self._publish(job)
         return job
 
     def forget(self, job_id: str) -> None:
@@ -342,15 +366,28 @@ class JobManager:
     # ---- internals -----------------------------------------------------------------
 
     def _save(self, job: JobRecord) -> None:
+        """Not while holding `_cv`: there, `_write` under it and `_publish` after it."""
+        self._write(job)
+        self._publish(job)
+
+    def _write(self, job: JobRecord) -> None:
         with self._save_lock:
             state = job.to_state()
             self.store.write_json(f"jobs/{job.id}/state.json", state)
-        summary = job.to_summary()
-        for q in list(self._subscribers):
-            try:
-                q.put_nowait(summary)
-            except queue.Full:
-                pass
+
+    def _publish(self, *jobs: JobRecord) -> None:
+        """Send the jobs as they are now to the event streams."""
+        if not self._subscribers:
+            return
+        for job in jobs:
+            from_take = self._from_take(job)
+            with self._publish_lock:
+                summary = job.to_summary(from_take)
+                for q in list(self._subscribers):
+                    try:
+                        q.put_nowait(summary)
+                    except queue.Full:
+                        pass
 
     def _event(self, job: JobRecord, text: str) -> None:
         entry = {"at": time.time(), "text": text}

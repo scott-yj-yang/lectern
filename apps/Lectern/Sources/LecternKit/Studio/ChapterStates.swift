@@ -102,9 +102,6 @@ public enum ChapterStateText {
         return parts.joined(separator: ". ")
     }
 
-    /// "Lively 55"
-    public static func style(_ settings: StyleSettings) -> String { "\(settings.level.title) \(settings.expressiveness)" }
-
     /// What a state's title leaves out: a rendered file's style and time ("Natural, 55 · Today 9:41 PM"), a failure's
     /// message, a paused render's progress; nil when there is nothing to add.
     public static func detail(_ section: BookSection, now: Date = Date(), calendar: Calendar = .current,
