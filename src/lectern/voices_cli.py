@@ -217,7 +217,8 @@ def run(a, *, settings: Settings | None = None, service: Service | None = None,
         return 0
     if cmd == "add":
         try:
-            vid = add_voice(store, a.id, a.group, a.label, designed_dir=expand_path("voices/designed"),
+            vid = add_voice(store, a.id, a.group, a.label,
+                            designed_dir=expand_path(str(settings.studio["designed_voices_dir"])),
                             local_toml=settings.config_dir / "voices.local.toml", in_use=settings.voices)
         except ValueError as e:
             return _err(str(e))

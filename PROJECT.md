@@ -84,6 +84,8 @@ api.py ─ /studio/* routes (local, or remote with the remote key; the endpoints
 | `enrich.py` / `llm.py` | windows of paragraphs → LLM edits → applied cues; cache per window |
 | `synth.py` | Drama 3 unit generation (mirrors mlx-audio 0.6.9 `Model.generate`) + `join_chunks`; `pieces` (one chunk run per sentence, with their spans) for live reading |
 | `live.py` | `LiveReader`: the Read page's live pieces (plan, book voice, cache key, interactive-lane synthesis, trim/level/pad/encode, in-flight dedupe, dropped when the app leaves) |
+| `voices.py` | `VoiceLibrary`: voices and candidates listed, samples (interactive lane, one at a time), pitch, names, keeping and removing without a restart; `default_voice_for` a language, `book_language` from the text |
+| `voices_api.py` | `/studio/voices/*`; included by `api.py`'s router |
 | `checks.py` / `align.py` | Whisper word-error check / Qwen3-ForcedAligner word timings |
 | `assemble.py` | ffmpeg plumbing: one-pass chapter decode, BS.1770 loudness, AAC, m4b |
 | `packaging.py` | `PackagePool`: bounded daemon workers (`[studio] package_workers`) for chapter packaging, tasks per job, coalesced `.m4b` rebuilds |
@@ -94,13 +96,13 @@ api.py ─ /studio/* routes (local, or remote with the remote key; the endpoints
 `GET status, events (SSE), books, books/{id}, books/{id}/sections/{sid}, books/{id}/sections/{sid}/reading,
 books/{id}/pages/{sid}, books/{id}/epub/{path}, books/{id}/source (the book's source file, for offline), books/{id}/passages, books/{id}/transcripts,
 books/{id}/cover, books/{id}/takes, takes/{id}, takes/{id}/audio, books/{id}/chapters/{sid}/audio,
-queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover,
+queue, jobs, jobs/{id}, palette, settings, library, discovered/{id}/cover, voices, voices/{id}/sample, voices/candidates/{id}/audio,
 files (Browse on Studio: a folder of the audiobooks folder), files/content (one of its files)` ·
 `POST books ({path}: local only), books/upload, books/{id}/reingest, books/{id}/repackage, books/{id}/takes, takes/{id}/align, books/{id}/sections/{sid}/align, books/{id}/sections/{sid}/live, books/{id}/renders, queue/order, queue/hold,
 queue/release, jobs/{id}/{pause|resume|cancel}, calibrate, policy, library/batch, library/tags/rename, discovery/scan,
-discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
-`PATCH books/{id}/sections, takes/{id}, settings, library/{key}` ·
-`DELETE books/{id}, takes/{id}, library/tags/{name}, discovered/{id}`
+discovered/{id}/import, discovered/{id}/download, discovered/unhide, voices/{id}/sample, voices/candidates/{id}/{keep|discard} (local only)` ·
+`PATCH books/{id}/sections, takes/{id}, settings, library/{key}, voices/{id} (local only)` ·
+`DELETE books/{id}, takes/{id}, library/tags/{name}, discovered/{id}, voices/{id} (local only)`
 
 ## App: `apps/Lectern/`
 
@@ -159,7 +161,7 @@ so it can be tested without UI.
 | Remote key, on the client Mac | `~/Library/Application Support/Lectern/remote.key` (0600, directory 0700) |
 | Uploads from a remote client (transient; removed after import) | `<data>/uploads/` (0700) |
 | Offline library on the client Mac (remote mode only): per book `book.json`, `cover`, `sections/`, `pages/`, `source/`, `manifest.json`, `chapters/<sid>.m4a` + `<sid>.reading.json`; per Studio `library.json` (reading status, tags), `queue.json` (downloads), `pending.json` (changes made offline) | `~/Library/Application Support/Lectern/Offline/<server-key>/` (files 0600, folders 0700) |
-| Studio data: books, takes, jobs (a render's narrated units in `jobs/<id>/units/<sid>/`, how each chapter file is laid out in `jobs/<id>/package/<sid>.json`), enrichment cache, `settings.json`, `queue.json`, `discovery.json` (Apple Books listing), `library.json` (reading status, tags) | `~/Library/Application Support/lectern/studio/` |
+| Studio data: books, takes, jobs (a render's narrated units in `jobs/<id>/units/<sid>/`, how each chapter file is laid out in `jobs/<id>/package/<sid>.json`), enrichment cache, `settings.json`, `queue.json`, `discovery.json` (Apple Books listing), `library.json` (reading status, tags), `voices/` (names, samples, measured pitch) | `~/Library/Application Support/lectern/studio/` |
 | Apple Books' library (read only, never written) | `~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents/` |
 | Finished audiobooks | `~/Audiobooks/<Author> – <Title>/` |
 | Model weights (pinned) | `~/.cache/huggingface/hub/` |

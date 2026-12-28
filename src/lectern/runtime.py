@@ -353,6 +353,15 @@ class Runtime:
 
         return self.submit(f"revoice:{key}:{seed}", run, lane="batch", priority=DESIGN_PRIORITY)
 
+    def forget_reference(self, ref_audio: Path) -> Job:
+        """The loaded engines drop a reference recording, on their own thread. Batch work: nobody waits for it, and an
+        interactive job would stop a render's paragraph and start its hold-off."""
+        def run():
+            for engine in self.engines.values():
+                engine.forget(ref_audio)
+
+        return self.submit("forget-reference", run, lane="batch", priority=DESIGN_PRIORITY)
+
     def unload(self, key: str | None, reason: str = "requested", *, lane: str = "interactive", priority: int = 0) -> Job:
         def run():
             keys = list(self.engines) if key is None else [key]

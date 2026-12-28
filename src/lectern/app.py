@@ -42,8 +42,9 @@ BAD_KEY = "Missing or invalid API key. Put the server's token in OpenReader's AP
 
 class APIError(Exception):
     def __init__(self, status: int, message: str, *, type_: str = "invalid_request_error", param: str | None = None,
-                 code: str | None = None, headers: dict | None = None):
+                 code: str | None = None, headers: dict | None = None, extra: dict | None = None):
         self.status, self.message, self.type, self.param, self.code, self.headers = status, message, type_, param, code, headers
+        self.extra = extra or {}   # more fields of the error object
 
 
 def _error_body(message: str, type_: str, param: str | None = None, code: str | None = None) -> dict:
@@ -108,16 +109,15 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
     studio = _build_studio(settings, runtime, studio_overrides or {}, cache)
     inflight: dict[str, asyncio.Future] = {}
     voice_fingerprints: dict[str, str] = {}
-    available: dict[str, bool] = {}
     started = time.time()
+    model_installed, offered_voices = studio.voice_library.installed, studio.voice_library.offered
 
-    def model_installed(key: str) -> bool:
-        if key not in available:
-            available[key] = settings.models[key].local_path() is not None
-        return available[key]
+    def forget_fingerprints(voice_id: str) -> None:
+        for key in list(voice_fingerprints):
+            if key.startswith(f"{voice_id}\x00"):
+                voice_fingerprints.pop(key, None)
 
-    def offered_voices() -> list[VoiceSpec]:
-        return [v for v in settings.voices.values() if model_installed(v.model)]
+    studio.voice_library.forgetters.append(forget_fingerprints)
 
     def load_token() -> str | None:
         if not settings.auth.get("require_token", True):
@@ -181,7 +181,9 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
 
     @app.exception_handler(APIError)
     async def api_error(_: Request, exc: APIError):
-        return JSONResponse(_error_body(exc.message, exc.type, exc.param, exc.code), status_code=exc.status, headers=exc.headers)
+        body = _error_body(exc.message, exc.type, exc.param, exc.code)
+        body["error"].update(exc.extra)
+        return JSONResponse(body, status_code=exc.status, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError):
@@ -279,7 +281,8 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
 
     @app.get("/v1/audio/voices", dependencies=[Depends(authorize)])
     async def list_voices():
-        return {"voices": [{"id": v.id, "name": v.label, "model": v.model} for v in offered_voices()]}
+        names = studio.voice_library.names()
+        return {"voices": [{"id": v.id, "name": names.get(v.id, v.label), "model": v.model} for v in offered_voices()]}
 
     # ---- speech ----------------------------------------------------------------
 
@@ -573,6 +576,7 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict, cache: 
     from .studio.pipelines import (AlignPipeline, CalibratePipeline, RenderPipeline, RepackagePipeline, StudioServices,
                                    TakePipeline)
     from .studio.store import Store
+    from .studio.voices import VoiceLibrary
 
     store = Store(expand_path(settings.studio["data_dir"]))
     shutil.rmtree(store.path("uploads"), ignore_errors=True)   # uploads left by a service that stopped mid-import
@@ -596,4 +600,5 @@ def _build_studio(settings: Settings, runtime: Runtime, overrides: dict, cache: 
     services.gpu = overrides.get("gpu") or GPUSampler()
     services.library = Library(store)
     services.discovery = Discovery(store, settings, services.library)
+    services.voice_library = VoiceLibrary(services)
     return services

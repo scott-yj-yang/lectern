@@ -40,6 +40,16 @@ def test_a_voice_in_both_lists_is_an_error(settings, tmp_path):
         load_settings(settings.config_dir)
 
 
+def test_voices_load_on_their_own(settings, tmp_path):
+    from lectern.config import load_voices
+
+    _local_voice(settings.config_dir, tmp_path)
+    overrides = {"drama3-d3001": {"gain_db": 2.0}}                   # local.toml's [voices.<id>]
+    voices = load_voices(settings.config_dir, settings.models, overrides)
+    assert set(voices) == {*settings.voices, "drama3-d3001"} and voices["drama3-d3001"].gain_db == 2.0
+    assert {vid: v for vid, v in voices.items() if vid in settings.voices} == settings.voices
+
+
 def test_no_local_voice_list_is_fine(settings):
     assert not (settings.config_dir / "voices.local.toml").exists()
     assert "drama3-narrator" in settings.voices
@@ -164,3 +174,30 @@ def test_drama_clone_reads_in_a_candidates_voice(monkeypatch, tmp_path):
     eng.clone("Read this.", ref, "The passage it says.", 12)
     assert list(calls[1]["ref_audio"]) == [2, 2, 2]
     assert eng._refs == {}   # candidates are never kept in the readers' reference cache
+
+
+def test_the_runtime_forgets_a_reference_on_its_own_thread(settings, tmp_path, monkeypatch):
+    """A removed voice's file name may come back with another recording: the engine must read it again."""
+    import threading
+
+    from lectern.runtime import Runtime
+
+    monkeypatch.setattr(engines_mod, "_read_reference", lambda path, sr: np.frombuffer(path.read_bytes(), np.uint8))
+    eng, ref, other = _drama(), tmp_path / "d3000.wav", tmp_path / "d3001.wav"
+    ref.write_bytes(b"\x01")
+    other.write_bytes(b"\x03")
+    assert list(eng._reference(ref)) == [1] and list(eng._reference(other)) == [3]
+    ref.write_bytes(b"\x02\x02")
+    forget, threads = eng.forget, []
+    eng.forget = lambda path: (threads.append(threading.current_thread().name), forget(path))
+    rt = Runtime(settings)
+    rt.batch_holdoff_s = 0
+    rt.engines["drama3-bf16"] = eng
+    rt.start()
+    try:
+        rt.forget_reference(ref).future.result(10)
+        assert rt.last_interactive is None                            # no hold-off for a render, no paragraph redone
+    finally:
+        rt.stop(5)
+    assert threads == ["mlx-gpu-worker"]
+    assert list(eng._reference(ref)) == [2, 2] and other in eng._refs

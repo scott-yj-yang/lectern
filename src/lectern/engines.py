@@ -65,6 +65,9 @@ class Engine:
         gc.collect()
         mx.clear_cache()
 
+    def forget(self, ref_audio: Path) -> None:
+        """Drop what is remembered of a reference recording: its voice was removed, or the file is another one now."""
+
     def synthesize(self, text: str, voice: VoiceSpec) -> np.ndarray:
         raise NotImplementedError
 
@@ -142,6 +145,9 @@ class Drama3Engine(Engine):
         if path not in self._refs:
             self._refs[path] = _read_reference(path, self.sample_rate)
         return self._refs[path]
+
+    def forget(self, ref_audio: Path) -> None:
+        self._refs.pop(ref_audio, None)
 
     def unload(self) -> None:
         self._refs.clear()

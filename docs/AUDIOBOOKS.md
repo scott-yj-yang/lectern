@@ -540,6 +540,32 @@ ahead) counts as made now, so the change still applies. `GET/PATCH /settings` al
 `discover_apple_books` (bool), `apple_books_dir` (inside your home folder) and `discover_interval_s`
 (60–86400).
 
+### The voices API
+
+All under `/studio`. Listing and hearing voices work from another Mac; the rows marked *this Mac* answer 403
+`local_only` there. Nothing needs `lectern restart`: a kept voice reads at once, also for Zotero.
+
+| Method and path | Does |
+|---|---|
+| `GET /voices` | `{voices, candidates, defaults: {english, chinese}, languages, can_design: {drama, qwen}}` |
+| `GET /voices/{id}/sample?language=english\|chinese` | the audio: the reference recording itself in the voice's own language, else its stored sample; 404 `sample_missing` |
+| `POST /voices/{id}/sample` `{language}` | makes that sample unless it is there → the voice. Two short sentences, on the same lane as Zotero's requests, one sample at a time |
+| `GET /voices/candidates/{id}/audio` | a candidate take |
+| `POST /voices/candidates/{id}/keep` `{name}` | *this Mac*: makes it a voice → the voice; 409 `already_kept`, `candidate_not_usable` |
+| `POST /voices/candidates/{id}/discard` | *this Mac*: marks it → the candidate (its file stays in the candidates folder) |
+| `PATCH /voices/{id}` `{name}` | *this Mac*: 1–60 characters; `GET /v1/audio/voices` shows the name too |
+| `DELETE /voices/{id}` | *this Mac*: only a voice made here (409 `voice_not_removable`), and not while an unfinished render or a default uses it (409 `voice_in_use`, with `used_by` in the error) |
+
+A voice is `{id, name, language, band: "lower"|"middle"|"higher"|"unknown", f0_hz, made: "builtin"|"drama"|"qwen",
+description, default_for: [language], removable, used_by: ["render"|"default"], samples: {english, chinese:
+"ready"|"missing"}}`. The pitch is measured once, in the background: until then `f0_hz` is null and the band `unknown`.
+A candidate is `{id, language, method, seed, description, band, f0_hz, pace, pace_unit: "wpm"|"cpm", seconds, status:
+"candidate"|"rejected"|"revoice_failed"|"kept"|"discarded", reason, made_at}`.
+
+`GET/PATCH /settings` also carry `default_voice_chinese`: the voice for books whose text is Chinese and that have none
+yet (`""`: the default voice). What a book is in is worked out from its text, not from its language tag, and sent as
+`text_language` (`"english"` or `"chinese"`) with every book.
+
 ## Zotero always goes first
 
 * Zotero/OpenReader requests jump ahead of any Studio work; a book paragraph that is being generated
@@ -686,6 +712,7 @@ contain the book's text, so they go only to the file you name, readable by you a
 | Finished audiobooks | `~/Audiobooks/` (setting: *output folder*) |
 | Cue palette / calibration report | `config/cues.toml` / `results/cues/<run>/` |
 | Sample comparisons | `results/audiobook-samples/<run>/index.html` (older runs in `_archive/`) |
+| Names given to voices; samples and measured pitch | `studio/voices/names.json`; `studio/voices/samples/` |
 | Settings changed in the app | `studio/settings.json` (defaults: `[studio]` in `config/lectern.toml`) |
 | Apple Books listing | `studio/discovery.json` (0600; `[studio]` `discover_apple_books`, `apple_books_dir`, `discover_interval_s`, `discover_quick_check_s`) |
 | Reading status and tags | `studio/library.json` (0600) |

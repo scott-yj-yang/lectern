@@ -393,3 +393,37 @@ def test_add_always_leaves_a_voice_list_the_service_can_load(settings, store, tm
     assert stat.S_IMODE(local.stat().st_mode) == 0o600
     assert load_settings(settings.config_dir).voices[vid].label == "Odd\x7flabel\u2028here"
     assert not list(local.parent.glob("*.part"))
+
+
+@pytest.mark.parametrize("measures, why", [
+    ({"usable": True, "wer": 0.0, "wpm": 150, "peak": 0.5}, None),
+    ({"usable": False, "wer": 0.03, "wpm": 150, "peak": 0.5}, "said a word wrong"),
+    ({"usable": False, "wer": 0.0, "wpm": 190, "peak": 0.5}, "too fast"),
+    ({"usable": False, "wer": 0.0, "wpm": 90, "peak": 1.0}, "too slow, clipped"),
+    ({"usable": False, "wer": 0.0, "language": "chinese", "cpm": 190, "peak": 1.0}, "clipped"),
+    ({"usable": False, "wer": 0.0, "language": "chinese", "cpm": 310, "peak": 0.5}, "too fast"),
+    ({"usable": False}, "not usable"),
+])
+def test_why_a_take_was_rejected_in_plain_words(measures, why):
+    assert vm.rejection(measures) == why
+
+
+@pytest.mark.parametrize("by_hand", [
+    '[voices]\ndrama3-d3000 = {model = "drama3-bf16", label = "One line"}\n',
+    '[voices.drama3-d3000]\nmodel = "drama3-bf16"\nlabel = """\n[voices.drama3-d3001]\n"""\n',
+])
+def test_a_voice_that_cant_be_taken_out_cleanly_stays(settings, tmp_path, by_hand):
+    local = settings.config_dir / "voices.local.toml"
+    local.write_text(by_hand + '\n[voices.drama3-mine]\nmodel = "drama3-bf16"\nlabel = "Mine"\n')
+    before = local.read_bytes()
+    with pytest.raises(ValueError, match="left as it was"):
+        vm.remove_voice("drama3-d3000", designed_dir=tmp_path / "designed", local_toml=local)
+    assert local.read_bytes() == before and not list(local.parent.glob("*.part"))
+
+
+def test_a_voice_removed_twice_keeps_both_sets_of_files(settings, store, tmp_path):
+    vm.design_drama(FakeService(), store, Transcripts(), PASSAGE, [3000])
+    kw = {"designed_dir": tmp_path / "designed", "local_toml": settings.config_dir / "voices.local.toml"}
+    for _ in range(2):
+        vm.remove_voice(vm.add_voice(store, "d3000", None, "Alder", ref_text=PASSAGE, **kw), **kw)
+    assert len(list((tmp_path / "designed" / "_removed").iterdir())) == 4

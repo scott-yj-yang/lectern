@@ -41,6 +41,7 @@ from .jobs import TERMINAL, JobContext, JobRecord, Step, StepInterrupted
 from .synth import Turn
 from .textmodel import WORDS_PER_MINUTE, Paragraph, Section
 from .textmodel import sentence_spans as _sentence_spans
+from .voices import book_language, default_voice_for
 
 log = logging.getLogger("lectern.studio.pipelines")
 
@@ -250,6 +251,7 @@ class StudioServices:
     library: object = None         # library.Library: reading status and tags (set by the app)
     gpu: object = None             # gpu.GPUSampler: GPU percent for remote callers (set by the app)
     discovery: object = None       # discover.Discovery: the Apple Books listing (set by the app)
+    voice_library: object = None   # voices.VoiceLibrary: samples, names, keeping and removing (set by the app)
     palette_path: Path = PROJECT_ROOT / "config" / "cues.toml"
     results_dir: Path = PROJECT_ROOT / "results"
     _palette: Palette | None = None
@@ -280,8 +282,9 @@ class StudioServices:
     def enricher(self) -> Enricher:
         return Enricher(self.llm, self.palette(), self.store.enrich_cache_dir())
 
-    def voice(self, voice_id: str | None):
-        vid = voice_id or self.studio.get("default_voice") or self.settings.server["default_voice"]
+    def voice(self, voice_id: str | None, book=None):
+        """The voice asked for; without one, the default for the language of the book's text."""
+        vid = voice_id or default_voice_for(self.settings, "english" if book is None else book_language(book))
         if vid not in self.settings.voices:
             raise ValueError(f"unknown voice {vid!r}")
         return self.settings.voices[vid]
@@ -351,7 +354,7 @@ class StudioServices:
         passage = self.passage(book_id, section.id, start, end, int(passage.get("start_sentence") or 0),
                                None if end_sentence is None else int(end_sentence))
         self.voice(settings.get("voice"))
-        settings = self.with_pauses(settings)
+        settings = self.with_pauses(settings, book)
         meta = self.store.book_meta(book_id)
         number = int(meta.get("takes", 0)) + 1
         self.store.update_book_meta(book_id, takes=number,
@@ -382,11 +385,11 @@ class StudioServices:
             self.store.write_json(f"takes/{take_id}/take.json", take)
             return take
 
-    def with_pauses(self, settings: dict | None) -> dict:
+    def with_pauses(self, settings: dict | None, book=None) -> dict:
         """Settings with the voice and the sentence pause made explicit (a take or render records
         what it used, even when the default was meant)."""
         settings = dict(settings or {})
-        settings["voice"] = self.voice(settings.get("voice")).id
+        settings["voice"] = self.voice(settings.get("voice"), book).id
         advanced = dict(settings.get("advanced") or {})
         advanced.setdefault("sentence_pause_s", float(self.studio.get("sentence_pause_s", 0.6)))
         settings["advanced"] = advanced
@@ -504,7 +507,7 @@ class StudioServices:
         book = self.store.book(book_id)
         if from_take:
             settings = {**self.take(from_take)["settings"], **(settings or {})}
-        settings = self.with_pauses(settings or {"voice": None, "expressiveness": 35, "direction": ""})
+        settings = self.with_pauses(settings or {"voice": None, "expressiveness": 35, "direction": ""}, book)
         self.voice(settings.get("voice"))
         if sections:
             for sid in sections:

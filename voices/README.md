@@ -47,6 +47,9 @@ higher — only a guide; voice 2005, heard as male, measures about 159 Hz). Keep
 `designed/` and a `[voices.drama3-d3012]` block to `config/voices.local.toml`, which is git-ignored, so new voices stay on
 this Mac. `lectern restart`, and it is in the voice menus. `lectern voices import` brings in the first round's takes (not the ones already kept as voices).
 
+The running service can also keep a candidate, with no restart, and remove a voice made here (`/studio/voices`, see
+docs/AUDIOBOOKS.md): a removed voice's files move to `designed/_removed/`.
+
 ## Using your own voice
 The Fish Audio Community License (§IV(b)) forbids imitating an identifiable person without
 consent; your own voice is fine.
