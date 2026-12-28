@@ -8,11 +8,12 @@ import SwiftUI
 /// or opening the app again while it runs, shows the Studio window. Development: `--demo` shows
 /// built-in sample data (The Yosemite, 41% narrated) instead of talking to the service;
 /// `--snapshot DIR` writes PNGs of the panel and the Studio tabs, then quits. A snapshot run adds
-/// no menu bar item (it opens its own Studio window), so it never shows a second icon.
+/// no menu bar item (it opens its own Studio window), so it never shows a second icon, and it stays
+/// off the screen.
 @main
 struct LecternApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var inserted = Snapshot.directory == nil
+    @State private var inserted = Snapshot.options == nil
 
     var body: some Scene {
         MenuBarExtra(isInserted: $inserted) {
@@ -59,7 +60,7 @@ private struct LaunchActions: ViewModifier {
             guard !done else { return }
             done = true
             // A Mac with no local service and no saved choice: Settings › Connection first.
-            if !CommandLine.arguments.contains("--demo"), ConnectionSettings.needsSetup(.standard, localTokenExists: FileManager.default.fileExists(atPath: APIClient.defaultTokenURL.path)) {
+            if !LaunchIntent.usesDemoData(arguments: CommandLine.arguments), ConnectionSettings.needsSetup(.standard, localTokenExists: FileManager.default.fileExists(atPath: APIClient.defaultTokenURL.path)) {
                 AppActivation.bringToFront()
                 openSettings()
             }
@@ -77,7 +78,7 @@ private struct LaunchActions: ViewModifier {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let state: AppState = {
-        if CommandLine.arguments.contains("--demo") { return PreviewData.appState(tab: .tune) }
+        if LaunchIntent.usesDemoData(arguments: CommandLine.arguments) { return PreviewData.appState(tab: .tune) }
         // The only place the real offline library and the app's own defaults are named; AppState uses the offline
         // library for a remote connection only, and the defaults to remember the Library's view.
         return AppState(client: ConnectionSettings.load(.standard).client(), remoteKeyStore: .standard,
@@ -125,14 +126,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             systemPlayback = .ofThisMac(state)
             systemPlayback?.start()
         }
-        if let snapshot = Snapshot.directory {
+        if let options = Snapshot.options {
             // No menu bar item to open the Studio from: its own window, then the snapshots.
             guard Snapshot.visibleStatusItems().isEmpty else { exit(1) }
             Snapshot.openWindow(state: state)
-            Task {
-                try? await Task.sleep(for: .seconds(3))  // let the first status and books arrive
-                await Snapshot.run(state: state, to: snapshot)
-            }
+            Task { await Snapshot.run(state: state, to: options.directory ?? URL(fileURLWithPath: "/dev/null")) }
         }
         DistributedNotificationCenter.default().addObserver(forName: SecondLaunch.openStudioInRunningCopy, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { StudioRequests.open(reason: "second launch") }

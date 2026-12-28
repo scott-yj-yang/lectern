@@ -104,8 +104,12 @@ extension AppState {
 /// WebKit registers for dragged files, and AppKit gives a drag to the deepest view registered for it: a book dropped
 /// on the page would reach the web view, which opens nothing but the book's own pages. This one takes no drags, so the
 /// window gets them.
-private final class BookWebView: WKWebView {
-    override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
+public final class BookWebView: WKWebView {
+    /// Whether the book's page isn't there yet: from the start, before anything is asked for, until it is loaded and has
+    /// its look and its sentences. It stays so when the page can't be loaded.
+    public fileprivate(set) var isLoadingPage = true
+
+    public override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
 }
 
 /// A `WKWebView` showing one book page.
@@ -163,7 +167,7 @@ struct BookPageView: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var view: BookPageView
         let scheme: BookSchemeHandler
-        weak var web: WKWebView?
+        weak var web: BookWebView?
         private var page: URL?
         private var ready = false
         private var sent: (sync: ReaderPageSync?, highlight: ReaderPageHighlight?, following: Bool?, css: String?) = (nil, nil, nil, nil)
@@ -190,9 +194,10 @@ struct BookPageView: NSViewRepresentable {
             push()
         }
 
-        private func load(_ url: URL, in web: WKWebView) {
+        private func load(_ url: URL, in web: BookWebView) {
             page = url
             ready = false
+            web.isLoadingPage = true
             sent = (nil, nil, nil, nil)
             Task {
                 // Nothing but the page's own scheme may load (images, fonts, stylesheets included).
@@ -253,6 +258,10 @@ struct BookPageView: NSViewRepresentable {
             ready = true
             if abs(webView.pageZoom - view.zoom) > 0.001 { webView.pageZoom = view.zoom }
             push()
+            // Calls run in their order: once this one is back, the page has what was pushed.
+            webView.callAsyncJavaScript("", arguments: [:], in: nil, in: world) { [weak self, page] _ in
+                if let self, self.page == page { web?.isLoadingPage = false }
+            }
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
