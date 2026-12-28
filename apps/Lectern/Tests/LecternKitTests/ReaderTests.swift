@@ -163,16 +163,58 @@ struct ReaderTests {
 
     // MARK: Following the voice
 
-    @Test func scrollingStopsFollowingUntilBackToPlaying() {
-        var follow = ReaderFollow()
-        #expect(follow.isFollowing)
-        #expect(!follow.showsBackToPlaying(playing: true))
-        follow.userScrolled()
-        #expect(!follow.isFollowing)
-        #expect(follow.showsBackToPlaying(playing: true))
-        #expect(!follow.showsBackToPlaying(playing: false))
-        follow.follow()
-        #expect(follow.isFollowing)
+    /// Whether "Back to Playing" shows over a chapter's page.
+    private static func offersBack(_ state: AppState, over sectionID: String, bookID: String = PreviewData.bookID) throws -> Bool {
+        let book = try #require(state.book(id: bookID))
+        return state.offersBackToPlaying(over: try #require(book.sections.first { $0.id == sectionID }), in: book)
+    }
+
+    @Test func scrollingStopsFollowingUntilBackToPlaying() async throws {
+        let state = PreviewData.appState(tab: .read)
+        await state.openReaderSection("s05", bookID: PreviewData.bookID)
+        await state.playReader(try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s05")), at: 10)
+        #expect(state.readerFollow.isFollowing)
+        #expect(try !Self.offersBack(state, over: "s05"))
+        state.readerFollow.userScrolled()
+        #expect(!state.readerFollow.isFollowing)
+        #expect(try Self.offersBack(state, over: "s05"))
+        await state.returnToPlaying()
+        #expect(state.readerFollow.isFollowing)
+        #expect(try !Self.offersBack(state, over: "s05"))
+        state.readerFollow.userScrolled()
+        state.player.pause()
+        #expect(try !Self.offersBack(state, over: "s05"))
+    }
+
+    /// A chapter started from a list leaves the Read page where it was: opened there, it offers the way to the voice.
+    @Test func aPageThatShowsAnotherChapterThanTheVoiceOffersTheWayBack() async throws {
+        let state = PreviewData.appState(tab: .chapters)
+        let bookID = PreviewData.bookID
+        state.changeReaderPlace(bookID: bookID) { $0.sectionID = "s03" }
+        await state.playChapter(bookID: bookID, sectionID: "s05", title: "3")
+        await state.open(bookID: bookID, tab: .read)
+        #expect(state.readerPlace(bookID: bookID).sectionID == "s03")
+        #expect(try Self.offersBack(state, over: "s03"))
+        #expect(try !Self.offersBack(state, over: "s05"))   // the voice's own page
+
+        let tree = AccessibilityTree(ReaderView(book: try #require(state.book(id: bookID))).environment(state), height: 600)
+        #expect(await tree.find("Back to Playing") != nil)
+        state.player.pause()
+        #expect(try !Self.offersBack(state, over: "s03"))
+        state.player.play()
+        await state.returnToPlaying()
+        #expect(state.readerPlace(bookID: bookID).sectionID == "s05")
+        #expect(await eventually { tree.element("Back to Playing") == nil })
+    }
+
+    /// Another book's page offers it only once you scrolled away from the voice: the player's title leads there.
+    @Test func anotherBooksPageDoesNotOfferTheWayBack() async throws {
+        let state = PreviewData.appState(tab: .chapters)
+        let other = try #require(state.books.first { $0.id != PreviewData.bookID && !$0.sections.isEmpty })
+        await state.playChapter(bookID: PreviewData.bookID, sectionID: "s05", title: "3")
+        #expect(try !Self.offersBack(state, over: other.sections[0].id, bookID: other.id))
+        state.readerFollow.userScrolled()
+        #expect(try Self.offersBack(state, over: other.sections[0].id, bookID: other.id))
     }
 
     @Test func playingFromASentenceFollowsAgain() async throws {
@@ -187,7 +229,7 @@ struct ReaderTests {
         #expect(state.player.currentTime == doc.segments[3].sentences[0].t0)
         #expect(state.readerPlayingItem() == doc.item)
         // The play button pauses the chapter playing.
-        await state.toggleReader(doc)
+        await state.togglePlayback()
         #expect(!state.player.isPlaying)
     }
 
@@ -201,7 +243,7 @@ struct ReaderTests {
         #expect(state.readerFollow.isFollowing)
         await state.openReaderSection("s09", bookID: bookID)
         #expect(!state.readerFollow.isFollowing)
-        #expect(state.readerFollow.showsBackToPlaying(playing: state.player.isPlaying))
+        #expect(try Self.offersBack(state, over: "s09"))
     }
 
     // MARK: Chapters
@@ -224,14 +266,30 @@ struct ReaderTests {
 
     @Test func theNextChapterToGoOnToInBookOrder() {
         let book = PreviewData.book
-        #expect(ReaderNavigation.nextToContinue(after: "s03", in: book)?.id == "s04")
-        #expect(ReaderNavigation.nextToContinue(after: "s07", in: book)?.id == "s08")   // not rendered: read live
-        #expect(ReaderNavigation.nextToContinue(after: "s19", in: book) == nil)        // only switched-off sections follow
-        #expect(ReaderNavigation.nextToContinue(after: "s99", in: book) == nil)
+        #expect(ReaderNavigation.nextToPlay(after: "s03", in: book)?.id == "s04")
+        #expect(ReaderNavigation.nextToPlay(after: "s07", in: book)?.id == "s08")   // not rendered: read live
+        #expect(ReaderNavigation.nextToPlay(after: "s19", in: book) == nil)        // only switched-off sections follow
+        #expect(ReaderNavigation.nextToPlay(after: "s99", in: book) == nil)
         var skipping = book
         skipping.sections[2].include = false                                            // ch. 2 switched off
         skipping.sections[3].words = 0                                                  // ch. 3 has no text
-        #expect(ReaderNavigation.nextToContinue(after: "s03", in: skipping)?.id == "s06")
+        #expect(ReaderNavigation.nextToPlay(after: "s03", in: skipping)?.id == "s06")
+    }
+
+    @Test func thePreviousAndNextChaptersToPlay() {
+        var book = PreviewData.book
+        #expect(ReaderNavigation.previousToPlay(before: "s09", in: book)?.id == "s08")   // not rendered: read live
+        #expect(ReaderNavigation.nextToPlay(after: "s07", in: book)?.id == "s08")
+        #expect(ReaderNavigation.nextToPlay(after: "s99", in: book) == nil)
+        #expect(ReaderNavigation.previousToPlay(before: "s99", in: book) == nil)
+        book.sections[2].include = false                                                // ch. 2 switched off
+        book.sections[3].words = 0                                                      // ch. 3 has no text
+        #expect(ReaderNavigation.previousToPlay(before: "s06", in: book)?.id == "s03")
+        #expect(ReaderNavigation.nextToPlay(after: "s03", in: book)?.id == "s06")
+        // Offline: only the stored chapters.
+        #expect(ReaderNavigation.nextToPlay(after: "s03", in: book, rendered: ["s07"])?.id == "s07")
+        #expect(ReaderNavigation.previousToPlay(before: "s09", in: book, rendered: ["s03"])?.id == "s03")
+        #expect(ReaderNavigation.nextToPlay(after: "s07", in: book, rendered: ["s03"]) == nil)
     }
 
     @Test func whatHappensAtAChaptersEnd() {
@@ -452,8 +510,7 @@ struct ReaderTests {
         state.sectionTexts["\(PreviewData.bookID)/s08"] = SectionText(id: "s08", title: "Ch. 6", paragraphs: [
             SectionParagraph(id: "s08.p001", kind: .text, text: "One sentence. Two sentences.")])
         let ch6 = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s08"))
-        let session = LiveSession(bookID: PreviewData.bookID, sectionID: "s08", documentID: ch6.id,
-                                  plan: LivePlan(segments: ch6.segments), current: 1)
+        let session = LiveSession(document: ch6, current: 1)
         await state.readNextChapterAhead(after: session)
         let asked = try #require(await bodies(server).first)
         #expect(asked["paragraph_id"] as? String == "s09.title")

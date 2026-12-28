@@ -343,7 +343,7 @@ private struct TakeRow: View {
     }
 
     private func playPause() {
-        if state.player.takeID == take.id { state.player.togglePlay() } else { Task { await state.play(take: take) } }
+        Task { await state.toggleTake(take) }
     }
 
     /// "Lively 55 · Narrator · 1:11"

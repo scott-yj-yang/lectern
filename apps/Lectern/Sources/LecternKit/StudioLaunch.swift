@@ -10,6 +10,12 @@ public enum LaunchIntent {
     public static func opensStudioAtLaunch(arguments: [String]) -> Bool {
         !arguments.contains(loginFlag) && !arguments.contains("--snapshot")
     }
+
+    /// Whether this run may have the Mac's media keys and Control Centre: not a development run or Xcode's canvas, as
+    /// the app itself may be playing on this Mac.
+    public static func takesMediaKeys(arguments: [String], environment: [String: String]) -> Bool {
+        !arguments.contains(where: SecondLaunch.developmentFlags.contains) && environment["XCODE_RUNNING_FOR_PREVIEWS"] == nil
+    }
 }
 
 /// Requests to show the Studio window that arrive outside SwiftUI (e.g. the app delegate's

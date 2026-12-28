@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Read: the book like in Books, and its rendered chapters played from any sentence with the
 /// text following the voice (reader round). Contents on the left; the chapter in the middle,
-/// as Lectern's text or the EPUB's own page; a player for the chapter's audio below.
+/// as Lectern's text or the EPUB's own page. The window's player (`PlaybackBar`) plays it.
 struct ReaderView: View {
     @Environment(AppState.self) private var state
     @Environment(\.colorScheme) private var appScheme
@@ -11,7 +11,7 @@ struct ReaderView: View {
 
     var body: some View {
         let place = state.readerPlace(bookID: book.id)
-        let look = ReaderLook(theme: place.theme ?? .matching(dark: appScheme == .dark), size: place.textSize)
+        let look = ReaderLook(place, appScheme: appScheme)
         let section = state.readerSection(of: book)
         let document = section.flatMap { state.readerDocument(bookID: book.id, sectionID: $0.id) }
         HStack(spacing: 0) {
@@ -31,11 +31,12 @@ struct ReaderView: View {
                     }
                     // Over Pages, above the page numbers.
                     let inset: CGFloat = showsPages(place) ? PageGeometry.bottom : 16
-                    backToPlaying(look: look, inset: inset)
-                    if let section { chapterEnded(section: section, look: look, inset: inset) }
+                    if let section {
+                        backToPlaying(section: section, look: look, inset: inset)
+                        chapterEnded(section: section, look: look, inset: inset)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                ReaderPlayerBar(book: book, document: document, look: look)
             }
         }
         .background(look.background)
@@ -68,16 +69,9 @@ struct ReaderView: View {
 
     /// Playback stopped at this chapter's end (going on is off): the next chapter, one click away.
     @ViewBuilder private func chapterEnded(section: BookSection, look: ReaderLook, inset: CGFloat) -> some View {
-        if state.readerEnded == AppState.readingKey(book.id, section.id), state.readerPlayingItem()?.chapter?.sectionID == section.id,
-           !state.player.isPlaying,
-           let next = ReaderNavigation.nextToContinue(after: section.id, in: book) ?? ReaderNavigation.neighbor(of: section.id, in: book, offset: 1) {
+        if let next = state.nextOffered(over: section, in: book) {
             Button {
-                Task {
-                    await state.openReaderSection(next.id, bookID: book.id)
-                    if let document = state.readerDocument(bookID: book.id, sectionID: next.id) {
-                        await state.playReader(document, segment: 0, target: nil)
-                    }
-                }
+                Task { await state.playOffered(next.id, bookID: book.id) }
             } label: {
                 Label("Next: \(next.shortTitle)", systemImage: "arrow.right.circle.fill")
                     .font(.system(size: 12.5, weight: .medium))
@@ -93,17 +87,10 @@ struct ReaderView: View {
         }
     }
 
-    /// Shown while the voice reads somewhere you scrolled away from.
-    @ViewBuilder private func backToPlaying(look: ReaderLook, inset: CGFloat) -> some View {
-        let playing = state.readerPlayingItem()
-        if state.readerFollow.showsBackToPlaying(playing: playing != nil && state.player.isPlaying) {
-            Button {
-                if let (bookID, sectionID) = playing?.chapter, bookID == book.id,
-                   state.readerSection(of: book)?.id != sectionID {
-                    Task { await state.openReaderSection(sectionID, bookID: book.id) }
-                }
-                state.readerFollow.follow()
-            } label: {
+    /// The voice reads another chapter, or somewhere you scrolled away from.
+    @ViewBuilder private func backToPlaying(section: BookSection, look: ReaderLook, inset: CGFloat) -> some View {
+        if state.offersBackToPlaying(over: section, in: book) {
+            Button { Task { await state.returnToPlaying() } } label: {
                 Label("Back to Playing", systemImage: "speaker.wave.2.fill")
                     .font(.system(size: 12, weight: .medium))
                     .padding(.horizontal, 14).padding(.vertical, 7)
@@ -123,6 +110,13 @@ struct ReaderView: View {
 struct ReaderLook: Equatable {
     var theme: ReaderTheme
     var size: Double
+
+    init(theme: ReaderTheme, size: Double) { (self.theme, self.size) = (theme, size) }
+
+    /// A book's look: its theme (else the app's, light or dark) and its text size, no larger than `largest`.
+    init(_ place: ReaderPlace, appScheme: ColorScheme, largest: Double = .infinity) {
+        self.init(theme: place.theme ?? .matching(dark: appScheme == .dark), size: min(place.textSize, largest))
+    }
 
     /// The text's measure (points) and the margin left of it where ▶ shows.
     static let measure: CGFloat = 680
@@ -270,8 +264,8 @@ struct ReaderContentsRow: View {
     }
 }
 
-/// Contents toggle and chapter arrows · Tune This Passage (while sentences are selected) ·
-/// Text | Original · Scroll | Pages · A− A+ · Light, Sepia, Dark · ⋯.
+/// Contents toggle and chapter arrows · Play this chapter (while something else plays) · Tune This Passage (while
+/// sentences are selected) · Text | Original · Scroll | Pages · A− A+ · Light, Sepia, Dark · ⋯.
 private struct ReaderToolbar: View {
     @Environment(AppState.self) private var state
     var book: Book
@@ -288,11 +282,22 @@ private struct ReaderToolbar: View {
                 iconButton("chevron.left", help: "Previous section (⌘[)", disabled: neighbor(-1) == nil) { go(-1) }
                 iconButton("chevron.right", help: "Next section (⌘])", disabled: neighbor(1) == nil) { go(1) }
             }
-            Text(section?.shortTitle ?? "")
-                .font(.system(size: 12))
-                .foregroundStyle(look.secondaryInk)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if let document, PlaybackBarModel.offersPage(document, nowPlaying: state.nowPlaying, isOffline: state.isOffline) {
+                // The button's words come before the rest of the title, which the page shows too.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        chapterTitle.frame(minWidth: 110, idealWidth: 110, maxWidth: .infinity, alignment: .leading)
+                        playPage(document).labelStyle(.titleAndIcon).fixedSize()
+                    }
+                    HStack(spacing: 8) {
+                        chapterTitle.frame(maxWidth: .infinity, alignment: .leading)
+                        playPage(document).labelStyle(.iconOnly).fixedSize()
+                    }
+                }
+                .layoutPriority(1)
+            } else {
+                chapterTitle.frame(maxWidth: .infinity, alignment: .leading)
+            }
             if place.view == .text, let document, let count = state.readerSelectedSentences(in: document) {
                 tuneSelection(count: count)
             }
@@ -328,6 +333,21 @@ private struct ReaderToolbar: View {
         .frame(height: 40)
         .background(look.background)
         .overlay(alignment: .bottom) { Rectangle().fill(look.hairline).frame(height: 1) }
+    }
+
+    private var chapterTitle: some View {
+        Text(section?.shortTitle ?? "")
+            .font(.system(size: 12))
+            .foregroundStyle(look.secondaryInk)
+            .lineLimit(1)
+    }
+
+    /// Something else is playing: this page's chapter, a click away.
+    private func playPage(_ document: ReaderDocument) -> some View {
+        Button("Play this chapter", systemImage: "play.fill") { Task { await state.playPage(document) } }
+            .buttonStyle(SecondaryActionStyle())
+            .foregroundStyle(look.ink)
+            .help("Play this chapter from the paragraph you are reading")
     }
 
     /// "2 sentences  [Tune This Passage]": the selection, made the passage Tune reads (the count

@@ -12,7 +12,6 @@ struct TuneView: View {
             header
             Divider()
             content
-            PlayerBar(take: shownTake?.isPlayable == true ? shownTake : nil)
         }
         .inspector(isPresented: .constant(true)) {
             InspectorView(book: book)
@@ -62,7 +61,10 @@ struct TuneView: View {
             }
             .controlSize(.small)
             if let take = shownTake {
-                TakeIdentity(take: take)
+                HStack(spacing: 10) {
+                    if take.isPlayable { TakePlayButton(take: take) }
+                    TakeIdentity(take: take)
+                }
                 CheckBadges(take: take, calibrated: state.palette?.calibrated)
             }
         }
@@ -74,12 +76,7 @@ struct TuneView: View {
     @ViewBuilder private var content: some View {
         if let take = shownTake, !take.segments.isEmpty {
             EnrichedTextView(take: take, mode: state.textMode, player: state.player) { start in
-                if state.player.takeID == take.id {
-                    state.player.seek(to: start)
-                    state.player.play()
-                } else {
-                    Task { await state.play(take: take, at: start) }
-                }
+                Task { await state.playTake(take, from: start) }
             }
         } else {
             let job = state.activeTakeJob(bookID: book.id)
@@ -105,6 +102,22 @@ struct TuneView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+/// Plays or pauses the take shown, whatever else is playing.
+private struct TakePlayButton: View {
+    @Environment(AppState.self) private var state
+    var take: Take
+
+    var body: some View {
+        let playing = state.player.takeID == take.id && state.player.isPlaying
+        Button { Task { await state.toggleTake(take) } } label: {
+            Label(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill")
+                .frame(minWidth: 52)   // the width stays when the word changes
+        }
+        .buttonStyle(SecondaryActionStyle())
+        .help(playing ? "Pause this take" : "Play this take")
     }
 }
 

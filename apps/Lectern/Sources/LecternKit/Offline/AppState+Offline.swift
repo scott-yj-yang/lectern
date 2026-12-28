@@ -19,7 +19,7 @@ extension AppState {
     /// Where something needs the Studio while offline.
     public static let needsStudio = "Needs the Studio"
     /// Offline, a chapter whose audio and timings aren't stored.
-    public static let notDownloaded = "This chapter isn't downloaded."
+    public nonisolated static let notDownloaded = "This chapter isn't downloaded."
     static let offlineLog = Logger(subsystem: "local.lectern.app", category: "offline")
 
     /// The Library and the Read page work from the store: a remote app with a store (or the demo, which sets this state
@@ -60,7 +60,11 @@ extension AppState {
         // Offline the sidebar lists fewer collections (none made of render states, the stored tags): the Library shows
         // All Books instead of one that left.
         if !libraryCollections.contains(libraryCollection) { showCollection(.all) }
-        if workOffline, case .stream? = player.source { player.stop() }
+        if workOffline {
+            supersedePlayback()   // whatever was still coming from the Studio
+            if case .stream? = player.source { player.stop() }
+            if player.item?.isLive == true { stopPlayback() }   // Drama 3 is on the Studio: it couldn't go on
+        }
         let streamed = streamingReadingKey
         for key in readings.keys where key != streamed {
             guard let (bookID, sectionID) = Self.readingParts(key) else { continue }

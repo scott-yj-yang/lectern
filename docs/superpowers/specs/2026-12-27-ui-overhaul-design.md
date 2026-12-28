@@ -101,10 +101,11 @@ real menus (⋯, Export, right-click) stay native *(my call)*.
   Clicking the cover or title goes to what is playing (Read at the voice, or Tune for a take). ✕ stops and hides the bar.
 - **Context controls** only when they apply: A/B for a take that has a counterpart, voice and sentence step for live
   reading, the waveform for takes.
-- **Previous/next chapter** move the *playing* book, skipping chapters that are left out or not rendered. Previous
+- **Previous/next chapter** move the *playing* book, skipping chapters that are left out. A chapter that isn't rendered
+  is read live, exactly as when a chapter ends and playback goes on; offline, only stored chapters count. Previous
   restarts the chapter when more than 3 s in.
 - **Space** plays and pauses everywhere except in a text field, a focused chapter tick or the Pages reader, where it
-  keeps its meaning. A *Playback* menu: Play/Pause ⌘P, back/forward 15 s ⌥⌘←/→, previous/next chapter ⇧⌘←/→, faster and
+  keeps its meaning. A *Playback* menu: Play/Pause ⌘P, back/forward 15 s ⌥⌘←/→, previous/next chapter ⌃⌘←/→, faster and
   slower ⌥⌘↑/↓, Go to What's Playing ⌘L *(my call on the keys)*.
 - **Media keys, headphones and Control Centre** through `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`.
 - The chosen speed is remembered. Speeds: 0.75–2×, one list for every kind of audio.

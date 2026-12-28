@@ -136,7 +136,7 @@ struct ReaderTextView: View {
 
     /// Under the heading: why there is nothing to play, or that the words are being timed.
     @ViewBuilder private var notes: some View {
-        if let problem = state.readingProblems[AppState.readingKey(book.id, section.id)], !document.isPlayable {
+        if let problem = state.readingProblem(document) {
             note("exclamationmark.triangle", problem)
         } else if document.isLive {
             let chapter = ChapterState(section)

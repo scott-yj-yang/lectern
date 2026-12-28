@@ -75,6 +75,7 @@ public final class ReaderMemory {
     public static let paragraphPrefix = "reader.paragraph."
     public static let lookKey = "reader.look"
     public static let continueKey = "reader.continue"
+    public static let rateKey = "reader.rate"
 
     /// nil: kept in memory only (previews, `--demo`, tests).
     private let defaults: UserDefaults?
@@ -125,6 +126,15 @@ public final class ReaderMemory {
     public var continuesToNextChapter: Bool {
         get { (value(Self.continueKey) as? Bool) ?? true }
         set { set(newValue, Self.continueKey) }
+    }
+
+    /// The playback speed, for every kind of audio (1 when the stored one isn't offered).
+    public var rate: Float {
+        get {
+            let stored = (value(Self.rateKey) as? Double).map(Float.init)
+            return stored.flatMap { AudioPlayer.rates.contains($0) ? $0 : nil } ?? 1
+        }
+        set { set(Double(newValue), Self.rateKey) }
     }
 
     /// The book was deleted.
@@ -286,12 +296,18 @@ public enum ReaderNavigation {
         return book.firstReadableSection
     }
 
-    /// The chapter playback goes on to when one ends: the next included section with text, in
-    /// book order; it plays its rendered file, or is read live. Sections switched off for the
-    /// audiobook (front matter, tables) are passed over.
-    public static func nextToContinue(after sectionID: String, in book: Book) -> BookSection? {
+    /// The chapter playback goes on to when one ends, and the next button plays: the next included section with text,
+    /// in book order, rendered or read live. Sections switched off for the audiobook (front matter, tables) are passed
+    /// over. `rendered` (offline: the stored chapters): only these count.
+    public static func nextToPlay(after sectionID: String, in book: Book, rendered: Set<String>? = nil) -> BookSection? {
         guard let i = book.sections.firstIndex(where: { $0.id == sectionID }) else { return nil }
-        return book.sections[(i + 1)...].first { $0.include && $0.words > 0 }
+        return book.sections[(i + 1)...].first { $0.include && $0.words > 0 && rendered?.contains($0.id) != false }
+    }
+
+    /// The section the previous button plays: `nextToPlay`, backward.
+    public static func previousToPlay(before sectionID: String, in book: Book, rendered: Set<String>? = nil) -> BookSection? {
+        guard let i = book.sections.firstIndex(where: { $0.id == sectionID }) else { return nil }
+        return book.sections[..<i].last { $0.include && $0.words > 0 && rendered?.contains($0.id) != false }
     }
 
     /// The section before (-1) or after (+1) this one, for the chapter arrows.
@@ -363,7 +379,4 @@ public struct ReaderFollow: Equatable, Sendable {
     public mutating func userScrolled() { isFollowing = false }
 
     public mutating func follow() { isFollowing = true }
-
-    /// "Back to playing" shows while the voice reads somewhere you scrolled away from.
-    public func showsBackToPlaying(playing: Bool) -> Bool { !isFollowing && playing }
 }

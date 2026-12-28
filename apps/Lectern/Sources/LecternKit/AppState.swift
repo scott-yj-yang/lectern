@@ -238,12 +238,15 @@ public final class AppState {
     @ObservationIgnored public let readerMemory: ReaderMemory
     /// The chapter the Read page played last: at its end playback goes on to the next one.
     var readerItem: AudioPlayer.Item?
+    /// Whether it, and what it goes on to, marks the book Reading (`playingMarksReading`).
+    @ObservationIgnored var readerMarksReading = true
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
     /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking.
     @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio)?
     /// At a chapter's end, go on into the next one (the reader's ⋯ menu; saved in `readerMemory`).
     public internal(set) var readerContinues = true
-    /// The chapter ("book/section") whose playback ended without going on: "Next: …" shows over it.
+    /// The chapter ("book/section") that played to its end, until another one starts or it plays again: Play starts it
+    /// again, and "Next: …" shows over its page unless the next one is coming (`nextOffered`).
     public internal(set) var readerEnded: String?
     /// The Read page shows the book's contents beside the text (its toolbar's first button).
     public var readerShowsContents = true
@@ -267,6 +270,10 @@ public final class AppState {
     public var prefs: StudioPrefs?
 
     public let player = AudioPlayer()
+    /// A click whose audio isn't loaded yet (`nowPlaying` shows it as loading).
+    var pendingPlayback: PendingPlayback?
+    /// Bumped by every click to play and every stop: an answer for an older one plays nothing.
+    @ObservationIgnored var playbackRequest = 0
 
     // Offline library (remote only)
     /// The downloaded books of the Studio connected now (nil: this Mac's service, or no base given). Paths only until
@@ -312,6 +319,10 @@ public final class AppState {
     @ObservationIgnored let isPreview: Bool
     /// The window just opened on Home: switch to Rendering if the jobs that arrive show a render.
     @ObservationIgnored private var awaitingLanding = false
+    /// The Studio window is open.
+    @ObservationIgnored private var studioIsOpen = false
+    /// The window about to open shows what is playing, not its landing page.
+    @ObservationIgnored private var opensAtPlaying = false
     @ObservationIgnored private var queueRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var pendingBookReloads: Set<String> = []
     @ObservationIgnored private var bookReloadTask: Task<Void, Never>?
@@ -340,6 +351,8 @@ public final class AppState {
         libraryView = view
         libraryQuery = LibraryQuery(sort: view.sort)
         readerContinues = self.readerMemory.continuesToNextChapter
+        player.rate = self.readerMemory.rate
+        player.onRateChange = { [weak self] rate in self?.readerMemory.rate = rate }
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }
         player.onPieceEnded = { [weak self] item, piece in self?.livePieceEnded(item, piece: piece) }
         player.onFailed = { [weak self] item, error in self?.playbackFailed(item, error: error) }
@@ -376,8 +389,7 @@ public final class AppState {
     /// live reading, temp audio), cancelling its loads, so nothing from one Studio shows up in (or is saved to) the
     /// other. `connect(client:)` stops and restarts the stream around this.
     func adopt(_ client: APIClient) {
-        stopLive()
-        player.stop()
+        stopPlayback()
         for task in [studioDataTask, queueRefreshTask, bookReloadTask] { task?.cancel() }
         studioDataTask = nil
         queueRefreshTask = nil
@@ -748,6 +760,21 @@ public final class AppState {
     public func openLandingPage() {
         page = StudioLanding.opensOnRendering(jobs: Array(jobs.values), queue: queue) ? .rendering : .home
         awaitingLanding = page == .home && !loadedStudioData
+    }
+
+    /// The Studio window opened: at what is playing when that was asked for, else on its landing page.
+    public func studioOpened() {
+        studioIsOpen = true
+        if opensAtPlaying { opensAtPlaying = false } else { openLandingPage() }
+    }
+
+    public func studioClosed() { studioIsOpen = false }
+
+    /// The menu bar panel's now-playing row: the Studio at what is playing. `openWindow` brings the window up.
+    public func showPlayingInStudio(_ openWindow: () -> Void) async {
+        opensAtPlaying = !studioIsOpen   // first: the window may appear before `openWindow` returns
+        openWindow()
+        await returnToPlaying()
     }
 
     private func settleLanding() {
@@ -1157,6 +1184,10 @@ public final class AppState {
     public func deleteBook(_ id: String) async {
         do {
             try await fromService { try await $0.deleteBook(id: id) }
+            // Its audio goes, loading or loaded (before its takes go: they say whose a take is).
+            let loaded = player.item?.chapter?.bookID == id || takes(for: id).contains { $0.id == player.takeID }
+            if pendingPlayback?.bookID == id { supersedePlayback() }
+            if loaded { unloadPlayer() }
             books.removeAll { $0.id == id }
             takes[id] = nil
             renderSelections[id] = nil
@@ -1322,7 +1353,8 @@ public final class AppState {
         takes[take.bookId]?.removeAll { $0.id == take.id }
         comparison.remove(take.id)
         if renderFromTake == take.id { renderFromTake = nil }
-        if player.takeID == take.id { player.stop() }
+        if pendingPlayback?.item == .take(take.id) { supersedePlayback() }
+        if player.takeID == take.id { unloadPlayer() }
         if selectedTakeID == take.id { selectedTakeID = nil }
         if let file = audioFiles.removeValue(forKey: take.id) { try? FileManager.default.removeItem(at: file) }
     }
@@ -1351,21 +1383,32 @@ public final class AppState {
     }
 
     /// Plays side A or B at the same place in the text as the take playing now (same word when
-    /// both have word timings); keeps playing or paused as it was.
+    /// both have word timings); keeps playing or paused as it was. Over anything else the side plays from its start.
     public func switchAB(to side: ABSide) async {
-        guard let id = comparison.id(for: side),
-              let target = takes(for: selectedBookID).first(where: { $0.id == id }), target.isPlayable,
-              player.takeID != target.id else { return }
+        guard let target = comparison.id(for: side).flatMap(take(id:)), target.isPlayable, comparedTakeID != target.id else { return }
         let source = player.takeID.flatMap { current in takes(for: target.bookId).first { $0.id == current } }
         let sameText = source?.passage.key == target.passage.key
         let position = sameText ? source.map { ABMapping.time(in: target, from: $0, at: player.playbackTime()) } ?? 0 : 0
-        await play(take: target, at: position, autoplay: player.isPlaying || source == nil || !sameText)
+        let playing = pendingPlayback?.autoplay ?? player.isPlaying
+        await play(take: target, at: position, autoplay: playing || source == nil || !sameText)
+    }
+
+    /// Whether ⌘B switches: one of the two compared takes is in the player, or both are in sight, on their book's Tune page.
+    var canSwitchAB: Bool {
+        if let now = nowPlaying, comparedPair(for: now) != nil { return true }
+        return page == .book && tab == .tune && !isOffline && comparedTakes(bookID: selectedBookID) != nil
     }
 
     /// ⌘B: to the other side of the one playing (A when neither is).
     public func toggleABSide() async {
-        let playing = player.takeID.flatMap { comparison.side(of: $0) }
+        let playing = comparedTakeID.flatMap { comparison.side(of: $0) }
         await switchAB(to: playing?.other ?? .a)
+    }
+
+    /// The take asked for or loaded.
+    private var comparedTakeID: String? {
+        if case .take(let id)? = pendingPlayback?.item { return id }
+        return player.takeID
     }
 
     /// Downloads both compared takes so switching is instant (on this Mac: another Mac streams them).
@@ -1398,6 +1441,8 @@ public final class AppState {
     public func play(take: Take, at seconds: Double = 0, autoplay: Bool = true) async {
         guard let path = take.audioUrl else { return }
         selectTake(take)
+        let request = newPlaybackRequest()
+        defer { finishPlayback(request) }
         if isPreview {
             player.showPreview(take: take, at: seconds, playing: autoplay)
             return
@@ -1406,25 +1451,44 @@ public final class AppState {
             var source = AudioSourcing.take(route: path, remote: isRemote)
             if case .download = source {   // kept in `audioFiles` (the A/B prefetch fills it too): downloaded once
                 if let cached = audioFiles[take.id] { source = .file(cached) } else {
+                    awaitPlayback(.take(take.id), title: take.displayName, bookID: take.bookId, autoplay: autoplay,
+                                  marksReading: true, request: request)
                     let file = try await fromService { try await $0.downloadAudio(path: path) }
                     audioFiles[take.id] = file
                     source = .file(file)
                 }
             }
-            try await play(source, item: .take(take.id), title: take.displayName, startAt: seconds, autoplay: autoplay,
-                           waveform: true)
+            try await load(source, item: .take(take.id), title: take.displayName, startAt: seconds, autoplay: autoplay,
+                           waveform: true, marksReading: true, request: request)
         } catch {
-            report(error)
+            if request == playbackRequest { report(error) }
         }
     }
 
-    public func playChapter(bookID: String, chapter: ChapterProgress) async {
-        await playChapter(bookID: bookID, sectionID: chapter.sectionId, title: chapter.title)
+    /// Plays a rendered chapter from a list (Chapters, Render, Home) the way the Read page plays it, so it goes on into
+    /// the next one; the book's reading status stays as it is. When its reading can't be had (narrated paragraphs gone,
+    /// an older service), its audio alone plays.
+    public func playChapter(bookID: String, sectionID: String, title: String) async {
+        let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
+        let request = newPlaybackRequest()
+        defer { finishPlayback(request) }
+        let shown = book(id: bookID)?.sections.first { $0.id == sectionID }?.shortTitle ?? title
+        awaitPlayback(item, title: shown, bookID: bookID, marksReading: false, request: request)
+        await loadReading(bookID: bookID, sectionID: sectionID, quiet: true)   // the file plays without it
+        guard request == playbackRequest else { return }
+        if let reading = reading(bookID: bookID, sectionID: sectionID), reading.isPlayable {
+            await startReader(ReaderDocument(bookID: bookID, reading: reading), at: 0, marksReading: false,
+                              title: title, request: request)
+        } else {
+            await playChapterFile(bookID: bookID, sectionID: sectionID, title: shown, follow: true, marksReading: false,
+                                  request: request)
+        }
     }
 
-    /// Plays a rendered chapter without its text (the chapter lists): streamed from another Mac, downloaded on this one;
-    /// offline, its stored copy.
-    public func playChapter(bookID: String, sectionID: String, title: String) async {
+    /// A chapter's audio without its text: streamed from another Mac, downloaded on this one; offline, its stored copy.
+    func playChapterFile(bookID: String, sectionID: String, title: String, follow: Bool, marksReading: Bool,
+                         request: Int) async {
+        let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
         let route = "/studio/books/\(bookID)/chapters/\(sectionID)/audio"
         let source: AudioSource
         if isOffline {
@@ -1437,10 +1501,19 @@ public final class AppState {
             guard let online = AudioSourcing.chapter(localFile: nil, route: route, remote: isRemote) else { return }
             source = online
         }
+        if follow { readerFollow.follow() }
+        if marksReading { Task { await markPlaybackStarted(bookID: bookID) } }
+        if isPreview {
+            startedPlaying(item, marksReading: marksReading)
+            player.showPreview(item: item, title: title, duration: 0, at: 0, playing: true)
+            return
+        }
         do {
-            try await play(source, item: .chapter(bookID: bookID, sectionID: sectionID), title: title)
+            if try await load(source, item: item, title: title, marksReading: marksReading, request: request) {
+                startedPlaying(item, marksReading: marksReading)
+            }
         } catch {
-            report(error)
+            if request == playbackRequest { report(error) }
         }
     }
 

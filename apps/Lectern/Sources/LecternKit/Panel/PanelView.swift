@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The menu bar panel (approved mockup B "Rich panel"): header with service state and ⋯ menu,
+/// The menu bar panel (approved mockup B "Rich panel"): header with service state and ⋯ menu, what is playing,
 /// Zotero card, Audiobook card, Memory card, footer.
 public struct PanelView: View {
     @Environment(AppState.self) private var state
@@ -16,6 +16,7 @@ public struct PanelView: View {
             if let alert = state.alert {
                 AlertBanner(text: alert) { state.alert = nil }
             }
+            if let now = state.nowPlaying { NowPlayingRow(now: now, openStudio: openStudio) }
             if state.serviceUp {
                 ZoteroCard()
                 AudiobookCard(openStudio: openStudio)
@@ -40,6 +41,52 @@ public struct PanelView: View {
     private func showSettings() {
         AppActivation.bringToFront()
         openSettings()
+    }
+}
+
+// MARK: - Now playing
+
+/// What the Studio plays (or loads), with play / pause and the next chapter; the title opens the Studio there. It stays
+/// while the service is down: a file that is loaded plays on.
+struct NowPlayingRow: View {
+    @Environment(AppState.self) private var state
+    var now: NowPlaying
+    var openStudio: () -> Void
+
+    var body: some View {
+        Card {
+            HStack(spacing: 6) {
+                Button { Task { await state.showPlayingInStudio(openStudio) } } label: {
+                    HStack(spacing: 10) {
+                        BookCover(title: state.book(id: now.bookID)?.title ?? now.title,
+                                  image: now.bookID.flatMap { state.covers[$0] }, width: 27, aspect: 40.0 / 54.0)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(now.title).font(.system(size: 13, weight: .semibold))
+                            if !now.subtitle.isEmpty {
+                                Text(now.subtitle).font(.system(size: 11.5)).foregroundStyle(Self.look.secondary)
+                            }
+                        }
+                        .lineLimit(1)
+                    }
+                }
+                .buttonStyle(TitleActionStyle(minHeight: 36))
+                .disabled(!state.canReturnToPlaying)
+                .help(state.canReturnToPlaying ? "Go to what's playing" : "")
+                PlaybackPlayButton(now: now, look: Self.look)
+                Button("Next chapter", systemImage: "forward.end.fill") { Task { await state.playNeighbor(1) } }
+                    .buttonStyle(IconActionStyle(size: 32))
+                    .disabled(now.next == nil)
+                    .help("Next chapter")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Now playing")
+    }
+
+    private static var look: PlaybackLook {
+        var look = PlaybackLook()
+        look.cutout = Color(nsColor: .controlBackgroundColor)   // the card's
+        return look
     }
 }
 

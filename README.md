@@ -120,7 +120,8 @@ isn't rendered yet plays too: Drama 3 reads it live, like OpenReader in Zotero (
 renders pause while you listen). At a chapter's end it goes on into the next one. Scroll, or turn
 **Pages** like in Books — two side by side on a wide window, turned with the arrow keys, a swipe or
 a click in the margin, and turned for you as the voice reads. Select a few sentences and *Tune
-This Passage* takes them straight to Tune.
+This Passage* takes them straight to Tune. One player stays under every page, with chapter and
+15-second buttons, speed and a position bar; the Mac's media keys and Control Centre work it too.
 
 <p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the contents with rendered chapters marked, the chapter text with the sentence and word being read highlighted, and the chapter's player"></p>
 

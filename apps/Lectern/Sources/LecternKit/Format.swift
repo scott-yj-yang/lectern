@@ -28,6 +28,11 @@ public enum Format {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
+    /// Playback speed: 1.25 → "1.25×", 1 → "1×".
+    public static func speed(_ rate: Float) -> String {
+        String(format: "%.2f", rate).replacingOccurrences(of: #"\.?0+$"#, with: "", options: .regularExpression) + "×"
+    }
+
     /// Table cells: 4233 → "1 h 11 m", 844 → "14 m".
     public static func compact(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 30 else { return "< 1 m" }

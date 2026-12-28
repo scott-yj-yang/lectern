@@ -86,8 +86,9 @@ struct LiveReadingTests {
     // MARK: What to ask for
 
     static func session(at piece: Int = 1) -> LiveSession {
-        LiveSession(bookID: "b_ab12cd34", sectionID: "s09", documentID: "b_ab12cd34/s09/live",
-                    plan: LivePlan(segments: segments), current: piece, startSentence: 2)
+        var document = ReaderDocument(bookID: "b_ab12cd34", text: SectionText(id: "s09", title: "", paragraphs: []), title: "")
+        document.segments = segments
+        return LiveSession(document: document, current: piece, startSentence: 2)
     }
 
     @Test func twoPiecesAreOnTheirWayAtATime() {

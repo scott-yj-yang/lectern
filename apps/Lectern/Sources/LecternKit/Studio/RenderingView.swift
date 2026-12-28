@@ -363,9 +363,7 @@ private struct RenderChapterList: View {
             switch c.status {
             case .done:
                 Button {
-                    if state.player.item == item { state.player.togglePlay() } else if let id = job.bookId {
-                        Task { await state.playChapter(bookID: id, chapter: c) }
-                    }
+                    if let id = job.bookId { Task { await state.toggleChapter(bookID: id, sectionID: c.sectionId, title: c.title) } }
                 } label: {
                     HStack(spacing: 4) {
                         Text(c.durationS.map(Format.clock) ?? "")

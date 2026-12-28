@@ -27,18 +27,37 @@ public final class AudioPlayer {
         }
     }
 
+    /// The speeds offered, one list for every kind of audio.
+    public nonisolated static let rates: [Float] = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+
+    /// The next speed offered, slower (-1) or faster (+1); nil at the end of the list.
+    func rate(steps: Int) -> Float? {
+        steps < 0 ? Self.rates.last { $0 < rate } : Self.rates.first { $0 > rate }
+    }
+
     public private(set) var item: Item?
     /// Where the loaded take or chapter plays from (nil for live pieces, previews and when stopped).
     public private(set) var source: AudioSource?
     public private(set) var title = ""
     public private(set) var isPlaying = false
-    public private(set) var currentTime: Double = 0
-    public private(set) var duration: Double = 0
+    public private(set) var currentTime: Double = 0 { didSet { noticeEnd() } }
+    public private(set) var duration: Double = 0 { didSet { noticeEnd() } }
+    /// In the last 20 s of a file or stream. It changes only when the answer does, so a view can ask without being drawn
+    /// again with the position.
+    public private(set) var isNearEnd = false
+    /// Counts the times the audio went somewhere else than on: loaded, moved to, let go after a drag, or going on after a
+    /// wait for the stream. For whoever shows the time without watching the clock (Control Centre).
+    private(set) var jumps = 0
     /// Peak envelope for the scrubber (takes only; empty for long chapters).
     public private(set) var waveform: [Float] = []
     public var rate: Float = 1 {
-        didSet { if isPlaying { player.rate = rate } }
+        didSet {
+            if isPlaying { player.rate = rate }
+            if rate != oldValue { onRateChange?(rate) }
+        }
     }
+    /// The speed was changed (it is remembered).
+    @ObservationIgnored public var onRateChange: (@MainActor (Float) -> Void)?
 
     /// Called when an item plays to its end (the Read page goes on to the next chapter).
     @ObservationIgnored public var onFinish: (@MainActor (Item) -> Void)?
@@ -59,9 +78,16 @@ public final class AudioPlayer {
     /// Watches the loaded take or chapter for a failure (until `stop()` or the next load).
     @ObservationIgnored private var failureWatch: (item: ObjectIdentifier, status: NSKeyValueObservation, failed: any NSObjectProtocol)?
     @ObservationIgnored private var timeObserver: Any?
+    /// Watches for AVPlayer waiting for its audio, and going on.
+    @ObservationIgnored private var waitWatch: NSKeyValueObservation?
+    @ObservationIgnored private var isWaiting = false
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     /// Live: the queued pieces in order (the first is playing), with their observers.
     @ObservationIgnored private var queued: [(index: Int, item: AVPlayerItem, observers: [any NSObjectProtocol], status: NSKeyValueObservation)] = []
+    /// The scrubber's thumb is held (`hold`): the end of the audio waits for its release.
+    @ObservationIgnored private var isHeld = false
+    /// The audio came to its end under the held thumb.
+    @ObservationIgnored private(set) var ranOut = false
     /// Previews: the live piece shown.
     @ObservationIgnored private var previewPiece: Int?
 
@@ -69,6 +95,10 @@ public final class AudioPlayer {
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
                                                       queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.tick(time.seconds) }
+        }
+        waitWatch = player.observe(\.timeControlStatus) { [weak self] player, _ in
+            let status = player.timeControlStatus
+            Task { @MainActor in self?.noticeWait(status) }
         }
     }
 
@@ -149,8 +179,10 @@ public final class AudioPlayer {
         clearPieces()
         isPreview = false
         seekTarget = nil
+        letGo()
         let playerItem = AVPlayerItem(asset: asset)
         player.removeAllItems()
+        player.actionAtItemEnd = .pause   // the queue would drop it at its end: nothing left to play again or move in
         streamLoader = loader
         self.source = source
         watchFailure(of: playerItem)
@@ -160,6 +192,7 @@ public final class AudioPlayer {
         self.currentTime = startAt
         self.duration = 0
         self.waveform = []
+        jumps += 1
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
                                                              object: playerItem, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.didEnd() }
@@ -178,12 +211,13 @@ public final class AudioPlayer {
             return
         }
         guard player.currentItem != nil else { return }
-        if duration > 0, currentTime >= duration - 0.05 { seek(to: 0) }
+        if isAtEnd(currentTime) { seek(to: 0) }
         player.playImmediately(atRate: rate)
         isPlaying = true
     }
 
     public func pause() {
+        ranOut = false
         player.pause()
         isPlaying = false
     }
@@ -193,6 +227,7 @@ public final class AudioPlayer {
     public func seek(to seconds: Double) {
         let t = max(0, duration > 0 ? min(seconds, duration) : seconds)
         currentTime = t
+        if !isHeld { jumps += 1 }
         guard player.currentItem != nil, !isPreview else { return }
         seekTarget = t
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
@@ -206,10 +241,57 @@ public final class AudioPlayer {
         }
     }
 
+    // MARK: The scrubber's thumb
+
+    /// The thumb is held. Until its release the end of the audio, dragged to or played to, isn't over: the next chapter
+    /// would start under the pointer.
+    public func hold() { isHeld = true }
+
+    /// The audio follows the held thumb.
+    public func drag(to seconds: Double) {
+        hold()
+        seek(to: seconds)
+        if ranOut, !isAtEnd(currentTime) { playOn() }
+    }
+
+    /// The thumb is let go: the audio goes on from there, and at the very end it is over, as when it plays out. nil: the
+    /// drag was cancelled, and the audio stays where it is.
+    public func release(at seconds: Double?) {
+        guard isHeld else { return }
+        isHeld = false
+        if let seconds { seek(to: seconds) } else { jumps += 1 }
+        guard ranOut else { return }   // still sounding: at the very end AVPlayer says so
+        if isAtEnd(currentTime) {
+            ranOut = false
+            didEnd()
+        } else {
+            playOn()
+        }
+    }
+
+    /// The audio had run out under the thumb, which moved back: it sounds again.
+    private func playOn() {
+        ranOut = false
+        player.playImmediately(atRate: rate)
+        isPlaying = true
+    }
+
+    private func letGo() { (isHeld, ranOut) = (false, false) }
+
+    private func isAtEnd(_ seconds: Double) -> Bool { duration > 0 && seconds >= duration - 0.05 }
+
+    nonisolated static func isNearEnd(time: Double, duration: Double) -> Bool { duration > 0 && duration - time < 20 }
+
+    private func noticeEnd() {
+        let near = Self.isNearEnd(time: currentTime, duration: duration)
+        if near != isNearEnd { isNearEnd = near }
+    }
+
     public func stop() {
         pause()
         isPreview = false
         seekTarget = nil
+        letGo()
         clearPieces()
         player.removeAllItems()
         dropSource()
@@ -223,7 +305,13 @@ public final class AudioPlayer {
     private func tick(_ seconds: Double) {
         guard seconds.isFinite, player.currentItem != nil else { return }
         if seekTarget == nil { currentTime = seconds }  // mid-seek the clock still reads the old time
-        isPlaying = player.rate != 0
+        isPlaying = player.rate != 0 || ranOut   // run out under the thumb it goes on when the thumb moves back
+    }
+
+    /// The clock stood still while the audio waited, so whoever counted on is ahead of it.
+    private func noticeWait(_ status: AVPlayer.TimeControlStatus) {
+        if isWaiting, status == .playing, !isHeld { jumps += 1 }   // under the thumb, its release counts
+        isWaiting = status == .waitingToPlayAtSpecifiedRate
     }
 
     // MARK: Live pieces
@@ -237,6 +325,8 @@ public final class AudioPlayer {
         dropSource()
         isPreview = false
         seekTarget = nil
+        letGo()
+        player.actionAtItemEnd = .advance   // from piece to piece
         previewPiece = nil
         self.item = item
         self.title = title
@@ -286,6 +376,11 @@ public final class AudioPlayer {
         if isPreview { return previewPiece.map { ($0, currentTime) } }
         guard let first = queued.first, player.currentItem === first.item else { return nil }
         return (first.index, playbackTime())
+    }
+
+    /// Tests: the playing live piece comes to its end, without waiting for AVFoundation to say so.
+    func endPlayingPiece() {
+        if let first = queued.first { pieceEnded(ObjectIdentifier(first.item)) }
     }
 
     private func pieceEnded(_ id: ObjectIdentifier) {
@@ -364,8 +459,12 @@ public final class AudioPlayer {
     }
 
     private func didEnd() {
-        isPlaying = false
         currentTime = duration
+        if isHeld {
+            ranOut = true
+            return
+        }
+        isPlaying = false
         if let item { onFinish?(item) }
     }
 }

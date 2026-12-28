@@ -35,7 +35,8 @@ import Testing
         s.voices = [Voice(id: "studio-voice", name: "Studio", model: "drama3")]
         s.palette = try decodeFixture(Palette.self, "palette")
         s.passages["b_1"] = Passage(sectionId: "s05", start: 0, end: 1, title: "Snow", words: 10)
-        s.live = LiveSession(bookID: "b_1", sectionID: "s05", documentID: "d", plan: LivePlan(segments: []), current: 0)
+        let text = SectionText(id: "s05", title: "", paragraphs: [])
+        s.live = LiveSession(document: ReaderDocument(bookID: "b_1", text: text, title: ""), current: 0)
         s.alignJobs["j_align"] = "b_1/s05"; s.alignAsked = ["b_1/s05"]
         s.covers["b_1"] = NSImage(size: NSSize(width: 1, height: 1))
         s.sectionTexts["b_1/s05"] = try decodeFixture(SectionText.self, "section")

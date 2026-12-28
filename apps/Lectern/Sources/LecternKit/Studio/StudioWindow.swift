@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The "Audiobook Studio" window: sidebar (Home, then the library); Home, or a book's
-/// Chapters | Read | Tune | Render. It opens on Home.
+/// Chapters | Read | Tune | Render; under every page, the player (`PlaybackBar`). It opens on Home.
 public struct StudioWindow: View {
     @Environment(AppState.self) private var state
     private let opensOnHome: Bool
@@ -19,28 +19,30 @@ public struct StudioWindow: View {
             LibrarySidebar(importAction: importWithPanel)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 300)
         } detail: {
-            detail
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if let alert = state.alert {
-                        AlertBanner(text: alert) { state.alert = nil }
-                            .padding(.horizontal, 16).padding(.top, 8)
+            // Stacked, not a bottom safe-area inset: Tune's inspector doesn't pass one on, so the bar would cover the
+            // text's last lines and the Generate button.
+            VStack(spacing: 0) {
+                detail
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if let alert = state.alert {
+                            AlertBanner(text: alert) { state.alert = nil }
+                                .padding(.horizontal, 16).padding(.top, 8)
+                        }
                     }
-                }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                PlaybackBar()
+            }
         }
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if showsBook {
-                    Picker("Step", selection: $state.tab) {
-                        ForEach(StudioTab.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    .help("Chapters ⌘1 · Read ⌘2 · Tune ⌘3 · Render ⌘4 · Home ⇧⌘H")
+                    ChoiceBar("Step", selection: $state.tab, items: StudioTab.choices, size: .compact)
+                        .help("Chapters ⌘1 · Read ⌘2 · Tune ⌘3 · Render ⌘4 · Home ⇧⌘H")
                 }
             }
+            .sharedBackgroundVisibility(.hidden)  // the bar has its own track; no glass capsule around it
             ToolbarItemGroup(placement: .primaryAction) {
                 if showsBook, state.libraryInfo != nil, let id = state.selectedBookID {
                     // The book's reading status and tags.
@@ -54,6 +56,7 @@ public struct StudioWindow: View {
             }
         }
         .frame(minWidth: 1000, minHeight: 600)
+        .background { SpacePlays() }
         .sheet(item: $state.tagSheet) { sheet in
             switch sheet {
             case .new(let keys): NewTagSheet(keys: keys).environment(state)
@@ -79,9 +82,10 @@ public struct StudioWindow: View {
         }
         .onAppear {
             AppActivation.bringToFront()
-            if opensOnHome { state.openLandingPage() }
+            if opensOnHome { state.studioOpened() }
         }
         .onDisappear {
+            state.studioClosed()
             Task {
                 try? await Task.sleep(for: .milliseconds(300))
                 AppActivation.returnToMenuBarIfNoWindows()
@@ -171,6 +175,22 @@ public struct StudioWindow: View {
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
         Task { for url in urls { await state.importBook(at: url) } }
+    }
+}
+
+extension StudioTab {
+    /// The toolbar's segments.
+    static var choices: [ChoiceItem<StudioTab>] {
+        allCases.map { ChoiceItem(value: $0, title: $0.rawValue, symbol: $0.symbol) }
+    }
+
+    private var symbol: String {
+        switch self {
+        case .chapters: "list.bullet"
+        case .read: "book"
+        case .tune: "slider.horizontal.3"
+        case .render: "waveform"
+        }
     }
 }
 
