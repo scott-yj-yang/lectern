@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from lectern.studio.align import TIMING_REV
 from lectern.studio.assemble import flac_samples, probe_duration, read_flac
 from lectern.studio.pipelines import assemble_units, unit_spans
 
@@ -256,6 +257,7 @@ def test_renders_time_words_when_align_renders_is_on(studio):
         assert sentences[0]["t0"] == words[0]["t0"] and sentences[-1]["t1"] == words[-1]["t1"]
     p1 = r["segments"][1]["sentences"]
     assert p1[0]["t1"] <= p1[1]["t0"]
+    assert all(m["timing_rev"] == TIMING_REV for m in _metas(services, job).values())
 
 
 # ---- POST align: word timings for a rendered chapter -------------------------------------------
@@ -380,3 +382,101 @@ def test_a_render_paused_for_an_align_job_says_so(studio):
     services.manager = idle                         # the chapter picker says the same
     assert services._render_state(render, {}, 1)["message"] == "Paused while a chapter is timed for the reader"
     services.manager = manager
+
+
+# ---- Chinese, and timings the old word mapper left empty ---------------------------------------
+
+ZH = "月亮升起来。他说：“你好！”"
+
+
+def _render_with(studio, first_paragraph, language="en"):
+    """Chapter 1 rendered without timings, its first paragraph replaced."""
+    services, manager, tmp_path = studio
+    services.aligner = None
+    book = book_with(tmp_path, services.store)
+    book.language = language
+    book.sections[0].paragraphs[0].text = first_paragraph
+    services.store.save_book(book)
+    job = wait_done(manager, services.start_render(book.id, STYLE, ["s01"], None).id, 60)
+    assert job.status == "done", job.message
+    return book, job
+
+
+def _align(studio, book):
+    services, manager, _ = studio
+    job = wait_done(manager, services.align_chapter(book.id, "s01").id)
+    assert job.status == "done", job.message
+
+
+def _rewrite_metas(services, job, change):
+    for path in (services.store.root / "jobs" / job.id / "units" / "s01").glob("*.json"):
+        meta = json.loads(path.read_text())
+        change(meta)
+        path.write_text(json.dumps(meta, ensure_ascii=False))
+
+
+class SilentAligner(FakeAligner):
+    """Aligns, and finds nothing."""
+
+    def align(self, audio, sr, text, language=None):
+        self.calls.append(text)
+        return []
+
+
+def test_a_chinese_chapter_is_timed_by_character(studio):
+    services = studio[0]
+    book, _job = _render_with(studio, ZH, "zh")
+    services.aligner = FakeAligner()
+    _align(studio, book)
+    r = services.reading(book.id, "s01")
+    assert r["timing"] == "words"
+    seg = r["segments"][1]
+    assert seg["text"] == ZH
+    words = seg["words"]
+    assert [ZH[w["start"]:w["end"]] for w in words] == list("月亮升起来他说你好")
+    assert all(seg["start_s"] <= w["t0"] <= w["t1"] <= seg["end_s"] + 1e-6 for w in words)
+    assert all(a["t0"] < b["t0"] for a, b in zip(words, words[1:]))
+    first, second = seg["sentences"]
+    assert seg["start_s"] <= first["t0"] < first["t1"] <= second["t0"] < second["t1"] <= seg["end_s"] + 1e-6
+
+
+def test_a_chapter_the_old_mapper_left_empty_is_timed_again_once(studio):
+    services = studio[0]
+    book, job = _render_with(studio, ZH, "zh")
+    services.aligner = FakeAligner()
+
+    def old_mapper(meta):
+        meta["word_times"] = []
+        meta.pop("timing_rev", None)
+
+    _rewrite_metas(services, job, old_mapper)
+    assert services.reading(book.id, "s01")["timing"] == "paragraphs"
+    _align(studio, book)
+    assert len(services.aligner.calls) == 3
+    assert all(m["word_times"] and m["timing_rev"] == TIMING_REV for m in _metas(services, job).values())
+    assert services.reading(book.id, "s01")["timing"] == "words"
+    _align(studio, book)
+    assert len(services.aligner.calls) == 3
+
+
+def test_a_sparse_result_is_not_retried_forever(studio):
+    services = studio[0]
+    book, job = _render_with(studio, ZH, "zh")
+    services.aligner = SilentAligner()
+    _align(studio, book)
+    assert len(services.aligner.calls) == 3
+    assert all(m["word_times"] == [] and m["timing_rev"] == TIMING_REV for m in _metas(services, job).values())
+    assert services.reading(book.id, "s01")["timing"] == "words"
+    _align(studio, book)
+    assert len(services.aligner.calls) == 3
+
+
+def test_a_unit_without_letters_never_blocks_word_timing(studio):
+    services = studio[0]
+    book, job = _render_with(studio, "* * *")
+    services.aligner = FakeAligner()
+    _align(studio, book)
+    metas = _metas(services, job)
+    assert [m["word_times"] for m in metas.values() if m["paragraph_id"] == "s01.p001"] == [None]
+    assert "* * *" not in services.aligner.calls
+    assert services.reading(book.id, "s01")["timing"] == "words"

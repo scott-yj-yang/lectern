@@ -30,7 +30,7 @@ from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
 from ..text_units import HAN, reading_units
-from .align import sentence_times
+from .align import TIMING_REV, needs_timing, sentence_times
 from .assemble import (audio_encoding, concat, encode_m4a, build_m4b, flac_samples, package_chapter_file, probe_tags,
                        read_flac, silence, write_flac)
 from .checks import compare, speech_failed, word_error_rate
@@ -448,8 +448,9 @@ class StudioServices:
         shutil.rmtree(self.store.path(f"takes/{take_id}"), ignore_errors=True)
 
     def align_take(self, take_id: str) -> dict:
-        """Word timings for a finished take's units that have none (takes made before word
-        timing existed, or whose alignment failed); then rebuild its segments."""
+        """Word timings for a finished take's units that need them (takes made before word
+        timing existed, or whose alignment failed or was left empty); then rebuild its segments.
+        A unit the aligner fails on stays untimed."""
         take = self.take(take_id)
         if take.get("status") != "done":
             raise ValueError("This take isn't finished yet.")
@@ -470,14 +471,21 @@ class StudioServices:
             for u in units:
                 rel = units_dir.relative_to(self.store.root) / f"{u.file_stem}.json"
                 meta = self.store.read_json(rel) or {}
-                if meta.get("word_times") is None and u.plain_text.strip():
+                if needs_timing(u.plain_text, meta):
                     audio, sr = read_flac(units_dir / f"{u.file_stem}.flac")
-                    words = self.runtime.submit(
-                        f"studio:align:{u.key}",
-                        lambda audio=audio, sr=sr, text=u.plain_text: self.aligner.align(audio, sr, text, book.language),
-                        lane="batch", priority=2).future.result()
-                    meta["word_times"] = [[w["start"], w["end"], w["t0"], w["t1"]] for w in words]
-                    self.store.write_json(rel, meta)
+                    try:
+                        words = self.runtime.submit(
+                            f"studio:align:{u.key}",
+                            lambda audio=audio, sr=sr, text=u.plain_text: self.aligner.align(audio, sr, text, book.language),
+                            lane="batch", priority=2).future.result()
+                    except _RUNTIME_CONTROL:
+                        raise
+                    except Exception as exc:  # noqa: BLE001 - the take stands with this paragraph untimed
+                        log.warning("take %s: unit %s not timed (%s)", take_id, u.key, type(exc).__name__)
+                    else:
+                        meta.update(word_times=[[w["start"], w["end"], w["t0"], w["t1"]] for w in words],
+                                    timing_rev=TIMING_REV)
+                        self.store.write_json(rel, meta)
                 metas.append(meta)
         finally:
             self.runtime.submit("studio:align-unload", self.aligner.unload, lane="batch", priority=2)
@@ -971,6 +979,7 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
             "sentence_pause_s": sentence_pause_s,
             "chunk_starts": [round(max(0.0, t - lead_s), 3) for t in (getattr(result, "chunk_starts", None) or [0.0])],
             "word_times": word_times,
+            **({} if word_times is None else {"timing_rev": TIMING_REV}),
             # What Drama 3 was given and what Whisper heard: for reviewing a flagged paragraph and
             # as training data (private, like the book text it comes from).
             "tts_text": text, "heard": heard}
@@ -1090,7 +1099,7 @@ def reading_segments(section: Section, units: list[Unit], spans: list[tuple[floa
                      cues: dict[str, list[Cue]]) -> tuple[list[dict], str]:
     """A rendered chapter's segments (a take's segment shape; the title unit, when there is one,
     is the segment `sNN.title` of kind "heading" whose text is the spoken title) and its timing:
-    "words" when every text unit has been aligned, else "paragraphs". A sentence without timed
+    "words" when no text unit needs timing (`align.needs_timing`), else "paragraphs". A sentence without timed
     words gets its paragraph's span: estimating inside a paragraph from character counts can be
     seconds off, and the reader should then play from the paragraph's start."""
     paras = list(section.paragraphs)
@@ -1101,7 +1110,7 @@ def reading_segments(section: Section, units: list[Unit], spans: list[tuple[floa
         for s in seg["sentences"]:
             if not any(s["start"] <= w["start"] < s["end"] for w in seg["words"]):
                 s["t0"], s["t1"] = seg["start_s"], seg["end_s"]
-    aligned = all((m or {}).get("word_times") is not None for u, m in zip(units, metas) if u.kind == "text")
+    aligned = not any(needs_timing(u.plain_text, m) for u, m in zip(units, metas) if u.kind == "text")
     return segments, "words" if aligned else "paragraphs"
 
 
@@ -1585,10 +1594,10 @@ class AlignPipeline:
     """Word timings for a rendered chapter, so the reader can follow the narration word by word
     and play from any sentence. Runs the aligner (batch lane) over the chapter's stored units of
     the render the job was asked for, unit by unit (steps `align:{sid}:{unit key}`), and writes
-    `word_times` into each unit's meta (atomic, 0600). A unit that already has them is skipped,
-    so a resumed or repeated job only does what is left. A unit the aligner fails on stays
-    untimed and the job still finishes (the next request retries it); the aligner is unloaded
-    at the end (`align:{sid}:unload`)."""
+    `word_times` and `timing_rev` into each unit's meta (atomic, 0600). A unit that doesn't need
+    timing (`align.needs_timing`) is skipped, so a resumed or repeated job only does what is left.
+    A unit the aligner fails on stays untimed and the job still finishes (the next request retries
+    it); the aligner is unloaded at the end (`align:{sid}:unload`)."""
 
     def __init__(self, services: StudioServices):
         self.s = services
@@ -1618,7 +1627,7 @@ class AlignPipeline:
                 meta = store.read_json(meta_rel)
                 if meta is None:
                     raise ValueError(f"The narrated unit {unit.key} is missing; render the chapter again.")
-                if meta.get("word_times") is not None:
+                if not needs_timing(unit.plain_text, meta):
                     return
                 c.set_current(f"Timing words for the reader · {i + 1} of {len(units)}")
                 audio, sr = read_flac(units_dir / f"{unit.file_stem}.flac")
@@ -1633,7 +1642,8 @@ class AlignPipeline:
                     c.job.stats["align_failed"] = int(c.job.stats.get("align_failed", 0)) + 1
                     return
                 meta = store.read_json(meta_rel) or meta
-                meta["word_times"] = [[w["start"], w["end"], w["t0"], w["t1"]] for w in words]
+                meta.update(word_times=[[w["start"], w["end"], w["t0"], w["t1"]] for w in words],
+                            timing_rev=TIMING_REV)
                 store.write_json(meta_rel, meta)
             yield Step("align", f"align:{section.id}:{unit.key}", align, "tts")
 
