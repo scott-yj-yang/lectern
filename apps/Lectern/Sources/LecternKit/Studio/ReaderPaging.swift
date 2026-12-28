@@ -3,8 +3,8 @@ import Foundation
 
 // Pages (live-reading round): the Read page's Text view laid out in pages the size of the window,
 // like Apple Books: one page, or two side by side when the window is wide enough; turned with the
-// arrow keys, a swipe or a click in the margins; turned for you when the sentence being read moves
-// off the spread. Everything here is pure so it can be tested; `ReaderPagesView` draws it.
+// arrow keys, a swipe or a click in the margins; turned for you when what is read moves off the
+// spread. Everything here is pure so it can be tested; `ReaderPagesView` draws it.
 
 /// How the Read page's Text view lays out a chapter: one long column, or pages.
 public enum ReaderLayout: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -21,7 +21,7 @@ extension ReaderPlace {
 }
 
 /// Where the pages of a spread go in the view: margins, the gutter between two pages, and each
-/// page's text rect. Two pages when each can be at least `minPageWidth` wide.
+/// page's text rect. Two pages, unless the reader wants one, when each can be at least `minPageWidth` wide.
 public struct PageGeometry: Equatable, Sendable {
     public static let outerMargin: CGFloat = 56
     public static let gutter: CGFloat = 72
@@ -40,11 +40,11 @@ public struct PageGeometry: Equatable, Sendable {
     public var pageSize: CGSize { pageRects.first?.size ?? .zero }
 
     /// `measure`: how wide a page gets at most.
-    public init(viewport: CGSize, textSize: Double, measure: CGFloat = ReaderWidth.normal.points) {
+    public init(viewport: CGSize, textSize: Double, measure: CGFloat = ReaderWidth.normal.points, columns wanted: ReaderColumns = .two) {
         self.viewport = viewport
         let available = max(120, viewport.width - 2 * Self.outerMargin)
         let half = (available - Self.gutter) / 2
-        columns = half >= Self.minPageWidth(textSize: textSize) ? 2 : 1
+        columns = wanted == .two && half >= Self.minPageWidth(textSize: textSize) ? 2 : 1
         let width = min(measure, columns == 2 ? half : available)
         let height = max(80, viewport.height - Self.top - Self.bottom)
         let spread = CGFloat(columns) * width + CGFloat(columns - 1) * Self.gutter
@@ -116,11 +116,19 @@ public struct PageTurner: Equatable, Sendable {
 
 /// Turning the page for the voice.
 public enum PageFollow {
-    /// The page to show so the sentence being read is in view (nil: it is, or you turned pages
-    /// yourself and the page stays until *Back to Playing*).
-    public static func page(toShow sentencePage: Int?, turner: PageTurner, following: Bool) -> Int? {
-        guard following, let sentencePage, !turner.shows(page: sentencePage) else { return nil }
-        return sentencePage
+    /// The page to show so what is read is in view (nil: it is, or you turned pages yourself and
+    /// the page stays until *Back to Playing*).
+    public static func page(toShow spokenPage: Int?, turner: PageTurner, following: Bool) -> Int? {
+        guard following, let spokenPage, !turner.shows(page: spokenPage) else { return nil }
+        return spokenPage
+    }
+
+    /// The character of the paged text whose page shows: the spoken word's first, so a sentence that goes on over the page
+    /// turns it at the word; the sentence's (or the paragraph's) where words aren't timed.
+    public static func character(of cursor: PlaybackCursor, in map: PagedTextMap) -> Int? {
+        if let w = cursor.highlight.word, let word = map.wordRange(segment: cursor.segment, word: w) { return word.location }
+        if let s = cursor.highlight.sentence, let sentence = map.sentenceRange(segment: cursor.segment, sentence: s) { return sentence.location }
+        return map.paragraphRange(segment: cursor.segment)?.location
     }
 }
 
@@ -240,6 +248,19 @@ public struct PagedTextMap: Equatable, Sendable {
         case .title: return titleIndex
         case .label: return parts.contains { $0.part == .title } ? nil : titleIndex
         }
+    }
+
+    /// The place a character of `text` is at. A heading that isn't read counts as the start of what comes under it.
+    func spot(at location: Int) -> ReaderSpot? {
+        guard let i = segment(at: location) ?? segments.indices.first, let line = paragraphRange(segment: i) else { return nil }
+        let above = i == titleIndex ? 0 : Double(location - line.location) / Double(max(1, line.length))
+        return ReaderSpot(paragraphID: segments[i].paragraphId, fraction: above)
+    }
+
+    /// The character at a place; nil: its paragraph isn't in this text.
+    func character(at spot: ReaderSpot) -> Int? {
+        guard let i = segments.firstIndex(where: { $0.paragraphId == spot.paragraphID }), let line = paragraphRange(segment: i) else { return nil }
+        return line.location + min(Int((spot.fraction * Double(line.length)).rounded()), max(0, line.length - 1))
     }
 
     /// The sentence a character of `text` belongs to (a click).

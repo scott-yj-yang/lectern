@@ -35,6 +35,7 @@ struct ReaderScrollTests {
         try await keeps(3, 0.5, [{ $0.textSize = 13 }])
 
         // Above the first paragraph there is no line to keep: the heading stays where it is.
+        #expect(try await page.opens { true })   // done with the look before
         try await page.scroll(to: 60)
         page.change { $0.textSize = 24 }
         #expect(try await page.settles { try page.offset() == 60 })
@@ -60,21 +61,61 @@ struct ReaderScrollTests {
 
 /// Chapter 3 of the demo's book in a window as small as it gets.
 @MainActor
-private final class ScrollPage {
+final class ScrollPage {
     struct Word: Equatable { var segment: Int; var word: Int }
 
-    private let state = PreviewData.appState(tab: .read)
+    let state = PreviewData.appState(tab: .read)
+    let document: ReaderDocument
+    let tree: AccessibilityTree
     private let bookID = PreviewData.bookID
-    private let tree: AccessibilityTree
-    private let segments: [TakeSegment]
+    private var segments: [TakeSegment] { document.segments }
 
-    init() async throws {
+    /// `still`: with Reduce Motion, as a window nobody sees doesn't animate. `before`: what happens before the page opens.
+    init(still: Bool = false, before: (ScrollPage.Start) async -> Void = { _ in }) async throws {
         state.readerShowsContents = false
         state.changeReaderPlace(bookID: bookID) { $0.theme = .white; $0.textSize = 17 }
         await state.loadReader(bookID: bookID, sectionID: "s05")
-        segments = try #require(state.readerDocument(bookID: bookID, sectionID: "s05")).segments
-        tree = AccessibilityTree(ReaderView(book: PreviewData.book).environment(state).frame(height: 520), width: 760, height: 520)
+        document = try #require(state.readerDocument(bookID: bookID, sectionID: "s05"))
+        await before(Start(state: state, document: document))
+        let page = ReaderView(book: PreviewData.book).environment(state).frame(height: 520)
+        tree = still ? AccessibilityTree(page.environment(\._accessibilityReduceMotion, true), width: 760, height: 520)
+                     : AccessibilityTree(page, width: 760, height: 520)
     }
+
+    @MainActor struct Start {
+        let state: AppState
+        let document: ReaderDocument
+
+        /// The voice is at a word. Paused: while it plays the page is drawn 30 times a second, for as long as the test waits.
+        func reads(_ word: Word) async {
+            await state.playReader(document, at: document.segments[word.segment].words[word.word].t0 + 0.01, autoplay: false)
+        }
+    }
+
+    /// The voice comes to a word, wherever the page is.
+    func voice(at word: Word) { state.player.seek(to: segments[word.segment].words[word.word].t0 + 0.01) }
+
+    /// Where a word's line is, from the window's top down; nil: its paragraph isn't built.
+    func line(of word: Word) throws -> CGRect? {
+        guard let frame = try frame(word.segment) else { return nil }
+        let map = try map(word.segment, frame)
+        let line = try #require(map.boxes.first { $0.word == word.word }).line
+        return map.boxes.filter { $0.line == line }.reduce(CGRect.null) { $0.union($1.rect) }.offsetBy(dx: 0, dy: frame.minY)
+    }
+
+    /// The last word on the last line of a paragraph that is all in the window.
+    func lastWord(in segment: Int) throws -> Word {
+        let frame = try #require(try frame(segment)), height = try height()
+        let shown = try map(segment, frame).boxes.filter { $0.rect.maxY + frame.minY <= height }
+        return Word(segment: segment, word: try #require(shown.compactMap(\.word).max()))
+    }
+
+    func shows(_ word: Word) throws -> Bool {
+        guard let line = try line(of: word) else { return false }
+        return try line.minY >= 0 && line.maxY <= height()
+    }
+
+    func height() throws -> CGFloat { try column().contentView.bounds.height }
 
     func change(_ look: (inout ReaderPlace) -> Void) { state.changeReaderPlace(bookID: bookID, look) }
 
@@ -83,6 +124,16 @@ private final class ScrollPage {
         _ = tree.count
         try await Task.sleep(for: .milliseconds(400))
         return try await polls(condition)
+    }
+
+    /// Whether this is so once the page has opened. Until then it goes to its place by itself, eight times at most: this
+    /// waits as often, and longer each time.
+    func opens(_ condition: () throws -> Bool) async throws -> Bool {
+        for _ in 0..<10 {
+            _ = tree.views   // lays the page out
+            try await Task.sleep(for: .milliseconds(150))
+        }
+        return try await settles(condition)
     }
 
     /// Scrolls until this much of a paragraph is above the window, and the page has seen it: it only looks where you are
@@ -146,19 +197,24 @@ private final class ScrollPage {
         return CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
     }
 
+    /// The paragraphs laid out for `map`: a long one takes a while.
+    private var maps: [(segment: Int, width: CGFloat, look: ReaderLook, map: TextHitMap)] = []
+
     /// Where a paragraph's words are: the same text laid out once more, as wide.
     private func map(_ segment: Int, _ frame: CGRect) throws -> TextHitMap {
         let look = ReaderLook(state.readerPlace(bookID: bookID), appScheme: .light), recorder = TextHitRecorder()
+        if let known = maps.first(where: { $0.segment == segment && $0.width == frame.width && $0.look == look }) { return known.map }
         let text = CueText(attributed: CueLayout.attributed(segment: segments[segment], index: segment, mode: .plain, highlighted: false,
                                                             fonts: look.fonts), spacing: look.lineSpacing)
             .textRenderer(CueTextRenderer(palette: look.palette, recorder: recorder))
             .frame(width: frame.width - ReaderLook.gutter)
         let height = try #require(ImageRenderer(content: text).nsImage).size.height
         #expect(abs(height - frame.height) < 1, "not the lines the page has")
+        maps.append((segment, frame.width, look, recorder.map))
         return recorder.map
     }
 
-    private func column() throws -> NSScrollView {
+    func column() throws -> NSScrollView {
         try #require(tree.views.compactMap { $0 as? NSScrollView }.first { ($0.documentView?.frame.height ?? 0) > $0.frame.height })
     }
 

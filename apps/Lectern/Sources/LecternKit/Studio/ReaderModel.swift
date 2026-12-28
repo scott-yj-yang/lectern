@@ -36,31 +36,38 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
     /// The voice chapters that aren't rendered are read live with (nil: the book's own, which the
     /// service picks: its last render or take, else the Studio default).
     public var liveVoice: String?
-    /// Scroll or Pages (the Text view; the Original view scrolls).
-    public var layout: ReaderLayout
     /// nil: the usual serif (`ReaderFont.standard`), and the book's own fonts in the Original view.
     public var font: ReaderFont?
     public var chineseFont: ChineseFont
     public var spacing: ReaderSpacing
     public var width: ReaderWidth
+    /// Scrolling or pages (the Text view; the Original view scrolls).
+    public var advance: AdvanceMode
+    public var columns: ReaderColumns
 
     public init(sectionID: String? = nil, view: ReaderViewMode = .text, theme: ReaderTheme? = nil,
-                textSize: Double = ReaderTextSize.standard, liveVoice: String? = nil, layout: ReaderLayout = .scroll,
+                textSize: Double = ReaderTextSize.standard, liveVoice: String? = nil,
                 font: ReaderFont? = nil,
                 chineseFont: ChineseFont = .automatic,
                 spacing: ReaderSpacing = .normal,
-                width: ReaderWidth = .normal) {
+                width: ReaderWidth = .normal,
+                advance: AdvanceMode = .scrollWithVoice,
+                columns: ReaderColumns = .two) {
         self.sectionID = sectionID
         self.view = view
         self.theme = theme
         self.textSize = textSize
         self.liveVoice = liveVoice
-        self.layout = layout
         self.font = font
         self.chineseFont = chineseFont
         self.spacing = spacing
         self.width = width
+        self.advance = advance
+        self.columns = columns
     }
+
+    /// What places stored before the choice of `advance` have.
+    private enum OldKeys: String, CodingKey { case layout }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -69,11 +76,13 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
         theme = (try? c.decodeIfPresent(ReaderTheme.self, forKey: .theme)) ?? nil
         textSize = ReaderTextSize.clamped(((try? c.decodeIfPresent(Double.self, forKey: .textSize)) ?? nil) ?? ReaderTextSize.standard)
         liveVoice = (try? c.decodeIfPresent(String.self, forKey: .liveVoice)) ?? nil
-        layout = ((try? c.decodeIfPresent(ReaderLayout.self, forKey: .layout)) ?? nil) ?? .scroll
         font = (try? c.decodeIfPresent(ReaderFont.self, forKey: .font)) ?? nil
         chineseFont = ((try? c.decodeIfPresent(ChineseFont.self, forKey: .chineseFont)) ?? nil) ?? .automatic
         spacing = ((try? c.decodeIfPresent(ReaderSpacing.self, forKey: .spacing)) ?? nil) ?? .normal
         width = ((try? c.decodeIfPresent(ReaderWidth.self, forKey: .width)) ?? nil) ?? .normal
+        let layout = (try? decoder.container(keyedBy: OldKeys.self).decodeIfPresent(ReaderLayout.self, forKey: .layout)) ?? nil
+        advance = ((try? c.decodeIfPresent(AdvanceMode.self, forKey: .advance)) ?? nil) ?? AdvanceMode(layout ?? .scroll)
+        columns = ((try? c.decodeIfPresent(ReaderColumns.self, forKey: .columns)) ?? nil) ?? .two
     }
 
     /// How the page looks, without the chapter and the voice, which are one book's.
@@ -96,6 +105,8 @@ public final class ReaderMemory {
     /// nil: kept in memory only (previews, `--demo`, tests).
     private let defaults: UserDefaults?
     private var volatile: [String: Any] = [:]
+    /// The last place to the line. Not stored: it changes with every scroll, and a book opens at a paragraph's start.
+    private var spot: (bookID: String, spot: ReaderSpot)?
 
     public init(defaults: UserDefaults?) {
         self.defaults = defaults
@@ -135,6 +146,16 @@ public final class ReaderMemory {
     public func saveParagraph(_ paragraphID: String, bookID: String) {
         guard paragraph(bookID: bookID) != paragraphID else { return }
         set(paragraphID, Self.paragraphPrefix + bookID)
+    }
+
+    /// Where in its paragraph the page is, so Scroll and Pages open where the other one was.
+    public func saveSpot(_ spot: ReaderSpot, bookID: String) { self.spot = (bookID, spot) }
+
+    /// The remembered paragraph when it is in this chapter, and how far into it the page was.
+    public func opening(bookID: String, sectionID: String) -> ReaderSpot? {
+        guard let id = ReaderNavigation.openingParagraph(remembered: paragraph(bookID: bookID), sectionID: sectionID) else { return nil }
+        if let spot, spot.bookID == bookID, spot.spot.paragraphID == id { return spot.spot }
+        return ReaderSpot(paragraphID: id)
     }
 
     /// At a chapter's end, go on into the next one (on unless you turned it off).

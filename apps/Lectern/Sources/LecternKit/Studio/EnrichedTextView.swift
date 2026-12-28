@@ -127,8 +127,7 @@ enum TextFollow {
     /// paragraph that fits is centered when it starts playing.
     static func move(for cursor: PlaybackCursor, in segment: TakeSegment, height: CGFloat, viewport: CGFloat,
                      newParagraph: Bool) -> Move? {
-        let tall = viewport > 0 && height > viewport * 0.8
-        guard tall else { return newParagraph ? Move(anchor: .center, duration: 0.3) : nil }
+        guard isTall(height, viewport: viewport) else { return newParagraph ? Move(anchor: .center, duration: 0.3) : nil }
         let offset: Int
         switch cursor.highlight {
         case .word(let w, _) where segment.words.indices.contains(w): offset = segment.words[w].start
@@ -139,11 +138,13 @@ enum TextFollow {
         return Move(anchor: UnitPoint(x: 0, y: fraction), duration: 0.35)
     }
 
+    static func isTall(_ height: CGFloat, viewport: CGFloat) -> Bool { viewport > 0 && height > viewport * 0.8 }
+
     @MainActor
     static func scroll(to cursor: PlaybackCursor, in segment: TakeSegment, height: CGFloat, viewport: CGFloat,
-                       newParagraph: Bool, proxy: ScrollViewProxy) {
+                       newParagraph: Bool, animated: Bool = true, proxy: ScrollViewProxy) {
         guard let move = move(for: cursor, in: segment, height: height, viewport: viewport, newParagraph: newParagraph) else { return }
-        withAnimation(.easeInOut(duration: move.duration)) { proxy.scrollTo(cursor.segment, anchor: move.anchor) }
+        withAnimation(animated ? .easeInOut(duration: move.duration) : nil) { proxy.scrollTo(cursor.segment, anchor: move.anchor) }
     }
 }
 

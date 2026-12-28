@@ -55,7 +55,7 @@ struct ReaderAppearanceTests {
         let light = try place(#"{"sectionID":"s05","view":"Text","theme":"Light","textSize":17,"layout":"Scroll"}"#)
         #expect(light == ReaderPlace(sectionID: "s05", theme: .white))
         let dark = try place(#"{"sectionID":"s05","view":"Original","theme":"Dark","textSize":20,"liveVoice":"v_1","layout":"Pages"}"#)
-        #expect(dark == ReaderPlace(sectionID: "s05", view: .original, theme: .night, textSize: 20, liveVoice: "v_1", layout: .pages))
+        #expect(dark == ReaderPlace(sectionID: "s05", view: .original, theme: .night, textSize: 20, liveVoice: "v_1", advance: .pagesAtOnce))
         #expect(try place(#"{"theme":"Sepia"}"#).theme == .sepia)
         #expect(try place(#"{"view":"Text","textSize":17}"#).theme == nil)
 
@@ -76,14 +76,14 @@ struct ReaderAppearanceTests {
 
     @Test func aNewBookStartsWithTheLastLook() {
         withTestDefaults { defaults in
-            let place = ReaderPlace(sectionID: "s05", theme: .black, textSize: 20, liveVoice: "v_1", layout: .pages, font: .charter,
-                                    chineseFont: .kaiti, spacing: .loose, width: .wide)
+            let place = ReaderPlace(sectionID: "s05", theme: .black, textSize: 20, liveVoice: "v_1", font: .charter,
+                                    chineseFont: .kaiti, spacing: .loose, width: .wide, advance: .pagesSlide, columns: .one)
             ReaderMemory(defaults: defaults).save(place, bookID: "a")
             let again = ReaderMemory(defaults: defaults)
             #expect(again.place(bookID: "a") == place)
             // Everything but the chapter and the voice, which are that book's.
-            #expect(again.place(bookID: "b") == ReaderPlace(theme: .black, textSize: 20, layout: .pages, font: .charter,
-                                                            chineseFont: .kaiti, spacing: .loose, width: .wide))
+            #expect(again.place(bookID: "b") == ReaderPlace(theme: .black, textSize: 20, font: .charter,
+                                                            chineseFont: .kaiti, spacing: .loose, width: .wide, advance: .pagesSlide, columns: .one))
         }
     }
 

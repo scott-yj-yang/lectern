@@ -150,11 +150,20 @@ final class ChapterTextLayout {
     /// top isn't where you were reading, and isn't remembered.
     var settled: ReaderLook.LayoutKey?
 
+    /// Where the page went to when it opened or its look changed: while it stays there, you are where you were.
+    var rest: CGFloat?
+    /// Told the line on top once the page moved from `rest`.
+    var moved: ((Line) -> Void)?
+
     /// Remembers the line at the top of the window. `look`: the one the text is laid out in.
     func findLine(in look: ReaderLook) {
         guard settled == look.layoutKey,
               let (segment, frame) = frames.filter({ $0.value.maxY > top && $0.value.height > 0 }).min(by: { $0.key < $1.key }) else { return }
-        line = Line(segment: segment, fraction: (top - frame.minY) / frame.height)
+        let line = Line(segment: segment, fraction: (top - frame.minY) / frame.height)
+        self.line = line
+        if let rest, abs(top - rest) < 1 { return }
+        rest = nil
+        moved?(line)
     }
 
     /// Whether the window's top is at a line.
@@ -166,9 +175,31 @@ final class ChapterTextLayout {
     /// the window, so the one that differs most from it takes the window there.
     func move(to line: Line, viewport: CGFloat) -> (segment: Int, anchor: UnitPoint)? {
         guard line.fraction > 0, let y = y(of: line) else { return nil }
+        return move(toTop: y, viewport: viewport)
+    }
+
+    /// The same for any place `y` in the chapter's space; nil: nothing is built to go by.
+    func move(toTop y: CGFloat, viewport: CGFloat) -> (segment: Int, anchor: UnitPoint)? {
         let built = frames.compactMap { i, frame in heights[i].map { (segment: i, start: frame.maxY - $0, room: $0 - viewport) } }
         guard let by = built.max(by: { abs($0.room) < abs($1.room) }), by.room != 0 else { return nil }
         return (by.segment, UnitPoint(x: 0, y: (y - by.start) / by.room))
+    }
+
+    /// Where what is read is, in the chapter's space: the line of the word, else its whole sentence or paragraph, for the
+    /// voice can be anywhere in it. nil: it isn't built. `map`: its paragraph's.
+    func spoken(_ cursor: PlaybackCursor, map: TextHitMap?) -> CGRect? {
+        guard let frame = frames[cursor.segment] else { return nil }
+        guard let map, !map.boxes.isEmpty else { return frame }
+        let pieces: [TextHitMap.Box]
+        if let word = cursor.highlight.word, let line = map.boxes.first(where: { $0.word == word })?.line {
+            pieces = map.boxes.filter { $0.line == line }
+        } else if let sentence = cursor.highlight.sentence {
+            pieces = map.boxes.filter { $0.sentence == sentence }
+        } else {
+            pieces = []
+        }
+        guard let first = pieces.first else { return frame }
+        return pieces.dropFirst().reduce(first.rect) { $0.union($1.rect) }.offsetBy(dx: frame.minX, dy: frame.minY)
     }
 
     /// Where a line is, in the chapter's space. One in the space over its paragraph: where that space starts.
