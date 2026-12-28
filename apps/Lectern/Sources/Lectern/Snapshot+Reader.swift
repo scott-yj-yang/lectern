@@ -27,6 +27,8 @@ extension Snapshot {
         guard let book = state.selectedBook, let section = state.readerSection(of: book) else { return }
         state.readerShowsContents = false
         state.changeReaderPlace(bookID: book.id, change)
+        let url = dir.appendingPathComponent("\(name).png")
+        guard draws(url) else { return }
         await state.loadReader(bookID: book.id, sectionID: section.id)
         guard let document = state.readerDocument(bookID: book.id, sectionID: section.id), document.segments.count > 1 else { return }
         let words = document.segments[1].words   // after the title
@@ -36,7 +38,7 @@ extension Snapshot {
         let (view, window) = hosted(page, size: CGSize(width: 760, height: 520))
         try? await Task.sleep(for: .seconds(0.6))   // the page goes to the voice
         view.layoutSubtreeIfNeeded()
-        withExtendedLifetime(window) { write(view, to: dir.appendingPathComponent("\(name).png")) }
+        withExtendedLifetime(window) { write(view, to: url) }
         state.stopPlayback()
     }
 }

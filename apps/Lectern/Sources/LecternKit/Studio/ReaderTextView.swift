@@ -22,12 +22,12 @@ struct ReaderTextView: View {
 
     @State private var recorders = TextHitRecorders()
     /// Each laid-out paragraph's frame and height, for selecting by dragging and following the
-    /// voice through tall ones (not view state: measuring a paragraph doesn't redraw the page).
+    /// voice through tall ones, and the line on top (not view state: measuring a paragraph doesn't
+    /// redraw the page).
     @State private var layout = ChapterTextLayout()
     @State private var viewport: CGFloat = 0
-    /// The layout the page is at its place in: until then (it opens, or another size or font moved
-    /// the lines) what shows on top isn't where you were reading, and isn't remembered.
-    @State private var opened: ReaderLook.LayoutKey?
+    /// The page has been at its place: from then on, that is what shows on top.
+    @State private var opened = false
 
     private var text: TimedText { TimedText(id: document.id, segments: document.segments, audio: document.item) }
 
@@ -73,7 +73,7 @@ struct ReaderTextView: View {
                 if phase == .interacting { state.readerFollow.userScrolled() }
             }
             .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.1) { ids in
-                guard opened == look.layoutKey, let top = ids.filter({ $0 >= 0 }).min(), document.segments.indices.contains(top) else { return }
+                guard layout.settled == look.layoutKey, let top = ids.filter({ $0 >= 0 }).min(), document.segments.indices.contains(top) else { return }
                 state.rememberReaderParagraph(document.segments[top].paragraphId, bookID: book.id)
             }
             .task(id: look.layoutKey) { await open(proxy: proxy) }   // another size or font moves every line
@@ -122,29 +122,45 @@ struct ReaderTextView: View {
 
     /// Goes to your place once the text is laid out: when the page opens, and when another size or font moved the lines.
     private func open(proxy: ScrollViewProxy) async {
-        let layout = look.layoutKey
-        // Twice: the lazy stack lays out first, and only knows the heights around the place once it has been there.
-        for wait in [30, 120] {
-            try? await Task.sleep(for: .milliseconds(wait))
+        layout.settled = nil
+        // At least twice: the lazy stack lays out first, and only knows the heights around the place once it has been there.
+        var top: CGFloat?
+        for pass in 0..<8 {
+            try? await Task.sleep(for: .milliseconds(pass == 0 ? 30 : 120))
             guard !Task.isCancelled else { return }
-            goToPlace(proxy: proxy)
+            // There, or as far as the text goes.
+            if pass > 1, layout.top == top { break }
+            top = layout.top
+            if goToPlace(proxy: proxy), pass > 0 { break }
         }
         try? await Task.sleep(for: .milliseconds(200))   // the scroll settles before the top is remembered again
-        if !Task.isCancelled { opened = layout }
+        guard !Task.isCancelled else { return }
+        opened = true
+        layout.settled = look.layoutKey
+        layout.findLine(in: look)
     }
 
-    /// The voice when this chapter plays and the page follows it, else the paragraph you were reading.
-    private func goToPlace(proxy: ScrollViewProxy) {
+    /// The voice when this chapter plays and the page follows it, else the line you were reading; when the page opens, the
+    /// start of its paragraph. Whether the page is there already.
+    private func goToPlace(proxy: ScrollViewProxy) -> Bool {
         if state.readerFollow.isFollowing, let cursor = state.readerCursor(for: document) {
-            if opened == nil {
+            if !opened {
                 proxy.scrollTo(cursor.segment, anchor: UnitPoint(x: 0, y: 0.3))
             } else {
                 follow(cursor, newParagraph: true, proxy: proxy)
             }
+        } else if opened {
+            // Above the first paragraph the heading is in view, and stays.
+            let first = (document.titleIndex ?? -1) + 1
+            guard let line = layout.line, line.segment > first || line.fraction >= 0, !layout.isOnTop(line) else { return true }
+            let move = layout.move(to: line, viewport: viewport) ?? (line.segment, .top)
+            proxy.scrollTo(move.segment, anchor: move.anchor)
+            return false
         } else if let id = ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id), sectionID: section.id),
                   let i = document.index(ofParagraph: id), i > 0 {
             proxy.scrollTo(i, anchor: .top)
         }
+        return true
     }
 
     /// Under the heading: why there is nothing to play, or that the words are being timed.

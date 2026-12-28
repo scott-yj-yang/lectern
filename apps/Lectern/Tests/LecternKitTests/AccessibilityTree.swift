@@ -34,6 +34,19 @@ final class AccessibilityTree {
         return all(under: host).first { labels.contains(Self.label($0)) }
     }
 
+    /// The first element whose label is like this.
+    func element(where matches: (String) -> Bool) -> NSObject? {
+        host.layoutSubtreeIfNeeded()
+        return all(under: host).first { matches(Self.label($0)) }
+    }
+
+    /// Every AppKit view in it.
+    var views: [NSView] {
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        host.layoutSubtreeIfNeeded()
+        return all(host)
+    }
+
     /// The element once it is there: a change of state reaches the view a moment later.
     func find(_ labels: String...) async -> NSObject? {
         var found: NSObject?
@@ -90,6 +103,11 @@ final class AccessibilityTree {
 
     /// Its tooltip, which VoiceOver reads as a hint.
     static func help(_ element: NSObject) -> String? { text(element, "accessibilityHelp") }
+
+    /// Where it is on the screen.
+    static func frame(_ element: NSObject) -> CGRect {
+        element.responds(to: NSSelectorFromString("accessibilityFrame")) ? element.value(forKey: "accessibilityFrame") as? CGRect ?? .zero : .zero
+    }
 
     static func isEnabled(_ element: NSObject) -> Bool {
         element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) && element.value(forKey: "accessibilityEnabled") as? Bool == true

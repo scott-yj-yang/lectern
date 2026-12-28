@@ -233,7 +233,7 @@ private struct ReaderToolbar: View {
                   ? "Text: the words the narrator reads · Original: the EPUB's own pages"
                   : "Original pages are only kept for EPUB books; this book is a PDF, so it shows Lectern's text")
             layoutSwitch
-            HStack(spacing: 10) {
+            HStack(spacing: 2) {
                 HStack(spacing: 2) {
                     iconButton("textformat.size.smaller", help: "Smaller text", disabled: !ReaderTextSize.canShrink(place.textSize)) {
                         state.changeReaderPlace(bookID: book.id) { $0.textSize = ReaderTextSize.smaller(than: $0.textSize) }
@@ -242,8 +242,11 @@ private struct ReaderToolbar: View {
                         state.changeReaderPlace(bookID: book.id) { $0.textSize = ReaderTextSize.larger(than: $0.textSize) }
                     }
                 }
-                themeMenu
-                optionsMenu
+                HStack(spacing: 0) {   // 28 points each; with more between them the smallest window cuts "Ch. 1" to "Ch."
+                    themeMenu
+                    optionsMenu
+                }
+                .foregroundStyle(look.ink.opacity(0.75))
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -322,18 +325,13 @@ private struct ReaderToolbar: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Image(systemName: "circle.lefthalf.filled")
-                .font(.system(size: 13))
-                .foregroundStyle(look.ink.opacity(0.75))
-                .frame(width: 28, height: 28)
-                .contentShape(Rectangle())
+            Label("Theme", systemImage: "circle.lefthalf.filled")
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(.borderless)
+        .buttonStyle(IconActionStyle(size: 28))
         .fixedSize()
         .help("Theme: \(look.theme.rawValue)")
-        .accessibilityLabel("Theme")
         .accessibilityValue(look.theme.rawValue)
     }
 
@@ -342,13 +340,11 @@ private struct ReaderToolbar: View {
         Menu {
             Toggle("Continue to Next Chapter", isOn: Binding(get: { state.readerContinues }, set: { state.setReaderContinues($0) }))
         } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.system(size: 13))
-                .foregroundStyle(look.ink.opacity(0.75))
+            Label("Reading options", systemImage: "ellipsis.circle")
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(.borderless)
+        .buttonStyle(IconActionStyle(size: 28))
         .fixedSize()
         .help("Reading options")
     }

@@ -70,8 +70,15 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
                 }
                 .equatable()
                 .foregroundStyle(look.ink)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(chapterTextSpace)) } action: { layout.frames[i] = $0 }
-                .onDisappear { layout.frames[i] = nil }   // only laid-out paragraphs are where they say
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(chapterTextSpace)) } action: { frame in
+                    layout.frames[i] = frame
+                    layout.findLine(in: look)
+                }
+                .onAppear {
+                    layout.appeared(i)
+                    layout.findLine(in: look)
+                }
+                .onDisappear { layout.disappeared(i) }
                 .padding(.top, segment.kind == .subheading || segment.kind == .heading ? look.paragraphSpacing * 0.8 : 0)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { layout.heights[i] = $0 }
                 .id(i)
@@ -80,6 +87,10 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
         }
         .scrollTargetLayout()
         .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { -$0.frame(in: .scrollView).minY } action: { top in
+            layout.top = top
+            layout.findLine(in: look)
+        }
         .coordinateSpace(.named(chapterTextSpace))
         .simultaneousGesture(selectByDragging)
     }
@@ -109,10 +120,62 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
 private let chapterTextSpace = "chapter-text"
 
 /// Where a chapter's paragraphs were laid out: frames (for dragging across them) and heights (for
-/// following the voice through tall ones). A reference: recording a layout doesn't redraw the page.
+/// following the voice through tall ones), and the line at the top of the window. A reference:
+/// recording a layout doesn't redraw the page.
 final class ChapterTextLayout {
+    /// Of the paragraphs built now, in the chapter's space: the others needn't be where they were.
     var frames: [Int: CGRect] = [:]
+    /// The last ones of paragraphs the lazy stack took away. One that comes back to the same place doesn't say so.
+    private var gone: [Int: CGRect] = [:]
+    /// With the space above a subheading, which its frame leaves out.
     var heights: [Int: CGFloat] = [:]
+    /// The window's top edge, in the chapter's space.
+    var top: CGFloat = 0
+
+    func disappeared(_ segment: Int) { gone[segment] = frames.removeValue(forKey: segment) }
+
+    func appeared(_ segment: Int) {
+        if let frame = gone.removeValue(forKey: segment), frames[segment] == nil { frames[segment] = frame }
+    }
+
+    /// A place in a paragraph: how much of the paragraph's height is above it (negative: in the space over the paragraph).
+    struct Line: Equatable {
+        var segment: Int
+        var fraction: CGFloat
+    }
+
+    /// The line at the top of the window, or was when the text was laid out anew.
+    private(set) var line: Line?
+    /// The look the page is at its place in: until then (it opens, or another size or font moved the lines) what shows on
+    /// top isn't where you were reading, and isn't remembered.
+    var settled: ReaderLook.LayoutKey?
+
+    /// Remembers the line at the top of the window. `look`: the one the text is laid out in.
+    func findLine(in look: ReaderLook) {
+        guard settled == look.layoutKey,
+              let (segment, frame) = frames.filter({ $0.value.maxY > top && $0.value.height > 0 }).min(by: { $0.key < $1.key }) else { return }
+        line = Line(segment: segment, fraction: (top - frame.minY) / frame.height)
+    }
+
+    /// Whether the window's top is at a line.
+    func isOnTop(_ line: Line) -> Bool { y(of: line).map { abs($0 - top) < 1 } ?? false }
+
+    /// What `scrollTo` needs to take the window's top to a line; nil: its paragraph isn't built.
+    ///
+    /// The anchor is a point of a paragraph and the same point of the window. That says nothing about a paragraph as tall as
+    /// the window, so the one that differs most from it takes the window there.
+    func move(to line: Line, viewport: CGFloat) -> (segment: Int, anchor: UnitPoint)? {
+        guard line.fraction > 0, let y = y(of: line) else { return nil }
+        let built = frames.compactMap { i, frame in heights[i].map { (segment: i, start: frame.maxY - $0, room: $0 - viewport) } }
+        guard let by = built.max(by: { abs($0.room) < abs($1.room) }), by.room != 0 else { return nil }
+        return (by.segment, UnitPoint(x: 0, y: (y - by.start) / by.room))
+    }
+
+    /// Where a line is, in the chapter's space. One in the space over its paragraph: where that space starts.
+    private func y(of line: Line) -> CGFloat? {
+        guard let frame = frames[line.segment] else { return nil }
+        return line.fraction > 0 ? frame.minY + frame.height * line.fraction : frame.maxY - (heights[line.segment] ?? frame.height)
+    }
 }
 
 /// "CHAPTER 3" over "Snow-Storms". When the narrator read the title, it plays from it on a click

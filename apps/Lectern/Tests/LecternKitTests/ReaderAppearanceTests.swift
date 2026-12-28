@@ -30,6 +30,19 @@ struct ReaderAppearanceTests {
     }
 
     /// A paragraph is drawn again only when its palette's name changes, so no two themes share one.
+    /// The toolbar's two menus say what they are, not what their symbol looks like, and their whole 28 points react.
+    @Test func theToolbarsMenusAreNamedAndLargeEnough() async throws {
+        let state = PreviewData.appState(tab: .read)
+        state.changeReaderPlace(bookID: PreviewData.bookID) { $0.theme = .sepia }
+        let page = AccessibilityTree(ReaderView(book: PreviewData.book).environment(state).frame(height: 500), width: 1000, height: 500)
+        for name in ["Theme", "Reading options"] {
+            let menu = try #require(page.element(name), "\(name)")
+            let size = AccessibilityTree.frame(menu).size
+            #expect(size.width >= 28 && size.height >= 28, "\(name): \(size)")
+        }
+        #expect(AccessibilityTree.value(try #require(page.element("Theme"))) == "Sepia")
+    }
+
     @Test func everyThemeHasItsOwnHighlightPalette() {
         #expect(Set(ReaderTheme.allCases.map { ReaderLook(theme: $0).palette.name }).count == ReaderTheme.allCases.count)
         for theme in ReaderTheme.allCases { #expect(ReaderLook(theme: theme).palette.isDark == theme.isDark) }
