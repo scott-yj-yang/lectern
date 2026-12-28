@@ -393,7 +393,7 @@ class StudioServices:
         return settings
 
     def take(self, take_id: str) -> dict:
-        take = self.store.read_json(f"takes/{take_id}/take.json")
+        take = self.store.take_record(take_id)
         if take is None:
             raise KeyError(take_id)
         take.setdefault("name", None)
@@ -594,7 +594,7 @@ class StudioServices:
             start = t if scheduled else None
             if scheduled:
                 t += seconds
-            jobs.append({**job.to_summary(), "position": i + 1, "words": words, "est_remaining_s": round(seconds),
+            jobs.append({**self.manager.summary(job), "position": i + 1, "words": words, "est_remaining_s": round(seconds),
                          "est_start_at": start, "est_finish_at": t if scheduled else None})
         return {"held": self.manager.held, "seconds_per_word": round(spw, 3),
                 "est_finish_at": t if any(j["est_finish_at"] for j in jobs) else None, "jobs": jobs}

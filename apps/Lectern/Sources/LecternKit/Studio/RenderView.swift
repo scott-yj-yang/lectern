@@ -164,7 +164,7 @@ private struct RenderDetails: View {
                     row("Reading aloud", "About \(Format.duration(plan.narrateS(secondsPerWord: state.liveQueue.secondsPerWord)))")
                 }
                 row("Pauses", StyleText.pauses(advanced))
-                row("Chapter titles", advanced.readTitles ? "Read aloud" : "Not read")
+                row("Chapter titles", StyleText.titles(advanced))
                 row("Cue types", StyleText.cueTypes(advanced, choices: state.palette?.cueTypeChoices ?? CueTypeChoice.timingDefaults))
             }
             row("Folder", outputFolder(book: book, prefs: state.prefs))
@@ -200,11 +200,12 @@ private struct RenderProgress: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(summaryLine)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
+            VStack(alignment: .leading, spacing: 8) {
+                StyleStrip(job: job)
+                if !summaryLine.isEmpty { Text(summaryLine).font(.system(size: 11.5)).foregroundStyle(.secondary) }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 14)
             if job.status == .paused || job.status == .waiting || job.status == .failed {
                 Label(job.status == .failed ? (job.message ?? "The render failed.") : PauseText.describe(job),
                       systemImage: job.status == .failed ? "exclamationmark.triangle.fill" : "pause.circle.fill")
@@ -237,11 +238,6 @@ private struct RenderProgress: View {
 
     private var summaryLine: String {
         var parts: [String] = []
-        if let s = job.settings {
-            parts.append(state.voiceName(s.voice))
-            parts.append(ChapterStateText.style(s))
-            if !s.direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { parts.append("your direction") }
-        }
         if let started = job.startedAt { parts.append("started \(Format.time(started))") }
         switch job.status {
         case .running, .waiting: parts.append("Mac kept awake")
@@ -249,7 +245,7 @@ private struct RenderProgress: View {
         case .cancelled: parts.append("cancelled")
         default: break
         }
-        return parts.joined(separator: " · ")
+        return parts.joined(separator: " · ").capitalizedFirst
     }
 
     private var footer: some View {

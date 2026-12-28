@@ -474,6 +474,63 @@ def test_queue_runs_books_in_the_order_you_set(api):
     assert c.get("/studio/queue").json()["jobs"] == []
 
 
+def _reports(c, job_id):
+    """What every route, the live event and the status say of one job's `from_take`."""
+    manager = c.app.state.studio.manager
+    live = manager.subscribe()
+    try:
+        manager._save(manager.job(job_id))
+        event = live.get(timeout=5)
+    finally:
+        manager.unsubscribe(live)
+    return {"queue": next(j for j in c.get("/studio/queue").json()["jobs"] if j["id"] == job_id)["from_take"],
+            "jobs": next(j for j in c.get("/studio/jobs").json()["jobs"] if j["id"] == job_id)["from_take"],
+            "job": c.get(f"/studio/jobs/{job_id}").json()["from_take"],
+            "status": c.get("/studio/status").json()["job"]["from_take"],
+            "live": event["from_take"]}
+
+
+def test_a_render_says_which_take_it_was_started_from(api):
+    """The name is the take's as it is called now: "Take 1" without one, null once the take is gone."""
+    c, tmp_path = api
+    book, take = _make_take(c, tmp_path)
+    c.post("/studio/queue/hold")
+    started = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01"], "from_take": take["id"]})
+    assert started.status_code == 200, started.text
+    job = started.json()
+
+    def says(name):
+        said = _reports(c, job["id"])
+        assert said == dict.fromkeys(said, {"id": take["id"], "name": name})
+
+    assert job["from_take"] == {"id": take["id"], "name": "Take 1"}
+    says("Take 1")
+    c.patch(f"/studio/takes/{take['id']}", json={"name": "Warm, slower"})
+    says("Warm, slower")
+    assert c.post(f"/studio/jobs/{job['id']}/pause").json()["from_take"]["name"] == "Warm, slower"
+    c.patch(f"/studio/takes/{take['id']}", json={"name": None})
+    says("Take 1")
+    assert c.delete(f"/studio/takes/{take['id']}").status_code == 200
+    says(None)
+
+
+def test_only_a_render_from_a_take_says_so(api):
+    c, tmp_path = api
+    book, take = _make_take(c, tmp_path)
+    assert [j["from_take"] for j in c.get("/studio/jobs").json()["jobs"]] == [None]   # the take's own job
+    c.post("/studio/queue/hold")
+    render = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01"]}).json()
+    calibration = c.post("/studio/calibrate").json()
+    assert render["from_take"] is None and calibration["from_take"] is None
+    for job in (render, calibration):
+        assert next(j for j in c.get("/studio/queue").json()["jobs"] if j["id"] == job["id"])["from_take"] is None
+    said = _reports(c, render["id"])
+    assert said == dict.fromkeys(said)
+    for odd in (f"../takes/{take['id']}", "t_gone_009"):          # not a take's id, and one of no take
+        r = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s02"], "from_take": odd})
+        assert r.status_code == 400, r.text
+
+
 def test_sections_say_what_is_queued_rendered_and_needs_attention(api, monkeypatch):
     c, tmp_path = api
     book = _import(c, tmp_path)

@@ -153,6 +153,8 @@ public final class AppState {
     public var renderLeftOutExpanded = false
 
     // Queue
+    /// The Rendering page's waiting renders whose settings are shown, by job id, until the window closes.
+    package var openQueueSettings: Set<String> = []
     /// The last `GET /studio/queue` (nil until read, or when the service has no queue route).
     public var queue: RenderQueue?
     /// False when the service answers 404 to `/studio/queue` (older than the render queue).
@@ -446,6 +448,7 @@ public final class AppState {
         renderPages = [:]
         renderChoosing = []
         chapterSearches = [:]
+        openQueueSettings = []
 
         jobs = [:]
         queue = nil
@@ -833,7 +836,10 @@ public final class AppState {
         if opensAtPlaying { opensAtPlaying = false } else { openLandingPage() }
     }
 
-    public func studioClosed() { studioIsOpen = false }
+    public func studioClosed() {
+        studioIsOpen = false
+        openQueueSettings = []
+    }
 
     /// The menu bar panel's now-playing row: the Studio at what is playing. `openWindow` brings the window up.
     public func showPlayingInStudio(_ openWindow: () -> Void) async {

@@ -126,6 +126,7 @@ enum Snapshot {
                 window.setContentSize(NSSize(width: 1240, height: 1180))
                 state.goRendering()
                 await shot("studio-rendering")
+                if demo { await queueShots(state: state, window: window, suffix: suffix, to: dir, shot: shot) }
                 // Every render paused by you: the first shows with its Resume button; Resume All.
                 if demo, appearance == .aqua {
                     let saved = (state.queue, state.jobs)
@@ -205,6 +206,12 @@ enum Snapshot {
                 let bookID = state.selectedBookID ?? PreviewData.bookID
                 state.setRenderPage(.automatic, bookID: bookID)
                 await shot("studio-render-progress")
+                if demo {
+                    let size = window.frame.size
+                    window.setContentSize(NSSize(width: 1000, height: 600))
+                    await shot("studio-render-progress-small", wait: 1.2)
+                    await restore(window, to: size)
+                }
                 await renderShots(state: state, window: window, demo: demo, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot)
                 state.setRenderPage(.automatic, bookID: bookID)
                 if demo { await playerShots(state: state, window: window, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot) }
@@ -315,6 +322,29 @@ enum Snapshot {
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()
         return (host, window)
+    }
+
+    /// The size back, and a moment to lay it out: a covered window that is given another page at once can keep showing the old one.
+    private static func restore(_ window: NSWindow, to size: NSSize) async {
+        window.setContentSize(size)
+        try? await Task.sleep(for: .seconds(0.3))
+    }
+
+    /// Rendering with the waiting books' settings open, in a wide window and in the narrowest one, and what a direction opens.
+    private static func queueShots(state: AppState, window: NSWindow, suffix: String, to dir: URL,
+                                   shot: (String, Double) async -> Void) async {
+        let size = window.frame.size
+        state.openQueueSettings = Set(state.liveQueue.upNext.map(\.id))
+        await shot("studio-rendering-settings", 1.2)
+        window.setContentSize(NSSize(width: 1000, height: 1180))
+        await shot("studio-rendering-narrow", 1.2)
+        state.openQueueSettings = []
+        window.setContentSize(NSSize(width: 1000, height: 600))
+        await shot("studio-rendering-small", 1.2)
+        await restore(window, to: size)
+        if let direction = state.liveQueue.upNext.first?.job.settings?.direction {
+            host(DirectionText(direction: direction), to: dir.appendingPathComponent("rendering-direction-\(suffix).png"))
+        }
     }
 
     /// Render's setup page, in the window as it opens and as small as it gets, and what its buttons open.

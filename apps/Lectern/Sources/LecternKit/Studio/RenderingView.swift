@@ -146,6 +146,7 @@ private struct NowRenderingCard: View {
                         Text(job.phase?.title ?? "Waiting").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
+                StyleStrip(job: job)
                 ProgressBar(fraction: job.progress, color: barColor(job), height: 7)
                 PhaseSteps(job: job)
                 if let line = stateLine(job) {
@@ -181,10 +182,6 @@ private struct NowRenderingCard: View {
         if job.kind == .calibrate { return "Testing which cues Drama 3 follows on this Mac" }
         var parts: [String] = []
         if let author = job.author, !author.isEmpty { parts.append(author) }
-        if let s = job.settings {
-            parts.append(state.voiceName(s.voice))
-            parts.append(ChapterStateText.style(s))
-        }
         if !job.chapters.isEmpty { parts.append("\(job.chapters.count) chapter\(job.chapters.count == 1 ? "" : "s")") }
         return parts.joined(separator: " · ")
     }
@@ -642,6 +639,7 @@ private struct QueueRow: View {
     static let sizeWidth: CGFloat = 190
     static let timeWidth: CGFloat = 176
     static let actionsWidth: CGFloat = 84
+    private static let lineHeight: CGFloat = 34
 
     @Environment(AppState.self) private var state
     var entry: QueuedJob
@@ -652,13 +650,29 @@ private struct QueueRow: View {
         let job = entry.job
         let ids = queue.jobs.map(\.id)
         let pinned = queue.pinnedIDs
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: "line.3.horizontal")
-                .font(.system(size: 11)).foregroundStyle(.tertiary).frame(width: 12)
+                .font(.system(size: 11)).foregroundStyle(.tertiary).frame(width: 12, height: Self.lineHeight)
                 .help("Drag to change the order")
             Text("#\(entry.position)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(.secondary).frame(width: 26, alignment: .leading)
+                .foregroundStyle(.secondary).frame(width: 26, height: Self.lineHeight, alignment: .leading)
             BookCover(title: job.displayTitle, image: job.bookId.flatMap { state.covers[$0] }, width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                line(job, ids: ids, pinned: pinned)
+                QueueSettings(job: job)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.045)))
+        .contentShape(Rectangle())
+        .contextMenu { menuItems(job, ids: ids, pinned: pinned) }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The book, how much of it, when, and what can be done with it.
+    private func line(_ job: JobSummary, ids: [String], pinned: Set<String>) -> some View {
+        HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(job.displayTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Text(byline(job)).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
@@ -695,12 +709,7 @@ private struct QueueRow: View {
             .buttonStyle(.borderless)
             .frame(width: Self.actionsWidth, alignment: .trailing)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.045)))
-        .contentShape(Rectangle())
-        .contextMenu { menuItems(job, ids: ids, pinned: pinned) }
-        .accessibilityElement(children: .contain)
+        .frame(minHeight: Self.lineHeight)
     }
 
     @ViewBuilder private func menuItems(_ job: JobSummary, ids: [String], pinned: Set<String>) -> some View {
@@ -724,11 +733,7 @@ private struct QueueRow: View {
     }
 
     private func byline(_ job: JobSummary) -> String {
-        if job.kind == .calibrate { return "Cue calibration" }
-        var parts: [String] = []
-        if let a = job.author, !a.isEmpty { parts.append(a) }
-        if let s = job.settings { parts.append(ChapterStateText.style(s)) }
-        return parts.joined(separator: " · ")
+        job.kind == .calibrate ? "Cue calibration" : job.author ?? ""
     }
 
     private func sections(_ job: JobSummary) -> [BookSection] {
@@ -769,6 +774,32 @@ private struct QueueRow: View {
             }
             .font(.system(size: 11.5))
             .lineLimit(1)
+        }
+    }
+}
+
+/// How a waiting book will be read: one line, which opens into the whole strip.
+private struct QueueSettings: View {
+    @Environment(AppState.self) private var state
+    var job: JobSummary
+
+    var body: some View {
+        let parts = StyleStripModel.parts(job, voiceName: state.voiceName, compact: true)
+        if !StyleStripModel.parts(job, voiceName: state.voiceName, compact: false).isEmpty {
+            let isOpen = state.openQueueSettings.contains(job.id)
+            HStack(alignment: .top, spacing: 8) {
+                Button { state.openQueueSettings.formSymmetricDifference([job.id]) } label: {
+                    HStack(spacing: 6) {
+                        DisclosureChevron(isOpen: isOpen)
+                        Text(isOpen ? "" : StyleStripModel.line(parts)).font(.system(size: 12)).lineLimit(1)
+                    }
+                }
+                .buttonStyle(DisclosureStyle(isWide: !isOpen))
+                .help(isOpen ? "Hide settings" : "Show settings")
+                .accessibilityLabel("\(isOpen ? "Hide" : "Show") settings for \(job.displayTitle)")
+                .accessibilityValue(isOpen ? "" : StyleStripModel.line(parts))
+                if isOpen { StyleStrip(job: job) }
+            }
         }
     }
 }

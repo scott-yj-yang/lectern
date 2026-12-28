@@ -111,11 +111,15 @@ between two paragraphs. The **Rendering** page (sidebar, with a live badge) show
 * **Now rendering** — the book, its phase, the chapters done / in progress (failed paragraphs
   marked; ▶ plays a finished one), audio narrated, speed (× real time and words a minute),
   time left and the finish time if nothing pauses it; *Pause*, *Cancel…*, *Open Book*, *Show in
-  Finder*.
+  Finder*. Under the title is **how it is read**: voice, level, your direction (click it for all of
+  its text), pauses, whether chapter titles are read, the cue types, and the take the style came
+  from. The Render page shows the same while the book renders. A render queued by an older version
+  shows only what it recorded.
 * **System** — GPU utilization now and over the last 10 minutes (read from the GPU driver's
   statistics every 2 s, no special permissions), memory (Drama 3, LLM, other, free) and which
   models are loaded.
 * **Up Next** — every waiting render with its size, audio length and estimated start and finish.
+  Under each title are its voice, level and direction; the chevron opens the rest in the row.
   Drag a row (or use the arrows, *Run Next*, *Remove*) to reorder; the running render always
   finishes first. Pause one render (*Paused by you*: it is skipped and has no times until you
   resume it) or the whole queue with **Pause Queue** — the paragraph being read finishes, then
@@ -507,6 +511,11 @@ refused, so a rotated remote key also closes a stream opened with the old one.
 when a remote caller asks; always `null` for a local caller, whose app reads IOKit itself, and `null`
 when `ioreg` gives no value). The cost of sampling is unmeasured; a hypothesis to test with
 `bench/priority_test.py` with and without a remote app connected.
+
+A job's summary (`GET /jobs`, `GET /queue`, the routes that change a job, and the SSE `job` events) says how a
+render is read: `settings`, and `from_take`, the take its style was started from, as `{"id", "name"}` or `null`.
+`name` is the take's own name, else "Take 4", and `null` when the take was deleted or can't be read. Jobs of
+other kinds have `from_take: null`.
 
 The log records each refusal as `remote=True|False`, the status and the code; never the login or a key.
 

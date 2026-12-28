@@ -105,6 +105,46 @@ struct RenderQueueContractTests {
         #expect(!jobs.jobs.isEmpty)
     }
 
+    // MARK: The take a render was started from
+
+    @Test func aRenderReportsTheTakeItWasStartedFrom() throws {
+        let queue = try decodeFixture(RenderQueue.self, "queue")
+        #expect(queue.jobs.map(\.job.fromTake) == [JobTake(id: "t_ab12cd34_004", name: "Warm, slower"), nil, nil])
+        #expect(try decodeFixture(JobSummary.self, "job").fromTake == JobTake(id: "t_ab12cd34_004", name: "Take 4"))
+        #expect(try decodeFixture(JobsResponse.self, "live_jobs").jobs.allSatisfy { $0.fromTake == nil })   // an older service
+    }
+
+    /// Whatever stands there, the job is not lost.
+    @Test(arguments: [#"null"#, #""t_0004""#, #"4"#, #"[]"#, #"{}"#, #"{"name": "Warm"}"#, #"{"id": 4, "name": "Warm"}"#])
+    func anOddTakeIsNone(_ odd: String) throws {
+        let job = try StudioJSON.decode(JobSummary.self, from: Data(#"{"id": "j", "status": "queued", "from_take": \#(odd)}"#.utf8))
+        #expect(job.id == "j" && job.status == .queued && job.fromTake == nil)
+    }
+
+    @Test func aTakeThatIsGoneHasNoName() throws {
+        for json in [#"{"id": "t_1", "name": null}"#, #"{"id": "t_1"}"#] {
+            let job = try StudioJSON.decode(JobSummary.self, from: Data(#"{"id": "j", "from_take": \#(json)}"#.utf8))
+            #expect(job.fromTake == JobTake(id: "t_1", name: nil))
+        }
+    }
+
+    /// `StyleSettings` has a default for what a job leaves out; the job knows which those are.
+    @Test(arguments: [
+        (#"{"voice": "v", "expressiveness": 0, "advanced": {"paragraph_pause_s": 1, "sentence_pause_s": 1, "read_titles": false, "allowed_kinds": null}}"#, []),
+        (#"{"voice": "v", "expressiveness": 35, "advanced": {"sentence_pause_s": 0.6}}"#, [.paragraphPause, .readTitles, .cueTypes]),
+        (#"{"voice": "v", "expressiveness": 35}"#, [.paragraphPause, .sentencePause, .readTitles, .cueTypes]),
+        (#"{"voice": "v", "expressiveness": 35, "advanced": null}"#, [.paragraphPause, .sentencePause, .readTitles, .cueTypes]),
+        (#"{"voice": null, "expressiveness": "loud", "advanced": {"allowed_kinds": 3}}"#, StyleField.allCases),
+        (#"{}"#, StyleField.allCases),
+        (#"null"#, []),
+    ] as [(String, [StyleField])])
+    func aJobKnowsWhatItWasNotTold(_ settings: String, _ unsaid: [StyleField]) throws {
+        let job = try StudioJSON.decode(JobSummary.self, from: Data(#"{"id": "j", "settings": \#(settings)}"#.utf8))
+        #expect(job.unsaid == Set(unsaid))
+        let again = try StudioJSON.decode(JobSummary.self, from: StudioJSON.encode(job))
+        #expect(again == job)
+    }
+
     @Test func partialStatsDecode() throws {
         let s = try StudioJSON.decode(JobStats.self, from: Data(#"{"narrate_s": 12.5}"#.utf8))
         #expect(s == JobStats(narrateS: 12.5, narrateWords: 0))

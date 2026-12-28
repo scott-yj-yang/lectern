@@ -15,6 +15,19 @@ public enum StyleText {
         return text.isEmpty ? "No direction" : "“\(text)”"
     }
 
+    /// "“Calm and unhurried, like a ranger…”", on one line: cut after `limit` characters, between words where it has any
+    /// near there. nil when there is no direction.
+    static func direction(_ settings: StyleSettings, cutAt limit: Int) -> String? {
+        let text = settings.direction.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !text.isEmpty else { return nil }
+        guard text.count > limit else { return "“\(text)”" }
+        let start = text.prefix(limit)
+        let next = text[start.endIndex]
+        // A space far from the end (one early in a Chinese text) would leave too little.
+        let words = next == " " ? start : start.lastIndex(of: " ").map { start[..<$0] }.flatMap { $0.count >= limit * 2 / 3 ? $0 : nil }
+        return "“\(words ?? start)…”"
+    }
+
     /// "From take 4, Warm, slower"
     public static func source(_ style: BookStyle, takes: [Take]) -> String {
         switch style.source {
@@ -63,10 +76,15 @@ public enum StyleText {
         }
     }
 
-    /// "Paragraphs 0.75 s, sentences 0.6 s"
-    public static func pauses(_ advanced: AdvancedSettings) -> String {
-        "Paragraphs \(StepFormat.seconds.text(advanced.paragraphPauseS)), sentences \(StepFormat.seconds.text(advanced.sentencePauseS))"
+    /// "Paragraphs 0.75 s, sentences 0.6 s", or one of the two
+    public static func pauses(_ advanced: AdvancedSettings, paragraphs: Bool = true, sentences: Bool = true) -> String {
+        [paragraphs ? "paragraphs \(StepFormat.seconds.text(advanced.paragraphPauseS))" : nil,
+         sentences ? "sentences \(StepFormat.seconds.text(advanced.sentencePauseS))" : nil]
+            .compactMap { $0 }.joined(separator: ", ").capitalizedFirst
     }
+
+    /// Of the chapters' titles: "Read aloud"
+    public static func titles(_ advanced: AdvancedSettings) -> String { advanced.readTitles ? "Read aloud" : "Not read" }
 
     /// "Pauses, pace"
     public static func cueTypes(_ advanced: AdvancedSettings, choices: [CueTypeChoice]) -> String {

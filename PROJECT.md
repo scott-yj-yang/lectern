@@ -126,6 +126,7 @@ discovered/{id}/import, discovered/{id}/download, discovered/unhide` ·
 | `…/Controls/DisclosureRow.swift`, `DirectionField.swift` | a row that opens and closes what is under it; the field for a direction |
 | `…/Studio/` | Home, Rendering (queue + status), Library, Chapters, Tune (enriched text, timing), takes library, Render (chapter picker, plan), settings, commands |
 | `…/Studio/RenderingView.swift`, `QueueModel.swift` | the Rendering page: now rendering, System (GPU, memory, models), Up Next (reorder, hold), History; queue order, start/finish times, speed |
+| `…/Studio/StyleStrip.swift` | how a render is read, as pills (Now Rendering, an opened row of Up Next, the Render page's progress) or one line (Up Next); `StyleStripModel` is the pure part, worded by `StyleText` |
 | `…/Studio/RenderView.swift`, `RenderSummary.swift` | the Render page: a render under way, or the setup; the bottom right of the setup (`RenderSentence` and `RenderAction` are the pure part) |
 | `…/Studio/ChapterPicker.swift`, `RenderScope.swift`, `ChapterStates.swift`, `ChapterInfoView.swift` | the Render page's *What to render* (still to do / need attention / choose) and chapter list: per-chapter state, search, keyboard; behind a chapter's ⓘ, how it was rendered and why it needs attention |
 | `…/Studio/StyleCard.swift`, `StyleEditor.swift`, `ExpressivenessControl.swift` | how a book will sound: the card (`StyleText` words it), the sheet behind Change… (`StyleDraft` is the copy it works on), the three levels over a fine slider (also in Tune's inspector) |
