@@ -136,7 +136,11 @@ struct StatusDot: View {
 /// Puts the app in front (it is a menu bar app, so windows would otherwise open behind others).
 @MainActor
 public enum AppActivation {
+    /// A snapshot run: it never takes the screen or the keyboard from what you are doing.
+    public static var staysBehind = false
+
     public static func bringToFront() {
+        guard !staysBehind else { return }
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         NSApp.activate()
     }

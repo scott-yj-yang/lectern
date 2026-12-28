@@ -129,7 +129,7 @@ def wait_done(manager, job_id, timeout=30):
         job = manager.job(job_id)
         if job.status in ("done", "failed", "paused", "cancelled"):
             return job
-        time.sleep(0.02)
+        time.sleep(0.005)
     raise AssertionError(f"job still {manager.job(job_id).status}")
 
 
@@ -867,7 +867,7 @@ def test_deleting_a_book_waits_for_its_background_packaging(studio, monkeypatch)
     book = book_with(tmp_path, services.store)
     job = services.start_render(book.id, PLAIN, None, None)
     assert started.wait(20)
-    opener = threading.Timer(1.0, gate.set)     # late enough that a delete that doesn't wait forgets first
+    opener = threading.Timer(0.4, gate.set)     # late enough that a delete that doesn't wait forgets first
     opener.start()
     try:
         services.delete_book(book.id)

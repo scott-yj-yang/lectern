@@ -46,19 +46,22 @@ private let fileTypes: Set<NSPasteboard.PasteboardType> = [.fileURL, .URL, .init
     }
 
     /// Once it has settled: a text view that is there from the start registers its file types again half a second after
-    /// it appears, so nothing earlier than that counts.
-    @Test(.typing) func theDirectionBoxTakesNoFilesAtRest() async throws {
+    /// it appears, so nothing earlier than that counts. And again once it has had the focus and lost it: the text view that
+    /// edits it goes with the focus, and the other tests that type don't wait for the rest.
+    @Test(arguments: ["from the start", "after the focus"])
+    func theDirectionBoxTakesNoFilesAtRest(_ rests: String) async throws {
         let hosted = Hosted(InspectorView(book: PreviewData.book).environment(PreviewData.appState()))
-        func taking() -> [NSView] { hosted.views(NSView.self).filter { !fileTypes.isDisjoint(with: $0.registeredDraggedTypes) } }
+        if rests == "after the focus" {
+            try await Typing.turn {
+                let field = try #require(hosted.views(NSTextField.self).first { $0.acceptsFirstResponder })
+                try #require(hosted.window.makeFirstResponder(field))
+                try #require(await eventually { !hosted.views(NSTextView.self).isEmpty })
+                _ = hosted.window.makeFirstResponder(nil)
+                #expect(await eventually(within: 5) { hosted.views(NSTextView.self).isEmpty })
+            }
+        }
         try await Task.sleep(for: .milliseconds(1500))
-        #expect(taking().isEmpty)
-        // And again once it has had the focus and lost it.
-        let field = try #require(hosted.views(NSTextField.self).first { $0.acceptsFirstResponder })
-        try #require(hosted.window.makeFirstResponder(field))
-        try await Task.sleep(for: .milliseconds(100))
-        hosted.window.makeFirstResponder(nil)
-        try await Task.sleep(for: .milliseconds(1500))
-        #expect(taking().isEmpty)
+        #expect(hosted.views(NSView.self).filter { !fileTypes.isDisjoint(with: $0.registeredDraggedTypes) }.isEmpty)
     }
 }
 

@@ -84,9 +84,7 @@ actor StubServer {
 }
 
 private func tokenFile(_ contents: String?) throws -> URL {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("atts-tests-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let url = dir.appendingPathComponent("api.token")
+    let url = tempDir().appendingPathComponent("api.token")
     if let contents { try contents.write(to: url, atomically: true, encoding: .utf8) }
     return url
 }

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:            # every branch: check work before it is merged
-  pull_request:
+  pull_request:    # only from forks, see each job's `if`: a branch of this repository was checked when it was pushed
   workflow_dispatch:
 
 concurrency:
@@ -12,6 +12,7 @@ concurrency:
 jobs:
   python:
     name: Service tests (pytest)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     # MLX needs Apple Silicon macOS. The tests use fakes: no model weights, no GPU work.
     runs-on: macos-15
     timeout-minutes: 30
@@ -30,6 +31,7 @@ jobs:
 
   swift:
     name: App tests (Swift)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: macos-26
     timeout-minutes: 30
     steps:
