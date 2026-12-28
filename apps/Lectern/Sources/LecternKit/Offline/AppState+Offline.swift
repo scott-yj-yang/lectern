@@ -107,7 +107,7 @@ extension AppState {
         let loaded = player.item == item && readerRender?.item == item ? readerRender?.audio : nil
         let played = loaded == nil ? nil : readings[key].map { ReaderDocument(bookID: bookID, reading: $0) }
         await loadReading(bookID: bookID, sectionID: sectionID)
-        guard let loaded, let played, !isOffline, player.item == item,
+        guard let loaded, let played, !isOffline, player.item == item, staleRender == nil,   // the page's own read saw it first
               let now = readings[key]?.audio, !now.isSameRender(as: loaded) else { return }
         await reloadChangedChapter(bookID: bookID, sectionID: sectionID, at: player.currentTime, from: played)
     }

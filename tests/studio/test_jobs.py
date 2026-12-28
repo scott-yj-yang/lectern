@@ -10,7 +10,7 @@ from concurrent.futures import Future
 
 import pytest
 
-from lectern.studio.jobs import JobManager, Step
+from lectern.studio.jobs import JobManager, JobRecord, Step
 from lectern.studio.llm import LLMError
 from lectern.studio.store import Store
 
@@ -127,7 +127,7 @@ def test_job_runs_steps_in_order(tmp_path):
         job = m.submit("render", "b_1", {"settings": {}})
         assert wait_for(lambda: m.job(job.id).status == "done")
         assert log == ["p0", "p1", "p2", "p3", "p4"]
-        s = m.job(job.id).to_summary()
+        s = m.summary(m.job(job.id))
         assert s["phases"]["narrate"] == {"done": 5, "total": 5} and s["progress"] == 1.0
     finally:
         m.stop()
@@ -567,7 +567,7 @@ def test_summary_reports_queue_position_eta_time_and_speed(tmp_path):
     try:
         job = m.submit("render", "b_a", {"settings": {}})
         assert wait_for(lambda: m.job(job.id).status == "done")
-        s = m.job(job.id).to_summary()
+        s = m.summary(m.job(job.id))
         assert s["queue_pos"] > 0 and "eta_at" in s and set(s["stats"]) >= {"narrate_s", "narrate_words"}
     finally:
         m.stop()
@@ -645,5 +645,123 @@ def test_a_held_queue_doesnt_hold_voices(tmp_path):
 def test_a_job_can_say_what_it_counts_before_it_starts(tmp_path):
     m = manager(tmp_path, {"render": FakePipeline(n=1), "voices": FakePipeline(n=3)})
     m.stop()                                                             # nothing runs
-    s = m.submit("voices", None, {}, phases={"voices": 3}).to_summary()
+    s = m.summary(m.submit("voices", None, {}, phases={"voices": 3}))
     assert (s["phase"], s["phases"], s["progress"]) == ("voices", {"voices": {"done": 0, "total": 3}}, 0.0)
+
+
+# ---- the take a render was started from --------------------------------------------------------
+
+def test_a_take_that_cannot_be_read_has_no_name(tmp_path):
+    """However broken its file is, the job is still saved, listed and sent to the app."""
+    m = manager(tmp_path, {"render": FakePipeline(n=1)})
+    m.hold()
+    take = m.store.path("takes/t_ab_001/take.json")
+    try:
+        m.store.write_json("takes/t_ab_001/take.json", {"id": "t_ab_001", "number": 1, "name": "Warm"})
+        job = m.submit("render", "b_a", {"settings": {}, "from_take": "t_ab_001"})
+        live = m.subscribe()
+        assert m.summary(job)["from_take"] == {"id": "t_ab_001", "name": "Warm"}
+        for broken in (b"", b'{"name": "Wa', b"\xff\xfe\x00", b"[1]", b"null", b"{}", b'{"name": 7, "number": "x"}',
+                       b'{"name": "  ", "number": null}', b"[" * 200_000):
+            take.write_bytes(broken)
+            m._save(job)
+            assert live.get(timeout=5)["from_take"] == {"id": "t_ab_001", "name": None}, broken[:20]
+        take.unlink()
+        take.mkdir()
+        assert m.summary(job)["from_take"] == {"id": "t_ab_001", "name": None}
+        m.store.write_json("takes/t_cd_002/take.json", {"id": "t_cd_002", "number": 2, "name": "  "})
+        assert m.store.take_name("t_cd_002") == "Take 2"
+    finally:
+        m.stop()
+
+
+@pytest.mark.parametrize("take_id", ["../takes/t_ab_001", "t_ab_001/../t_ab_001", "/etc", "..", "t_ab\x00", "t_" + "a" * 5000])
+def test_an_odd_take_id_reads_no_file(tmp_path, monkeypatch, take_id):
+    m = manager(tmp_path, {"render": FakePipeline(n=1)})
+    m.hold()
+    try:
+        m.store.write_json("takes/t_ab_001/take.json", {"id": "t_ab_001", "number": 1, "name": "Warm"})
+        job = m.submit("render", "b_a", {"settings": {}, "from_take": take_id})
+        read = []
+        monkeypatch.setattr(m.store, "read_json", lambda rel, default=None: read.append(rel))
+        assert m.summary(job)["from_take"] == {"id": take_id, "name": None} and read == []
+    finally:
+        m.stop()
+
+
+def test_takes_are_read_with_no_lock_held(tmp_path, monkeypatch):
+    """A route waits for these locks: reading a file must not hold one, whatever saved the job."""
+    m = manager(tmp_path, {"render": FakePipeline(n=1)})
+    m.hold()
+    held, read = [], m.store.read_json
+
+    def try_lock(name):
+        lock = getattr(m, name)
+        if lock.acquire(timeout=0.5):
+            lock.release()
+        else:
+            held.append(name)
+
+    def reading(rel, default=None):
+        if str(rel).startswith("takes/"):
+            for name in ("_cv", "_save_lock", "_publish_lock"):
+                other = threading.Thread(target=try_lock, args=(name,))   # the thread that holds it could take it again
+                other.start()
+                other.join()
+        return read(rel, default)
+
+    try:
+        m.store.write_json("takes/t_ab_001/take.json", {"id": "t_ab_001", "number": 1, "name": "Warm"})
+        monkeypatch.setattr(m.store, "read_json", reading)
+        live = m.subscribe()
+
+        def said(action, *args):
+            action(*args)
+            assert live.get(timeout=5)["from_take"]["name"] == "Warm" and held == [], action.__name__
+
+        payload = {"settings": {}, "from_take": "t_ab_001"}
+        said(m.submit, "render", "b_a", payload)
+        job = m.jobs()[0]
+        said(m.pause, job.id)
+        said(m.resume, job.id)
+        said(m.reorder, [job.id])
+        job.pause_reason = "held"
+        job.user_paused = True          # stays where it is once the queue goes on
+        said(m.release)
+        said(m._event, job, "Something happened")
+        said(m.publish_take, "t_ab_001")
+        said(m.cancel, job.id)
+    finally:
+        m.stop()
+
+
+def test_the_last_live_event_is_the_newest(tmp_path, monkeypatch):
+    """Two threads save one job at once: an event built before the other's change is not sent after it."""
+    m = manager(tmp_path, {"render": FakePipeline(n=1)})
+    m.hold()
+    built, go, to_summary = threading.Event(), threading.Event(), JobRecord.to_summary
+
+    def slow(job, from_take):
+        summary = to_summary(job, from_take)
+        if threading.current_thread().name == "early":
+            built.set()
+            go.wait(5)
+        return summary
+
+    try:
+        job = m.submit("render", "b_a", {"settings": {}})
+        live = m.subscribe()
+        monkeypatch.setattr(JobRecord, "to_summary", slow)
+        threads = [threading.Thread(target=m._save, args=(job,), name="early"), threading.Thread(target=m.pause, args=(job.id,))]
+        threads[0].start()
+        assert built.wait(5)
+        threads[1].start()
+        assert wait_for(lambda: job.status == "paused")
+        time.sleep(0.1)          # long enough to send its event, if nothing holds it
+        go.set()
+        for t in threads:
+            t.join(5)
+        assert [live.get(timeout=5)["status"] for _ in range(2)] == ["queued", "paused"]
+    finally:
+        go.set()
+        m.stop()

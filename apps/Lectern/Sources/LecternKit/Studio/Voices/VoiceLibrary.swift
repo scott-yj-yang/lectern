@@ -368,15 +368,6 @@ extension AppState {
         if let fresh = try? await fromService({ try await $0.prefs() }), prefs == before { prefs = fresh }   // not over what was saved here since
     }
 
-    /// `voices`, for the menus. A failed read leaves what is there.
-    func loadVoiceMenus() async {
-        menuReads.asked += 1
-        let read = menuReads.asked
-        guard let fresh = try? await fromService({ try await $0.voices() }), read > menuReads.shown else { return }
-        menuReads.shown = read
-        voices = fresh
-    }
-
     /// A job that makes voices moved on. Each voice it counts is stored, so it is listed at once.
     func voicesJobChanged(_ job: JobSummary, from previous: JobSummary?) {
         if job.status == .failed, previous?.status.isActive == true {

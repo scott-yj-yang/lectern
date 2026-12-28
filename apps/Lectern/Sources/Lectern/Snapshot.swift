@@ -176,6 +176,7 @@ enum Snapshot {
                 window.setContentSize(NSSize(width: 1240, height: 1180))
                 state.goRendering()
                 await shot("studio-rendering")
+                if demo { await queueShots(state: state, window: window, suffix: suffix, to: dir, shot: shot) }
                 // Every render paused by you: the first shows with its Resume button; Resume All.
                 if demo, appearance == .aqua {
                     let saved = (state.queue, state.jobs)
@@ -256,6 +257,12 @@ enum Snapshot {
                 let bookID = state.selectedBookID ?? PreviewData.bookID
                 state.setRenderPage(.automatic, bookID: bookID)
                 await shot("studio-render-progress")
+                if demo {
+                    let size = window.frame.size
+                    window.setContentSize(NSSize(width: 1000, height: 600))
+                    await shot("studio-render-progress-small", wait: 1.2)
+                    await restore(window, to: size)
+                }
                 await renderShots(state: state, window: window, demo: demo, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot)
                 state.setRenderPage(.automatic, bookID: bookID)
                 if demo { await playerShots(state: state, window: window, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot) }
@@ -398,6 +405,29 @@ enum Snapshot {
         return (host, window)
     }
 
+    /// The size back, and a moment to lay it out: a covered window that is given another page at once can keep showing the old one.
+    private static func restore(_ window: NSWindow, to size: NSSize) async {
+        window.setContentSize(size)
+        try? await Task.sleep(for: .seconds(0.3))
+    }
+
+    /// Rendering with the waiting books' settings open, in a wide window and in the narrowest one, and what a direction opens.
+    private static func queueShots(state: AppState, window: NSWindow, suffix: String, to dir: URL,
+                                   shot: (String, Double) async -> Void) async {
+        let size = window.frame.size
+        state.openQueueSettings = Set(state.liveQueue.upNext.map(\.id))
+        await shot("studio-rendering-settings", 1.2)
+        window.setContentSize(NSSize(width: 1000, height: 1800))    // the system's card stands above the waiting books
+        await shot("studio-rendering-narrow", 1.2)
+        state.openQueueSettings = []
+        window.setContentSize(NSSize(width: 1000, height: 600))
+        await shot("studio-rendering-small", 1.2)
+        await restore(window, to: size)
+        if let direction = state.liveQueue.upNext.first?.job.settings?.direction {
+            host(DirectionText(direction: direction), to: dir.appendingPathComponent("rendering-direction-\(suffix).png"))
+        }
+    }
+
     /// Render's setup page, in the window as it opens and as small as it gets, and what its buttons open.
     private static func renderShots(state: AppState, window: NSWindow, demo: Bool, light: Bool, suffix: String, to dir: URL,
                                     shot: (String, Double) async -> Void) async {
@@ -447,6 +477,11 @@ enum Snapshot {
         let unread = PreviewData.unreadStyleState()
         host(RenderView(book: unread.selectedBook ?? book).environment(unread), size: small,
              to: dir.appendingPathComponent("studio-render-unread-\(suffix).png"))
+        // A render that waits behind another one, as the service tells of it: its chapters aren't known yet.
+        let waiting = PreviewData.appState(tab: .render)
+        for id in Array(waiting.jobs.keys) where waiting.jobs[id]?.status == .queued { waiting.jobs[id]?.chapters = [] }
+        host(RenderView(book: PreviewData.secondBook).environment(waiting), size: small,
+             to: dir.appendingPathComponent("studio-render-queued-\(suffix).png"))
         // Add to Queue held back by two of its books, and why.
         unread.setBookStyle(.custom(.defaults(voice: "drama3-grandfather")), bookID: book.id)
         host(AddToQueueSheet(bookIDs: [book.id, unread.selectedBook?.id ?? ""]).environment(unread),

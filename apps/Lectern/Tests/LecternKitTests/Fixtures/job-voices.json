@@ -20,6 +20,7 @@
   "started_at": 1798489208.768672,
   "finished_at": null,
   "settings": null,
+  "from_take": null,
   "take_id": null,
   "output": {"folder": null, "m4b": null},
   "chapters": [],

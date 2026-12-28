@@ -68,6 +68,26 @@ final class AccessibilityTree {
         return found
     }
 
+    /// The first plain text that is this, once it is there.
+    func text(_ text: String) async -> NSObject? {
+        var found: NSObject?
+        _ = await eventually { [self] in
+            host.layoutSubtreeIfNeeded()
+            found = all(under: host).first { Self.value($0) == text }
+            return found != nil
+        }
+        return found
+    }
+
+    /// What can be pressed there now, but for the parts of scroll bars: each one's label and size.
+    var controls: [(label: String, size: CGSize)] {
+        host.layoutSubtreeIfNeeded()
+        let roles = [NSAccessibility.Role.button, .link, .menuButton, .popUpButton, .checkBox].map(\.rawValue)
+        func role(_ element: NSObject) -> String { Self.text(element, "accessibilityRole") ?? "" }
+        let bars = Set(all(under: host).filter { role($0) == NSAccessibility.Role.scrollBar.rawValue }.flatMap(all(under:)))
+        return all(under: host).filter { roles.contains(role($0)) && !bars.contains($0) }.map { (Self.label($0), Self.frame($0).size) }
+    }
+
     /// Whether some text there contains this now.
     func says(_ text: String) -> Bool {
         host.layoutSubtreeIfNeeded()
@@ -102,6 +122,10 @@ final class AccessibilityTree {
 
     /// Its tooltip, which VoiceOver reads as a hint.
     static func help(_ element: NSObject) -> String? { text(element, "accessibilityHelp") }
+
+    static func frame(_ element: NSObject) -> CGRect {
+        element.responds(to: NSSelectorFromString("accessibilityFrame")) ? element.value(forKey: "accessibilityFrame") as? CGRect ?? .zero : .zero
+    }
 
     static func isEnabled(_ element: NSObject) -> Bool {
         element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) && element.value(forKey: "accessibilityEnabled") as? Bool == true

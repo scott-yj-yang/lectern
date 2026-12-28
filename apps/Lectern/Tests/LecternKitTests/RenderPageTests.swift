@@ -27,17 +27,60 @@ struct RenderPageTests {
         #expect(AccessibilityTree.value(choose) == RenderScopeModel.detail(book.sections.filter { model.attentionIDs.contains($0.id) }))
     }
 
+    /// "Still to do" is the choice, not the chapters of that moment: it follows what Chapters includes.
+    @Test func stillToDoFollowsTheBook() async throws {
+        let page = page()
+        press(try #require(await page.find("Need attention")))
+        press(try #require(await page.find("Still to do")))
+        #expect(state.renderSelection(for: book).ordered == RenderScopeModel(book: book).toDoIDs)
+        var changed = book
+        let left = try #require(changed.sections.firstIndex { $0.id == RenderScopeModel(book: book).toDoIDs.first })
+        changed.sections[left].include = false
+        #expect(!state.renderSelection(for: changed).contains(changed.sections[left].id))
+        #expect(state.renderSelection(for: changed).ordered == RenderScopeModel(book: changed).toDoIDs)
+    }
+
+    /// The card shows a direction that a plain read leaves out, and says so.
+    @Test func aPlainReadsCardSaysTheDirectionIsNotUsed() async throws {
+        var settings = state.bookStyle(book.id).settings
+        settings.direction = "Calm."
+        state.setBookStyle(.custom(settings), bookID: book.id)
+        state.renderDetailsExpanded = true
+        let page = page()
+        #expect(await eventually { page.says("“Calm.”") })
+        #expect(!page.says("Not used in a plain read"))
+        settings.expressiveness = 0
+        state.setBookStyle(.custom(settings), bookID: book.id)
+        #expect(await eventually { page.says("Not used in a plain read") })
+        #expect(page.says("“Calm.”") && page.says("None"))      // and Details: no cue types
+        settings.direction = ""
+        state.setBookStyle(.custom(settings), bookID: book.id)
+        #expect(await eventually { !page.says("Not used in a plain read") })
+    }
+
+    /// Paused, an empty queue starts nothing either.
+    @Test func aPausedQueueIsAddedTo() async throws {
+        let state = PreviewData.appState(status: PreviewData.idleStatus, tab: .render)
+        (state.queue, state.jobs) = (RenderQueue(held: true), [:])
+        state.setRenderPage(.setup, bookID: book.id)
+        let page = AccessibilityTree(RenderView(book: book).environment(state), width: 1000, height: 700)
+        #expect(await page.find("Add to Queue") != nil)
+        #expect(page.says("Starts when you resume the queue."))
+        state.queue?.held = false
+        #expect(await page.find("Render Now") != nil)
+    }
+
     @Test func aRowTicksItsChapterAndPlaysIt() async throws {
         let page = page()
         let rendered = try #require(book.sections.first { ChapterState($0) == .rendered })
         let summary = ChapterStateText.summary(rendered, state: .rendered, now: state.now)
         let row = try #require(await page.find("\(rendered.displayTitle). \(summary)"))
         #expect(AccessibilityTree.value(row) == "Not ticked")
+        // Out of sight, but there by name: how it was rendered, and ▶.
+        #expect(page.element("About \(rendered.displayTitle)") != nil && page.element("Play \(rendered.displayTitle)") != nil)
         press(row)
         #expect(state.renderSelection(for: book).contains(rendered.id) && state.renderChoosing.contains(book.id))
         #expect(await eventually { AccessibilityTree.value(row) == "Ticked" })
-        // Out of sight, but there: how it was rendered, and ▶.
-        #expect(await page.find("About \(rendered.displayTitle)") != nil)
         press(try #require(await page.find("Play \(rendered.displayTitle)")))
         #expect(await eventually { state.player.item == .chapter(bookID: book.id, sectionID: rendered.id) })
     }
@@ -159,6 +202,173 @@ struct RenderPageTests {
         #expect(await page.find("Set Up Another…") != nil)
     }
 
+    // MARK: The button
+
+    /// A state of the running app on a stub, with one unrendered chapter of `book` chosen.
+    private func stubbed(_ server: StubServer, holding path: String = "", at gate: RequestGate = RequestGate(), book: Book) -> AppState {
+        let state = AppState(client: APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
+                                               transport: { request in
+                                                   if request.httpMethod == "POST", request.url?.path == path { await gate.hold() }
+                                                   return try await server.handle(request)
+                                               }), gpuSource: FixedGPUSource(values: []))
+        (state.status, state.connection) = (PreviewData.idleStatus, .live)
+        (state.books, state.selectedBookID, state.page, state.tab) = ([book], book.id, .book, .render)
+        (state.prefs, state.palette, state.voices, state.jobsLoaded) = (PreviewData.prefs, PreviewData.palette, PreviewData.voices, true)
+        state.takes[book.id] = []
+        return state
+    }
+
+    /// A job as the service answers it: queued, with no word of its chapters until it runs.
+    private static func queued(_ id: String, _ book: Book, created: Double = 50) -> JobSummary {
+        JobSummary(id: id, kind: .render, bookId: book.id, bookTitle: book.title, author: book.author, status: .queued, phase: .extract,
+                   phases: [:], progress: 0, createdAt: created, settings: .defaults(voice: "drama3-narrator"))
+    }
+
+    /// Pressed twice before the service has answered, it starts one render, and says that it was pressed.
+    @Test(arguments: [("Render Now", "Starting…"), ("Add to Queue", "Adding…")])
+    func pressedTwiceItStartsOneRender(_ title: String, _ busy: String) async throws {
+        let server = StubServer(), gate = RequestGate(), book = PreviewData.walkBook, path = "/studio/books/\(PreviewData.walkBook.id)/renders"
+        await server.on("POST \(path)", json: String(decoding: try encoded(Self.queued("j_new", book)), as: UTF8.self))
+        let state = stubbed(server, holding: path, at: gate, book: book)
+        if title == "Add to Queue" { state.jobs = ["j_other": Self.queued("j_other", PreviewData.secondBook)] }
+        let page = AccessibilityTree(RenderView(book: book).environment(state), width: 1000, height: 700)
+        let button = try #require(await page.find(title))
+        press(button)
+        #expect(await eventually(within: 5) { await gate.held == 1 && page.element(busy).map { !AccessibilityTree.isEnabled($0) } == true })
+        press(button)
+        let second = Task { await state.startRender(book: book) }
+        await gate.open()
+        await second.value
+        #expect(await page.find("Set Up Another…") != nil)
+        #expect(await server.calls("POST \(path)") == 1)
+        // The next one is free to start.
+        state.setRenderPage(.setup, bookID: book.id)
+        #expect(await page.find("Add to Queue").map(AccessibilityTree.isEnabled) == true)
+    }
+
+    // MARK: A render that waits
+
+    /// It says that it waits and when it starts, and shows only the chapters it will render.
+    @Test func aQueuedRenderSaysWhenItStarts() async throws {
+        var book = PreviewData.walkBook
+        book.sections[1].renderState = SectionRenderState(state: .queued, jobId: "j_new", position: 2)
+        let job = Self.queued("j_new", book)
+        state.books.append(book)
+        state.jobs = ["j_new": job]
+        let start = state.now.timeIntervalSince1970 + 3_600
+        state.queue = RenderQueue(jobs: [QueuedJob(job: job, position: 2, words: 8_100, estStartAt: start)])
+        let page = AccessibilityTree(RenderView(book: book).environment(state), width: 1000, height: 700)
+        #expect(await eventually(within: 5) { page.says("Queued, #2. Starts about \(Format.time(start)).") })
+        #expect(page.says(book.sections[1].title) && !page.says(book.sections[0].title) && !page.says(book.sections[2].title))
+        state.queue?.held = true
+        #expect(await eventually(within: 5) { page.says("Queue paused. Starts when you resume it.") })
+        #expect(!page.says("Queued, #2"))
+        state.queue = RenderQueue(jobs: [QueuedJob(job: job, position: 2, words: 8_100)])
+        #expect(await eventually(within: 5) { page.says("Queued, #2. Starts after the render before it.") })
+        var running = job
+        (running.status, running.startedAt) = (.running, 60)
+        state.merge(running)
+        #expect(await eventually(within: 5) { !page.says("Starts") })
+    }
+
+    /// More chapters of a book that is rendering: the page shows the render just added, not the one under way.
+    @Test func theRenderJustAddedIsShown() async throws {
+        let server = StubServer(), book = PreviewData.walkBook
+        await server.on("POST /studio/books/\(book.id)/renders", json: String(decoding: try encoded(Self.queued("j_new", book)), as: UTF8.self))
+        let state = stubbed(server, book: book)
+        var running = Self.queued("j_run", book, created: 10)
+        running.status = .running
+        state.jobs = ["j_run": running]
+        await state.startRender(book: book)
+        #expect(state.renderProgressJob(bookID: book.id)?.id == "j_new")
+        // Alone it is the book's render: the setup page comes back once it is done.
+        state.jobs = [:]
+        await state.startRender(book: book)
+        var done = Self.queued("j_new", book)
+        done.status = .done
+        state.jobs["j_new"] = done
+        #expect(state.renderProgressJob(bookID: book.id) == nil)
+    }
+
+    // MARK: Buttons
+
+    /// 28 pt at least, and a name, for all that can be pressed on Rendering and on Render's progress.
+    @Test func everyButtonIsBigEnoughAndHasAName() async throws {
+        let paused = PreviewData.appState()
+        paused.page = .rendering
+        for id in Array(paused.jobs.keys) where paused.jobs[id]?.status.isActive == true {
+            paused.jobs[id]?.status = .paused
+            paused.jobs[id]?.pauseReason = .user
+        }
+        let held = PreviewData.appState()
+        held.queue?.held = true
+        let empty = PreviewData.appState(status: PreviewData.idleStatus)
+        (empty.queue, empty.jobs) = (RenderQueue(), [:])
+        state.setRenderPage(.automatic, bookID: book.id)
+        let done = PreviewData.appState(tab: .render)
+        done.setRenderPage(.progress(jobID: PreviewData.failedJob.id), bookID: book.id)
+        let pages: [(String, AccessibilityTree, needs: String)] = [
+            ("Rendering", AccessibilityTree(RenderingView().environment(PreviewData.appState()), width: 1000, height: 1600), "Pause"),
+            ("Rendering, paused", AccessibilityTree(RenderingView().environment(paused), width: 1000, height: 1600), "Resume All"),
+            ("Rendering, held", AccessibilityTree(RenderingView().environment(held), width: 1000, height: 1600), "Resume Queue"),
+            ("Rendering, empty", AccessibilityTree(RenderingView().environment(empty), width: 1000, height: 600), "Open Library"),
+            ("Progress", AccessibilityTree(RenderView(book: book).environment(state), width: 1000, height: 900), "Set Up Another…"),
+            ("A failed one", AccessibilityTree(RenderView(book: book).environment(done), width: 1000, height: 900), "New Render…"),
+        ]
+        for (name, page, needs) in pages {
+            #expect(await page.find(needs) != nil, "\(name)")
+            let poor = page.controls.filter { $0.label.isEmpty || $0.size.width < 28 || $0.size.height < 28 }
+            #expect(poor.isEmpty, "\(name): \(poor.map { "\"\($0.label)\" \(Int($0.size.width)) × \(Int($0.size.height))" })")
+        }
+        let first = try #require(PreviewData.renderJob.chapters.first)
+        for page in [pages[0].1, pages[4].1] { #expect(page.element("Play \(first.listTitle)") != nil) }
+    }
+
+    /// In a small window a waiting book keeps its title: the size goes under it.
+    @Test func aWaitingBooksTitleHasRoom() async throws {
+        let title = try #require(state.liveQueue.upNext.map(\.job.displayTitle).max { $0.count < $1.count })
+        func width(of page: CGFloat) async throws -> CGFloat {
+            let tree = AccessibilityTree(RenderingView().environment(PreviewData.appState()), width: page, height: 1600)
+            let element = try #require(await tree.text(title))
+            #expect(AccessibilityTree.help(element) == title)
+            return AccessibilityTree.frame(element).width
+        }
+        #expect(try await width(of: 700) == width(of: 1180))
+    }
+
+    // MARK: What closes the editor
+
+    /// What is typed there would be gone: neither an import that ends nor a page that makes way for another closes it.
+    @Test func theEditorStaysOpen() async throws {
+        let server = StubServer(), book = PreviewData.walkBook
+        await server.on("POST /studio/books", json: #"{"id":"b_new","title":"New","author":"","sections":[]}"#)
+        let state = stubbed(server, book: book)
+        struct Pages: View {
+            @Environment(AppState.self) private var state
+            var body: some View {
+                if state.serviceUp, let book = state.selectedBook, state.tab == .render { RenderView(book: book) } else { Text("Another page") }
+            }
+        }
+        let window = AccessibilityTree(Pages().environment(state), width: 1000, height: 700)
+        #expect(await eventually(within: 5) { window.says("What to render") })
+        state.styleEdit = StyleEdit(bookID: book.id)
+        await state.importBook(at: URL(fileURLWithPath: "/tmp/new.epub"))
+        #expect(state.book(id: "b_new") != nil && state.alert == nil)
+        #expect(state.selectedBookID == book.id && state.tab == .render)
+        state.connection = .unreachable("gone")
+        #expect(await eventually(within: 5) { window.says("Another page") })
+        #expect(state.styleEdit == StyleEdit(bookID: book.id))
+        // Out of reach the library may be without the book: its editor isn't.
+        let sheet = AccessibilityTree(StyleEditSheet(edit: StyleEdit(bookID: book.id)).environment(state), width: 560, height: 540)
+        #expect(await eventually(within: 5) { sheet.says(book.title) })
+        state.books = []
+        #expect(await sheet.find("Use This Style") != nil && sheet.says(book.title))
+        // With nothing open an import shows its book, as before.
+        (state.connection, state.styleEdit) = (.live, nil)
+        await state.importBook(at: URL(fileURLWithPath: "/tmp/new.epub"))
+        #expect(state.selectedBookID == "b_new" && state.tab == .chapters)
+    }
+
     // MARK: Add to Queue
 
     /// The row that holds the button back may be out of sight: the reason stands above the button.
@@ -174,6 +384,23 @@ struct RenderPageTests {
         let unread = PreviewData.unreadStyleState()
         let waiting = AccessibilityTree(AddToQueueSheet(bookIDs: [walk.id]).environment(unread), width: 640, height: 500)
         #expect(await eventually(within: 5) { waiting.says("Couldn't read the style of \(walk.title).") })
+    }
+
+    /// Under way it can't be taken back: Cancel would only close the sheet.
+    @Test func cancelIsOffWhileBooksAreAdded() async throws {
+        let server = StubServer(), gate = RequestGate(), book = PreviewData.walkBook, path = "/studio/books/\(PreviewData.walkBook.id)/renders"
+        await server.on("POST \(path)", json: String(decoding: try encoded(Self.queued("j_new", book)), as: UTF8.self))
+        let state = stubbed(server, holding: path, at: gate, book: book)
+        state.renderChoosing = [book.id]
+        let sheet = AccessibilityTree(AddToQueueSheet(bookIDs: [book.id]).environment(state), width: 640, height: 500)
+        let cancel = try #require(await sheet.find("Cancel"))
+        #expect(AccessibilityTree.isEnabled(cancel))
+        press(try #require(await sheet.find("Add to Queue")))
+        #expect(await eventually(within: 5) { sheet.element("Adding…") != nil })
+        #expect(!AccessibilityTree.isEnabled(cancel))
+        await gate.open()
+        #expect(await eventually(within: 5) { AccessibilityTree.isEnabled(cancel) })
+        #expect(state.renderChoosing.isEmpty)       // its Render page starts anew, as after a render from there
     }
 
     @Test func aBookWhoseVoiceIsGoneHoldsBackAddToQueue() async throws {

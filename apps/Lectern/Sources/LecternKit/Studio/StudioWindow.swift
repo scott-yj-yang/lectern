@@ -67,6 +67,9 @@ public struct StudioWindow: View {
         .sheet(isPresented: Binding(get: { state.queueSheetBookIDs != nil }, set: { if !$0 { state.queueSheetBookIDs = nil } })) {
             AddToQueueSheet(bookIDs: state.queueSheetBookIDs ?? []).environment(state)
         }
+        .sheet(item: $state.styleEdit) { edit in
+            StyleEditSheet(edit: edit).environment(state)
+        }
         .sheet(item: $state.browsing) { request in
             BrowseStudioSheet(request: request).environment(state)
         }
@@ -172,7 +175,7 @@ public struct StudioWindow: View {
         panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Developer/books")
         guard panel.runModal() == .OK else { return }
         let urls = panel.urls
-        Task { for url in urls { await state.importBook(at: url) } }
+        Task { await state.importBooks(at: urls) }
     }
 }
 

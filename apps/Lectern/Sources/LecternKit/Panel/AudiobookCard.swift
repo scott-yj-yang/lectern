@@ -126,7 +126,7 @@ private struct JobContent: View {
         if let author = job.author, !author.isEmpty { parts.append(author) }
         if let s = job.settings {
             parts.append(state.voiceName(s.voice))
-            parts.append(ChapterStateText.style(s))
+            parts.append(StyleText.level(s))
         }
         return parts.joined(separator: " · ")
     }

@@ -92,6 +92,23 @@ public struct StyleEdit: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Render's Change…, over the Studio's window: whatever becomes of the page behind it, it stays until you close it.
+struct StyleEditSheet: View {
+    @Environment(AppState.self) private var state
+    var edit: StyleEdit
+    /// As it was at first: with the Studio out of reach the library may be without it.
+    @State private var opened: Book?
+
+    var body: some View {
+        if let book = state.book(id: edit.bookID) ?? opened {
+            StyleEditor(book: book, draft: StyleDraft(state.styleState(book.id), choosingVoice: edit.choosingVoice)) { draft, _ in
+                state.use(draft, bookID: book.id)
+            }
+            .onAppear { opened = book }
+        }
+    }
+}
+
 /// The sheet behind Change…: a take's style, or your own. It works on a copy.
 struct StyleEditor: View {
     @Environment(AppState.self) private var state

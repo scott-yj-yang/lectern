@@ -532,7 +532,7 @@ private struct RecentTakeRow: View {
                     .frame(width: 14)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(take.displayName) · \(take.passage.title)").font(.system(size: 12)).lineLimit(1)
-                    Text("\(take.styleLine) · \(Format.when(take.createdAt, now: state.now))")
+                    Text("\(StyleText.level(take.settings)) · \(Format.when(take.createdAt, now: state.now))")
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -541,7 +541,7 @@ private struct RecentTakeRow: View {
         }
         .buttonStyle(.plain)
         .help("Show it in Tune")
-        .accessibilityLabel("\(take.displayName), \(take.passage.title), \(take.styleLine), \(Format.when(take.createdAt, now: state.now))")
+        .accessibilityLabel("\(take.displayName), \(take.passage.title), \(StyleText.level(take.settings)), \(Format.when(take.createdAt, now: state.now))")
     }
 }
 

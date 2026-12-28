@@ -71,7 +71,7 @@ def build_voices_router(services, api_error, local_only) -> APIRouter:
     @router.post("/make", dependencies=here)
     async def make(body: MakeBody):
         """A job (kind `voices`) that makes candidates: its summary."""
-        return (await call(make_voices, services, body.language, body.method, body.count, body.descriptions)).to_summary()
+        return services.manager.summary(await call(make_voices, services, body.language, body.method, body.count, body.descriptions))
 
     @router.get("/{voice_id}/sample")
     async def sample(voice_id: str, language: Language | None = None, short: bool = False):

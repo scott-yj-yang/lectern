@@ -221,7 +221,7 @@ private struct GeneratingRow: View {
 
     private var detail: String {
         var parts: [String] = []
-        if let s = job.settings { parts.append("\(s.level.title) \(s.expressiveness)") }
+        if let s = job.settings { parts.append(StyleText.level(s)) }
         parts.append(job.status == .running ? "\(job.phase?.title ?? "Working")… \(Format.percent(job.progress))" : PauseText.describe(job))
         return parts.joined(separator: " · ")
     }
@@ -269,8 +269,8 @@ private struct TakeRow: View {
                 Group {
                     switch take.status {
                     case "done": Text(styleLine)
-                    case "failed": Text("Failed · \(take.styleLine)").foregroundStyle(Tint.red)
-                    default: Text("\(take.status.capitalizedFirst) · \(take.styleLine)")
+                    case "failed": Text("Failed · \(StyleText.level(take.settings))").foregroundStyle(Tint.red)
+                    default: Text("\(take.status.capitalizedFirst) · \(StyleText.level(take.settings))")
                     }
                 }
                 .font(.system(size: 11.5))
@@ -346,11 +346,10 @@ private struct TakeRow: View {
         Task { await state.toggleTake(take) }
     }
 
-    /// "Lively 55 · Narrator · 1:11"
+    /// "Natural, 55 · 1:11 · Narrator": the voice last, whose name may be cut off.
     private var styleLine: String {
-        var parts = [take.styleLine, state.voiceName(take.settings.voice)]
-        if let d = take.durationS { parts.append(Format.clock(d)) }
-        return parts.joined(separator: " · ")
+        [StyleText.level(take.settings), take.durationS.map(Format.clock), state.voiceName(take.settings.voice)]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// "Today 9:31 PM · WER 4% · 6 cues"

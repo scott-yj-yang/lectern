@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -21,6 +22,7 @@ from .ingest import IngestError, ingest, pack_epub_folder
 from .textmodel import Book
 
 COVER_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/gif": "gif", "image/webp": "webp"}
+TAKE_ID = re.compile(r"t_[A-Za-z0-9_]{1,64}")
 
 
 class Store:
@@ -73,6 +75,21 @@ class Store:
 
     def enrich_cache_dir(self) -> Path:
         return self.root / "enrich"
+
+    # ---- takes -------------------------------------------------------------------------
+
+    def take_record(self, take_id: str) -> dict | None:
+        """The take's take.json; None when it is gone or the id isn't one (a render may name anything as its take)."""
+        return self.read_json(f"takes/{take_id}/take.json") if TAKE_ID.fullmatch(take_id) else None
+
+    def take_name(self, take_id: str) -> str | None:
+        """What a person sees for the take: its name, or "Take 4". None when it is gone or can't be read; never raises."""
+        try:
+            take = self.take_record(take_id) or {}
+            name = (take.get("name") or "").strip()
+            return name or (f"Take {int(take['number'])}" if take.get("number") is not None else None)
+        except Exception:  # noqa: BLE001 - a broken file must not break the job that names the take
+            return None
 
     # ---- books -------------------------------------------------------------------------
 
