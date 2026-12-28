@@ -417,7 +417,8 @@ extension AppState {
 // MARK: - Changes
 
 extension AppState {
-    /// Keeps a new voice under a name; it can read at once. nil when the Studio refused (an alert says why).
+    /// Keeps a new voice under a name; it can read at once. nil when the Studio refused (an alert says why), or when the
+    /// app has gone to another Studio since.
     @discardableResult
     public func keepCandidate(_ candidate: VoiceCandidate, name: String) async -> StudioVoice? {
         await changeVoices { try await $0.keepCandidate(id: candidate.id, name: name) }
@@ -441,7 +442,7 @@ extension AppState {
 
     /// The voice of books in this language that have none of their own.
     public func setDefaultVoice(_ voice: StudioVoice, language: VoiceLanguage) async {
-        if let saved = await changeVoices({ try await $0.setDefaultVoice(id: voice.id, language: language) }) { prefs = saved }
+        await changeVoices(apply: { prefs = $0 }) { try await $0.setDefaultVoice(id: voice.id, language: language) }
     }
 
     /// Starts making new voices; they come in as candidates. False when the Studio refused (an alert says why).
@@ -456,14 +457,20 @@ extension AppState {
         }
     }
 
-    /// Sends a change, then reads the page's list and the voice menus' again. `gone`: whose sample stops.
-    private func changeVoices<T>(gone: String? = nil, _ change: (APIClient) async throws -> T) async -> T? {
+    /// Sends a change, then reads the page's list and the voice menus' again. `gone`: whose sample stops. `apply` puts the
+    /// answer into the state: before those reads, which can take long enough for a newer answer or another Studio to come.
+    /// nil when it failed (an alert says why), or when the app has gone to another Studio since.
+    @discardableResult
+    private func changeVoices<T>(gone: String? = nil, apply: (T) -> Void = { _ in }, _ change: (APIClient) async throws -> T) async -> T? {
         do {
             let answer = try await fromService(change)
+            let generation = connectionGeneration
+            apply(answer)
             if let gone { stopListening(to: gone) }
             await loadVoiceLibrary()
+            guard generation == connectionGeneration else { return nil }
             if let menus = try? await fromService({ try await $0.voices() }) { voices = menus }
-            return answer
+            return generation == connectionGeneration ? answer : nil
         } catch {
             report(error)
             return nil

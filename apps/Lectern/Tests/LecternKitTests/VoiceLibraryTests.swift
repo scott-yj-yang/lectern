@@ -359,6 +359,61 @@ struct VoiceLibraryTests {
         #expect(await server.calls(Self.list) == 2)   // whose default each voice is
     }
 
+    /// A Studio whose answer to `path` waits for `gate`, and a voice to choose there.
+    private static func slowStudio(_ path: String, _ gate: RequestGate) async throws -> (StubServer, AppState, StudioVoice) {
+        let server = try await studio()
+        let state = AppState(client: gatedClient(server, holding: path, gate: gate), gpuSource: FixedGPUSource(values: []),
+                             readerMemory: ReaderMemory(defaults: nil))
+        return (server, state, StudioVoice(id: "drama3-2008", name: "Voice 2008", language: .english, band: .lower))
+    }
+
+    /// The answer is the whole of the settings: in at once, and never into another Studio's.
+    @Test(arguments: ["/studio/voices", "/v1/audio/voices"])
+    func aNewDefaultDoesNotFollowToAnotherStudio(whileReading path: String) async throws {
+        let gate = RequestGate(), (server, state, voice) = try await Self.slowStudio(path, gate)
+        try await server.on("PATCH /studio/settings", fixture: "settings")
+        let change = Task { await state.setDefaultVoice(voice, language: .english) }
+        #expect(await eventually { await gate.held == 1 })
+        #expect(state.prefs?.defaultVoice == "drama3-narrator")
+        state.adopt(localClient(StubServer()))
+        var other = try decodeFixture(StudioPrefs.self, "settings")
+        other.defaultVoice = "the-other-studios"
+        state.prefs = other
+        await gate.open()
+        await change.value
+        #expect(state.prefs == other && state.alert == nil)
+    }
+
+    @Test func settingsSavedWhileTheListIsReadStay() async throws {
+        let gate = RequestGate(), (server, state, voice) = try await Self.slowStudio("/studio/voices", gate)
+        let settings = String(decoding: try fixture("settings"), as: UTF8.self)
+        let saved = { (folder: String) in StubServer.Reply.json(settings.replacingOccurrences(of: "~/Audiobooks", with: folder)) }
+        await server.on("PATCH /studio/settings", sequence: [saved("~/first"), saved("~/second")])
+        let prefs = try decodeFixture(StudioPrefs.self, "settings")
+        state.prefs = prefs
+        let change = Task { await state.setDefaultVoice(voice, language: .english) }
+        #expect(await eventually { await gate.held == 1 })
+        await state.updatePrefs(prefs)
+        #expect(state.prefs?.outputDir == "~/second")
+        await gate.open()
+        await change.value
+        #expect(state.prefs?.outputDir == "~/second")
+    }
+
+    /// Nor is a voice of the Studio left behind handed to the page, which shows another's now.
+    @Test(arguments: ["/studio/voices", "/v1/audio/voices"])
+    func aVoiceKeptBeforeASwitchIsNotHandedOn(whileReading path: String) async throws {
+        let gate = RequestGate(), (server, state, _) = try await Self.slowStudio(path, gate), next = StubServer()
+        await server.on("POST /studio/voices/candidates/c_1/keep", json: #"{"id":"fern","name":"Fern","language":"chinese"}"#)
+        let candidate = try StudioJSON.decode(VoiceCandidate.self, from: Data(#"{"id":"c_1","language":"chinese"}"#.utf8))
+        let keep = Task { await state.keepCandidate(candidate, name: "Fern") }
+        #expect(await eventually { await gate.held == 1 })
+        state.adopt(localClient(next))
+        await gate.open()
+        #expect(await keep.value == nil && state.alert == nil)
+        #expect(await next.calls("GET /v1/audio/voices") == 0)
+    }
+
     /// "" is no voice: the service would refuse the whole form for it.
     @Test func savingTheSettingsSendsNoEmptyMandarinVoice() async throws {
         let server = StubServer(), client = localClient(server)
