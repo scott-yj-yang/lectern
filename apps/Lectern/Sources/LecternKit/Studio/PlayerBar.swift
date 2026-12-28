@@ -36,7 +36,7 @@ struct PlayerBar: View {
             Text(Format.clock(player.duration > 0 ? player.duration : (take?.durationS ?? 0))).monospacedDigit()
 
             Menu(rateLabel) {
-                ForEach([Float(1), 1.25, 1.5], id: \.self) { r in
+                ForEach(AudioPlayer.rates, id: \.self) { r in
                     Button(rateText(r)) { state.player.rate = r }
                 }
             }
@@ -62,9 +62,7 @@ struct PlayerBar: View {
 
     private var rateLabel: String { rateText(player.rate) }
 
-    private func rateText(_ r: Float) -> String {
-        r == 1 ? "1×" : (r == 1.5 ? "1.5×" : "1.25×")
-    }
+    private func rateText(_ r: Float) -> String { ReaderPlayerBar.rateText(r) }
 }
 
 /// The A/B pair in the player: each side plays its take at the same place as the one playing;

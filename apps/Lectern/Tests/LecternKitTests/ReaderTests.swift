@@ -234,6 +234,22 @@ struct ReaderTests {
         #expect(ReaderNavigation.nextToContinue(after: "s03", in: skipping)?.id == "s06")
     }
 
+    @Test func thePreviousAndNextChaptersToPlay() {
+        var book = PreviewData.book
+        #expect(ReaderNavigation.previousToPlay(before: "s09", in: book)?.id == "s08")   // not rendered: read live
+        #expect(ReaderNavigation.nextToPlay(after: "s07", in: book)?.id == "s08")
+        #expect(ReaderNavigation.nextToPlay(after: "s99", in: book) == nil)
+        #expect(ReaderNavigation.previousToPlay(before: "s99", in: book) == nil)
+        book.sections[2].include = false                                                // ch. 2 switched off
+        book.sections[3].words = 0                                                      // ch. 3 has no text
+        #expect(ReaderNavigation.previousToPlay(before: "s06", in: book)?.id == "s03")
+        #expect(ReaderNavigation.nextToPlay(after: "s03", in: book)?.id == "s06")
+        // Offline: only the stored chapters.
+        #expect(ReaderNavigation.nextToPlay(after: "s03", in: book, rendered: ["s07"])?.id == "s07")
+        #expect(ReaderNavigation.previousToPlay(before: "s09", in: book, rendered: ["s03"])?.id == "s03")
+        #expect(ReaderNavigation.nextToPlay(after: "s07", in: book, rendered: ["s03"]) == nil)
+    }
+
     @Test func whatHappensAtAChaptersEnd() {
         let next = PreviewData.book.sections[2]
         #expect(ReaderAdvance.decide(continues: true, next: next, pageShowsEnded: true) == .next(sectionID: next.id, movePage: true))

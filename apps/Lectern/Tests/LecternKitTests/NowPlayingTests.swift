@@ -1,0 +1,552 @@
+import Foundation
+import Observation
+import Testing
+@testable import LecternKit
+
+/// The persistent player's model: what is playing, whatever page or book shows, and the actions the bar, the menus
+/// and the media keys call.
+@Suite("Now playing")
+@MainActor
+struct NowPlayingTests {
+
+    // MARK: Helpers
+
+    /// Silence, long enough that nothing ends by itself; encoded once (encoding holds the main actor the suites share).
+    private static let silence = try! m4a(seconds: 10, amplitude: 0)
+
+    /// "The Yosemite" (b_off1, s01–s03, all rendered) and another book, which is the selected one.
+    private static func books(rendered: [String] = ["s01", "s02", "s03"]) -> [Book] {
+        var yosemite = offlineBook(rendered: Dictionary(uniqueKeysWithValues: rendered.map { ($0, "j_1") }))
+        yosemite.title = "The Yosemite"
+        var other = offlineBook(id: "b_other", rendered: ["s01": "j_9"])
+        other.title = "Other"
+        return [yosemite, other]
+    }
+
+    private static func take(_ id: String = "t_4", book: String = "b_off1", number: Int = 4, name: String? = nil) throws -> Take {
+        var take = try decodeFixture(Take.self, "take")
+        take.id = id
+        take.bookId = book
+        take.number = number
+        take.name = name
+        take.audioUrl = "/studio/takes/\(id)/audio"
+        return take
+    }
+
+    private static func state(_ client: APIClient) -> AppState {
+        let state = AppState(client: client, gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
+        state.books = books()
+        state.selectedBookID = "b_other"
+        return state
+    }
+
+    /// The Studio's readings and audio for b_off1.
+    private static func studio(_ sections: [String] = ["s01", "s02", "s03"]) async throws -> StubServer {
+        let server = StubServer()
+        for sid in sections {
+            await server.on("GET /studio/books/b_off1/sections/\(sid)/reading", json: try readingJSON(sid, "j_1", durationS: 10))
+            await server.on("GET /studio/books/b_off1/chapters/\(sid)/audio", ranged: Self.silence, contentType: "audio/mp4")
+        }
+        return server
+    }
+
+    private static func chapter(_ sid: String, book: String = "b_off1") -> AudioPlayer.Item {
+        .chapter(bookID: book, sectionID: sid)
+    }
+
+    /// A chapter loaded at `time` without audio.
+    private static func show(_ state: AppState, _ item: AudioPlayer.Item, title: String = "Player's title", at time: Double = 0) {
+        state.player.showPreview(item: item, title: title, duration: 100, at: time, playing: true)
+    }
+
+    // MARK: What is playing
+
+    @Test func nothingLoadedIsNothingPlaying() {
+        #expect(Self.state(remoteClient(StubServer())).nowPlaying == nil)
+    }
+
+    @Test func aChapterOfAnotherBookThanTheSelectedOne() {
+        let state = Self.state(remoteClient(StubServer()))
+        Self.show(state, Self.chapter("s02"))
+        #expect(state.nowPlaying == NowPlaying(kind: .chapter(sectionID: "s02"), bookID: "b_off1", title: "Ch. 2",
+                                               subtitle: "The Yosemite", isLoading: false, canSeek: true,
+                                               previous: "s01", next: "s03")
+            .titled(state.books[0].sections[1].shortTitle))
+    }
+
+    @Test func aLiveChapterCannotSeek() {
+        let state = Self.state(remoteClient(StubServer()))
+        state.player.showPreview(item: .live(bookID: "b_off1", sectionID: "s01"), title: "x", duration: 4, at: 1, playing: true)
+        let now = state.nowPlaying
+        #expect(now?.kind == .live(sectionID: "s01"))
+        #expect(now?.title == state.books[0].sections[0].shortTitle)
+        #expect(now?.subtitle == "The Yosemite")
+        #expect(now?.canSeek == false && now?.isLoading == false)
+        #expect(now?.previous == nil && now?.next == "s02")
+    }
+
+    @Test func aTakeOfAnotherBookThanTheSelectedOne() throws {
+        let state = Self.state(remoteClient(StubServer()))
+        let take = try Self.take(name: "Warmer")
+        state.takes["b_off1"] = [take]
+        state.player.showPreview(take: take, at: 0, playing: true)
+        #expect(state.nowPlaying == NowPlaying(kind: .take(id: "t_4"), bookID: "b_off1", title: "Warmer",
+                                               subtitle: "The Yosemite, take 4", isLoading: false, canSeek: true,
+                                               previous: nil, next: nil))
+    }
+
+    @Test func aSectionOrBookThatIsGoneKeepsThePlayersTitle() {
+        let state = Self.state(remoteClient(StubServer()))
+        Self.show(state, Self.chapter("s99"))
+        #expect(state.nowPlaying?.title == "Player's title")
+        #expect(state.nowPlaying?.subtitle == "The Yosemite")
+        #expect(state.nowPlaying?.previous == nil && state.nowPlaying?.next == nil)
+        Self.show(state, Self.chapter("s01", book: "b_gone"))
+        #expect(state.nowPlaying?.title == "Player's title")
+        #expect(state.nowPlaying?.subtitle == "")
+        #expect(state.nowPlaying?.bookID == "b_gone")
+        #expect(state.nowPlaying?.previous == nil && state.nowPlaying?.next == nil)
+    }
+
+    /// Page bodies read `nowPlaying`: the 10 Hz position must not redraw them.
+    @Test func thePositionDoesNotChangeWhatIsPlaying() {
+        let state = Self.state(remoteClient(StubServer()))
+        Self.show(state, Self.chapter("s02"))
+        let changed = Locked(false)
+        withObservationTracking { _ = state.nowPlaying } onChange: { changed.withLock { $0 = true } }
+        state.player.seek(to: 42)
+        state.player.pause()
+        #expect(!changed.value)
+        state.player.stop()
+        #expect(changed.value)
+    }
+
+    @Test func offlineOnlyStoredChaptersAreNeighbours() throws {
+        let (state, _) = try offlineAppState()
+        state.setWorkOffline(true)
+        Self.show(state, Self.chapter("s01"))
+        #expect(state.nowPlaying?.previous == nil && state.nowPlaying?.next == nil)   // s02 and s03 aren't stored
+        Self.show(state, Self.chapter("s02"))
+        #expect(state.nowPlaying?.previous == "s01" && state.nowPlaying?.next == nil)
+    }
+
+    // MARK: Starting a chapter from a list
+
+    @Test func aChapterFromAListGoesOnLikeTheReadPagesWithoutBecomingReading() async throws {
+        let server = try await Self.studio()
+        let state = Self.state(remoteClient(server))
+        defer { state.stopPlayback() }
+        state.libraryInfo = LibraryInfo(items: [LibraryItem(key: "b_off1", kind: "book", title: "The Yosemite")])
+        state.readerFollow.userScrolled()
+        await state.playChapter(bookID: "b_off1", sectionID: "s01", title: "Listed")
+        #expect(state.player.item == Self.chapter("s01"))
+        #expect(state.readerItem == Self.chapter("s01"))
+        #expect(state.readerRender?.item == Self.chapter("s01"))
+        #expect(state.readerRender?.audio.jobId == "j_1")
+        #expect(state.readerFollow.isFollowing)
+        #expect(state.nowPlaying?.isLoading == false)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await server.requests.filter { $0.httpMethod == "PATCH" }.isEmpty)   // no status sent: not Reading
+        await state.continueReading(after: Self.chapter("s01"))
+        #expect(state.player.item == Self.chapter("s02"))
+    }
+
+    @Test func aChapterWhoseReadingCannotBeLoadedPlaysItsFileAndStillGoesOn() async throws {
+        let server = try await Self.studio()
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", status: 409,
+                        json: #"{"error":{"message":"This chapter's narrated paragraphs are missing."}}"#)
+        let state = Self.state(remoteClient(server))
+        defer { state.stopPlayback() }
+        await state.playChapter(bookID: "b_off1", sectionID: "s01", title: "Ch. 1")
+        #expect(state.player.item == Self.chapter("s01"))
+        #expect(state.player.source == .stream(path: "/studio/books/b_off1/chapters/s01/audio"))
+        #expect(state.readerItem == Self.chapter("s01"))
+        #expect(state.live == nil)
+        await state.continueReading(after: Self.chapter("s01"))
+        #expect(state.player.item == Self.chapter("s02"))
+    }
+
+    // MARK: Loading, and the last click
+
+    @Test func aChapterAskedForIsLoadingUntilItIsThere() async throws {
+        let server = try await Self.studio()
+        let gate = RequestGate()
+        let state = Self.state(gatedClient(server, holding: "/studio/books/b_off1/sections/s02/reading", gate: gate))
+        defer { state.stopPlayback() }
+        let click = Task { await state.playChapter(bookID: "b_off1", sectionID: "s02", title: "Listed") }
+        #expect(await eventually { await gate.held == 1 })
+        #expect(state.nowPlaying?.isLoading == true && state.nowPlaying?.canSeek == false)
+        #expect(state.nowPlaying?.kind == .chapter(sectionID: "s02"))
+        #expect(state.nowPlaying?.title == state.books[0].sections[1].shortTitle)
+        await gate.open()
+        await click.value
+        #expect(state.nowPlaying?.isLoading == false && state.nowPlaying?.canSeek == true)
+    }
+
+    @Test func ofTwoChaptersClickedTheLastPlaysWhicheverLoadsFirst() async throws {
+        let server = try await Self.studio()
+        let gate = RequestGate()
+        let state = Self.state(gatedClient(server, holding: "/studio/books/b_off1/sections/s01/reading", gate: gate))
+        defer { state.stopPlayback() }
+        let first = Task { await state.playChapter(bookID: "b_off1", sectionID: "s01", title: "1") }
+        #expect(await eventually { await gate.held == 1 })
+        await state.playChapter(bookID: "b_off1", sectionID: "s02", title: "2")
+        #expect(state.player.item == Self.chapter("s02"))
+        await gate.open()
+        await first.value
+        #expect(state.player.item == Self.chapter("s02") && state.readerItem == Self.chapter("s02"))
+        #expect(state.nowPlaying?.kind == .chapter(sectionID: "s02") && state.nowPlaying?.isLoading == false)
+    }
+
+    /// A local client whose takes are downloaded, the first one held by `gate`.
+    private func gatedTakes(_ gate: RequestGate) async throws -> (AppState, Take, Take) {
+        let server = StubServer()
+        let (one, two) = (try Self.take("t_1", number: 1), try Self.take("t_2", number: 2))
+        for take in [one, two] { await server.on("GET \(take.audioUrl!)", bytes: Self.silence, contentType: "audio/mp4") }
+        await server.on("DELETE /studio/takes/t_1", json: "{}")
+        await server.on("DELETE /studio/books/b_off1", json: "{}")
+        await server.on("DELETE /studio/books/b_other", json: "{}")
+        let held = one.audioUrl!
+        let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: tempDir().appending(path: "api.token"),
+                               transport: { request in
+                                   if request.url?.path == held { await gate.hold() }
+                                   return try await server.handle(request)
+                               })
+        let state = Self.state(client)
+        state.takes["b_off1"] = [one, two]
+        return (state, one, two)
+    }
+
+    @Test func ofTwoTakesClickedTheLastPlaysWhicheverLoadsFirst() async throws {
+        let gate = RequestGate()
+        let (state, one, two) = try await gatedTakes(gate)
+        defer { state.stopPlayback() }
+        let first = Task { await state.play(take: one) }
+        #expect(await eventually { await gate.held == 1 })
+        #expect(state.nowPlaying?.kind == .take(id: "t_1") && state.nowPlaying?.isLoading == true)
+        #expect(state.nowPlaying?.title == "Take 1" && state.nowPlaying?.subtitle == "The Yosemite, take 1")
+        await state.play(take: two)
+        #expect(state.player.takeID == "t_2")
+        await gate.open()
+        await first.value
+        #expect(state.player.takeID == "t_2" && state.nowPlaying?.isLoading == false)
+    }
+
+    @Test func playOrPauseWhileLoadingCancels() async throws {
+        let gate = RequestGate()
+        let (state, one, _) = try await gatedTakes(gate)
+        defer { state.stopPlayback() }
+        let click = Task { await state.play(take: one) }
+        #expect(await eventually { await gate.held == 1 })
+        await state.togglePlayback()
+        #expect(state.nowPlaying == nil)
+        await gate.open()
+        await click.value
+        #expect(state.player.item == nil)
+    }
+
+    @Test(arguments: ["stop", "delete the take", "delete the book", "another service"])
+    func whatWasAskedForIsDropped(by action: String) async throws {
+        let gate = RequestGate()
+        let (state, one, _) = try await gatedTakes(gate)
+        defer { state.stopPlayback() }
+        let click = Task { await state.play(take: one) }
+        #expect(await eventually { await gate.held == 1 })
+        switch action {
+        case "stop": state.stopPlayback()
+        case "delete the take": await state.deleteTake(one)
+        case "delete the book": await state.deleteBook("b_off1")
+        default: state.adopt(localClient(StubServer()))
+        }
+        #expect(state.nowPlaying == nil)
+        await gate.open()
+        await click.value
+        #expect(state.player.item == nil && state.nowPlaying == nil)
+        #expect(state.alert == nil)
+    }
+
+    // MARK: Live reading
+
+    /// b_off1 with s01 read live, its pieces held by `gate`.
+    private func readingLive(_ gate: RequestGate) async throws -> AppState {
+        let server = try await Self.studio(["s02"])
+        try await server.on("POST /studio/books/b_off1/sections/s01/live", fixture: "live_piece")
+        let state = Self.state(gatedClient(server, holding: "/studio/books/b_off1/sections/s01/live", gate: gate))
+        state.books = Self.books(rendered: ["s02", "s03"])
+        state.sectionTexts["b_off1/s01"] = SectionText(id: "s01", title: "One", paragraphs: [
+            SectionParagraph(id: "s01.p001", kind: .text, text: "One sentence. Two sentences. Three sentences.")])
+        let document = try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01"))
+        Task { await state.playReader(document, segment: 0, target: nil) }
+        #expect(await eventually { await gate.held >= 1 })
+        #expect(state.live != nil)
+        return state
+    }
+
+    @Test(arguments: ["a chapter", "a take"])
+    func startingSomethingElseStopsLiveReading(_ what: String) async throws {
+        let gate = RequestGate()
+        let state = try await readingLive(gate)
+        defer { state.stopPlayback() }
+        let requests = Array(state.liveRequests.values)
+        #expect(!requests.isEmpty)
+        if what == "a chapter" {
+            await state.playChapter(bookID: "b_off1", sectionID: "s02", title: "2")
+            #expect(state.player.item == Self.chapter("s02"))
+        } else {
+            let take = try Self.take()
+            await state.play(take: take)
+            #expect(state.player.takeID == "t_4")
+        }
+        #expect(state.live == nil && state.liveRequests.isEmpty)
+        #expect(requests.filter { !$0.isCancelled }.isEmpty)
+        await gate.open()
+    }
+
+    @Test func workingOfflineStopsLiveReading() async throws {
+        let server = StubServer()
+        try await server.on("POST /studio/books/b_off1/sections/s02/live", fixture: "live_piece")
+        let (state, _) = try offlineAppState(server)
+        defer { state.stopPlayback() }
+        state.books = Self.books(rendered: ["s01"])
+        state.sectionTexts["b_off1/s02"] = SectionText(id: "s02", title: "Two", paragraphs: [
+            SectionParagraph(id: "s02.p001", kind: .text, text: "One sentence.")])
+        let document = try #require(state.readerDocument(bookID: "b_off1", sectionID: "s02"))
+        await state.playReader(document, segment: 0, target: nil)
+        #expect(state.player.item?.isLive == true)
+        state.setWorkOffline(true)
+        #expect(state.live == nil && state.player.item == nil && state.nowPlaying == nil)
+    }
+
+    @Test func playOrPauseAsksAgainForAFailedLivePiece() async throws {
+        let server = StubServer()
+        await server.on("POST /studio/books/b_off1/sections/s01/live", status: 503,
+                        json: #"{"error": {"message": "Server busy."}}"#)
+        let state = Self.state(remoteClient(server))
+        defer { state.stopPlayback() }
+        state.books = Self.books(rendered: [])
+        state.sectionTexts["b_off1/s01"] = SectionText(id: "s01", title: "One", paragraphs: [
+            SectionParagraph(id: "s01.p001", kind: .text, text: "One sentence.")])
+        let document = try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01"))
+        await state.playReader(document, segment: 0, target: nil)
+        #expect(state.live?.failure == "Server busy.")
+        try await server.on("POST /studio/books/b_off1/sections/s01/live", fixture: "live_piece")
+        await state.togglePlayback()
+        #expect(state.live?.failure == nil)
+    }
+
+    @Test func skippingALiveChapterStepsASentence() async throws {
+        let state = PreviewData.appState(tab: .read)
+        state.sectionTexts["\(PreviewData.bookID)/s09"] = PreviewData.bigTreesText
+        let document = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s09"))
+        await state.playLive(document, from: SentenceRef(segment: 1, sentence: 0))
+        let before = try #require(state.readerCursor(for: document)?.sentence)
+        state.skip(by: 15)
+        #expect(await eventually { state.readerCursor(for: document)?.sentence == SentenceRef(segment: 1, sentence: before.sentence + 1) })
+        state.skip(by: -15)
+        #expect(await eventually { state.readerCursor(for: document)?.sentence == before })
+    }
+
+    @Test func skippingAChapterMovesInTime() {
+        let state = Self.state(remoteClient(StubServer()))
+        Self.show(state, Self.chapter("s01"), at: 40)
+        state.skip(by: 15)
+        #expect(state.player.currentTime == 55)
+        state.skip(by: -100)
+        #expect(state.player.currentTime == 0)
+    }
+
+    @Test func playOrPausePausesAndResumes() async throws {
+        let take = try Self.take()
+        let state = Self.state(localClient(StubServer()))
+        defer { state.stopPlayback() }
+        let file = tempDir().appending(path: "t_4.m4a")
+        try Self.silence.write(to: file)
+        state.audioFiles[take.id] = file
+        await state.play(take: take)
+        #expect(state.player.isPlaying)
+        await state.togglePlayback()
+        #expect(!state.player.isPlaying)
+        await state.togglePlayback()
+        #expect(state.player.isPlaying)
+        state.stopPlayback()
+        #expect(state.player.item == nil && state.nowPlaying == nil)
+        await state.togglePlayback()
+        #expect(state.player.item == nil)
+    }
+
+    // MARK: Previous and next
+
+    /// The demo book, playing a rendered chapter from a list at `time`.
+    private func demo(_ sectionID: String, at time: Double) async -> AppState {
+        let state = PreviewData.appState(tab: .chapters)
+        await state.playChapter(bookID: PreviewData.bookID, sectionID: sectionID, title: sectionID)
+        state.player.seek(to: time)
+        return state
+    }
+
+    @Test func previousRestartsMoreThanThreeSecondsIn() async {
+        let state = await demo("s05", at: 3.5)
+        await state.playNeighbor(-1)
+        #expect(state.player.item == Self.chapter("s05", book: PreviewData.bookID))
+        #expect(state.player.currentTime == 0)
+    }
+
+    @Test func previousWithinThreeSecondsPlaysTheOneBefore() async {
+        let state = await demo("s05", at: 3)
+        // The demo has no reading for ch. 2: give it one.
+        let segments = PreviewData.readerSegments(title: "Chapter 2.", sectionID: "s04",
+                                                  paragraphs: [SectionParagraph(id: "s04.p001", kind: .text, text: "Short.")], words: true)
+        state.readings[AppState.readingKey(PreviewData.bookID, "s04")] = SectionReading(
+            sectionId: "s04", rendered: true, audio: ReadingAudio(file: "/tmp/02.m4a", durationS: 5), timing: .words, segments: segments)
+        await state.playNeighbor(-1)
+        #expect(state.player.item?.chapter?.sectionID == "s04")
+    }
+
+    @Test func previousWithNothingBeforeRestarts() async {
+        let state = await demo("s03", at: 1)
+        state.books[0].sections[0].include = false
+        state.books[0].sections[1].include = false
+        await state.playNeighbor(-1)
+        #expect(state.player.item?.chapter?.sectionID == "s03")
+        #expect(state.player.currentTime == 0)
+    }
+
+    @Test func nextAndPreviousSkipLeftOutChaptersAndReadUnrenderedOnesLive() async throws {
+        let state = await demo("s03", at: 0)
+        let i = try #require(state.books[0].sections.firstIndex { $0.id == "s04" })
+        state.books[0].sections[i].include = false
+        await state.playNeighbor(1)
+        #expect(state.player.item?.chapter?.sectionID == "s05")
+        await state.playNeighbor(-1)
+        #expect(state.player.item?.chapter?.sectionID == "s03")
+        state.sectionTexts["\(PreviewData.bookID)/s09"] = PreviewData.bigTreesText
+        Self.show(state, Self.chapter("s10", book: PreviewData.bookID))
+        await state.playNeighbor(-1)
+        #expect(state.player.item == .live(bookID: PreviewData.bookID, sectionID: "s09"))
+    }
+
+    @Test func aStaleEndOfChapterDoesNotReplaceALaterClick() async throws {
+        let state = await demo("s03", at: 0)
+        let take = try Self.take(book: PreviewData.bookID)
+        await state.play(take: take)
+        await state.continueReading(after: Self.chapter("s03", book: PreviewData.bookID))
+        #expect(state.player.takeID == "t_4")
+    }
+
+    // MARK: Return to what is playing
+
+    @Test func returningToAPlayingChapterFromHome() async {
+        let state = PreviewData.appState(tab: .chapters)
+        await state.playChapter(bookID: PreviewData.bookID, sectionID: "s05", title: "3")
+        state.goHome()
+        state.books.append(offlineBook(id: "b_other", rendered: [:]))
+        state.selectedBookID = "b_other"
+        state.changeReaderPlace(bookID: PreviewData.bookID) { $0.sectionID = "s03" }
+        state.readerFollow.userScrolled()
+        await state.returnToPlaying()
+        #expect(state.selectedBookID == PreviewData.bookID)
+        #expect(state.page == .book && state.tab == .read)
+        #expect(state.readerPlace(bookID: PreviewData.bookID).sectionID == "s05")
+        #expect(state.readerFollow.isFollowing)
+    }
+
+    @Test func returningToAPlayingTake() async throws {
+        let state = Self.state(remoteClient(StubServer()))
+        let take = try Self.take()
+        state.takes["b_off1"] = [take]
+        state.player.showPreview(take: take, at: 0, playing: true)
+        state.connection = .unreachable("off")   // nothing is read again: the take as it is
+        state.goHome()
+        await state.returnToPlaying()
+        #expect(state.selectedBookID == "b_off1")
+        #expect(state.page == .book && state.tab == .tune)
+        #expect(state.shownTake(bookID: "b_off1")?.id == "t_4")
+    }
+
+    // MARK: Deleting
+
+    @Test(arguments: ["chapter", "take"])
+    func deletingThePlayingBookStopsIt(_ what: String) async throws {
+        let server = StubServer()
+        await server.on("DELETE /studio/books/b_off1", json: "{}")
+        await server.on("DELETE /studio/books/b_other", json: "{}")
+        let state = Self.state(localClient(server))
+        defer { state.stopPlayback() }
+        if what == "take" {
+            let take = try Self.take()
+            state.takes["b_off1"] = [take]
+            state.player.showPreview(take: take, at: 0, playing: true)
+        } else {
+            Self.show(state, Self.chapter("s01"))
+        }
+        await state.deleteBook("b_other")
+        #expect(state.player.item != nil)
+        await state.deleteBook("b_off1")
+        #expect(state.player.item == nil && state.nowPlaying == nil)
+    }
+
+    @Test func deletingThePlayingTakeStopsIt() async throws {
+        let server = StubServer()
+        await server.on("DELETE /studio/takes/t_4", json: "{}")
+        let state = Self.state(localClient(server))
+        defer { state.stopPlayback() }
+        let take = try Self.take()
+        state.takes["b_off1"] = [take]
+        state.player.showPreview(take: take, at: 0, playing: true)
+        await state.deleteTake(take)
+        #expect(state.player.item == nil && state.nowPlaying == nil)
+    }
+
+    /// What is loading is another book's: deleting the loaded one stops it and leaves the other coming.
+    @Test func deletingTheLoadedBookWhileAnotherLoadsStopsOnlyTheLoadedOne() async throws {
+        let gate = RequestGate()
+        let (state, one, _) = try await gatedTakes(gate)
+        defer { state.stopPlayback() }
+        Self.show(state, Self.chapter("s01", book: "b_other"))
+        let click = Task { await state.play(take: one) }
+        #expect(await eventually { await gate.held == 1 })
+        await state.deleteBook("b_other")
+        #expect(state.player.item == nil)
+        #expect(state.nowPlaying?.kind == .take(id: "t_1") && state.nowPlaying?.isLoading == true)
+        await gate.open()
+        await click.value
+        #expect(state.player.takeID == "t_1")
+    }
+
+    // MARK: A/B
+
+    @Test(arguments: ["switch", "toggle"])
+    func abUsesThePlayingTakesBookNotTheSelectedOne(_ how: String) async throws {
+        let state = Self.state(remoteClient(StubServer()))
+        let (a, b) = (try Self.take("t_1", number: 1), try Self.take("t_2", number: 2))
+        state.takes["b_off1"] = [a, b]
+        state.comparison.set(a, as: .a)
+        state.comparison.set(b, as: .b)
+        state.player.showPreview(take: a, at: 0, playing: false)
+        if how == "switch" { await state.switchAB(to: .b) } else { await state.toggleABSide() }
+        #expect(state.player.takeID == "t_2")
+    }
+
+    // MARK: Speed
+
+    @Test func theSpeedIsRememberedAcrossLaunches() {
+        withTestDefaults { defaults in
+            let state = AppState(preview: true, readerMemory: ReaderMemory(defaults: defaults))
+            #expect(state.player.rate == 1)
+            state.player.rate = 1.75
+            #expect(AppState(preview: true, readerMemory: ReaderMemory(defaults: defaults)).player.rate == 1.75)
+            #expect(defaults.double(forKey: "reader.rate") == 1.75)
+            defaults.set(3.0, forKey: "reader.rate")
+            #expect(AppState(preview: true, readerMemory: ReaderMemory(defaults: defaults)).player.rate == 1)
+            #expect(AudioPlayer.rates == [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2])
+        }
+    }
+}
+
+private extension NowPlaying {
+    func titled(_ title: String) -> NowPlaying {
+        var copy = self
+        copy.title = title
+        return copy
+    }
+}

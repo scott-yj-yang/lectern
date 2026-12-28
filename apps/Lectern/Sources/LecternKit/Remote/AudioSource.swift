@@ -36,12 +36,35 @@ extension AppState {
                      autoplay: Bool = true, waveform: Bool = false,
                      onChanged: (@MainActor @Sendable () -> Void)? = nil,
                      confirm: (@MainActor @Sendable () async -> Bool)? = nil) async throws {
-        readerRender = nil   // `playReader` says which render it loaded, after this
+        let request = newPlaybackRequest()
+        defer { finishPlayback(request) }
+        try await load(source, item: item, title: title, startAt: startAt, autoplay: autoplay, waveform: waveform,
+                       onChanged: onChanged, confirm: confirm, request: request)
+    }
+
+    /// `play(_:)` as part of `request`. False when a later click or a stop took over while the file came: nothing loaded.
+    @discardableResult
+    func load(_ source: AudioSource, item: AudioPlayer.Item, title: String, startAt: Double = 0, autoplay: Bool = true,
+              waveform: Bool = false, onChanged: (@MainActor @Sendable () -> Void)? = nil,
+              confirm: (@MainActor @Sendable () async -> Bool)? = nil, request: Int) async throws -> Bool {
+        var file: URL?
+        if case .download(let path) = source {
+            if let (bookID, _) = item.chapter {
+                awaitPlayback(item, title: title, bookID: bookID, autoplay: autoplay, request: request)
+            }
+            do { file = try await fromService { try await $0.downloadAudio(path: path) } } catch {
+                guard request == playbackRequest else { return false }
+                throw error
+            }
+        }
+        guard request == playbackRequest else { return false }
+        finishPlayback(request)
+        readerRender = nil   // `startReader` says which render it loaded, after this
         switch source {
-        case .file(let file):
-            player.load(file: file, item: item, title: title, startAt: startAt, autoplay: autoplay, waveform: waveform)
-        case .download(let path):
-            let file = try await fromService { try await $0.downloadAudio(path: path) }
+        case .file(let local):
+            player.load(file: local, item: item, title: title, startAt: startAt, autoplay: autoplay, waveform: waveform)
+        case .download:
+            guard let file else { return false }
             player.load(file: file, item: item, title: title, startAt: startAt, autoplay: autoplay, waveform: waveform)
         case .stream(let path):
             let changed = onChanged ?? { [weak self] in
@@ -53,6 +76,7 @@ extension AppState {
             player.load(asset: asset, retaining: loader, source: source, item: item, title: title, startAt: startAt,
                         autoplay: autoplay)
         }
+        return true
     }
 
     /// The take or chapter loaded now couldn't be played, or stopped short: it is unloaded (a failed item plays nothing

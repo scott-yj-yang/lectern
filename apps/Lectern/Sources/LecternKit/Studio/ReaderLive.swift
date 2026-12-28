@@ -23,6 +23,7 @@ extension AppState {
         guard document.isLive, let item = document.item else { return }
         let plan = LivePlan(segments: document.segments)
         guard let index = plan.index(of: ref) ?? plan.firstIndex(atOrAfter: ref.segment) else { return }
+        supersedePlayback()   // a click: whatever was still loading is dropped
         if follow { readerFollow.follow() }
         readerItem = item
         Task { await markPlaybackStarted(bookID: document.bookID) }   // no status / To read -> Reading

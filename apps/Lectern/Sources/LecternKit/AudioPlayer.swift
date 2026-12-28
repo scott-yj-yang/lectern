@@ -27,6 +27,9 @@ public final class AudioPlayer {
         }
     }
 
+    /// The speeds offered, one list for every kind of audio.
+    public nonisolated static let rates: [Float] = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+
     public private(set) var item: Item?
     /// Where the loaded take or chapter plays from (nil for live pieces, previews and when stopped).
     public private(set) var source: AudioSource?
@@ -37,8 +40,13 @@ public final class AudioPlayer {
     /// Peak envelope for the scrubber (takes only; empty for long chapters).
     public private(set) var waveform: [Float] = []
     public var rate: Float = 1 {
-        didSet { if isPlaying { player.rate = rate } }
+        didSet {
+            if isPlaying { player.rate = rate }
+            if rate != oldValue { onRateChange?(rate) }
+        }
     }
+    /// The speed was changed (it is remembered).
+    @ObservationIgnored public var onRateChange: (@MainActor (Float) -> Void)?
 
     /// Called when an item plays to its end (the Read page goes on to the next chapter).
     @ObservationIgnored public var onFinish: (@MainActor (Item) -> Void)?

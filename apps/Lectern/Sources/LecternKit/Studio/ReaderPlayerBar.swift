@@ -10,7 +10,7 @@ struct ReaderPlayerBar: View {
     var document: ReaderDocument?
     var look: ReaderLook
 
-    static let rates: [Float] = [0.8, 1, 1.15, 1.25, 1.5, 1.75, 2]
+    static let rates = AudioPlayer.rates
 
     private var player: AudioPlayer { state.player }
 

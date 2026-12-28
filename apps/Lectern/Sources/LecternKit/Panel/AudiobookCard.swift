@@ -99,7 +99,7 @@ private struct JobContent: View {
         if let bookID = job.bookId, let chapter = job.lastFinishedChapter {
             let isThis = state.player.item == .chapter(bookID: bookID, sectionID: chapter.sectionId)
             Button(isThis && state.player.isPlaying ? "❚❚ \(chapter.shortLabel)" : "▶ Play \(chapter.shortLabel)") {
-                if isThis { state.player.togglePlay() } else { Task { await state.playChapter(bookID: bookID, chapter: chapter) } }
+                if isThis { state.toggleLoadedPlayback() } else { Task { await state.playChapter(bookID: bookID, chapter: chapter) } }
             }
             .help("Play the last finished chapter")
         } else {

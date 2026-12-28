@@ -1,0 +1,218 @@
+import Foundation
+
+/// What is playing, whatever page or book shows (the persistent player). It holds nothing that changes many times a
+/// second (no position, no play state): page bodies read it.
+public struct NowPlaying: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case chapter(sectionID: String), live(sectionID: String), take(id: String) }
+    public var kind: Kind
+    /// A take's own book, not the selected one (nil: the take is no longer listed).
+    public var bookID: String?
+    /// The chapter's short title, or the take's name; the player's own when the book no longer has it.
+    public var title: String
+    /// The book's title ("The Yosemite"), with "take 4" for a take.
+    public var subtitle: String
+    /// Asked for, not loaded yet.
+    public var isLoading: Bool
+    /// Not read live, not loading.
+    public var canSeek: Bool
+    /// The section the previous / next buttons play (previous restarts the chapter when there is none, or well into it).
+    public var previous: String?
+    public var next: String?
+}
+
+/// A click whose audio isn't loaded yet.
+struct PendingPlayback: Equatable {
+    var item: AudioPlayer.Item
+    var title: String
+    var bookID: String
+    var autoplay: Bool
+}
+
+/// The actions the player bar, the menus and the media keys call.
+extension AppState {
+    /// nil: nothing loaded or loading.
+    public var nowPlaying: NowPlaying? {
+        if let pending = pendingPlayback {
+            return nowPlaying(pending.item, title: pending.title, bookID: pending.bookID, isLoading: true)
+        }
+        return player.item.map { nowPlaying($0, title: player.title, bookID: nil, isLoading: false) }
+    }
+
+    private func nowPlaying(_ item: AudioPlayer.Item, title: String, bookID: String?, isLoading: Bool) -> NowPlaying {
+        var now: NowPlaying
+        switch item {
+        case .take(let id):
+            let take = take(id: id)
+            let owner = take?.bookId ?? bookID
+            var subtitle = book(id: owner)?.title ?? ""
+            if let take, !subtitle.isEmpty { subtitle += ", take \(take.number)" }
+            now = NowPlaying(kind: .take(id: id), bookID: owner, title: take?.displayName ?? title, subtitle: subtitle,
+                             isLoading: isLoading, canSeek: !isLoading)
+        case .chapter(let bookID, let sectionID), .live(let bookID, let sectionID):
+            let book = book(id: bookID)
+            let section = book?.sections.first { $0.id == sectionID }
+            now = NowPlaying(kind: item.isLive ? .live(sectionID: sectionID) : .chapter(sectionID: sectionID), bookID: bookID,
+                             title: section?.shortTitle ?? title, subtitle: book?.title ?? "",
+                             isLoading: isLoading, canSeek: !isLoading && !item.isLive)
+            if let book, section != nil {
+                let only = playableOffline(in: book)
+                now.previous = ReaderNavigation.previousToPlay(before: sectionID, in: book, rendered: only)?.id
+                now.next = ReaderNavigation.nextToPlay(after: sectionID, in: book, rendered: only)?.id
+            }
+        }
+        return now
+    }
+
+    /// A take of any book.
+    private func take(id: String) -> Take? {
+        takes.values.lazy.flatMap { $0 }.first { $0.id == id }
+    }
+
+    /// Offline, only stored chapters play (nil: online, any chapter, rendered or read live).
+    private func playableOffline(in book: Book) -> Set<String>? {
+        guard isOffline else { return nil }
+        return Set(book.sections.map(\.id).filter { sectionID in
+            let key = Self.readingKey(book.id, sectionID)
+            switch chapterDownloads[key] {
+            case .downloaded, .updateAvailable: return true
+            // Queued or downloading again, over a copy that is stored.
+            default: return storedChapterDownloads[key] != nil
+            }
+        })
+    }
+
+    // MARK: Requests (the last click wins)
+
+    /// Drops whatever was asked for and hasn't loaded: its answer, when it comes, plays nothing.
+    func supersedePlayback() {
+        playbackRequest += 1
+        if pendingPlayback != nil { pendingPlayback = nil }
+    }
+
+    /// A click to play a take or a chapter: it replaces what was asked for before, and live reading stops now (its
+    /// requests are cancelled, and the player lets go of its pieces). Returns the request, to check after each wait.
+    func newPlaybackRequest() -> Int {
+        supersedePlayback()
+        stopLive()
+        if player.item?.isLive == true { player.stop() }
+        return playbackRequest
+    }
+
+    /// `request` has to wait for the service: what plays pauses, and the player shows what is coming.
+    func awaitPlayback(_ item: AudioPlayer.Item, title: String, bookID: String, autoplay: Bool = true, request: Int) {
+        guard request == playbackRequest else { return }
+        if player.isPlaying { player.pause() }
+        pendingPlayback = PendingPlayback(item: item, title: title, bookID: bookID, autoplay: autoplay)
+    }
+
+    /// `request` is over, whether it loaded or failed (nothing when a later one took its place).
+    func finishPlayback(_ request: Int) {
+        if request == playbackRequest, pendingPlayback != nil { pendingPlayback = nil }
+    }
+
+    // MARK: Actions
+
+    /// Pauses or resumes what is loaded. While something is loading, drops it. A live piece that couldn't be read is
+    /// asked for again.
+    public func togglePlayback() async {
+        if pendingPlayback != nil { return supersedePlayback() }
+        if await retryLivePiece() { return }
+        guard player.item != nil else { return }
+        player.togglePlay()
+    }
+
+    /// Play / pause on what the player holds, over anything still loading.
+    func toggleLoadedPlayback() {
+        supersedePlayback()
+        player.togglePlay()
+    }
+
+    /// Asks again for the live piece that failed; false when the live chapter loaded has none.
+    func retryLivePiece() async -> Bool {
+        guard let session = live, session.failure != nil,
+              player.item == .live(bookID: session.bookID, sectionID: session.sectionID),
+              let document = readerDocument(bookID: session.bookID, sectionID: session.sectionID), document.id == session.documentID,
+              session.plan.pieces.indices.contains(session.current) else { return false }
+        let piece = session.plan.pieces[session.current]
+        await playLive(document, from: SentenceRef(segment: piece.segment, sentence: session.startSentence ?? piece.start))
+        return true
+    }
+
+    /// Back or ahead by `seconds`; a chapter read live steps to the sentence before or after.
+    public func skip(by seconds: Double) {
+        guard pendingPlayback == nil, let item = player.item, seconds != 0 else { return }
+        if item.isLive {
+            Task { await skipLiveSentence(seconds < 0 ? -1 : 1) }
+        } else {
+            player.seek(to: player.currentTime + seconds)
+        }
+    }
+
+    /// The previous (-1) or next (+1) chapter of the book that is playing, rendered or read live, left-out ones passed
+    /// over. Previous restarts the chapter when more than 3 s into it, or when nothing comes before.
+    public func playNeighbor(_ offset: Int) async {
+        guard offset != 0, let item = pendingPlayback?.item ?? player.item, let (bookID, sectionID) = item.chapter,
+              let book = book(id: bookID), book.sections.contains(where: { $0.id == sectionID }) else { return }
+        let only = playableOffline(in: book)
+        let target: BookSection
+        if offset < 0 {
+            let wellIn = pendingPlayback == nil && (player.currentTime > 3 || (item.isLive && (live?.current ?? 0) > 0))
+            guard !wellIn, let previous = ReaderNavigation.previousToPlay(before: sectionID, in: book, rendered: only) else {
+                return await restartChapter()
+            }
+            target = previous
+        } else {
+            guard let next = ReaderNavigation.nextToPlay(after: sectionID, in: book, rendered: only) else { return }
+            target = next
+        }
+        let movePage = readerSection(of: book)?.id == sectionID   // the page goes along when it showed the chapter left
+        let request = newPlaybackRequest()
+        defer { finishPlayback(request) }
+        awaitPlayback(target.rendered == nil ? .live(bookID: bookID, sectionID: target.id) : .chapter(bookID: bookID, sectionID: target.id),
+                      title: target.shortTitle, bookID: bookID, request: request)
+        _ = await playFromStart(target.id, bookID: bookID, movePage: movePage, request: request)
+    }
+
+    /// The loaded chapter from its start (one still loading starts there anyway).
+    private func restartChapter() async {
+        guard pendingPlayback == nil, let item = player.item, let (bookID, sectionID) = item.chapter else { return }
+        readerEnded = nil
+        if !item.isLive {
+            supersedePlayback()
+            player.seek(to: 0)
+        } else if let document = readerDocument(bookID: bookID, sectionID: sectionID) {
+            await playLive(document, from: SentenceRef(segment: 0, sentence: 0), follow: false)
+        }
+    }
+
+    /// Goes to what is playing: the Read page at the voice, or Tune with the take.
+    public func returnToPlaying() async {
+        switch pendingPlayback?.item ?? player.item {
+        case .chapter(let bookID, let sectionID)?, .live(let bookID, let sectionID)?:
+            guard book(id: bookID) != nil else { return }
+            changeReaderPlace(bookID: bookID) { $0.sectionID = sectionID }
+            readerFollow.follow()
+            await open(bookID: bookID, tab: .read)
+            await loadReader(bookID: bookID, sectionID: sectionID)
+        case .take(let id)?:
+            guard let take = take(id: id) else { return }
+            await open(take: take)
+        case nil:
+            return
+        }
+    }
+
+    /// Stops and leaves nothing to show: what is loading, live reading and the player.
+    public func stopPlayback() {
+        supersedePlayback()
+        unloadPlayer()
+    }
+
+    /// Empties the player (and ends live reading), leaving what is still loading to come.
+    func unloadPlayer() {
+        stopLive()
+        player.stop()
+        readerRender = nil
+        readerEnded = nil
+    }
+}
