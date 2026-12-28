@@ -187,7 +187,7 @@ import Testing
     @Test func aRemoteImportUploadsAndALocalOneSendsThePath() async throws {
         let server = StubServer()
         try await server.on("POST /studio/books/upload", fixture: "book"); try await server.on("POST /studio/books", fixture: "book")
-        let file = FileManager.default.temporaryDirectory.appending(path: "imp-\(UUID().uuidString).epub")
+        let file = tempDir().appending(path: "imp.epub")
         try Data("e".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         await state(remoteClient(server)).importBook(at: file)
@@ -226,7 +226,7 @@ import Testing
     }
 
     @Test func aBookTooLargeToUploadSaysSoAndSendsNothing() async throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "big-\(UUID().uuidString).pdf")
+        let file = tempDir().appending(path: "big.pdf")
         FileManager.default.createFile(atPath: file.path, contents: nil)
         defer { try? FileManager.default.removeItem(at: file) }
         let h = try FileHandle(forWritingTo: file); try h.truncate(atOffset: UInt64(BookUpload.maxBytes) + 1); try h.close()
@@ -324,13 +324,3 @@ import Testing
         #expect(AppState.liveProblem(APIClientError.unreachable("x")) == "The Lectern service is not running.")
     }
 }
-
-/// The `lectern-upload-*` zips named `name` in the temporary directory (the one an upload is sending).
-private func uploadZips(named name: String) -> [URL] {
-    let tmp = FileManager.default.temporaryDirectory
-    let dirs = (try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
-    return dirs.filter { $0.lastPathComponent.hasPrefix("lectern-upload-") }
-        .map { $0.appending(path: name) }
-        .filter { FileManager.default.fileExists(atPath: $0.path) }
-}
-

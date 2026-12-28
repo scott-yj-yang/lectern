@@ -13,7 +13,7 @@ struct BookImportTests {
 
     @Test("an EPUB from the Apple Books library is a folder: it can still be dropped")
     func booksLibraryFolder() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-import-\(UUID().uuidString)")
+        let dir = tempDir()
         let folder = dir.appendingPathComponent("Meditations.epub", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }

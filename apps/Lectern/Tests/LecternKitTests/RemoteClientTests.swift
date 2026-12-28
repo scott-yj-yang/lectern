@@ -63,7 +63,7 @@ import Testing
 
     @Test func uploadSendsTheFileUnderItsName() async throws {
         let server = StubServer(); try await server.on("POST /studio/books/upload", fixture: "book")
-        let file = FileManager.default.temporaryDirectory.appending(path: "up-\(UUID().uuidString).epub")
+        let file = tempDir().appending(path: "up.epub")
         try Data("epub-bytes".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         _ = try await remoteClient(server).uploadBook(fileURL: file, name: "Snow & Ice — été.epub")
@@ -75,7 +75,7 @@ import Testing
 
     @Test func aSlashInTheNameIsEncodedToo() async throws {
         let server = StubServer(); try await server.on("POST /studio/books/upload", fixture: "book")
-        let file = FileManager.default.temporaryDirectory.appending(path: "up-\(UUID().uuidString).pdf")
+        let file = tempDir().appending(path: "up.pdf")
         try Data("x".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         _ = try await remoteClient(server).uploadBook(fileURL: file, name: "a/b.pdf")
@@ -83,7 +83,7 @@ import Testing
     }
 
     @Test func filesOver300MBAreNotSent() throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "big-\(UUID().uuidString).pdf")
+        let file = tempDir().appending(path: "big.pdf")
         FileManager.default.createFile(atPath: file.path, contents: nil)
         defer { try? FileManager.default.removeItem(at: file) }
         let h = try FileHandle(forWritingTo: file); try h.truncate(atOffset: UInt64(BookUpload.maxBytes) + 1); try h.close()
@@ -91,7 +91,7 @@ import Testing
     }
 
     @Test func aFileOfExactlyTheLimitIsSentAsIs() throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "edge-\(UUID().uuidString).pdf")
+        let file = tempDir().appending(path: "edge.pdf")
         FileManager.default.createFile(atPath: file.path, contents: nil)
         defer { try? FileManager.default.removeItem(at: file) }
         let h = try FileHandle(forWritingTo: file); try h.truncate(atOffset: UInt64(BookUpload.maxBytes)); try h.close()
@@ -99,14 +99,14 @@ import Testing
     }
 
     @Test func anAppleBooksFolderIsZippedBeforeItIsSent() throws {
-        let root = FileManager.default.temporaryDirectory.appending(path: "f-\(UUID().uuidString)")
+        let root = tempDir()
         let folder = root.appending(path: "Snow.epub")
         try FileManager.default.createDirectory(at: folder.appending(path: "META-INF"), withIntermediateDirectories: true)
         try Data("<container/>".utf8).write(to: folder.appending(path: "META-INF/container.xml"))
         let zip = try BookUpload.file(for: folder)
         defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: zip.deletingLastPathComponent()) }
         #expect(zip.lastPathComponent == "Snow.epub" && !zip.hasDirectoryPath)
-        let out = FileManager.default.temporaryDirectory.appending(path: "x-\(UUID().uuidString)")
+        let out = tempDir()
         defer { try? FileManager.default.removeItem(at: out) }
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto"); p.arguments = ["-x", "-k", zip.path, out.path]
         try p.run(); p.waitUntilExit()
