@@ -370,9 +370,22 @@ public enum LibraryModel {
 // MARK: - Add to Render Queue
 
 public enum QueueScope: String, CaseIterable, Identifiable, Sendable {
-    case notRendered = "Not yet rendered chapters"
-    case allIncluded = "All included chapters"
+    case notRendered, allIncluded
     public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .notRendered: "Still to do"
+        case .allIncluded: "Every chapter"
+        }
+    }
+
+    public var help: String {
+        switch self {
+        case .notRendered: "The included chapters that have no file and are in no render yet"
+        case .allIncluded: "Every chapter the Chapters tab includes, except those in a render already"
+        }
+    }
 }
 
 public enum LibraryQueuePlan {

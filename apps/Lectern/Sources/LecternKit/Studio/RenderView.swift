@@ -1,9 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Render: choose the sections and the style, see what will happen, start; then the long job's
-/// progress (approved mockup, screen 3). While a render runs the tab shows its progress; the
-/// setup page stays one click away (another render queues behind it).
+/// Render: choose the chapters, hear how it will sound, press the button; then the long job's progress. While a render
+/// runs the tab shows its progress; the setup page stays one click away (another render queues behind it).
 public struct RenderView: View {
     @Environment(AppState.self) private var state
     var book: Book
@@ -25,25 +24,39 @@ public struct RenderView: View {
 
 // MARK: - Setup
 
+/// How wide the right column is: a small window's chapters need the room more.
+enum RenderColumns {
+    static func side(in width: CGFloat) -> CGFloat { width < 900 ? 292 : 340 }
+}
+
 private struct RenderSetup: View {
     @Environment(AppState.self) private var state
     var book: Book
 
     var body: some View {
+        @Bindable var state = state
         VStack(spacing: 0) {
             if let job = state.renderJob(bookID: book.id) {
                 LastRenderBanner(job: job) { state.setRenderPage(.progress(jobID: job.id), bookID: book.id) }
                 Divider()
             }
-            HStack(spacing: 0) {
-                ChapterPicker(book: book)
-                    .frame(minWidth: 560, maxWidth: .infinity, maxHeight: .infinity)
-                Divider()
-                RenderStylePanel(book: book)
-                    .frame(width: 350)
-                    .frame(maxHeight: .infinity)
+            GeometryReader { page in
+                HStack(spacing: 0) {
+                    ChapterPicker(book: book).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Divider()
+                    RenderStylePanel(book: book).frame(width: RenderColumns.side(in: page.size.width))
+                }
             }
         }
+        .sheet(item: $state.styleEdit) { edit in
+            if let book = state.book(id: edit.bookID) {
+                let style = state.styleState(book.id)
+                StyleEditor(book: book, draft: StyleDraft(style: style.style, custom: style.custom, choosingVoice: edit.choosingVoice)) { draft, _ in
+                    if let new = draft.result(takes: state.takes(for: book.id)) { state.setBookStyle(new, bookID: book.id) }
+                }
+            }
+        }
+        .onDisappear { state.styleEdit = nil }
     }
 }
 
@@ -58,11 +71,11 @@ private struct LastRenderBanner: View {
             Text(text).lineLimit(1)
             Spacer()
             Button(job.status.isActive ? "Show Progress" : "Show Details", action: show)
-                .controlSize(.small)
+                .buttonStyle(SecondaryActionStyle())
         }
         .font(.system(size: 12))
         .padding(.horizontal, 18)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .background(color.opacity(0.08))
     }
 
@@ -102,218 +115,69 @@ private struct LastRenderBanner: View {
 
 // MARK: - Style and summary
 
+/// The right column: how it will sound, the details for who wants them, and at the bottom what the button will do.
 private struct RenderStylePanel: View {
     @Environment(AppState.self) private var state
     var book: Book
 
     var body: some View {
         @Bindable var state = state
-        let choices = RenderPlan.takeChoices(state.takes(for: book.id))
+        let style = state.styleState(book.id)
+        let settings = style.style.settings
+        let plan = RenderPlan(book: book, selection: state.renderSelection(for: book), settings: settings,
+                              enrich: settings.usesLLM(palette: state.palette))
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Style").font(.system(size: 15, weight: .semibold))
-                    if choices.isEmpty {
-                        // Unread takes aren't "no takes".
-                        if state.takes[book.id] != nil {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("No finished takes yet. Make one in Tune and compare a few, or set the style here.")
-                                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Button("Go to Tune") { state.tab = .tune }.controlSize(.small)
-                            }
-                        }
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("How it will sound").font(.system(size: 15, weight: .semibold))
+                    if style.isKnown {
+                        StyleCard(style: style) { state.styleEdit = StyleEdit(bookID: book.id) }
                     } else {
-                        Picker("Style", selection: fromTake(choices)) {
-                            Text("From a take").tag(true)
-                            Text("Custom").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .disabled(!state.styleIsKnown(book.id))
+                        UnknownStyleLine(failure: style.failure) { state.useDefaultStyle(book.id) }.styleCardSurface()
                     }
-                    Group {
-                        if case .take(let id) = state.bookStyle(book.id).source, let take = choices.first(where: { $0.id == id }) {
-                            TakeStyleChooser(book: book, take: take, choices: choices)
-                        } else {
-                            StyleControls(settings: Binding(get: { state.bookStyle(book.id).settings },
-                                                            set: { state.editBookSettings($0, bookID: book.id) }),
-                                          voices: state.voices, palette: state.palette,
-                                          advancedExpanded: $state.renderAdvancedExpanded)
-                                .id(book.id)  // a half-typed direction stays with its book
-                        }
-                    }
-                    .disabled(!state.styleIsKnown(book.id))
+                    DisclosureRow("Details", isOpen: $state.renderDetailsExpanded).padding(.top, 2)
+                    if state.renderDetailsExpanded { RenderDetails(book: book, plan: plan, isKnown: style.isKnown) }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             Divider()
-            RenderSummary(book: book).padding(16)
+            RenderSummary(book: book, plan: plan, style: style) {
+                state.styleEdit = StyleEdit(bookID: book.id, choosingVoice: true)
+            }
         }
-    }
-
-    private func fromTake(_ choices: [Take]) -> Binding<Bool> {
-        Binding(get: { if case .take = state.bookStyle(book.id).source { true } else { false } },
-                set: { on in
-                    if on, let take = choices.first {
-                        state.setBookStyle(BookStyle(source: .take(id: take.id), settings: take.settings), bookID: book.id)
-                    } else if !on {
-                        state.chooseCustomStyle(book.id)
-                    }
-                })
     }
 }
 
-/// A take's settings, read-only, with the take picker (favorites first).
-private struct TakeStyleChooser: View {
+/// Where the time goes, the rest of the style, and the folder.
+private struct RenderDetails: View {
     @Environment(AppState.self) private var state
     var book: Book
-    var take: Take
-    var choices: [Take]
-    @State private var detailsExpanded = false
+    var plan: RenderPlan
+    var isKnown: Bool
 
     var body: some View {
-            VStack(alignment: .leading, spacing: 10) {
-                Picker("Take", selection: Binding(get: { take.id }, set: { id in
-                    guard let chosen = choices.first(where: { $0.id == id }) else { return }
-                    state.setBookStyle(BookStyle(source: .take(id: id), settings: chosen.settings), bookID: book.id)
-                })) {
-                    ForEach(choices) { t in
-                        Text("\(t.favorite ? "★ " : "")\(t.displayName) · \(t.styleLine) · \(t.passage.title)").tag(t.id)
-                    }
+        let advanced = plan.settings.advanced
+        VStack(alignment: .leading, spacing: 9) {
+            if isKnown {
+                if !plan.isEmpty {
+                    if plan.enrich { row("Adding cues", "About \(Format.duration(plan.enrichS))") }
+                    row("Reading aloud", "About \(Format.duration(plan.narrateS(secondsPerWord: state.liveQueue.secondsPerWord)))")
                 }
-                .labelsHidden()
-                VStack(alignment: .leading, spacing: 7) {
-                    setting("Voice", state.voiceName(take.settings.voice))
-                    setting("Expressiveness", take.styleLine)
-                    setting("Direction", take.settings.direction.isEmpty ? "None" : "“\(take.settings.direction)”")
-                    DisclosureGroup(isExpanded: $detailsExpanded) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            setting("Pauses", String(format: "paragraph %.2f s · sentence %.2f s",
-                                                     take.settings.advanced.paragraphPauseS, take.settings.advanced.sentencePauseS))
-                            setting("Chapter titles", take.settings.advanced.readTitles ? "Read aloud" : "Not read")
-                            setting("Cue types", cueTypes(take.settings.advanced.allowedKinds))
-                            setting("Tuned on", "\(take.passage.title) · \(take.passage.rangeText)")
-                        }
-                        .padding(.top, 5)
-                    } label: {
-                        Text("Details").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.05)))
-                Button("Edit a Copy as Custom") {
-                    state.setCustomStyle(take.settings, bookID: book.id)
-                }
-                .controlSize(.small)
-                .help("Start from this take's settings and change them")
+                row("Pauses", StyleText.pauses(advanced))
+                row("Chapter titles", advanced.readTitles ? "Read aloud" : "Not read")
+                row("Cue types", StyleText.cueTypes(advanced, choices: state.palette?.cueTypeChoices ?? CueTypeChoice.timingDefaults))
             }
-    }
-
-    private func setting(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true).lineLimit(4)
+            row("Folder", outputFolder(book: book, prefs: state.prefs))
         }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func cueTypes(_ kinds: [String]?) -> String {
-        guard let kinds else { return "All the level allows" }
-        let names = ["line": "tone lines", "point": "pauses", "span": "pace"]
-        let list = kinds.compactMap { names[$0] }
-        return list.isEmpty ? "None" : list.joined(separator: ", ").capitalizedFirst
-    }
-}
-
-/// Chapters, words, audio, a rough time, the output folder, what gets replaced; Start.
-private struct RenderSummary: View {
-    @Environment(AppState.self) private var state
-    var book: Book
-
-    var body: some View {
-        let settings = state.bookStyle(book.id).settings
-        let plan = RenderPlan(book: book, selection: state.renderSelection(for: book), settings: settings,
-                              enrich: settings.usesLLM(palette: state.palette))
-        let queue = state.liveQueue
-        let placement = QueuePlacement.estimate(queue: queue, words: plan.words, extraS: plan.enrichS,
-                                                now: state.now.timeIntervalSince1970)
-        let queued = !queue.jobs.isEmpty
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 5) {
-                row("Chapters", plan.isEmpty ? "None chosen" : "\(plan.sections.count) of \(book.sections.count)")
-                row("Audio", "≈ \(Format.duration(plan.audioS))")
-                row("Time", "≈ \(Format.duration(plan.renderS(secondsPerWord: queue.secondsPerWord)))")
-                    .help(plan.enrich ? "LLM ≈ \(Format.duration(plan.enrichS)) + Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))); pauses while you read in Zotero"
-                                      : "Drama 3 ≈ \(Format.duration(plan.narrateS(secondsPerWord: queue.secondsPerWord))) (no cues)")
-                row("Output", outputFolder(book: book, prefs: state.prefs))
-            }
-            .font(.system(size: 12))
-            if !plan.replaced.isEmpty {
-                Label(replacedText(plan.replaced, attention: plan.attention.filter { $0.rendered != nil }.count),
-                      systemImage: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Tint.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !plan.isEmpty {
-                Label(placement.text(now: state.now), systemImage: queued ? "list.number" : "clock")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(placement.held ? AnyShapeStyle(Tint.orange) : AnyShapeStyle(.secondary))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Button {
-                Task { await state.startRender(book: book) }
-            } label: {
-                Text(startTitle(plan, queued: queued))
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .foregroundStyle(.white)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tint.blue))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canStart(plan))
-            .opacity(canStart(plan) ? 1 : 0.45)
-            .help(queued ? "Joins the end of the render queue (reorder it on the Rendering page)" : "Sends exactly the selected sections")
-            Group {
-                if !state.styleIsKnown(book.id) {
-                    UnknownStyleLine(bookID: book.id)
-                } else {
-                    Text(queued ? "Joins the queue; reorder it on the Rendering page." : "Runs in the background. Zotero always goes first.")
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(.secondary)
-        }
-    }
-
-    private func canStart(_ plan: RenderPlan) -> Bool {
-        !plan.isEmpty && state.serviceUp && state.styleIsKnown(book.id)
-    }
-
-    /// "Render Now" when the queue is empty, "Add to Queue" otherwise.
-    private func startTitle(_ plan: RenderPlan, queued: Bool) -> String {
-        guard !plan.isEmpty else { return "Choose Chapters to Render" }
-        return queued ? "Add to Queue" : "Render Now"
-    }
-
-    private func replacedText(_ sections: [BookSection], attention: Int) -> String {
-        let names = sections.prefix(3).map { $0.number == "—" ? $0.title : "\($0.number) · \($0.title)" }
-        let more = sections.count > 3 ? " and \(sections.count - 3) more" : ""
-        let why = attention > 0 ? " (\(attention) need\(attention == 1 ? "s" : "") attention)" : ""
-        return "Replaces \(sections.count) rendered chapter\(sections.count == 1 ? "" : "s")\(why): \(names.joined(separator: ", "))\(more)"
     }
 
     private func row(_ title: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).foregroundStyle(.secondary)
-            Spacer(minLength: 12)
-            Text(value).multilineTextAlignment(.trailing).lineLimit(2).truncationMode(.middle)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.system(size: 11.5)).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 12.5)).fixedSize(horizontal: false, vertical: true)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -595,24 +459,4 @@ private struct EventLog: View {
     state.setRenderPage(.setup, bookID: PreviewData.bookID)
     if let take = PreviewData.takes.first(where: { $0.id == "t_0004" }) { state.useForWholeBook(take) }
     return RenderView(book: PreviewData.book).environment(state).frame(width: 1000, height: 640)
-}
-
-/// What stands where a book's style isn't known yet: reading, or a failed read and the way past it.
-struct UnknownStyleLine: View {
-    @Environment(AppState.self) private var state
-    var bookID: String
-
-    var body: some View {
-        if state.styleReadFailed(bookID) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Couldn't read this book's last style.")
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Use the default style") { state.useDefaultStyle(bookID) }
-                    .controlSize(.small)
-                    .disabled(state.prefs == nil)
-            }
-        } else {
-            Text("Reading this book's style…")
-        }
-    }
 }

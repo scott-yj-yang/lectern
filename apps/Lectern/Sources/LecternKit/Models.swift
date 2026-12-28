@@ -1562,7 +1562,7 @@ public struct Palette: Codable, Sendable, Equatable {
         return text
     }
 
-    /// The cue-type switches worth showing under Advanced: only kinds some slider position can use, named
+    /// The cue-type switches worth showing under Details: only kinds some slider position can use, named
     /// for what they hold (timing-first: "Pauses" and "Pace"; no "Tone lines" when no position offers them).
     public var cueTypeChoices: [CueTypeChoice] {
         let top = allowed(at: ExpressivenessLevel.onSlider.last ?? .lively)
@@ -1592,7 +1592,7 @@ public struct Palette: Codable, Sendable, Equatable {
     }
 }
 
-/// One switch under Advanced → Cue types: a kind of cue the LLM may use ("line", "point" or "span").
+/// One pill under Details → Cue types: a kind of cue the LLM may use ("line", "point" or "span").
 public struct CueTypeChoice: Equatable, Sendable, Identifiable {
     public var kind: String
     public var title: String

@@ -96,10 +96,10 @@ enum Snapshot {
             if appearance == .aqua { offlineLibraryShots(to: dir) }
             if let book = state.selectedBook {
                 state.inspectorTab = .style
-                state.tuneAdvancedExpanded = true  // shows the paragraph and sentence pauses
+                state.tuneDetailsExpanded = true  // shows the paragraph and sentence pauses
                 host(InspectorView(book: book).environment(state), size: CGSize(width: 320, height: 900),
                      to: dir.appendingPathComponent("inspector-\(suffix).png"))
-                state.tuneAdvancedExpanded = false
+                state.tuneDetailsExpanded = false
                 // The takes library: every passage, grouped, with the A/B pair.
                 state.inspectorTab = .takes
                 state.takesFilter = .all
@@ -172,6 +172,10 @@ enum Snapshot {
                 let ids = picks.compactMap { title in state.books.first { $0.title == title }?.id }
                 host(AddToQueueSheet(bookIDs: ids).environment(state),
                      to: dir.appendingPathComponent("library-add-to-queue-\(suffix).png"))
+                if demo, appearance == .aqua {
+                    await queueStyleShot(state: state, window: window, bookIDs: ids,
+                                         to: dir.appendingPathComponent("library-add-to-queue-style-\(suffix).png"))
+                }
                 window.setContentSize(size)
                 if demo, appearance == .aqua {
                     // A first launch: no books yet.
@@ -201,43 +205,7 @@ enum Snapshot {
                 let bookID = state.selectedBookID ?? PreviewData.bookID
                 state.setRenderPage(.automatic, bookID: bookID)
                 await shot("studio-render-progress")
-                // The setup page: sections, style from a take, summary.
-                state.setRenderPage(.setup, bookID: bookID)
-                if let take = state.takes(for: bookID).first(where: { $0.id == "t_0004" }) { state.useForWholeBook(take) }
-                // Something to replace: chapter 3 (paragraphs failed) and chapter 13 (failed).
-                state.changeRenderSelection(for: state.selectedBook ?? PreviewData.book) { $0.add(["s05"]) }
-                await shot("studio-render")
-                if demo {
-                    let unread = PreviewData.unreadStyleState()
-                    host(RenderView(book: unread.selectedBook ?? PreviewData.book).environment(unread), size: CGSize(width: 1000, height: 700),
-                         to: dir.appendingPathComponent("studio-render-unread-\(suffix).png"))
-                }
-                if let book = state.selectedBook {
-                    // The popover behind a chapter's ⓘ (popovers are windows of their own).
-                    for id in ["s05", "s15"] {
-                        if let section = book.sections.first(where: { $0.id == id }) {
-                            host(ChapterIssuesView(book: book, section: section).environment(state),
-                                 to: dir.appendingPathComponent("render-attention-\(id == "s05" ? "paragraphs" : "failed")-\(suffix).png"))
-                        }
-                    }
-                }
-                if demo, appearance == .aqua, let book = state.selectedBook {
-                    // "The chapters that need attention" chosen.
-                    state.changeRenderSelection(for: book) { $0.select(RenderScopeModel(book: book).attentionIDs) }
-                    await shot("studio-render-attention")
-                    state.renderChoosing.insert(book.id)
-                    state.renderLeftOutExpanded = true
-                    await shot("studio-render-choose")
-                    state.renderChoosing.remove(book.id)
-                    state.renderLeftOutExpanded = false
-                }
-                state.renderSelections[bookID] = nil
-                if demo, appearance == .aqua {
-                    state.setBookStyle(BookStyle(source: .custom, settings: state.bookStyle(bookID).settings), bookID: bookID)
-                    state.renderAdvancedExpanded = true
-                    await shot("studio-render-custom")
-                    state.renderAdvancedExpanded = false
-                }
+                await renderShots(state: state, window: window, demo: demo, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot)
                 state.setRenderPage(.automatic, bookID: bookID)
                 if demo { await playerShots(state: state, window: window, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot) }
                 state.tab = .tune
@@ -347,6 +315,106 @@ enum Snapshot {
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()
         return (host, window)
+    }
+
+    /// Render's setup page, in the window as it opens and as small as it gets, and what its buttons open.
+    private static func renderShots(state: AppState, window: NSWindow, demo: Bool, light: Bool, suffix: String, to dir: URL,
+                                    shot: (String, Double) async -> Void) async {
+        guard let book = state.selectedBook else { return }
+        let style = state.bookStyle(book.id)
+        defer { state.setBookStyle(style, bookID: book.id) }
+        state.setRenderPage(.setup, bookID: book.id)
+        if let take = state.takes(for: book.id).first(where: { $0.id == "t_0004" }) { state.useForWholeBook(take) }
+        // Something to replace: chapter 3 (paragraphs failed).
+        state.changeRenderSelection(for: book) { $0.add(["s05"]) }
+        await shot("studio-render", 1.2)
+        let size = window.frame.size
+        window.setContentSize(NSSize(width: 1000, height: 600))
+        await shot("studio-render-small", 1.2)
+        window.setContentSize(size)
+        // Behind Change…: the takes, and your own settings.
+        for (name, choosingVoice) in [("studio-render-takes", false), ("studio-render-custom", true)] {
+            state.styleEdit = StyleEdit(bookID: book.id, choosingVoice: choosingVoice)
+            await sheetShot(of: window, to: dir.appendingPathComponent("\(name)-\(suffix).png"))
+            state.styleEdit = nil
+            try? await Task.sleep(for: .seconds(0.8))
+        }
+        if light {
+            // The chapters that need attention, with the details open.
+            state.changeRenderSelection(for: book) { $0.select(RenderScopeModel(book: book).attentionIDs) }
+            state.renderDetailsExpanded = true
+            await shot("studio-render-attention", 1.2)
+            state.renderDetailsExpanded = false
+            state.renderChoosing.insert(book.id)
+            state.renderLeftOutExpanded = true
+            await shot("studio-render-choose", 1.2)
+            state.renderChoosing.remove(book.id)
+            state.renderLeftOutExpanded = false
+        }
+        state.renderSelections[book.id] = nil
+        // The popover behind a chapter's ⓘ (popovers are windows of their own).
+        for (id, name) in [("s05", "paragraphs"), ("s15", "failed")] {
+            guard let section = book.sections.first(where: { $0.id == id }) else { continue }
+            host(ChapterInfoView(book: book, section: section).environment(state),
+                 to: dir.appendingPathComponent("render-attention-\(name)-\(suffix).png"))
+        }
+        guard demo else { return }
+        let small = CGSize(width: 788, height: 560)   // what the smallest window leaves it
+        let unread = PreviewData.unreadStyleState()
+        host(RenderView(book: unread.selectedBook ?? book).environment(unread), size: small,
+             to: dir.appendingPathComponent("studio-render-unread-\(suffix).png"))
+        let gone = PreviewData.appState(tab: .render)
+        gone.setRenderPage(.setup, bookID: book.id)
+        gone.setBookStyle(.custom(.defaults(voice: "drama3-grandfather")), bookID: book.id)
+        host(RenderView(book: book).environment(gone), size: small, to: dir.appendingPathComponent("studio-render-voice-gone-\(suffix).png"))
+    }
+
+    /// Add to Render Queue over the Library, and one of its books' Change… over that.
+    private static func queueStyleShot(state: AppState, window: NSWindow, bookIDs: [String], to url: URL) async {
+        guard let book = bookIDs.first.flatMap({ state.book(id: $0) }) else { return }
+        // SwiftUI builds its accessibility elements once something asks for them as VoiceOver does.
+        let ask = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        if NSApp.responds(to: ask) { _ = NSApp.perform(ask, with: NSNumber(value: true), with: "AXEnhancedUserInterface") }
+        state.queueSheetBookIDs = bookIDs
+        try? await Task.sleep(for: .seconds(1.4))
+        if let sheet = window.attachedSheet {
+            press("Change how \(book.title) will sound", in: sheet.contentView)
+            await sheetShot(of: sheet, to: url)
+        }
+        state.queueSheetBookIDs = nil
+        try? await Task.sleep(for: .seconds(0.8))
+    }
+
+    /// Presses the control with this label, as VoiceOver does.
+    private static func press(_ label: String, in element: NSObject?) {
+        func text(_ element: NSObject) -> String? {
+            let selector = NSSelectorFromString("accessibilityLabel")
+            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() as? String : nil
+        }
+        func find(_ element: NSObject) -> NSObject? {
+            if text(element) == label { return element }
+            let selector = NSSelectorFromString("accessibilityChildren")
+            guard element.responds(to: selector) else { return nil }
+            let children = element.perform(selector)?.takeUnretainedValue() as? [NSObject] ?? []
+            return children.lazy.compactMap(find).first
+        }
+        let press = NSSelectorFromString("accessibilityPerformPress")
+        guard let found = element.flatMap(find), found.responds(to: press) else {
+            return FileHandle.standardError.write(Data("snapshot: nothing to press\n".utf8))
+        }
+        found.perform(press)
+    }
+
+    /// The sheet over a window (or over another sheet).
+    private static func sheetShot(of window: NSWindow, to url: URL) async {
+        try? await Task.sleep(for: .seconds(1.4))
+        guard let sheet = window.attachedSheet else {
+            return FileHandle.standardError.write(Data("snapshot: no sheet for \(url.lastPathComponent)\n".utf8))
+        }
+        let view = sheet.contentView?.superview ?? sheet.contentView
+        view?.layoutSubtreeIfNeeded()
+        view?.display()
+        await write(view, withWebViews: false, to: url)
     }
 
     /// The passage picker (Choose… on Tune) as the sheet it is: searching "valley" with two

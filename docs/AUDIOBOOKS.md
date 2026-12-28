@@ -68,36 +68,39 @@ Studio's; offline, importing is off.
    Rename a take, star it, delete it, or show only this passage / favourites. To compare, mark two
    takes of the same passage **A** and **B** (the A/B button on each row); ⌘B switches between them
    at the same word (when it does: *The player*, below).
-3. **Render** — pick the sections, pick the style (*From a take*, shown read-only, or *Custom*; each
-   book keeps its own, starting from its last render, else its newest starred take, else the default voice;
-   if that can't be read, nothing is guessed, and *Use the default style* is yours to press),
-   check the summary and *Render Now* (nothing else queued) or *Add to Queue*. Phases: Extract →
+3. **Render** — choose the chapters, hear *How it will sound* (the voice, the expressiveness, your direction
+   and where they come from; ▶ plays the take they are from) and press *Render Now*, or *Add to Queue* when
+   something else is queued. **Change…** opens the style: *From a take* or *Custom*; nothing changes before
+   *Use This Style*. Each book keeps its own style, starting from its last render, else its newest starred take,
+   else the default voice; if that can't be read, nothing is guessed, and *Use the default style* is yours to
+   press. A style whose voice is gone says so, and the button becomes *Choose a voice*. Phases: Extract →
    Enrich (LLM, about 20–35 min for a 60k-word book) → Narrate (Drama 3, about 4 h for 60k words)
    → Package. Finished chapters can be played immediately; the rest keeps going in the background.
    Each chapter is packaged in the background while the next one is narrated, and the `.m4b` is
    rebuilt in the background after each chapter and once more at the end.
 
-   **What to render** offers the jobs you come for: *the chapters still to do* (included, never
-   rendered, in no render yet — the default), *the chapters that need attention* (the problem states
-   below), or *Choose chapters*. Each choice says which chapters and how long; one only appears when
-   it has chapters. Below, the book's sections show their **state**:
+   **What to render** offers the jobs you come for: *Still to do* (included, never rendered, in no
+   render yet — the default), *Need attention* (the problem states below), or *Choose chapters*. Each
+   says how many chapters and how long; one only appears when it has chapters. Below, each chapter
+   shows its **state**; its tooltip says the rest (the style it was made in, and when), and pointing
+   at a rendered one shows its ▶ and ⓘ:
 
    | State | Means |
    |---|---|
-   | Rendered | a chapter file exists (with the style it was made in and when; ▶ plays it) |
-   | *n* paragraphs failed | rendered, but those paragraphs failed the speech check even after a retry |
-   | Last render failed | the render that included it stopped before finishing it (the reason is shown) |
+   | Rendered | a chapter file exists (▶ plays it) |
+   | *n* to check | rendered, but those paragraphs failed the speech check even after a retry |
+   | Failed | the render that included it stopped before finishing it (the reason is shown) |
    | File missing | it was rendered, but the chapter file was deleted or moved |
    | Rendering *n* % / Queued / Paused | a render that hasn't finished includes it; it can't be selected again |
-   | Not rendered / Excluded | to do / switched off on the Chapters tab |
+   | Not rendered | to do |
 
-   Ticking a box switches to *Choose chapters* and keeps what was ticked (⇧-click ticks a range; ↑↓
-   and space work too; *Clear* unticks all). Sections left out on the Chapters tab are folded away at
-   the end; long books get a search field. The ⓘ on a chapter that needs attention lists the failed
-   paragraphs (¶ number, what was wrong, word-error rate) and selects it to render again. The
-   summary says the chapters, audio length, rough time, the output folder, which rendered chapters will
-   be replaced (and how many of those need attention), and when it would start and finish behind
-   what is already queued.
+   Clicking a chapter ticks it, switches to *Choose chapters* and keeps what was ticked (⇧-click ticks a
+   range; ↑↓ and space work too). Sections left out on the Chapters tab are folded away at the end; books
+   of more than 12 sections get a search field and *Untick All*. The ⓘ on a chapter that needs attention lists the failed
+   paragraphs (¶ number, what was wrong, word-error rate) and ticks it to render again. The
+   lines above the button say how many chapters, how much audio, when it will be ready behind what is
+   already queued, and which rendered chapters will be replaced; *Details* has the time each step
+   takes, the pauses and the output folder.
 
 ## The render queue and the Rendering page
 
@@ -280,8 +283,9 @@ Escape clears the selection; the covers scroll to follow. The context menu has *
 Status*, *Tags*, *Show in Finder*, *Open in Books* and *Delete…* (which also cancels the book's queued
 render; finished audiobooks in `~/Audiobooks` are kept) for that kind of book, and the same menu is on
 Home's cards and the sidebar. While a book or several are selected, the action bar at the bottom acts on them;
-its **Add to Render Queue** opens one sheet for all of them (each with what to render — its not-yet-rendered
-chapters or every included chapter — and its style: the book's own, a starred take or a custom one).
+its **Add to Render Queue** opens one sheet for all of them: what to render (*Still to do* or *Every chapter*), and
+each book's style with its own *Change…*, which can also be used for every book in the list. What you change there is
+for these renders; the books keep their styles.
 
 **Collections.** Under *Library* the sidebar lists *All Books*, *To Read*, *Reading*, *Finished*, *In the Queue*
 (rendering or queued), *Needs Attention*, *Done* (every included chapter rendered) and *In Apple Books*, each
@@ -552,7 +556,7 @@ ahead) counts as made now, so the change still applies. `GET/PATCH /settings` al
 
 ## Pauses and word timings
 
-* **Sentence pause** (*Advanced*, default 0.6 s). Drama 3 reads long text in ~300-byte chunks, each
+* **Sentence pause** (*Details*, default 0.6 s). Drama 3 reads long text in ~300-byte chunks, each
   a separate turn, and mlx-audio joins them with no pause: on the Yosemite takes the silence where a
   sentence started a new chunk had a median of 0.19 s (25 joins), against 0.68 s between sentences
   inside a chunk (41). The Studio now pads every join to the sentence pause (a cut at a comma gets

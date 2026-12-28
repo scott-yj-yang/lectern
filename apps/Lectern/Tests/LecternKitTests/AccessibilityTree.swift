@@ -45,6 +45,17 @@ final class AccessibilityTree {
         return found
     }
 
+    /// The first element whose label is like this, once it is there.
+    func first(where matches: (String) -> Bool) async -> NSObject? {
+        var found: NSObject?
+        _ = await eventually { [self] in
+            host.layoutSubtreeIfNeeded()
+            found = all(under: host).first { matches(Self.label($0)) }
+            return found != nil
+        }
+        return found
+    }
+
     /// Whether an element held from before is still there, and says this now. Another one may have the label too, so
     /// looking for the label again doesn't tell.
     func holds(_ element: NSObject, _ label: String) async -> Bool {

@@ -240,20 +240,6 @@ public struct QueuePlacement: Equatable, Sendable {
         return QueuePlacement(ahead: jobs.count, startAt: start, finishAt: start + Double(words) * spw + extraS,
                               held: queue?.held ?? false, estimated: estimated)
     }
-
-    /// "Starts after 2 renders, ≈ 9:40 PM; finishes ≈ Tue 1:15 AM", "Starts now; finishes ≈ 3:40 PM".
-    public func text(now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
-        let renders = "\(ahead) render\(ahead == 1 ? "" : "s")"
-        if held {
-            return ahead == 0 ? "The queue is paused: starts when you resume it"
-                              : "The queue is paused: starts after \(renders) once you resume it"
-        }
-        if !estimated { return "Starts after \(renders)" }
-        let finish = Format.clockTime(finishAt, now: now, calendar: calendar, locale: locale)
-        if ahead == 0 { return "Starts now; finishes ≈ \(finish)" }
-        let start = Format.clockTime(startAt, now: now, calendar: calendar, locale: locale)
-        return "Starts after \(renders), ≈ \(start); finishes ≈ \(finish)"
-    }
 }
 
 // MARK: - Words

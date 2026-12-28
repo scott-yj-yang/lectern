@@ -66,7 +66,7 @@ import Testing
         let s = state(remoteClient(StubServer()))
         var theirs = StyleSettings.defaults(voice: "studio-only")            // a voice only the Studio has
         theirs.direction = "for that book"
-        s.setTuneDraft(theirs, bookID: "b_1"); s.editBookSettings(theirs, bookID: "b_1")
+        s.setTuneDraft(theirs, bookID: "b_1"); s.setBookStyle(.custom(theirs), bookID: "b_1")
         let here = StubServer()
         await here.on("GET /studio/settings", json: #"{"batch_holdoff_s":60,"enrich_holdoff_s":300,"output_dir":"~/A","asr_check":true,"llm_model":"m","default_voice":"here-voice"}"#)
         s.adopt(localClient(here))
@@ -84,12 +84,13 @@ import Testing
         s.readerEnded = "b_1/s05"
         s.readerSelection = ReaderSelection(bookID: "b_1", sectionID: "s05", documentID: "d", selection: SentenceSelection())
         s.deletingBookIDs = ["b_1"]; s.queueSheetBookIDs = ["b_1"]; s.alert = "From the old Studio"
+        s.styleEdit = StyleEdit(bookID: "b_1")
         let audio = tempDir().appending(path: "t_1.m4a"); try Data("a".utf8).write(to: audio)
         s.audioFiles["t_1"] = audio
         s.adopt(localClient(StubServer()))
         #expect(!s.libraryLoaded && s.renderSelections.isEmpty && s.renderPages.isEmpty && s.renderChoosing.isEmpty)
         #expect(s.readerEnded == nil && s.readerSelection == nil && s.selectedBookID == nil && s.page == .home)
-        #expect(s.deletingBookIDs == nil && s.queueSheetBookIDs == nil && s.alert == nil)
+        #expect(s.deletingBookIDs == nil && s.queueSheetBookIDs == nil && s.alert == nil && s.styleEdit == nil)
         #expect(s.connection == .connecting && s.gpu.history.values.isEmpty)
         #expect(s.audioFiles.isEmpty && !FileManager.default.fileExists(atPath: audio.path))   // temp audio deleted
     }

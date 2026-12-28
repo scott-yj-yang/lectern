@@ -90,8 +90,12 @@ struct TuneView: View {
                      : "Set the voice and expressiveness on the right, then Generate. The LLM adds cues; the book's words never change.")
             } actions: {
                 if job == nil {
-                    Button("Generate Take \(state.nextTakeNumber)") { Task { await state.generateTake() } }
-                        .disabled(state.passages[book.id] == nil || !state.serviceUp || !state.tuneDraftIsKnown(book.id))
+                    Button("Generate Take \(state.nextTakeNumber)") {
+                        TypedNumber.take()
+                        Task { await state.generateTake() }
+                    }
+                    .disabled(state.passages[book.id] == nil || !state.serviceUp || !state.tuneDraftIsKnown(book.id)
+                              || StyleText.missingVoice(state.tuneDraft(book.id).voice, in: state.voices) != nil)
                     if others > 0 {
                         Button("Show All Takes") {
                             state.inspectorTab = .takes

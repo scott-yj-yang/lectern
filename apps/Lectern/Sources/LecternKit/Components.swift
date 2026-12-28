@@ -213,8 +213,6 @@ struct FlowLayout: Layout {
 extension AppState {
     /// "Narrator" for "drama3-narrator" (from /v1/audio/voices when loaded).
     public func voiceName(_ id: String) -> String {
-        if let v = voices.first(where: { $0.id == id }) { return v.shortName }
-        let bare = id.replacingOccurrences(of: "drama3-", with: "")
-        return bare.prefix(1).uppercased() + bare.dropFirst()
+        StyleText.voice(id, in: voices)
     }
 }

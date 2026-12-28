@@ -139,23 +139,26 @@ struct BookStyleLoadingTests {
         await server.on("GET /studio/jobs", json: #"{"jobs":[]}"#)
         await server.on("GET /studio/books/b_1/takes", status: 500, json: Self.failure)
         let state = app(server)
-        #expect(!state.styleReadFailed("b_1"))
+        #expect(state.styleFailure("b_1") == nil)
         await status(state)
         await state.takesRetryTask?.value
-        #expect(state.styleReadFailed("b_1") && state.alert != nil)
+        #expect(state.styleFailure("b_1") == .style && state.alert != nil)
         state.alert = nil
         for _ in 0..<5 { await status(state) }
         #expect(await server.calls("GET /studio/books/b_1/takes") == 6)   // still tried with each status
         #expect(state.alert == nil)                                          // but said once
-        #expect(!state.styleIsKnown("b_1") && !state.tuneDraftIsKnown("b_1") && state.styleReadFailed("b_1"))
+        #expect(!state.styleIsKnown("b_1") && !state.tuneDraftIsKnown("b_1") && state.styleFailure("b_1") == .style)
+        // Each line's button is for its own style.
         state.useDefaultStyle("b_1")
-        #expect(state.styleIsKnown("b_1") && state.tuneDraftIsKnown("b_1"))
+        #expect(state.styleIsKnown("b_1") && !state.tuneDraftIsKnown("b_1"))
         #expect(state.bookStyle("b_1").source == .standard && state.bookStyle("b_1").settings.voice == "here-voice")
+        state.useDefaultTuneDraft("b_1")
+        #expect(state.tuneDraftIsKnown("b_1"))
         #expect(state.tuneDraft("b_1").voice == "here-voice")
         // The takes come after all: the choice stays yours.
         await server.on("GET /studio/books/b_1/takes", json: Self.starredTake)
         await status(state)
-        #expect(!state.styleReadFailed("b_1") && state.bookStyle("b_1").source == .standard)
+        #expect(state.styleFailure("b_1") == nil && state.bookStyle("b_1").source == .standard)
         await tryToStart(state)
         #expect(await posts(server) == ["/studio/books/b_1/renders", "/studio/books/b_1/takes"])
     }
@@ -170,8 +173,9 @@ struct BookStyleLoadingTests {
         await status(state)
         await state.loadTakes(bookID: "b_1")
         #expect(state.jobsLoaded && !state.styleIsKnown("b_1") && !state.tuneDraftIsKnown("b_1"))
-        #expect(state.styleReadFailed("b_1"))
+        #expect(state.styleFailure("b_1") == .settings)
         state.useDefaultStyle("b_1")
+        state.useDefaultTuneDraft("b_1")
         #expect(!state.styleIsKnown("b_1") && !state.tuneDraftIsKnown("b_1"))
         await server.on("GET /studio/settings", json: Self.settings)
         await status(state)
@@ -186,11 +190,11 @@ struct BookStyleLoadingTests {
         let state = app(server)
         await state.refreshBooks()
         await state.loadTakes(bookID: "b_1")
-        #expect(state.styleReadFailed("b_1"))
+        #expect(state.styleFailure("b_1") == .style)
         await server.on("GET /studio/books/b_1/takes", json: Self.starredTake)
         state.handle(.connection(.unreachable("gone")))
         state.handle(.connection(.polling))
-        #expect(!state.styleReadFailed("b_1"))
+        #expect(state.styleFailure("b_1") == nil)
         await status(state)   // still read again, the mark gone or not
         #expect(state.takes["b_1"]?.count == 1)
     }
@@ -203,10 +207,10 @@ struct BookStyleLoadingTests {
         #expect(await server.calls("GET /studio/jobs") == 5)
         #expect(await server.calls("GET /studio/books") == 1)
         #expect(await server.calls("GET /studio/library") == 1)
-        #expect(!state.styleIsKnown("b_1") && state.styleReadFailed("b_1"))
+        #expect(!state.styleIsKnown("b_1") && state.styleFailure("b_1") == .style)
         await server.on("GET /studio/jobs", json: Self.renderJobs)
         await status(state)
-        #expect(state.styleIsKnown("b_1") && !state.styleReadFailed("b_1"))
+        #expect(state.styleIsKnown("b_1") && state.styleFailure("b_1") == nil)
         await status(state)
         #expect(await server.calls("GET /studio/jobs") == 6)
     }
@@ -261,7 +265,7 @@ struct BookStyleLoadingTests {
     @Test func aStoredStyleOrARenderIsEnough() {
         let state = AppState(preview: true)
         #expect(!state.styleIsKnown("b") && !state.tuneDraftIsKnown("b"))
-        state.editBookSettings(BookStyleTests.settings("mine"), bookID: "b")
+        state.setBookStyle(.custom(BookStyleTests.settings("mine")), bookID: "b")
         #expect(state.styleIsKnown("b") && !state.tuneDraftIsKnown("b"))
         state.setTuneDraft(BookStyleTests.settings("tune"), bookID: "b")
         #expect(state.tuneDraftIsKnown("b"))

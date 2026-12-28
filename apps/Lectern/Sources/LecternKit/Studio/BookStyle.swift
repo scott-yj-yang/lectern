@@ -23,6 +23,9 @@ public struct BookStyle: Equatable, Sendable {
         self.settings = settings
     }
 
+    /// Your own settings.
+    public static func custom(_ settings: StyleSettings) -> BookStyle { BookStyle(source: .custom, settings: settings) }
+
     /// The style of a book you haven't changed: the newest render's settings (whatever became of it; calibrations
     /// don't count), else the newest starred take's, else the default voice and expressiveness 35.
     public static func initial(bookID: String, jobs: [JobSummary], takes: [Take], prefs: StudioPrefs?) -> BookStyle {
@@ -52,29 +55,6 @@ public struct BookStyle: Equatable, Sendable {
     }
 }
 
-/// One row's style on Add to Render Queue. It never changes the book's own style.
-public enum QueuePick: Hashable, Sendable {
-    /// The book's own style.
-    case book
-    case take(String)
-    /// The sheet's shared custom style: only for the rows you give it to.
-    case custom
-
-    /// What a row starts with: the book's own style.
-    public static func `default`(for style: BookStyle) -> QueuePick {
-        if case .take(let id) = style.source { return .take(id) }
-        return .book
-    }
-
-    public func request(bookID: String, sections: [String], style: BookStyle, custom: StyleSettings) -> RenderRequest {
-        switch self {
-        case .book: return style.request(bookID: bookID, sections: sections)
-        case .take(let id): return RenderRequest(bookID: bookID, sections: sections, settings: nil, fromTake: id)
-        case .custom: return RenderRequest(bookID: bookID, sections: sections, settings: custom, fromTake: nil)
-        }
-    }
-}
-
 extension StyleSettings {
     /// The LLM adds cues for these settings (the service's `pending()`): expressiveness above 0 and some cue type
     /// that both the level and `allowedKinds` allow (an empty list allows none).
@@ -90,57 +70,50 @@ extension StyleSettings {
     }
 }
 
-/// What one row of Add to Render Queue offers and sends.
-public struct QueuePickRow: Equatable, Sendable {
+/// Why a book's style isn't known: something it waits for couldn't be read.
+public enum StyleFailure: Equatable, Sendable {
+    /// The book's renders or its takes.
+    case style
+    /// The Studio's settings, without which there is no default style either.
+    case settings
+
+    public var text: String {
+        switch self {
+        case .style: "Couldn't read this book's last style."
+        case .settings: "Couldn't read the Studio's settings."
+        }
+    }
+}
+
+/// What it takes to show a book's style and to change it, worked out once.
+public struct BookStyleState: Equatable, Sendable {
     public var bookID: String
     public var style: BookStyle
     public var takes: [Take]
     /// The style can be trusted (`AppState.styleIsKnown`).
     public var isKnown: Bool
+    /// What Custom starts from while the style is a take's (`BookStyle.customSettings`).
+    public var custom: StyleSettings
+    public var failure: StyleFailure?
 
-    public init(bookID: String, style: BookStyle, takes: [Take], isKnown: Bool) {
+    public init(bookID: String, style: BookStyle, takes: [Take], isKnown: Bool, custom: StyleSettings, failure: StyleFailure? = nil) {
         self.bookID = bookID
         self.style = style
         self.takes = takes
         self.isKnown = isKnown
+        self.custom = custom
+        self.failure = failure
     }
 
-    /// The pick in force: what you picked, else the book's own. A take that is gone, or "the book's own" once that
-    /// is a take, give the book's own.
-    public func pick(_ chosen: QueuePick?) -> QueuePick {
-        switch chosen {
-        case .custom: return .custom
-        case .take(let id) where takes.contains(where: { $0.id == id }): return .take(id)
-        default: return .default(for: style)
-        }
-    }
-
-    /// The takes on offer: the starred ones, and the book's own when it isn't starred.
-    public var takeChoices: [Take] {
-        let starred = LibraryQueuePlan.starredTakes(takes)
-        guard case .take(let id) = style.source, !starred.contains(where: { $0.id == id }),
-              let own = takes.first(where: { $0.id == id }) else { return starred }
-        return [own] + starred
-    }
-
-    /// The book's own style has an item of its own (a take is listed with the takes).
-    public var offersOwn: Bool { QueuePick.default(for: style) == .book }
-
-    public var ownTitle: String {
-        let from = switch style.source {
-        case .lastRender: "Last render"
-        case .standard: "Standard"
-        case .custom, .take: "This book's style"
-        }
-        return "\(from) · \(ChapterStateText.style(style.settings))"
-    }
-
-    /// The settings the row's render will use.
-    public func settings(_ pick: QueuePick, custom: StyleSettings) -> StyleSettings {
-        switch pick {
-        case .book: return style.settings
-        case .take(let id): return takes.first { $0.id == id }?.settings ?? style.settings
-        case .custom: return custom
-        }
+    /// With the style picked for one render instead (Add to Queue), which leaves the book's alone. A picked take that is
+    /// gone counts as nothing picked. `custom`: your own settings, if some were picked before.
+    public func picking(_ picked: BookStyle?, custom: StyleSettings? = nil) -> BookStyleState {
+        var copy = self
+        if let custom { copy.custom = custom }
+        guard let picked else { return copy }
+        if case .take(let id) = picked.source, !takes.contains(where: { $0.id == id && $0.isPlayable }) { return copy }
+        copy.style = picked
+        copy.isKnown = true
+        return copy
     }
 }

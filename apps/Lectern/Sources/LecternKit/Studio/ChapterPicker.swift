@@ -1,12 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// Render's "What to render" (spec 2026-12-08-render-page-simplified-design): the chapters still to do,
-/// the ones that need attention, or a free choice; then the book's sections with their state (▶ plays a
-/// rendered one, ⓘ says what went wrong), the ones left out on Chapters last. Ticking a box switches to
-/// "Choose chapters". ⇧-click ticks a range; ↑↓ move, space toggles. Sections an unfinished render
-/// includes can't be ticked.
+/// Render's "What to render": the chapters still to do, the ones that need attention, or a free choice; then the book's
+/// chapters with their state, the ones left out on Chapters last. A click anywhere on a row ticks it and switches to
+/// "Choose chapters"; ⇧-click ticks a range; ↑↓ move, space ticks. Chapters an unfinished render has can't be ticked.
 struct ChapterPicker: View {
+    static let inset: CGFloat = 18
+
     @Environment(AppState.self) private var state
     var book: Book
     @State private var focusedRow: String?
@@ -17,37 +17,28 @@ struct ChapterPicker: View {
         let selection = state.renderSelection(for: book)
         let scope = model.scope(of: selection, choosing: state.renderChoosing.contains(book.id))
         VStack(alignment: .leading, spacing: 0) {
-            whatToRender(model, scope: scope)
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
-                .padding(.bottom, 12)
-            Divider()
-            listHeader(scope: scope, selection: selection)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("What to render").font(.system(size: 15, weight: .semibold))
+                if let note = model.note {
+                    Text(note).font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ScopeCards(options: model.options(ticked: scope == .choose ? selection : nil), scope: scope, pick: pick)
+                }
+            }
+            .padding(.horizontal, Self.inset)
+            .padding(.top, 16)
+            .padding(.bottom, 14)
+            if RenderScopeModel.showsSearch(sectionCount: book.sections.count) {
+                search(canClear: scope == .choose && selection.count > 0)
+                    .padding(.horizontal, Self.inset)
+                    .padding(.bottom, 10)
+            }
             Divider()
             chapterList(model.list(search: state.chapterSearch), selection: selection)
         }
         .onChange(of: book.id) {
             state.chapterSearch = ""
             focusedRow = nil
-        }
-    }
-
-    // MARK: What to render
-
-    private func whatToRender(_ model: RenderScopeModel, scope: RenderScope) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("What to render").font(.system(size: 15, weight: .semibold))
-            if model.allDone {
-                Text("Every chapter is rendered and passed its checks. Choose the ones to render again.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            VStack(spacing: 4) {
-                ForEach(model.options) { option in
-                    ScopeRow(option: option, on: option.scope == scope) { pick(option) }
-                }
-            }
-            .padding(.top, 2)
         }
     }
 
@@ -61,62 +52,56 @@ struct ChapterPicker: View {
         }
     }
 
-    // MARK: List
-
-    private func listHeader(scope: RenderScope, selection: SectionSelection) -> some View {
+    /// In a long book only.
+    private func search(canClear: Bool) -> some View {
         @Bindable var state = state
         return HStack(spacing: 8) {
-            Text(scope == .choose ? "Tick the chapters to render · ⇧-click ticks a range" : "Chapters")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            if scope == .choose, selection.count > 0 {
-                Button("Clear") { state.changeRenderSelection(for: book) { $0.selectNone() } }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
-                    .help("Untick every chapter")
-            }
-            if RenderScopeModel.showsSearch(sectionCount: book.sections.count) {
-                HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 11))
-                    TextField("Find a chapter", text: $state.chapterSearch)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12))
-                        .frame(width: 120)
-                    if !state.chapterSearch.isEmpty {
-                        Button { state.chapterSearch = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).foregroundStyle(.secondary)
-                            .accessibilityLabel("Clear the search")
-                    }
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 12)).accessibilityHidden(true)
+                TextField("Find a chapter", text: $state.chapterSearch)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                if !state.chapterSearch.isEmpty {
+                    Button { state.chapterSearch = "" } label: { Label("Clear the search", systemImage: "xmark.circle.fill") }
+                        .buttonStyle(IconActionStyle(size: 28))
                 }
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.06)))
+            }
+            .padding(.leading, 9)
+            .frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.06)))
+            if canClear {
+                Button("Untick All") { state.changeRenderSelection(for: book) { $0.selectNone() } }
+                    .buttonStyle(SecondaryActionStyle())
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 7)
     }
 
+    // MARK: List
+
     private func chapterList(_ list: (included: [BookSection], leftOut: [BookSection]), selection: SectionSelection) -> some View {
+        @Bindable var state = state
         let expanded = state.renderLeftOutExpanded || !state.chapterSearch.isEmpty
         let visibleIDs = list.included.map(\.id) + (expanded ? list.leftOut.map(\.id) : [])
         return ScrollViewReader { proxy in
             ScrollView {
                 if list.included.isEmpty && list.leftOut.isEmpty {
                     Text("No chapter matches “\(state.chapterSearch)”.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .font(.system(size: 13)).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.vertical, 30)
                 }
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(list.included) { row($0, selection: selection) }
                     if !list.leftOut.isEmpty {
-                        leftOutHeader(count: list.leftOut.count, expanded: expanded)
+                        DisclosureRow("Left out on the Chapters tab", count: list.leftOut.count,
+                                      isOpen: Binding(get: { expanded }, set: { state.renderLeftOutExpanded = $0 }))
+                            .padding(.horizontal, Self.inset)
+                            .padding(.vertical, 4)
                         if expanded {
                             ForEach(list.leftOut) { row($0, selection: selection) }
                         }
                     }
                 }
-                .padding(.bottom, 4)
+                .padding(.vertical, 6)
             }
             .focusable()
             .focused($listFocused)
@@ -134,35 +119,12 @@ struct ChapterPicker: View {
     }
 
     private func row(_ section: BookSection, selection: SectionSelection) -> some View {
-        ChapterRow(book: book, section: section, state: liveState(section),
-                   selected: selection.contains(section.id), focused: listFocused && focusedRow == section.id) {
+        ChapterRow(book: book, section: section, chapterState: liveState(section),
+                   isTicked: selection.contains(section.id), isFocused: listFocused && focusedRow == section.id) {
             focusedRow = section.id
             listFocused = true
         }
         .id(section.id)
-    }
-
-    private func leftOutHeader(count: Int, expanded: Bool) -> some View {
-        Button {
-            state.renderLeftOutExpanded.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                    .frame(width: 10)
-                Text("Left out on the Chapters tab").font(.system(size: 12, weight: .medium))
-                Text("\(count)").font(.system(size: 11)).foregroundStyle(.secondary)
-                Spacer()
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .overlay(alignment: .top) { Divider().opacity(0.5) }
-        .accessibilityLabel("Left out on the Chapters tab, \(count) sections, \(expanded ? "shown" : "hidden")")
     }
 
     private func moveFocus(_ step: Int, in ids: [String], proxy: ScrollViewProxy) -> KeyPress.Result {
@@ -181,114 +143,150 @@ struct ChapterPicker: View {
     }
 }
 
-/// One choice under "What to render": a radio button, its title, which chapters and how long.
-private struct ScopeRow: View {
-    var option: RenderScopeOption
-    var on: Bool
-    var action: () -> Void
+/// The choices, side by side; under 640 pt three of them take two rows.
+private struct ScopeCards: View {
+    static let oneRow: CGFloat = 640
+
+    var options: [RenderScopeOption]
+    var scope: RenderScope
+    var pick: (RenderScopeOption) -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
-                Image(systemName: on ? "largecircle.fill.circle" : "circle")
-                    .font(.system(size: 13))
-                    .foregroundStyle(on ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(.secondary))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(option.title).font(.system(size: 13, weight: on ? .semibold : .regular))
-                    if !option.detail.isEmpty {
-                        Text(option.detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                }
-                Spacer(minLength: 0)
+        ViewThatFits(in: .horizontal) {
+            row(options[...]).frame(minWidth: options.count > 2 ? Self.oneRow - 2 * ChapterPicker.inset : nil)
+            VStack(spacing: 10) {
+                row(options.prefix(2))
+                row(options.dropFirst(2))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(on ? AnyShapeStyle(Tint.blue.opacity(0.09)) : AnyShapeStyle(Color.clear)))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(option.detail.isEmpty ? option.title : "\(option.title), \(option.detail)")
-        .accessibilityAddTraits(on ? [.isSelected] : [])
+        .choiceCards("What to render")
+    }
+
+    private func row(_ options: ArraySlice<RenderScopeOption>) -> some View {
+        HStack(spacing: 10) {
+            ForEach(options) { option in
+                ChoiceCard(title: option.title, detail: option.detail, isSelected: option.scope == scope) { pick(option) }
+                    .help(option.help ?? "Tick chapters in the list. ⇧-click ticks a range.")
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-/// One section: checkbox (or a lock: already in a render), number, title, length, state.
+/// One chapter: the tick (a lock when a render has it already), number, title, length, state. The whole row is the tick's
+/// button; ⓘ and ▶ stand on it.
 private struct ChapterRow: View {
-    static let stateWidth: CGFloat = 206
-
     @Environment(AppState.self) private var state
     var book: Book
     var section: BookSection
-    var state_: ChapterState
-    var selected: Bool
-    var focused: Bool
+    var chapterState: ChapterState
+    var isTicked: Bool
+    var isFocused: Bool
     var focus: () -> Void
 
-    init(book: Book, section: BookSection, state: ChapterState, selected: Bool, focused: Bool, focus: @escaping () -> Void) {
-        self.book = book
-        self.section = section
-        self.state_ = state
-        self.selected = selected
-        self.focused = focused
-        self.focus = focus
-    }
+    @State private var isHovered = false
+    @State private var showsInfo = false
+    @FocusState private var hasFocusInside: Bool
 
     var body: some View {
-        let locked = state_.isLocked
-        HStack(spacing: 10) {
-            Button(action: click) {
-                HStack(spacing: 10) {
-                    Image(systemName: locked ? "lock.square" : (selected ? "checkmark.square.fill" : "square"))
-                        .font(.system(size: 14))
-                        .foregroundStyle(selected ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(locked ? .tertiary : .secondary))
-                        .frame(width: 16)
-                    Text(section.number)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .frame(width: 24, alignment: .trailing)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(section.title).lineLimit(1)
-                        if !section.include, let reason = section.reason {
-                            Text(reason.capitalizedFirst)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // The file's length once rendered (primary), else the estimate (secondary).
-                    Text(Format.compact(section.rendered?.durationS ?? section.estimatedAudioS))
-                        .monospacedDigit()
-                        .foregroundStyle(section.rendered != nil ? .primary : .secondary)
-                        .frame(width: 54, alignment: .trailing)
-                        .help(section.rendered != nil ? "Length of the rendered file" : "Estimated length")
+        let showsActions = isHovered || isFocused || hasFocusInside || showsInfo || isPlaying
+        HStack(spacing: 0) {
+            words
+            Group {
+                if section.rendered != nil { play(isShown: showsActions) } else { Color.clear }
+            }
+            .frame(width: 28, height: 28)
+            Group {
+                if section.rendered != nil || chapterState.needsAttention {
+                    info(isShown: showsActions || chapterState.needsAttention)
+                } else {
+                    Color.clear
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(locked)
-            .help(locked ? "Already in a render (\(state_.title.lowercased())): it can't be added again" : "")
-            .accessibilityLabel(accessibilityText)
-            .accessibilityValue(locked ? "already in a render" : (selected ? "selected" : "not selected"))
-            .accessibilityAddTraits(selected ? [.isSelected] : [])
-            .accessibilityHint(locked ? "" : "Toggles this section")
-
-            ChapterStateCell(book: book, section: section, state: state_)
-                .frame(width: Self.stateWidth, alignment: .leading)
+            .frame(width: 28, height: 28)
         }
-        .font(.system(size: 12.5))
-        .padding(.horizontal, 18)
-        .padding(.vertical, 4)
-        .frame(minHeight: 34)
-        .background(selected ? Tint.blue.opacity(0.09) : .clear)
-        .overlay {
-            if focused {
-                RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Tint.blue.opacity(0.8), lineWidth: 1.5).padding(.horizontal, 6)
-            }
+        .padding(.leading, ChapterPicker.inset)
+        .padding(.trailing, 10)
+        .frame(height: 34)
+        .background {
+            Button(action: click) { Color.clear }
+                .buttonStyle(RowStyle(isTicked: isTicked, isFocused: isFocused))
+                .focused($hasFocusInside)
+                .disabled(chapterState.isLocked)
+                .help("\(section.displayTitle)\n\(summary)")   // the title may be cut off
+                .accessibilityLabel("\(section.displayTitle). \(summary)")
+                .accessibilityValue(chapterState.isLocked ? "In a render" : isTicked ? "Ticked" : "Not ticked")
+                .accessibilityAddTraits(.isToggle)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 1)
         }
-        .opacity(section.include || state_.isInProgress ? 1 : 0.6)
+        .onHover { isHovered = $0 }
     }
+
+    /// Drawn over the row's button, which takes the clicks and speaks for them.
+    private var words: some View {
+        let isLocked = chapterState.isLocked
+        return HStack(spacing: 8) {
+            Group {
+                if isLocked {
+                    Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(.secondary)
+                } else {
+                    Image(systemName: isTicked ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 16))
+                        .foregroundStyle(isTicked ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(.secondary))
+                }
+            }
+            .frame(width: 18)
+            Text(section.number).monospacedDigit().foregroundStyle(.secondary).frame(width: 18, alignment: .trailing)
+            Text(section.title).lineLimit(1)
+                .foregroundStyle(isLocked || !section.include ? .secondary : .primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(Format.compact(section.rendered?.durationS ?? section.estimatedAudioS))
+                .monospacedDigit().foregroundStyle(.secondary)
+                .fixedSize()
+            HStack(spacing: 5) {
+                Image(systemName: chapterState.symbol).font(.system(size: 11)).foregroundStyle(chapterState.color).frame(width: 15)
+                Text(ChapterStateText.word(chapterState, reason: section.reason)).font(.system(size: 12)).monospacedDigit().lineLimit(1)
+                    .foregroundStyle(chapterState.needsAttention ? .primary : .secondary)
+            }
+            .frame(width: 108, alignment: .leading)
+            .padding(.leading, 4)
+        }
+        .font(.system(size: 13))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    // Out of sight only their symbols go: VoiceOver and the keyboard still find the buttons.
+
+    private func info(isShown: Bool) -> some View {
+        let about = chapterState.needsAttention ? "What went wrong with" : "About"
+        return Button { showsInfo = true } label: {
+            Label("\(about) \(section.displayTitle)", systemImage: "info.circle").opacity(isShown ? 1 : 0)
+        }
+            .buttonStyle(IconActionStyle(size: 28))
+            .focused($hasFocusInside)
+            .help(chapterState.needsAttention ? "What went wrong" : "How it was rendered")
+            .popover(isPresented: $showsInfo, arrowEdge: .trailing) { ChapterInfoView(book: book, section: section) }
+    }
+
+    private func play(isShown: Bool) -> some View {
+        Button {
+            Task { await state.toggleChapter(bookID: book.id, sectionID: section.id, title: section.displayTitle) }
+        } label: {
+            Label("\(isPlaying ? "Pause" : "Play") \(section.displayTitle)", systemImage: isPlaying ? "pause.fill" : "play.fill")
+                .opacity(isShown ? 1 : 0)
+        }
+        .buttonStyle(IconActionStyle(size: 28))
+        .focused($hasFocusInside)
+        .help(isPlaying ? "Pause" : "Play this chapter")
+    }
+
+    private var isPlaying: Bool {
+        state.player.item == .chapter(bookID: book.id, sectionID: section.id) && state.player.isPlaying
+    }
+
+    private var summary: String { ChapterStateText.summary(section, state: chapterState, now: state.now) }
 
     private func click() {
         focus()
@@ -298,79 +296,24 @@ private struct ChapterRow: View {
         state.changeRenderSelection(for: book) { $0.click(section.id, kind) }
     }
 
-    private var accessibilityText: String {
-        var parts = [section.displayTitle, "\(Format.count(section.words)) words", state_.title]
-        if let r = section.rendered { parts.append(Format.minutes(r.durationS)) }
-        if let detail = ChapterStateText.detail(section, now: state.now) { parts.append(detail) }
-        if !section.include { parts.append("not included on Chapters") }
-        return parts.joined(separator: ", ")
-    }
-}
+    private struct RowStyle: ButtonStyle {
+        var isTicked: Bool
+        var isFocused: Bool
 
-/// The state column: icon, words and a detail line; a play button for rendered chapters and an
-/// explanation for the ones that need attention.
-private struct ChapterStateCell: View {
-    @Environment(AppState.self) private var state
-    var book: Book
-    var section: BookSection
-    var state_: ChapterState
-    @State private var showsIssues = false
-
-    init(book: Book, section: BookSection, state: ChapterState) {
-        self.book = book
-        self.section = section
-        self.state_ = state
-    }
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: Self.icon(state_))
-                .font(.system(size: 11))
-                .foregroundStyle(Self.color(state_))
-                .frame(width: 14)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(state_.title)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Self.color(state_))
-                        .lineLimit(1)
-                    if case .rendering(let p) = state_ {
-                        ProgressBar(fraction: p, height: 3).frame(width: 36)
-                    }
-                }
-                if let detail = ChapterStateText.detail(section, now: state.now) {
-                    Text(detail).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-                        .help(detail)
-                }
-            }
-            Spacer(minLength: 2)
-            if state_.needsAttention {
-                Button { showsIssues = true } label: { Image(systemName: "info.circle") }
-                    .buttonStyle(.borderless)
-                    .help("What went wrong")
-                    .accessibilityLabel("What went wrong with \(section.displayTitle)")
-                    .popover(isPresented: $showsIssues, arrowEdge: .trailing) {
-                        ChapterIssuesView(book: book, section: section)
-                    }
-            }
-            if section.rendered != nil {
-                Button {
-                    Task { await state.toggleChapter(bookID: book.id, sectionID: section.id, title: section.displayTitle) }
-                } label: {
-                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: 10))
-                }
-                .buttonStyle(.borderless)
-                .help(playing ? "Pause" : "Play this chapter")
-                .accessibilityLabel(playing ? "Pause \(section.displayTitle)" : "Play \(section.displayTitle)")
+        func makeBody(configuration: Configuration) -> some View {
+            let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+            ActionBody(configuration: configuration, shape: shape) { look in
+                shape.fill(Tint.blue.opacity(isTicked ? 0.10 : 0))
+                    .overlay { shape.fill(.primary.opacity(look == .pressed ? 0.12 : look == .hover ? 0.06 : 0)) }
+                    .overlay { if isFocused { FocusRing(shape: shape.inset(by: 2)) } }
             }
         }
     }
+}
 
-    private var item: AudioPlayer.Item { .chapter(bookID: book.id, sectionID: section.id) }
-    private var playing: Bool { state.player.item == item && state.player.isPlaying }
-
-    static func icon(_ s: ChapterState) -> String {
-        switch s {
+extension ChapterState {
+    var symbol: String {
+        switch self {
         case .rendering: return "waveform"
         case .queued: return "clock"
         case .paused: return "pause.circle.fill"
@@ -382,99 +325,13 @@ private struct ChapterStateCell: View {
         }
     }
 
-    static func color(_ s: ChapterState) -> Color {
-        switch s {
+    var color: Color {
+        switch self {
         case .rendering, .queued: return Tint.blue
         case .paused, .notRendered, .excluded: return .secondary
         case .failed: return Tint.red
         case .renderedWithIssues, .fileMissing: return Tint.orange
         case .rendered: return Tint.green
         }
-    }
-}
-
-/// Why a chapter needs attention: its last render failed (and how), or which paragraphs failed
-/// the speech check; what to do about it. Shown in a popover from the picker.
-public struct ChapterIssuesView: View {
-    @Environment(AppState.self) private var state
-    var book: Book
-    var section: BookSection
-
-    public init(book: Book, section: BookSection) {
-        self.book = book
-        self.section = section
-    }
-
-    public var body: some View {
-        let chapterState = ChapterState(section)
-        VStack(alignment: .leading, spacing: 9) {
-            Label("Needs attention", systemImage: "exclamationmark.triangle.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Tint.orange)
-            Text(section.shortTitle).font(.system(size: 13.5, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-            switch chapterState {
-            case .failed(let message):
-                Text("Its last render stopped before this chapter was finished:")
-                    .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                Text(message ?? "No reason was given.")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Tint.red).fixedSize(horizontal: false, vertical: true)
-                if let r = section.rendered {
-                    Text("The file from \(Format.when(r.finishedAt, now: state.now)) (\(Format.minutes(r.durationS))) is still there.")
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                }
-                Text("Select it and render it again.")
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            case .fileMissing(let message):
-                Text("It was rendered, but its chapter file was deleted or moved:")
-                    .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                Text(message ?? "The chapter file is gone.")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Tint.orange).fixedSize(horizontal: false, vertical: true)
-                Text("Put the file back in the book's folder, or select the chapter and render it again.")
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            default:
-                if let r = section.rendered {
-                    let n = r.failedUnits
-                    Text("\(n) paragraph\(n == 1 ? "" : "s") failed the speech check, even after a retry: Whisper heard words that differ from the text\(r.wer.map { " (chapter word error rate \(Int(($0 * 100).rounded()))%)" } ?? "").")
-                        .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(ChapterStateText.issueLines(r.issues).enumerated()), id: \.offset) { _, line in
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text("•").foregroundStyle(.secondary)
-                                Text(line).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        if r.issues.count < n {
-                            Text("… and \(n - r.issues.count) more").foregroundStyle(.secondary)
-                        }
-                    }
-                    .font(.system(size: 12))
-                    .padding(9)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.05)))
-                    Text("Listen to those paragraphs. If they sound wrong, render the chapter again; its file is replaced.")
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            HStack(spacing: 8) {
-                if section.rendered != nil {
-                    Button {
-                        Task { await state.playChapter(bookID: book.id, sectionID: section.id, title: section.displayTitle) }
-                    } label: { Label("Play Chapter", systemImage: "play.fill") }
-                }
-                Spacer()
-                if state.renderSelection(for: book).contains(section.id) {
-                    Label("Selected to render again", systemImage: "checkmark").foregroundStyle(.secondary)
-                } else {
-                    Button("Select to Render Again") {
-                        state.changeRenderSelection(for: book) { $0.add([section.id]) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-            }
-            .controlSize(.small)
-            .padding(.top, 2)
-        }
-        .padding(14)
-        .frame(width: 330, alignment: .leading)
     }
 }

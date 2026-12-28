@@ -144,23 +144,22 @@ struct RenderPlanTests {
         #expect(plan.sections.map(\.id) == ["s2", "s3", "s4"])
         #expect(plan.words == 14_995)
         #expect(abs(plan.audioS - 14_995.0 / 155 * 60) < 0.01)                          // 155 words a minute
-        #expect(abs(plan.narrateS - plan.audioS * RenderEstimate.realTimeFactor) < 0.01)
         #expect(abs(plan.enrichS - 14_995.0 / RenderEstimate.enrichWordsPerMinute * 60) < 0.01)
-        #expect(abs(plan.renderS - (plan.narrateS + plan.enrichS)) < 0.01)
         #expect(plan.replaced.map(\.id) == ["s2", "s4"])
         let noCues = RenderPlan(book: Self.book, selection: sel, settings: .defaults(), enrich: false)
         #expect(noCues.enrichS == 0)
         #expect(RenderPlan(book: Self.book, selection: SectionSelection(order: Self.ids), settings: .defaults(), enrich: true).isEmpty)
     }
 
-    /// The summary's "Time" and its finish time come from the same estimate: the service's
+    /// The time under Details and the time it is ready come from the same estimate: the service's
     /// measured seconds per word once it has one, the default rate before.
     @Test func timeMatchesTheQueuePlacement() {
         let sel = SectionSelection(order: Self.ids, selected: ["s2", "s3", "s4"])
         let plan = RenderPlan(book: Self.book, selection: sel, settings: .defaults(), enrich: true)
         for queue in [RenderQueue(secondsPerWord: 0.308), RenderQueue(), RenderQueue(secondsPerWord: 0)] {
             let placement = QueuePlacement.estimate(queue: queue, words: plan.words, extraS: plan.enrichS, now: 1_000)
-            #expect(abs(plan.renderS(secondsPerWord: queue.secondsPerWord) - (placement.finishAt - placement.startAt)) < 0.01)
+            let time = plan.narrateS(secondsPerWord: queue.secondsPerWord) + plan.enrichS
+            #expect(abs(time - (placement.finishAt - placement.startAt)) < 0.01)
         }
         #expect(abs(plan.narrateS(secondsPerWord: 0.308) - 14_995 * 0.308) < 0.01)
     }

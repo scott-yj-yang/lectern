@@ -118,7 +118,7 @@ public final class AppState {
     public var pickerSearch = ""
     /// Per book: Tune's next take, once changed (`tuneDraft`).
     private var tuneDrafts: [String: StyleSettings] = [:]
-    public var tuneAdvancedExpanded = false
+    public var tuneDetailsExpanded = false
     public var textMode: TextMode = .cues
     public var palette: Palette?
     public var voices: [Voice] = []
@@ -138,7 +138,9 @@ public final class AppState {
     private var takesToRetry: Set<String> = []
     private var jobsToRetry = false
     private var deletedJobs: Set<String> = []
-    public var renderAdvancedExpanded = false
+    public var renderDetailsExpanded = false
+    /// Render's style editor (nil: closed).
+    public var styleEdit: StyleEdit?
     /// Per book: the sections chosen on Render (defaults until you change them, and again after
     /// you start a render).
     public var renderSelections: [String: SectionSelection] = [:]
@@ -429,6 +431,7 @@ public final class AppState {
         tuneDrafts = [:]   // their voices and takes may exist only there
         bookStyles = [:]
         customStyles = [:]
+        styleEdit = nil
         jobsLoaded = false
         takesFailed = []
         jobsFailed = false
@@ -1245,6 +1248,7 @@ public final class AppState {
             tuneDrafts[id] = nil
             bookStyles[id] = nil
             customStyles[id] = nil
+            if styleEdit?.bookID == id { styleEdit = nil }
             takesFailed.remove(id)
             takesToRetry.remove(id)
             deletedJobs.formUnion(jobs.values.filter { $0.bookId == id }.map(\.id))
@@ -1390,8 +1394,9 @@ public final class AppState {
 
     public func generateTake() async {
         guard let bookID = selectedBookID, let passage = passages[bookID], tuneDraftIsKnown(bookID) else { return }
+        let settings = tuneDraft(bookID)
+        guard hasVoice(settings) else { return }
         do {
-            let settings = tuneDraft(bookID)
             merge(try await fromService { try await $0.createTake(bookID: bookID, passage: passage, settings: settings) })
         } catch {
             report(error)
@@ -1550,50 +1555,47 @@ public final class AppState {
         return takes[bookID] != nil && (initial.source != .standard || prefs != nil)
     }
 
-    /// One row of Add to Render Queue, the book's style worked out once.
-    func queuePickRow(_ bookID: String) -> QueuePickRow {
+    /// All there is to a book's style, for a page that shows it.
+    public func styleState(_ bookID: String) -> BookStyleState {
         let initial = initialStyle(bookID)
         let style = bookStyle(bookID, initial: initial)
-        return QueuePickRow(bookID: bookID, style: style, takes: takes(for: bookID),
-                            isKnown: isKnown(bookID, style: style, initial: initial))
+        return BookStyleState(bookID: bookID, style: style, takes: takes(for: bookID),
+                              isKnown: isKnown(bookID, style: style, initial: initial),
+                              custom: BookStyle.customSettings(kept: customStyles[bookID], initial: initial, current: style),
+                              failure: styleFailure(bookID))
     }
 
-    public func setBookStyle(_ style: BookStyle, bookID: String) { bookStyles[bookID] = style }
+    /// Your own settings are also what Custom comes back to once the style is a take's.
+    public func setBookStyle(_ style: BookStyle, bookID: String) {
+        bookStyles[bookID] = style
+        if style.source == .custom { customStyles[bookID] = style.settings }
+    }
 
     /// Something an unknown style waits for couldn't be read.
-    func styleReadFailed(_ bookID: String) -> Bool {
-        jobsFailed || takesFailed.contains(bookID) || (prefs == nil && prefsFailed)
+    func styleFailure(_ bookID: String) -> StyleFailure? {
+        if prefs == nil && prefsFailed { return .settings }
+        return jobsFailed || takesFailed.contains(bookID) ? .style : nil
     }
 
-    /// Your choice instead of waiting: the default style, for whichever of the book's style and Tune's next take is
-    /// unknown. It needs the settings' voice.
+    /// The Studio's default style, for you to choose instead of waiting for the book's. It needs the settings' voice.
+    var defaultStyle: BookStyle? {
+        prefs.map { BookStyle(source: .standard, settings: .defaults(voice: $0.defaultVoice)) }
+    }
+
+    /// The default style for the book's renders.
     func useDefaultStyle(_ bookID: String) {
-        guard let prefs else { return }
-        let settings = StyleSettings.defaults(voice: prefs.defaultVoice)
-        if !styleIsKnown(bookID) { setBookStyle(BookStyle(source: .standard, settings: settings), bookID: bookID) }
-        if !tuneDraftIsKnown(bookID) { tuneDrafts[bookID] = settings }
+        guard let style = defaultStyle, !styleIsKnown(bookID) else { return }
+        setBookStyle(style, bookID: bookID)
     }
 
-    /// The custom controls' write: settings that differ become the book's own. Writing back what is shown (a control
-    /// appearing) changes nothing.
-    public func editBookSettings(_ settings: StyleSettings, bookID: String) {
-        guard settings != bookStyle(bookID).settings else { return }
-        setCustomStyle(settings, bookID: bookID)
+    /// The default style for the book's next take in Tune.
+    func useDefaultTuneDraft(_ bookID: String) {
+        guard let style = defaultStyle, !tuneDraftIsKnown(bookID) else { return }
+        tuneDrafts[bookID] = style.settings
     }
 
-    /// The book's own settings are these; they are what Custom comes back to after a take was looked at.
-    public func setCustomStyle(_ settings: StyleSettings, bookID: String) {
-        customStyles[bookID] = settings
-        setBookStyle(BookStyle(source: .custom, settings: settings), bookID: bookID)
-    }
-
-    /// Switches the book to Custom (`BookStyle.customSettings`).
-    public func chooseCustomStyle(_ bookID: String) {
-        let initial = initialStyle(bookID)
-        let settings = BookStyle.customSettings(kept: customStyles[bookID], initial: initial,
-                                                current: bookStyle(bookID, initial: initial))
-        setBookStyle(BookStyle(source: .custom, settings: settings), bookID: bookID)
-    }
+    /// The service refuses a voice it doesn't have.
+    private func hasVoice(_ settings: StyleSettings) -> Bool { StyleText.missingVoice(settings.voice, in: voices) == nil }
 
     /// The style of the book's next take in Tune.
     public func tuneDraft(_ bookID: String) -> StyleSettings { tuneDrafts[bookID] ?? initialStyle(bookID).settings }
@@ -1729,8 +1731,9 @@ public final class AppState {
     /// Starts (or queues) a render of the chosen sections in the book's style, sending them explicitly.
     public func startRender(book: Book) async {
         let sections = renderSelection(for: book).ordered
-        guard !sections.isEmpty, styleIsKnown(book.id) else { return }
-        let r = bookStyle(book.id).request(bookID: book.id, sections: sections)
+        let style = bookStyle(book.id)
+        guard !sections.isEmpty, styleIsKnown(book.id), hasVoice(style.settings) else { return }
+        let r = style.request(bookID: book.id, sections: sections)
         do {
             let job = try await fromService { try await $0.startRender(bookID: r.bookID, settings: r.settings, sections: r.sections, fromTake: r.fromTake) }
             merge(job)

@@ -1,20 +1,21 @@
 import Foundation
 
-// The simplified Render page (spec 2026-12-08-render-page-simplified-design): "What to render" offers
-// the jobs people come for (the chapters still to do, the ones that need attention, or a free choice),
-// and the list below is plain. Pure, so it can be tested; `ChapterPicker` shows it.
+// "What to render" on Render: the jobs people come for (the chapters still to do, the ones that need attention, or a
+// free choice), and the plain list below. Pure, so it can be tested; `ChapterPicker` shows it.
 
 public enum RenderScope: String, CaseIterable, Sendable, Identifiable {
     case toDo, attention, choose
     public var id: String { rawValue }
 }
 
-/// One choice under "What to render": its title, which sections and how long, what it selects.
+/// One choice under "What to render": how many chapters it has, how long they are, what it selects.
 public struct RenderScopeOption: Equatable, Sendable, Identifiable {
     public var scope: RenderScope
     public var title: String
-    /// "Preface, chapters 7–8 and Appendix A · ≈ 26 min" (empty for "Choose chapters").
+    /// "4 chapters, 26 min"
     public var detail: String
+    /// Which ones: "Preface, chapters 7–8 and Appendix A" (nil for "Choose chapters").
+    public var help: String?
     public var ids: [String]
     public var id: RenderScope { scope }
 }
@@ -36,24 +37,27 @@ public struct RenderScopeModel: Sendable {
         return ChapterPickerModel(book: book).attentionIDs.filter { !locked.contains($0) }
     }
 
-    /// The choices that have chapters, then "Choose chapters".
-    public var options: [RenderScopeOption] {
+    /// The choices that have chapters, then "Choose chapters", which says what is `ticked` once it is on.
+    public func options(ticked: SectionSelection? = nil) -> [RenderScopeOption] {
         var out: [RenderScopeOption] = []
-        let toDo = sections(toDoIDs), attention = sections(attentionIDs)
-        if !toDo.isEmpty {
-            out.append(RenderScopeOption(scope: .toDo, title: Self.title(toDo, "still to do", "still to do"),
-                                         detail: Self.detail(toDo), ids: toDo.map(\.id)))
+        for (scope, title, ids) in [(RenderScope.toDo, "Still to do", toDoIDs), (.attention, "Need attention", attentionIDs)] where !ids.isEmpty {
+            let sections = sections(ids)
+            out.append(RenderScopeOption(scope: scope, title: title, detail: Self.detail(sections), help: Self.describe(sections), ids: ids))
         }
-        if !attention.isEmpty {
-            out.append(RenderScopeOption(scope: .attention, title: Self.title(attention, "that needs attention", "that need attention"),
-                                         detail: Self.detail(attention), ids: attention.map(\.id)))
-        }
-        out.append(RenderScopeOption(scope: .choose, title: "Choose chapters", detail: "", ids: []))
+        let chosen = ticked.map { sections($0.ordered) } ?? []
+        out.append(RenderScopeOption(scope: .choose, title: "Choose chapters",
+                                     detail: chosen.isEmpty ? "Tick them in the list" : Self.detail(chosen), ids: []))
         return out
     }
 
-    /// Nothing left to do and nothing to fix: only "Choose chapters" (to render some again).
-    public var allDone: Bool { toDoIDs.isEmpty && attentionIDs.isEmpty }
+    /// Stands in for the choices when there is only one: nothing left to do and nothing to fix.
+    public var note: String? {
+        guard toDoIDs.isEmpty, attentionIDs.isEmpty else { return nil }
+        let included = book.sections.filter(\.include)
+        if included.isEmpty { return "Tick the chapters to render." }
+        let waiting = included.contains { ChapterState($0).isInProgress }
+        return "Every chapter is rendered\(waiting ? " or in the queue" : ""). Tick the ones to render again."
+    }
 
     /// Which choice is on: "Choose chapters" once picked (or after ticking a box), else the choice
     /// whose chapters are exactly the selection.
@@ -78,7 +82,10 @@ public struct RenderScopeModel: Sendable {
     // MARK: Words
 
     /// "Chapter 7", "Chapters 1–3, 7", "Preface, chapters 7–8 and Appendix A", "Chapters 1, 3, 5, 7 +11 more".
-    public static func describe(_ sections: [BookSection]) -> String {
+    public static func describe(_ sections: [BookSection]) -> String { phrase(sections).capitalizedFirst }
+
+    /// The same inside a sentence: "chapters 1–3, 7".
+    static func phrase(_ sections: [BookSection]) -> String {
         enum Item { case chapters, name(String) }
         var items: [Item] = []
         var numbers: [Int] = []
@@ -98,13 +105,8 @@ public struct RenderScopeModel: Sendable {
             case .name(let n): return n
             }
         }
-        let text: String
-        switch parts.count {
-        case 0: text = ""
-        case 1: text = parts[0]
-        default: text = parts.dropLast().joined(separator: ", ") + " and " + parts.last!
-        }
-        return text.prefix(1).uppercased() + text.dropFirst()
+        guard parts.count > 1 else { return parts.first ?? "" }
+        return parts.dropLast().joined(separator: ", ") + " and " + parts.last!
     }
 
     /// "chapter 7", "chapters 1–3, 7", "chapters 1, 3, 5, 7 +11 more" (numbers in book order).
@@ -121,13 +123,10 @@ public struct RenderScopeModel: Sendable {
         return "\(noun) " + shown.map(text).joined(separator: ", ") + " +\(rest) more"
     }
 
-    static func title(_ sections: [BookSection], _ one: String, _ many: String) -> String {
-        let noun = sections.allSatisfy { $0.kind == .chapter } ? "chapter" : "section"
-        return sections.count == 1 ? "The \(noun) \(one)" : "The \(sections.count) \(noun)s \(many)"
-    }
+    static func chapters(_ count: Int) -> String { "\(count) chapter\(count == 1 ? "" : "s")" }
 
     static func detail(_ sections: [BookSection]) -> String {
-        "\(describe(sections)) · ≈ \(Format.duration(sections.reduce(0) { $0 + $1.estimatedAudioS }))"
+        "\(chapters(sections.count)), \(Format.duration(sections.reduce(0) { $0 + $1.estimatedAudioS }))"
     }
 
     private func sections(_ ids: [String]) -> [BookSection] {

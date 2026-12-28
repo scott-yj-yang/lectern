@@ -83,14 +83,14 @@ memory pressure; pause the render, play the last finished chapter, or open the S
 </tr>
 </table>
 
-**Pick the chapters.** *What to render* starts with what you came for: the chapters still to do,
-the ones that need attention, or *Choose chapters*, each with which chapters and how long. Every
-section shows its state — rendered (with the style and when), rendering, queued, paused, *2
-paragraphs failed*, *last render failed*, *file missing* — and the ⓘ next to a chapter that needs
-attention says which paragraphs failed and why. Before you add it, the summary
-says which rendered chapters it replaces and when it would start and finish in the queue.
+**Choose, hear, press.** *What to render* starts with what you came for: *Still to do*, *Need
+attention* or *Choose chapters*, each with how many and how long. Every chapter shows its state —
+rendered, rendering, queued, paused, *2 to check*, *failed*, *file missing* — and the ⓘ next to one
+that needs attention says which paragraphs failed and why. *How it will sound* plays the take the
+style comes from, and the line above the button says when it will be ready and which rendered
+chapters it replaces.
 
-<p align="center"><img src="docs/images/render.png" width="860" alt="Render: What to render (still to do, needs attention, choose), each chapter's state, the style from a take, and where the render lands in the queue"></p>
+<p align="center"><img src="docs/images/render.png" width="860" alt="Render: What to render (still to do, need attention, choose), each chapter's state, how it will sound, and when it will be ready"></p>
 
 **Queue books and watch them render.** Renders run one after another. The **Rendering** page shows
 the one running now — phase, chapters done and in progress, audio narrated, speed against real
