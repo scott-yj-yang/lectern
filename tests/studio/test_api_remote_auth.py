@@ -4,6 +4,8 @@ from an allowed login, with the remote key; endpoints that take or change Studio
 import itertools
 import json
 import logging
+import time
+from types import SimpleNamespace
 
 import pytest
 from conftest import REMOTE_KEY, TOKEN, lectern_logs, remote_headers
@@ -165,9 +167,12 @@ def test_a_rotated_key_stops_working_at_the_next_request(api, settings):
     assert call(c, STUDIO, remote_headers(new)) == (200, None)
 
 
-def test_an_open_event_stream_ends_once_its_key_is_rotated(api, settings):
+def test_an_open_event_stream_ends_once_its_key_is_rotated(api, settings, monkeypatch):
     c, _ = api
     rotated = []
+    # the stream's clock runs 10 times as fast: its status tick is 2 s
+    monkeypatch.setattr("lectern.studio.api.time",
+                        SimpleNamespace(time=time.time, monotonic=lambda: 10 * time.monotonic()))
 
     def percent():   # asked once per status tick of a remote stream: rotate the key during the first tick
         if not rotated:
