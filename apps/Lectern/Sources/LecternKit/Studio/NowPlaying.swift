@@ -136,7 +136,7 @@ extension AppState {
     func awaitPlayback(_ item: AudioPlayer.Item, title: String, bookID: String, autoplay: Bool = true,
                        marksReading: Bool, request: Int) {
         guard request == playbackRequest else { return }
-        if player.isPlaying { player.pause() }
+        player.pause()   // whatever it says of itself: just after Play that can be late
         pendingPlayback = PendingPlayback(item: item, title: title, bookID: bookID, autoplay: autoplay,
                                           marksReading: marksReading)
     }
@@ -233,6 +233,7 @@ extension AppState {
         supersedePlayback()
         if !player.isPlaying { readerEnded = nil }   // played again after its end: the page's "Next: …" goes
         player.togglePlay()
+        reloadToPlay()
         if player.isPlaying, player.isStarved { enqueueLive() }   // paused before a last piece with nothing to say: the end
     }
 
