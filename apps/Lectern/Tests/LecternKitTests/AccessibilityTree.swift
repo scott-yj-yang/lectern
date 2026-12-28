@@ -22,6 +22,11 @@ final class AccessibilityTree {
         host.layoutSubtreeIfNeeded()
     }
 
+    var count: Int {
+        host.layoutSubtreeIfNeeded()
+        return all(under: host).count
+    }
+
     /// The first element with one of these labels (a menu's is its title).
     func element(_ labels: String...) -> NSObject? {
         host.layoutSubtreeIfNeeded()
@@ -37,6 +42,24 @@ final class AccessibilityTree {
             return found != nil
         }
         return found
+    }
+
+    /// Whether an element held from before is still there, and says this now. Another one may have the label too, so
+    /// looking for the label again doesn't tell.
+    func holds(_ element: NSObject, _ label: String) async -> Bool {
+        await eventually { [self] in
+            host.layoutSubtreeIfNeeded()
+            return Self.label(element) == label && all(under: host).contains { $0 === element }
+        }
+    }
+
+    /// What is there, for a failure's message: kind, role and label of each element, the `held` one marked.
+    func outline(_ held: NSObject) -> String {
+        host.layoutSubtreeIfNeeded()
+        let elements = all(under: host)
+        let lines = elements.map { "\($0 === held ? "HELD " : "")\(type(of: $0)) \(Self.text($0, "accessibilityRole") ?? "-") \"\(Self.label($0))\"" }
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        return "\(elements.count) elements, the held one \"\(Self.label(held))\", Reduce Motion \(still):\n" + lines.joined(separator: "\n")
     }
 
     static func label(_ element: NSObject) -> String {

@@ -137,7 +137,7 @@ import Testing
     func offlineAChapterThatCannotPlayLeavesTheOnePlaying(_ how: String) async throws {
         let (s, store) = try offlineAppState(); s.setWorkOffline(true)
         defer { s.stopPlayback() }
-        try store.write(try m4a(seconds: 10, amplitude: 0), "chapters/s01.m4a", bookID: "b_off1")
+        try store.write(LongSilence.audio, "chapters/s01.m4a", bookID: "b_off1")
         try store.write(Data(#"{"id":"s02","title":"s02","paragraphs":[{"id":"s02.p001","kind":"text","text":"One. Two."}]}"#.utf8),
                         "sections/s02.json", bookID: "b_off1")
         await s.playChapter(bookID: "b_off1", sectionID: "s01", title: "1")

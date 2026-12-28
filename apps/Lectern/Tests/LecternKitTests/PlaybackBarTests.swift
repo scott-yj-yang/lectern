@@ -156,25 +156,23 @@ struct PlaybackBarTests {
     // MARK: The same controls throughout
 
     /// Pressing Play on the Read page, and cancelling while it loads, keeps the button that was pressed (and its
-    /// neighbours): a keyboard or VoiceOver user stays where they are.
-    @Test func playingFromTheReadPageKeepsTheControls() async throws {
+    /// neighbours): a keyboard or VoiceOver user stays where they are. Under Reduce Motion the loading mark is another image.
+    @Test(arguments: [false, true])
+    func playingFromTheReadPageKeepsTheControls(still: Bool) async throws {
         let state = PreviewData.appState(status: PreviewData.idleStatus, tab: .read)
         await state.openReaderSection("s05", bookID: Self.bookID)
-        let tree = AccessibilityTree(PlaybackBar().environment(state))
-        let names = [["Previous chapter"], ["Back 15 seconds"], ["Ahead 15 seconds"], ["Next chapter"], ["Playback speed"]]
+        let tree = AccessibilityTree(PlaybackBar().environment(state).environment(\.controlPose, ControlPose(still: still)))
         let play = try #require(await tree.find("Play"))
-        let others = names.map { tree.element($0[0]) }
-        #expect(others.allSatisfy { $0 != nil })
-        func theSame(_ label: String, _ comment: Comment) async {
-            #expect(await tree.find(label) === play, comment)
-            for (name, other) in zip(names, others) { #expect(tree.element(name[0]) === other, "\(name[0]), \(label)") }
-        }
+        let others = try Self.others(["Previous chapter", "Back 15 seconds", "Ahead 15 seconds", "Next chapter", "Playback speed"], in: tree)
         PreviewData.showLoading("s05", on: state)
-        await theSame("Cancel loading", "while it loads")
+        await Self.expectTheSame(play, "Cancel loading", others, in: tree)
+        let whileLoading = tree.count
+        #expect(AccessibilityTree.help(play) == "Loading… Click to cancel")
         state.supersedePlayback()
-        await theSame("Play", "cancelled")
+        await Self.expectTheSame(play, "Play", others, in: tree)
         await state.playPage(try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05")))
-        await theSame("Pause", "playing")
+        await Self.expectTheSame(play, "Pause", others, in: tree)
+        #expect(tree.count == whileLoading, "\(tree.outline(play))")   // the loading mark isn't one more to pass
     }
 
     @Test func playingLiveFromTheReadPageKeepsTheControls() async throws {
@@ -182,12 +180,22 @@ struct PlaybackBarTests {
         await state.openReaderSection("s09", bookID: Self.bookID)
         let tree = AccessibilityTree(PlaybackBar().environment(state))
         let play = try #require(await tree.find("Play"))
-        let names = ["Previous sentence", "Next sentence", "Playback speed", "Voice"]
-        let others = names.map { tree.element($0) }
-        #expect(others.allSatisfy { $0 != nil })
+        let others = try Self.others(["Previous sentence", "Next sentence", "Playback speed", "Voice"], in: tree)
         await state.playPage(try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s09")))
-        #expect(await tree.find("Pause") === play)
-        for (name, other) in zip(names, others) { #expect(tree.element(name) === other, "\(name)") }
+        await Self.expectTheSame(play, "Pause", others, in: tree)
+    }
+
+    private static func others(_ labels: [String], in tree: AccessibilityTree) throws -> [(String, NSObject)] {
+        try labels.map { ($0, try #require(tree.element($0), "\($0)")) }
+    }
+
+    /// The button that was pressed is still there and says `label` now; its neighbours are as they were.
+    private static func expectTheSame(_ play: NSObject, _ label: String, _ others: [(String, NSObject)], in tree: AccessibilityTree,
+                                      sourceLocation: SourceLocation = #_sourceLocation) async {
+        #expect(await tree.holds(play, label), "\(tree.outline(play))", sourceLocation: sourceLocation)
+        for (name, other) in others {
+            #expect(await tree.holds(other, name), "\(name), \(label): \(tree.outline(other))", sourceLocation: sourceLocation)
+        }
     }
 
     /// VoiceOver reads the times the bar shows, not only what they are.
@@ -244,10 +252,9 @@ struct PlaybackBarTests {
         let title = try #require(await tree.find("Ch. 3 · Snow-Storms, The Yosemite"))
         #expect(AccessibilityTree.help(title) == "Go to what's playing")
         state.player.seek(to: 720)
-        let near = try #require(await tree.find("Ch. 3 · Snow-Storms, Next: Ch. 4 · Snow Banners"))
-        #expect(near === title)
-        #expect(AccessibilityTree.help(near)?.contains("the voice goes on into") == true)
-        #expect(AccessibilityTree.help(near)?.contains("Continue to Next Chapter") == true)
+        #expect(await tree.holds(title, "Ch. 3 · Snow-Storms, Next: Ch. 4 · Snow Banners"), "\(tree.outline(title))")
+        #expect(AccessibilityTree.help(title)?.contains("the voice goes on into") == true)
+        #expect(AccessibilityTree.help(title)?.contains("Continue to Next Chapter") == true)
     }
 
     /// Without its book listed (the connection lost, the book not stored) there is nowhere to go: the title says what

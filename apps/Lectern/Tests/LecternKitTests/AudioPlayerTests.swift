@@ -1,4 +1,4 @@
-import AVFoundation
+import Foundation
 import Testing
 @testable import LecternKit
 
@@ -6,28 +6,12 @@ import Testing
 @Suite("Audio player")
 @MainActor
 struct AudioPlayerTests {
-    /// A minute, so that it doesn't end by itself while other suites hold the main actor.
-    private static let silence: Data = try! {
-        let url = tempDir().appending(path: "silence.wav")
-        let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1)!
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480_000)!
-        buffer.frameLength = 480_000
-        buffer.floatChannelData![0].update(repeating: 0, count: 480_000)
-        do {
-            let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 8_000,
-                                                                   AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16])
-            try file.write(from: buffer)
-            file.close()
-        }
-        return try Data(contentsOf: url)
-    }()
-
     @MainActor private final class Ends { var count = 0 }
 
     /// The silence, playing.
     private func playing(_ ends: Ends) async throws -> AudioPlayer {
-        let file = tempDir().appending(path: "chapter.wav")
-        try Self.silence.write(to: file)
+        let file = tempDir().appending(path: "chapter.m4a")
+        try LongSilence.audio.write(to: file)
         let player = AudioPlayer()
         player.onFinish = { _ in ends.count += 1 }
         player.load(file: file, item: .take("t_1"), title: "")
@@ -43,7 +27,7 @@ struct AudioPlayerTests {
         #expect(await eventually { ends.count == 1 })
         #expect(!player.isPlaying)
         player.play()
-        #expect(await eventually { player.isPlaying && player.currentTime > 0.1 && player.currentTime < 40 })
+        #expect(await eventually { player.isPlaying && player.currentTime > 0.1 && player.currentTime < LongSilence.half })
         #expect(ends.count == 1)
     }
 
@@ -104,7 +88,7 @@ struct AudioPlayerTests {
         default: player.release(at: nil)              // the drag was cancelled
         }
         if letGo == "back" {
-            #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < 40 })
+            #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < LongSilence.half })
             #expect(ends.count == 0)
         } else {
             #expect(await eventually { ends.count == 1 })
@@ -129,8 +113,8 @@ struct AudioPlayerTests {
         let player = try await playing(ends)
         defer { player.stop() }
         player.hold()
-        let file = tempDir().appending(path: "next.wav")
-        try Self.silence.write(to: file)
+        let file = tempDir().appending(path: "next.m4a")
+        try LongSilence.audio.write(to: file)
         player.load(file: file, item: .take("t_2"), title: "")
         try #require(await eventually { player.duration > 0 && player.currentTime > 0.05 })
         player.seek(to: player.duration)

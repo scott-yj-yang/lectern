@@ -46,16 +46,32 @@ func m4a(seconds: Double = 2, amplitude: Float = 0.2) throws -> Data {
     return try Data(contentsOf: url)
 }
 
-/// Noise nobody hears (-72 dB), stored whole: about 270 kB a second, so one piece of a stream is two seconds.
-func faintNoise(seconds: Int) throws -> Data {
-    let url = tempDir().appending(path: "noise.m4a")
+/// Ten minutes of silence, for a test whose player has to play on for as long as the machine takes: real time goes by
+/// while other suites hold the main actor (over 20 s on a CI runner). What has started again is in its first `half`.
+/// Lossless, so small (40 kB) and quick to write, once for all.
+enum LongSilence {
+    static let seconds = 600.0
+    static let half = seconds / 2
+    static let audio = try! lossless(sampleRate: 8_000, channels: 1, noise: 0, silence: Int(seconds))
+}
+
+/// A stream's worth: noise nobody hears (-72 dB), about 115 kB a second, so that one piece of a stream is four and a half
+/// seconds; then five minutes of silence, next to nothing.
+let noiseThenSilence: Data = try! lossless(sampleRate: 96_000, channels: 2, noise: 14, silence: 300)
+
+/// Apple Lossless in an .m4a: so many seconds of faint noise, then of silence.
+private func lossless(sampleRate: Double, channels: Int, noise: Int, silence: Int) throws -> Data {
+    let url = tempDir().appending(path: "lossless.m4a")
     do {
-        let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: 96_000,
-                                                              AVNumberOfChannelsKey: 2, AVEncoderBitDepthHintKey: 24])
-        let second = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 96_000)!
-        second.frameLength = 96_000
-        for channel in 0..<2 { for i in 0..<96_000 { second.floatChannelData![channel][i] = .random(in: -1...1) / 4096 } }
-        for _ in 0..<seconds { try file.write(from: second) }
+        let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: sampleRate,
+                                                              AVNumberOfChannelsKey: channels, AVEncoderBitDepthHintKey: 16])
+        let frames = Int(sampleRate)
+        let second = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frames))!
+        second.frameLength = second.frameCapacity
+        for channel in 0..<channels { for i in 0..<frames { second.floatChannelData![channel][i] = .random(in: -1...1) / 4096 } }
+        for _ in 0..<noise { try file.write(from: second) }
+        for channel in 0..<channels { second.floatChannelData![channel].update(repeating: 0, count: frames) }
+        for _ in 0..<silence { try file.write(from: second) }
         file.close()
     }
     return try Data(contentsOf: url)

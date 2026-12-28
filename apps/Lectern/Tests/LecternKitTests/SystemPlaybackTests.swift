@@ -15,8 +15,6 @@ struct SystemPlaybackTests {
         var last: SystemNowPlaying? { shown.last ?? nil }
     }
 
-    private static let silence = try! m4a(seconds: 10, amplitude: 0)
-
     /// The demo, watched. Nothing plays yet.
     private func watched() -> (AppState, FakeCenter, SystemPlayback) {
         let state = PreviewData.appState(tab: .chapters)
@@ -107,7 +105,7 @@ struct SystemPlaybackTests {
     @Test func theClockMovingIsNoUpdate() async throws {
         let (state, center, system) = watched()
         let file = tempDir().appending(path: "chapter.m4a")
-        try Self.silence.write(to: file)
+        try LongSilence.audio.write(to: file)
         defer { state.stopPlayback() }
         state.player.load(file: file, item: .chapter(bookID: PreviewData.bookID, sectionID: "s05"), title: "")
         try #require(await eventually { state.player.duration > 0 && state.player.currentTime > 0.3 })
@@ -125,7 +123,7 @@ struct SystemPlaybackTests {
     func aStreamThatWaitedIsOneUpdateAsItGoesOn(held: Bool) async throws {
         let (state, center, _) = watched()
         let (path, server, gate) = ("/studio/books/b_1/chapters/s01/audio", StubServer(), RequestGate())
-        let (bytes, piece) = (try faintNoise(seconds: 60), Int(RangePlan.streamChunk))
+        let (bytes, piece) = (noiseThenSilence, Int(RangePlan.streamChunk))
         await server.on("GET \(path)", ranged: bytes, contentType: "audio/mp4")
         let client = APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()), transport: { request in
             let from = request.value(forHTTPHeaderField: "Range").flatMap { Int($0.split(whereSeparator: { "=-".contains($0) })[1]) } ?? 0
@@ -144,7 +142,7 @@ struct SystemPlaybackTests {
             try? await Task.sleep(for: .milliseconds(300))
             return state.player.playbackTime() == stood
         })
-        try #require(stood < 5 && state.player.isPlaying)
+        try #require(stood < 10 && state.player.isPlaying)   // in the noise
         await settle()
         let shown = center.shown.count
         if held { state.player.hold() }
@@ -233,7 +231,7 @@ struct SystemPlaybackTests {
     @Test func pauseTwiceIsOnePause() async throws {
         let state = PreviewData.appState(tab: .chapters)
         let file = tempDir().appending(path: "chapter.m4a")
-        try Self.silence.write(to: file)
+        try LongSilence.audio.write(to: file)
         defer { state.stopPlayback() }
         let center = FakeCenter(), system = SystemPlayback(state: state, center: center)
         system.start()

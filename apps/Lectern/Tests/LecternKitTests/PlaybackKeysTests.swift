@@ -71,7 +71,7 @@ struct PlaybackKeysTests {
         /// The first view of a kind that takes the focus.
         func focus<V: NSView>(_ type: V.Type, where fits: (V) -> Bool = { _ in true }) -> V? {
             window.contentView?.layoutSubtreeIfNeeded()
-            return window.contentView.map(Self.views)?.compactMap { $0 as? V }
+            return window.views.compactMap { $0 as? V }
                 .first { $0.acceptsFirstResponder && fits($0) && window.makeFirstResponder($0) }
         }
 
@@ -85,7 +85,17 @@ struct PlaybackKeysTests {
             }
         }
 
-        private static func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        /// The focus on selectable text, as a click gives it. What SwiftUI has there differs: on macOS 27 a view of its own
+        /// that says it is static text; on macOS 26 a text field one can't edit, over which the window lays its field editor.
+        func focusSelectableText() -> Bool {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let fields = window.views.compactMap { $0 as? NSTextField }
+            guard let field = fields.first(where: { $0.isSelectable && !$0.isEditable }) else {
+                return focus(NSView.self) { $0.accessibilityRole() == .staticText } != nil
+            }
+            field.selectText(nil)
+            return window.firstResponder is NSText
+        }
     }
 
     @Test func withNothingFocusedSpacePlays() {
@@ -206,17 +216,34 @@ struct PlaybackKeysTests {
         #expect(keys.plays == 1)
     }
 
-    @Test func onlyViewsWithNoUseForSpaceArePassedOver() throws {
+    @Test func onlyViewsWithNoUseForSpaceArePassedOver() {
         #expect(SpaceBar.takesForNothing(NSTableView()))
         #expect(SpaceBar.takesForNothing(NSOutlineView()))
         #expect(SpaceBar.takesForNothing(WKWebView()))
-        #expect(!SpaceBar.takesForNothing(NSTextView()))
+        let text = NSTextView()
+        #expect(!SpaceBar.takesForNothing(text))
+        text.isEditable = false
+        #expect(SpaceBar.takesForNothing(text))
         #expect(!SpaceBar.takesForNothing(NSButton()))
         #expect(!SpaceBar.takesForNothing(PagedTextCanvas()))
         #expect(!SpaceBar.takesForNothing(nil))
+    }
+
+    @Test func overTextOneCanOnlySelectSpacePlays() async throws {
         let keys = Keys(Text("Words one can select").textSelection(.enabled))
-        _ = try #require(keys.focus(NSView.self) { $0.accessibilityRole() == .staticText })
-        #expect(SpaceBar.takesForNothing(keys.window.firstResponder))
+        try #require(await eventually { keys.focusSelectableText() }, "\(keys.window.outline)")
+        #expect(SpaceBar.takesForNothing(keys.window.firstResponder), "\(keys.window.outline)")
+        #expect(keys.taken(at: 1) && keys.plays == 1, "\(keys.window.outline)")
+    }
+
+    /// What selectable text is on macOS 26, on any macOS: a label under the window's own text view, which can't be edited.
+    @Test func overASelectableLabelSpacePlays() {
+        let label = NSTextField(labelWithString: "Words one can select")
+        label.isSelectable = true
+        let keys = Keys(Text("Page"))
+        keys.window.contentView?.addSubview(label)
+        #expect(keys.focusSelectableText(), "\(keys.window.outline)")
+        #expect((keys.window.firstResponder as? NSText)?.isEditable == false)
         #expect(keys.taken(at: 1) && keys.plays == 1)
     }
 
