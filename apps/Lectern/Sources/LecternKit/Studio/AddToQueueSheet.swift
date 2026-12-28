@@ -63,7 +63,7 @@ public struct AddToQueueSheet: View {
                     ForEach(entries) { entry in
                         if entry.id != entries.first?.id { Divider() }
                         QueueBookRow(entry: entry, change: { editing = entry },
-                                     useDefault: { if let style = state.defaultStyle { picks.pick(style, for: entry.id) } })
+                                     useDefault: { if let style = state.defaultStyle(entry.id) { picks.pick(style, for: entry.id) } })
                     }
                 }
                 .padding(.horizontal, 20)

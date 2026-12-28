@@ -235,8 +235,8 @@ public struct PolicyInfo: Codable, Sendable, Equatable {
 // MARK: - Jobs
 
 public enum JobKind: String, LenientStringEnum, CaseIterable {
-    /// `align`: times the words of a rendered chapter for the Read page (reader round).
-    case take, render, calibrate, align, unknown
+    /// `align`: times the words of a rendered chapter for the Read page (reader round). `voices`: makes new voices.
+    case take, render, calibrate, align, voices, unknown
     public static var fallback: JobKind { .unknown }
 
     /// What the panel and Home call a job of this kind.
@@ -245,6 +245,7 @@ public enum JobKind: String, LenientStringEnum, CaseIterable {
         case .take: return "Sample take"
         case .calibrate: return "Cue calibration"
         case .align: return "Timing chapter for the reader"
+        case .voices: return "New voices"
         case .render, .unknown: return "Audiobook"
         }
     }
@@ -255,6 +256,7 @@ public enum JobKind: String, LenientStringEnum, CaseIterable {
         case .take: return "Take"
         case .align: return "Timing"
         case .calibrate: return "Calibration"
+        case .voices: return "Voices"
         case .render, .unknown: return "Render"
         }
     }
@@ -278,8 +280,8 @@ public enum PauseReason: String, LenientStringEnum, CaseIterable {
 }
 
 public enum JobPhase: String, LenientStringEnum, CaseIterable {
-    /// `align`: an align job's only phase (reader round).
-    case extract, enrich, narrate, package, align, unknown
+    /// `align`: an align job's only phase (reader round); `voices`: that of a job making voices.
+    case extract, enrich, narrate, package, align, voices, unknown
     public static var fallback: JobPhase { .unknown }
 
     public static let order: [String] = ["extract", "enrich", "narrate", "package"]
@@ -652,7 +654,10 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var title: String
     public var author: String
+    /// As the file is tagged, which is often wrong: `textLanguage` is what its text is in.
     public var language: String
+    /// The language its voice should speak: Chinese when most of its text is, else English.
+    public var textLanguage: VoiceLanguage
     public var source: String
     public var addedAt: Double
     public var hasCover: Bool
@@ -664,14 +669,15 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     /// Newest of: added, a take, a job created or finished (render queue round).
     public var updatedAt: Double?
 
-    public init(id: String, title: String, author: String, language: String = "en", source: String = "epub",
-                addedAt: Double = 0, hasCover: Bool = false, status: BookStatus = .new, wordsIncluded: Int = 0,
+    public init(id: String, title: String, author: String, language: String = "en", textLanguage: VoiceLanguage = .english,
+                source: String = "epub", addedAt: Double = 0, hasCover: Bool = false, status: BookStatus = .new, wordsIncluded: Int = 0,
                 estAudioS: Double = 0, sections: [BookSection] = [], output: OutputInfo = OutputInfo(),
                 updatedAt: Double? = nil) {
         self.id = id
         self.title = title
         self.author = author
         self.language = language
+        self.textLanguage = textLanguage
         self.source = source
         self.addedAt = addedAt
         self.hasCover = hasCover
@@ -689,6 +695,9 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Untitled"
         author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? "en"
+        let textLanguage = (try? c.decodeIfPresent(VoiceLanguage.self, forKey: .textLanguage)) ?? .unknown
+        // a service from before the Voices page doesn't say it: the tag is all there is
+        self.textLanguage = textLanguage != .unknown ? textLanguage : VoiceLanguage(tag: language)
         source = try c.decodeIfPresent(String.self, forKey: .source) ?? "epub"
         addedAt = try c.decodeIfPresent(Double.self, forKey: .addedAt) ?? 0
         hasCover = try c.decodeIfPresent(Bool.self, forKey: .hasCover) ?? false
@@ -1626,6 +1635,8 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
     public var asrCheck: Bool
     public var llmModel: String
     public var defaultVoice: String
+    /// The voice of Chinese books ("": the service has none, and they get `defaultVoice`).
+    public var defaultVoiceChinese: String
     /// List the books in Apple Books' iCloud folder (read only; a listed book is imported when opened).
     public var discoverAppleBooks: Bool
     public var appleBooksDir: String
@@ -1636,7 +1647,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
     public init(batchHoldoffS: Double, enrichHoldoffS: Double, outputDir: String, asrCheck: Bool,
                 llmModel: String, defaultVoice: String, discoverAppleBooks: Bool = true,
                 appleBooksDir: String = StudioPrefs.defaultAppleBooksDir, discoverIntervalS: Double = 300,
-                remoteBrowse: Bool = false) {
+                remoteBrowse: Bool = false, defaultVoiceChinese: String = "") {
         self.batchHoldoffS = batchHoldoffS
         self.enrichHoldoffS = enrichHoldoffS
         self.outputDir = outputDir
@@ -1647,6 +1658,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         self.appleBooksDir = appleBooksDir
         self.discoverIntervalS = discoverIntervalS
         self.remoteBrowse = remoteBrowse
+        self.defaultVoiceChinese = defaultVoiceChinese
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1663,6 +1675,8 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         discoverIntervalS = ((try? c.decodeIfPresent(Double.self, forKey: .discoverIntervalS)) ?? nil) ?? 300
         // a service from before Browse on Studio has no switch: off
         remoteBrowse = ((try? c.decodeIfPresent(Bool.self, forKey: .remoteBrowse)) ?? nil) ?? false
+        // a service from before the Voices page has one default for every language
+        defaultVoiceChinese = ((try? c.decodeIfPresent(String.self, forKey: .defaultVoiceChinese)) ?? nil) ?? ""
     }
 }
 

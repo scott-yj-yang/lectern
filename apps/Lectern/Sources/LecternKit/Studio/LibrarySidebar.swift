@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What the sidebar selects. `library` is the Library on All Books; `collection` is any other collection.
 enum SidebarItem: Hashable {
-    case home, rendering, library
+    case home, rendering, voices, library
     case collection(LibraryCollection)
     case book(String)
 
@@ -20,6 +20,7 @@ extension AppState {
             switch page {
             case .home: return .home
             case .rendering: return .rendering
+            case .voices: return .voices
             case .library: return .of(libraryCollection)
             case .book: return selectedBookID.map(SidebarItem.book)
             }
@@ -28,6 +29,7 @@ extension AppState {
             switch newValue {
             case .home?: goHome()
             case .rendering?: goRendering()
+            case .voices?: goVoices()
             case .library?: selectCollection(.all)
             case .collection(let collection)?: selectCollection(collection)
             case .book(let id)?: Task { await open(bookID: id) }
@@ -37,7 +39,7 @@ extension AppState {
     }
 }
 
-/// Home and Rendering (with a live badge); the Library's collections and the owner's tags, each with its count; then
+/// Home, Rendering (with a live badge) and Voices; the Library's collections and the owner's tags, each with its count; then
 /// the books with covers and status badges; under the list, never over it, the footer (`SidebarFooter`).
 public struct LibrarySidebar: View {
     @Environment(AppState.self) private var state
@@ -67,6 +69,9 @@ public struct LibrarySidebar: View {
                 .badge(state.renderingBadge.map { Text($0) })
                 .tag(SidebarItem.rendering)
                 .accessibilityHint("What is rendering, the queue, GPU and history")
+            Label("Voices", systemImage: "person.wave.2")
+                .tag(SidebarItem.voices)
+                .accessibilityHint("Hear every voice, and make new ones")
             // The Library: All Books is the Library row (Go › Library); the others open it filtered.
             Section("Library") {
                 ForEach(collections.filter { !$0.isTag }) { collection in

@@ -136,7 +136,11 @@ struct StatusDot: View {
 /// Puts the app in front (it is a menu bar app, so windows would otherwise open behind others).
 @MainActor
 public enum AppActivation {
+    /// A snapshot run: it never takes the screen or the keyboard from what you are doing.
+    public static var staysBehind = false
+
     public static func bringToFront() {
+        guard !staysBehind else { return }
         if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         NSApp.activate()
     }
@@ -149,15 +153,19 @@ public enum AppActivation {
 }
 
 extension Voice {
-    /// "Drama 3 · Narrator (BF16)" → "Narrator".
-    public var shortName: String { Self.shortName(name) }
+    /// What every label of Lectern's own begins with (`voices.toml`, `lectern voices add`).
+    private static let ownLabel = "Drama 3 · "
 
-    static func shortName(_ name: String) -> String {
-        var s = name
-        if let range = s.range(of: " · ") { s = String(s[range.upperBound...]) }
+    /// "Drama 3 · Narrator (BF16)" → "Narrator". A name somebody gave the voice is shown as it is, whatever is in it.
+    public var shortName: String {
+        guard name.hasPrefix(Self.ownLabel) else { return name }
+        var s = wholeName
         if let paren = s.range(of: " (") { s = String(s[..<paren.lowerBound]) }
         return s
     }
+
+    /// "Narrator (BF16)", to tell it from another "Narrator".
+    var wholeName: String { name.hasPrefix(Self.ownLabel) ? String(name.dropFirst(Self.ownLabel.count)) : name }
 }
 
 /// Lays children out left to right and wraps to the next line when the width runs out

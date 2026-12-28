@@ -12,17 +12,20 @@ public final class AudioPlayer {
         case chapter(bookID: String, sectionID: String)
         /// A chapter read live (live-reading round): `piece` says which of its pieces is playing.
         case live(bookID: String, sectionID: String)
+        /// A voice reading its sample in a language, or a new voice (a candidate) reading its own. `short`: the short
+        /// sentences in a voice's own language, where its sample is the recording it was made from (`StudioVoice.shortSample`).
+        case sample(id: String, language: VoiceLanguage, short: Bool = false)
 
         public var isLive: Bool {
             if case .live = self { return true }
             return false
         }
 
-        /// The chapter it plays (rendered or live); nil for a take.
+        /// The chapter it plays (rendered or live); nil for a take or a sample.
         public var chapter: (bookID: String, sectionID: String)? {
             switch self {
             case .chapter(let bookID, let sectionID), .live(let bookID, let sectionID): return (bookID, sectionID)
-            case .take: return nil
+            case .take, .sample: return nil
             }
         }
     }

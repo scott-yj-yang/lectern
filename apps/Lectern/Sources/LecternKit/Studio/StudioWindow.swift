@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The "Audiobook Studio" window: sidebar (Home, then the library); Home, or a book's
+/// The "Audiobook Studio" window: sidebar (Home, Rendering, Voices, then the library); a page of those, or a book's
 /// Chapters | Read | Tune | Render; under every page, the player (`PlaybackBar`). It opens on Home.
 public struct StudioWindow: View {
     @Environment(AppState.self) private var state
@@ -97,7 +97,7 @@ public struct StudioWindow: View {
         }
     }
 
-    /// A book's tabs are showing (not Home, Rendering or Library).
+    /// A book's tabs are showing (not Home, Rendering, Voices or Library).
     private var showsBook: Bool { state.page == .book && state.selectedBook != nil }
 
     private var deletingBooks: [Book] { (state.deletingBookIDs ?? []).compactMap { state.book(id: $0) } }
@@ -106,6 +106,7 @@ public struct StudioWindow: View {
         switch state.page {
         case .home: return "Audiobook Studio"
         case .rendering: return "Rendering"
+        case .voices: return "Voices"
         case .library: return "Library"
         case .book: return state.selectedBook?.title ?? "Audiobook Studio"
         }
@@ -116,6 +117,8 @@ public struct StudioWindow: View {
             HomeView(importAction: importWithPanel)
         } else if state.page == .rendering {
             if state.isOffline { NeedsStudioView() } else { RenderingView() }
+        } else if state.page == .voices {
+            if state.isOffline { NeedsStudioView() } else { VoicesPage() }
         } else if state.page == .library {
             LibraryView(importAction: importWithPanel)
         } else if let book = state.selectedBook {
@@ -150,7 +153,7 @@ public struct StudioWindow: View {
     }
 
     private var subtitle: String {
-        if state.page == .rendering || state.page == .library { return "" }  // the page's own header says it
+        if [.rendering, .voices, .library].contains(state.page) { return "" }  // the page's own header says it
         guard showsBook, let book = state.selectedBook else {
             return state.books.isEmpty ? "" : "\(state.books.count) book\(state.books.count == 1 ? "" : "s")"
         }

@@ -9,6 +9,7 @@ public struct MenuField<Value: Hashable, Accessory: View>: View {
     @Binding private var selection: Value
     private let items: [MenuFieldItem<Value>]
     private let placeholder: String
+    @Binding private var opensAt: Value?
     private let accessory: (MenuFieldItem<Value>) -> Accessory
 
     @State private var isOpen = false
@@ -19,13 +20,15 @@ public struct MenuField<Value: Hashable, Accessory: View>: View {
     @FocusState private var isFocused: Bool
 
     /// `placeholder` shows while the value isn't one of the items. `accessory` stands at the end of each row, outside of
-    /// what chooses it: a button there does its own thing and the list stays open.
+    /// what chooses it: a button there does its own thing and the list stays open. `opensAt`: set to a value, the list opens at
+    /// its row; it is nil again once the list has closed.
     public init(_ label: String, selection: Binding<Value>, items: [MenuFieldItem<Value>], placeholder: String = "Choose…",
-                @ViewBuilder accessory: @escaping (MenuFieldItem<Value>) -> Accessory) {
+                opensAt: Binding<Value?> = .constant(nil), @ViewBuilder accessory: @escaping (MenuFieldItem<Value>) -> Accessory) {
         self.label = label
         _selection = selection
         self.items = items
         self.placeholder = placeholder
+        _opensAt = opensAt
         self.accessory = accessory
     }
 
@@ -52,11 +55,13 @@ public struct MenuField<Value: Hashable, Accessory: View>: View {
             return .handled
         }
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            MenuFieldPopover(label, list: MenuFieldList(items: items, selection: selection), items: items, selection: selection,
+            MenuFieldPopover(label, list: MenuFieldList(items: items, selection: selection, at: opensAt), items: items, selection: selection,
                              width: width, choose: choose, close: close, accessory: accessory)
         }
+        .onChange(of: opensAt) { if opensAt != nil { isOpen = true } }
         .onChange(of: isOpen) {
             guard !isOpen else { return }
+            opensAt = nil
             press.closed(at: ProcessInfo.processInfo.systemUptime)
             if takesFocusBack { isFocused = true }
             takesFocusBack = false
@@ -191,7 +196,7 @@ package struct MenuFieldPopover<Value: Hashable, Accessory: View>: View {
                 }
                 .padding(MenuFieldMetrics.margin)
             }
-            .onAppear { proxy.scrollTo(list.selection, anchor: .center) }
+            .onAppear { proxy.scrollTo(list.opening, anchor: .center) }
             .onChange(of: list.highlighted) { follow(proxy) }
             .onChange(of: list.query) { follow(proxy) }
         }

@@ -3,13 +3,17 @@ import Foundation
 /// What is playing, whatever page or book shows (the persistent player). It holds nothing that changes many times a
 /// second (no position, no play state): page bodies read it.
 public struct NowPlaying: Equatable, Sendable {
-    public enum Kind: Hashable, Sendable { case chapter(sectionID: String), live(sectionID: String), take(id: String) }
+    public enum Kind: Hashable, Sendable {
+        case chapter(sectionID: String), live(sectionID: String), take(id: String)
+        /// `id`: a voice's, or a new one's (a candidate).
+        case sample(id: String, language: VoiceLanguage)
+    }
     public var kind: Kind
-    /// A take's own book, not the selected one (nil: the take is no longer listed).
+    /// A take's own book, not the selected one (nil: the take is no longer listed, or a voice's sample).
     public var bookID: String?
-    /// The chapter's short title, or the take's name; the player's own when the book no longer has it.
+    /// The chapter's short title, the take's name or the voice's; the player's own when it is no longer listed.
     public var title: String
-    /// The book's title ("The Yosemite"), with "take 4" for a take.
+    /// The book's title ("The Yosemite"), with "take 4" for a take; "Sample in English" for a voice's sample.
     public var subtitle: String
     /// Asked for, not loaded yet.
     public var isLoading: Bool
@@ -24,6 +28,12 @@ public struct NowPlaying: Equatable, Sendable {
         return false
     }
 
+    /// A voice's, or a new one's: there is no book to show a cover of.
+    var isSample: Bool {
+        if case .sample = kind { return true }
+        return false
+    }
+
     // What the player's buttons, the Playback menu and the media keys can do.
 
     /// Back and ahead 15 s, or a sentence.
@@ -31,8 +41,10 @@ public struct NowPlaying: Equatable, Sendable {
 
     /// With none before it, or well into it, previous starts the chapter again.
     var canPlayPrevious: Bool {
-        if case .take = kind { return false }
-        return previous != nil || !isLoading
+        switch kind {
+        case .take, .sample: return false
+        case .chapter, .live: return previous != nil || !isLoading
+        }
     }
 
     var canPlayNext: Bool { next != nil }
@@ -42,7 +54,8 @@ public struct NowPlaying: Equatable, Sendable {
 struct PendingPlayback: Equatable {
     var item: AudioPlayer.Item
     var title: String
-    var bookID: String
+    /// nil for a voice's sample.
+    var bookID: String?
     var autoplay: Bool
     var marksReading: Bool
 }
@@ -66,6 +79,10 @@ extension AppState {
             var subtitle = book(id: owner)?.title ?? ""
             if let take, !subtitle.isEmpty { subtitle += ", take \(take.number)" }
             now = NowPlaying(kind: .take(id: id), bookID: owner, title: take?.displayName ?? title, subtitle: subtitle,
+                             isLoading: isLoading, canSeek: !isLoading)
+        case .sample(let id, let language, _):
+            now = NowPlaying(kind: .sample(id: id, language: language), bookID: nil, title: voiceLibrary?.name(of: id) ?? title,
+                             subtitle: language == .unknown ? "Sample" : "Sample in \(language.title)",
                              isLoading: isLoading, canSeek: !isLoading)
         case .chapter(let bookID, let sectionID), .live(let bookID, let sectionID):
             let book = book(id: bookID)
@@ -127,13 +144,14 @@ extension AppState {
     /// requests are cancelled, and the player lets go of its pieces). Returns the request, to check after each wait.
     func newPlaybackRequest() -> Int {
         supersedePlayback()
+        sampleToFollow = nil
         stopLive()
         if player.item?.isLive == true { player.stop() }
         return playbackRequest
     }
 
     /// `request` has to wait for the service: what plays pauses, and the player shows what is coming.
-    func awaitPlayback(_ item: AudioPlayer.Item, title: String, bookID: String, autoplay: Bool = true,
+    func awaitPlayback(_ item: AudioPlayer.Item, title: String, bookID: String?, autoplay: Bool = true,
                        marksReading: Bool, request: Int) {
         guard request == playbackRequest else { return }
         player.pause()   // whatever it says of itself: just after Play that can be late
@@ -297,14 +315,16 @@ extension AppState {
         }
     }
 
-    /// Whether what plays has a page to go to: its book is listed, and a take still is too.
+    /// Whether what plays has a page to go to: its book is listed, and a take still is too. A voice's is the Voices page.
     var canReturnToPlaying: Bool {
-        guard let now = nowPlaying, book(id: now.bookID) != nil else { return false }
+        guard let now = nowPlaying else { return false }
+        if now.isSample { return !isOffline }
+        guard book(id: now.bookID) != nil else { return false }
         if case .take(let id) = now.kind { return take(id: id) != nil }
         return true
     }
 
-    /// Goes to what is playing: the Read page at the voice, or Tune with the take.
+    /// Goes to what is playing: the Read page at the voice, Tune with the take, or the Voices page.
     public func returnToPlaying() async {
         guard canReturnToPlaying else { return }
         switch pendingPlayback?.item ?? player.item {
@@ -316,6 +336,10 @@ extension AppState {
         case .take(let id)?:
             guard let take = take(id: id) else { return }
             await open(take: take)
+        case .sample(let id, let language, _)?:
+            // Its row shows it as playing. A new voice's own language is no choice of yours.
+            if voiceLibrary?.voices.contains(where: { $0.id == id }) == true { voicesPage.language = language }
+            goVoices()
         case nil:
             return
         }

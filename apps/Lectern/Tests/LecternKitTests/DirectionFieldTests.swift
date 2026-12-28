@@ -20,8 +20,9 @@ private struct Sheet: View {
             ScrollView {
                 StyleControls(settings: Binding(get: { settings },
                                                 set: { settings = $0; writes.all.append($0.direction) }),
-                              voices: [], palette: nil, detailsExpanded: .constant(false))
+                              language: .english, palette: nil, detailsExpanded: .constant(false))
                     .padding(14)
+                    .environment(AppState(preview: true))
             }
             Button("Add to Queue") { writes.presses += 1 }.keyboardShortcut(.defaultAction)
         }

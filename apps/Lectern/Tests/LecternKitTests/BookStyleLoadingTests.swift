@@ -234,7 +234,7 @@ struct BookStyleLoadingTests {
     func aLoadCutShortIsDoneAgain(_ backBeforeItEnds: Bool) async throws {
         let server = await server(), gate = Gate()
         try await server.on("GET /studio/palette", fixture: "palette")
-        try await server.on("GET /v1/audio/voices", fixture: "voices")
+        try await server.on("GET /v1/audio/voices", fixture: "offered_voices")
         let state = app(server, holding: "/studio/palette", at: gate)
         state.handle(.event(.status(PreviewData.status)))
         let load = try #require(state.studioDataTask)

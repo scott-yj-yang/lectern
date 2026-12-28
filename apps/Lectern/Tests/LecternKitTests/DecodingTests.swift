@@ -288,9 +288,69 @@ struct DecodingTests {
     }
 
     @Test func voices() throws {
-        let v = try decodeFixture(VoicesResponse.self, "voices")
+        let v = try decodeFixture(VoicesResponse.self, "offered_voices")
         #expect(v.voices.count == 5)
         #expect(v.voices[0] == Voice(id: "drama3-narrator", name: "Drama 3 · Narrator (BF16)", model: "drama3-bf16"))
+    }
+
+    @Test func theVoiceLibrary() throws {
+        let library = try decodeFixture(VoiceLibrary.self, "voices")
+        #expect(library.voices.map(\.id) == ["drama3-2008", "drama3-chinese-2031", "drama3-qwen-7"])
+        #expect(library.voices.map(\.language) == [.english, .chinese, .english])
+        #expect(library.voices.map(\.band) == [.middle, .lower, .unknown])
+        #expect(library.voices.map(\.f0Hz) == [171.4, 112, nil])
+        #expect(library.voices.map(\.made) == [.builtin, .drama, .qwen])
+        #expect(library.voices.map(\.description) == [nil, nil, "An unhurried storyteller with a warm, close voice."])
+        #expect(library.voices.map(\.defaultFor) == [[.english], [.chinese], []])
+        #expect(library.voices.map(\.removable) == [false, true, true])
+        #expect(library.voices.map(\.usedBy) == [[.default], [.render, .default], []])
+        #expect(library.voices.map { $0.hasSample(in: .chinese) } == [false, true, false])
+        #expect(library.voices.map(\.shortSample) == [.missing, .ready, .missing])
+        #expect(library.defaults.english == "drama3-2008" && library.defaults.chinese == "drama3-chinese-2031")
+        #expect(library.languages == [.english, .chinese])
+        #expect(library.canDesign.drama && !library.canDesign.qwen)
+
+        #expect(library.candidates.map(\.status) == [.candidate, .rejected, .revoiceFailed, .kept, .discarded])
+        let new = library.candidates[0], rejected = library.candidates[1]
+        #expect(new.id == "c_chinese_drama_2032" && new.language == .chinese && new.method == .drama && new.seed == 2032)
+        #expect(new.band == .higher && new.f0Hz == 214.9 && new.pace == 262 && new.paceUnit == .cpm && new.seconds == 11.4)
+        #expect(new.reason == nil && new.madeAt == 1_798_416_000)
+        #expect(rejected.method == .qwen && rejected.paceUnit == .wpm && rejected.reason == "said a word wrong")
+        #expect(rejected.description == "Dry and precise, like a radio essayist.")
+    }
+
+    /// A newer service's words, and what a voice can lack: nothing blanks the page.
+    @Test func anOddVoiceDoesNotBreakTheLibrary() throws {
+        let json = #"""
+        {"voices": [{"name": "No id"}, {"id": "v1", "language": "klingon", "band": "booming", "made": "magic", "samples": null},
+                    {"id": "v2", "name": "", "f0_hz": "high", "default_for": null, "samples": {"english": "cooking"}}],
+         "candidates": null, "defaults": {"english": null}}
+        """#
+        let library = try StudioJSON.decode(VoiceLibrary.self, from: Data(json.utf8))
+        #expect(library.voices.map(\.id) == ["v1", "v2"] && library.voices.map(\.name) == ["v1", "v2"])
+        #expect(library.voices[0].language == .unknown && library.voices[0].band == .unknown && library.voices[0].made == .unknown)
+        #expect(library.voices[1].shortSample == nil)   // a service from before it
+        #expect(library.voices[1].f0Hz == nil && !library.voices[1].hasSample(in: .english) && !library.voices[1].removable)
+        #expect(library.candidates.isEmpty && library.defaults.english == "" && library.defaults.chinese == "")
+        #expect(library.languages.isEmpty && !library.canDesign.drama && !library.canDesign.qwen)
+    }
+
+    @Test func voicesJob() throws {
+        let job = try decodeFixture(JobSummary.self, "job-voices")
+        #expect(job.kind == .voices && job.phase == .voices && job.bookId == nil)
+        #expect(job.orderedPhases.map(\.name) == ["voices"] && job.phases["voices"] == PhaseProgress(done: 2, total: 12))
+        #expect(job.current == "Voice 3 of 12")
+        #expect(job.displayTitle == "New voices" && !job.isQueueKind)
+    }
+
+    @Test func theMandarinDefaultVoiceIsEmptyWhenTheServiceHasNone() throws {
+        #expect(try decodeFixture(StudioPrefs.self, "settings").defaultVoiceChinese == "")
+        var fields = try #require(JSONSerialization.jsonObject(with: fixture("settings")) as? [String: Any])
+        fields["default_voice_chinese"] = "drama3-chinese-2031"
+        let prefs = try StudioJSON.decode(StudioPrefs.self, from: JSONSerialization.data(withJSONObject: fields))
+        #expect(prefs.defaultVoiceChinese == "drama3-chinese-2031" && prefs.defaultVoice == "drama3-narrator")
+        fields["default_voice_chinese"] = NSNull()
+        #expect(try StudioJSON.decode(StudioPrefs.self, from: JSONSerialization.data(withJSONObject: fields)).defaultVoiceChinese == "")
     }
 
     @Test func styleSettingsEncodeSnakeCaseWithExplicitNull() throws {

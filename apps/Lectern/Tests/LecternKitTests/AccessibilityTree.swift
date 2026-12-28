@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Testing
 
 /// A view in a window nobody sees, with the accessibility elements SwiftUI makes of it: what VoiceOver finds there. An
 /// element lives as long as the view behind it, so the same element before and after a change is the same control: a
@@ -10,16 +11,27 @@ final class AccessibilityTree {
     private let host: NSView
 
     init(_ view: some View, width: CGFloat = 1000, height: CGFloat = 200) {
-        // SwiftUI builds the elements once something asks for them as VoiceOver does.
-        let app = NSApplication.shared
-        let ask = NSSelectorFromString("accessibilitySetValue:forAttribute:")
-        if app.responds(to: ask) { _ = app.perform(ask, with: NSNumber(value: true), with: "AXEnhancedUserInterface") }
+        Self.ask()
         host = NSHostingView(rootView: view.frame(width: width))
         window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: width, height: height), styleMask: [.titled],
                           backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         host.layoutSubtreeIfNeeded()
+    }
+
+    /// What another test window shows (a `TypingWindow`'s, say).
+    init(of window: NSWindow) throws {
+        Self.ask()
+        self.window = window
+        host = try #require(window.contentView)
+    }
+
+    /// SwiftUI builds the elements once something asks for them as VoiceOver does.
+    private static func ask() {
+        let app = NSApplication.shared
+        let ask = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        if app.responds(to: ask) { _ = app.perform(ask, with: NSNumber(value: true), with: "AXEnhancedUserInterface") }
     }
 
     /// How many elements there are.

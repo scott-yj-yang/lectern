@@ -1,9 +1,30 @@
 {
   "voices": [
-    {"id": "drama3-narrator", "name": "Drama 3 · Narrator (BF16)", "model": "drama3-bf16"},
-    {"id": "drama3-2008", "name": "Drama 3 · Voice 2008 (female)", "model": "drama3-bf16"},
-    {"id": "drama3-2009", "name": "Drama 3 · Voice 2009 (male)", "model": "drama3-bf16"},
-    {"id": "drama3-2005", "name": "Drama 3 · Voice 2005 (male, lighter)", "model": "drama3-bf16"},
-    {"id": "drama3-narrator-int8", "name": "Drama 3 · Narrator (8-bit, faster)", "model": "drama3-int8"}
-  ]
+    {"id": "drama3-2008", "name": "Drama 3 · Voice 2008 (female)", "language": "english", "band": "middle", "f0_hz": 171.4,
+     "made": "builtin", "description": "", "default_for": ["english"], "removable": false, "used_by": ["default"],
+     "samples": {"english": "ready", "chinese": "missing"}, "short_sample": "missing"},
+    {"id": "drama3-chinese-2031", "name": "Linden", "language": "chinese", "band": "lower", "f0_hz": 112.0,
+     "made": "drama", "description": null, "default_for": ["chinese"], "removable": true, "used_by": ["render", "default"],
+     "samples": {"english": "missing", "chinese": "ready"}, "short_sample": "ready"},
+    {"id": "drama3-qwen-7", "name": "Harbour", "language": "english", "band": "unknown", "f0_hz": null,
+     "made": "qwen", "description": "An unhurried storyteller with a warm, close voice.", "default_for": [], "removable": true,
+     "used_by": [], "samples": {"english": "ready", "chinese": "missing"}, "short_sample": "missing"}
+  ],
+  "candidates": [
+    {"id": "c_chinese_drama_2032", "language": "chinese", "method": "drama", "seed": 2032, "description": null, "band": "higher",
+     "f0_hz": 214.9, "pace": 262.0, "pace_unit": "cpm", "seconds": 11.4, "status": "candidate", "reason": null, "made_at": 1798416000.0},
+    {"id": "c_english_qwen_8", "language": "english", "method": "qwen", "seed": 8, "description": "Dry and precise, like a radio essayist.",
+     "band": "unknown", "f0_hz": null, "pace": 171.0, "pace_unit": "wpm", "seconds": 9.8, "status": "rejected",
+     "reason": "said a word wrong", "made_at": 1798416060.0},
+    {"id": "c_english_qwen_9", "language": "english", "method": "qwen", "seed": 9, "description": "Dry and precise, like a radio essayist.",
+     "band": "lower", "f0_hz": 104.2, "pace": null, "pace_unit": "wpm", "seconds": null, "status": "revoice_failed",
+     "reason": "too fast", "made_at": 1798416120.0},
+    {"id": "c_chinese_drama_2031", "language": "chinese", "method": "drama", "seed": 2031, "description": null, "band": "lower",
+     "f0_hz": 112.0, "pace": 248.0, "pace_unit": "cpm", "seconds": 12.1, "status": "kept", "reason": null, "made_at": 1798412400.0},
+    {"id": "c_english_drama_2040", "language": "english", "method": "drama", "seed": 2040, "description": null, "band": "middle",
+     "f0_hz": 158.7, "pace": 164.0, "pace_unit": "wpm", "seconds": 10.2, "status": "discarded", "reason": null, "made_at": 1798408800.0}
+  ],
+  "defaults": {"english": "drama3-2008", "chinese": "drama3-chinese-2031"},
+  "languages": ["english", "chinese"],
+  "can_design": {"drama": true, "qwen": false}
 }
