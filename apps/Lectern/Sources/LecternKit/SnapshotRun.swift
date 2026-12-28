@@ -67,7 +67,9 @@ public struct SnapshotOptions: Equatable, Sendable {
     }
 
     /// What to say about names that are none of a run's pictures. `files`: all there are, in dark and in light.
-    public static func message(about unknown: [String], files: [String]) -> String {
+    /// `passed`: the appearances a run without `--demo` went through. Your own books give it only some of the pictures, so
+    /// one it didn't come by there needs the demo; of one in the other appearance it can't tell.
+    public static func message(about unknown: [String], files: [String], onOwnData passed: [Appearance] = []) -> String {
         /// The appearance a picture has when it isn't one this run draws, or not the one its name was given.
         func elsewhere(_ beginning: String) -> Appearance? {
             let asked = name(of: beginning)
@@ -75,11 +77,17 @@ public struct SnapshotOptions: Equatable, Sendable {
                 ?? files.first { asked != beginning && [asked, "studio-" + asked].contains(name(of: $0)) }
             return Appearance.allCases.first { file?.hasSuffix("-" + $0.rawValue) == true }
         }
-        var lines = Appearance.allCases.compactMap { appearance in
-            let there = unknown.filter { elsewhere($0) == appearance }
-            return there.isEmpty ? nil : "drawn only in \(appearance.rawValue): \(there.joined(separator: ", "))"
+        let demos = unknown.filter { beginning in
+            files.contains { file in begins(file, with: beginning) && passed.contains { file.hasSuffix("-" + $0.rawValue) } }
         }
-        let nowhere = unknown.filter { elsewhere($0) == nil }
+        let others = unknown.filter { !demos.contains($0) }
+        var lines = demos.isEmpty ? [] : ["drawn only with --demo: \(demos.joined(separator: ", "))"]
+        lines += Appearance.allCases.compactMap { appearance in
+            let there = others.filter { elsewhere($0) == appearance }
+            let perhaps = passed.isEmpty ? "" : ", and perhaps only with --demo"
+            return there.isEmpty ? nil : "drawn only in \(appearance.rawValue)\(perhaps): \(there.joined(separator: ", "))"
+        }
+        let nowhere = others.filter { elsewhere($0) == nil }
         if !nowhere.isEmpty {
             lines += ["no picture's name begins with \(nowhere.joined(separator: ", ")). There are:"] + names(of: files)
         }
