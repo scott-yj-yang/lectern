@@ -104,7 +104,9 @@ Renders survive restarts and step aside for Zotero.
 
 **Manage the library.** Your books as covers, like the Books app: the Studio's books on one shelf, with
 badges for *In queue #2*, *Rendering 41%*, *Needs attention*, *Done*… and your reading status, and below them a
-collapsible shelf of your Apple Books. Pick a collection in the sidebar (*To Read*, *Reading*, *In the Queue*,
+collapsible shelf of your Apple Books. Drop an EPUB or PDF anywhere in the Studio
+window to add it; the row under the sidebar imports, shows what the service is doing and opens Settings.
+Pick a collection in the sidebar (*To Read*, *Reading*, *In the Queue*,
 *Needs Attention*, *In Apple Books*, or one of your tags), search, sort, resize the covers, or switch to the List
 table for chapters rendered, audio length and last activity. Select several books to add them to the render
 queue in one go, open the folder or the `.m4b` in Books, or delete. **Your Apple Books library shows up on its

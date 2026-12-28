@@ -10,11 +10,18 @@ Built with Fish Audio.
 ## The workflow: tune on a sample, then render the book
 
 The Studio opens on **Home**: the book you worked on last (*Continue*: Tune, Render, Show in Finder),
-your library, a drop area for new books, what is running, and whether Drama 3, the LLM and Zotero are
-busy. While a render runs or waits, it opens on **Rendering** instead (below). *Go* menu: ⇧⌘H Home,
+your library (while it is empty, a drop area for the first book), what is running, and whether Drama 3,
+the LLM and Zotero are busy. While a render runs or waits, it opens on **Rendering** instead (below). *Go* menu: ⇧⌘H Home,
 ⇧⌘R Rendering, ⇧⌘L Library, ⌘1–4 Chapters / Read / Tune / Render.
 
-1. **Import** — drop the file on Home or the sidebar (or *＋ Import*, or `lectern studio import PATH`).
+The row under the sidebar has *Import book…*, the service's status and Settings. The status is a dot and a
+symbol; its tooltip says it in words (*Drama 3 in memory*, *Rendering*, *Zotero: reading now*, *Service not
+running*…), and a click lists Drama 3, the LLM, Zotero and the free memory. From another Mac these are the
+Studio's; offline, importing is off.
+
+1. **Import** — drop the file anywhere in the Studio window (*Drop to import* shows while you drag it
+   over), or use *Import book…* under the sidebar, *＋ Import* in the toolbar (⌘O), or
+   `lectern studio import PATH`.
    Books from your Apple Books library work too: Books keeps each EPUB as a folder, which Lectern packs
    into a normal EPUB file when you import it.
    Front/back matter (e.g. the Project Gutenberg header and license), contents pages and table-only

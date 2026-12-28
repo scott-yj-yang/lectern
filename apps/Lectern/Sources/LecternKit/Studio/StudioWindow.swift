@@ -7,6 +7,9 @@ import UniformTypeIdentifiers
 public struct StudioWindow: View {
     @Environment(AppState.self) private var state
     private let opensOnHome: Bool
+    /// Books dragged over the sidebar, or over the page and the player.
+    @State private var dragOverSidebar = false
+    @State private var dragOverDetail = false
 
     /// `opensOnHome: false` keeps the state's book view (previews).
     public init(opensOnHome: Bool = true) {
@@ -18,6 +21,7 @@ public struct StudioWindow: View {
         NavigationSplitView {
             LibrarySidebar(importAction: importWithPanel)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 300)
+                .bookDrop(state, targeted: $dragOverSidebar)
         } detail: {
             // Stacked, not a bottom safe-area inset: Tune's inspector doesn't pass one on, so the bar would cover the
             // text's last lines and the Generate button.
@@ -30,8 +34,10 @@ public struct StudioWindow: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay { if dragOverSidebar || dragOverDetail { DropOverlay() } }
                 PlaybackBar()
             }
+            .bookDrop(state, targeted: $dragOverDetail)
         }
         .navigationTitle(title)
         .navigationSubtitle(subtitle)
@@ -147,7 +153,7 @@ public struct StudioWindow: View {
             ContentUnavailableView {
                 Label("No books yet", systemImage: "books.vertical")
             } description: {
-                Text("Drop an EPUB or PDF on the sidebar, or import one. The Studio finds the chapters, you tune a short sample, then render the whole book.")
+                Text("Drop an EPUB or PDF here, or import one. The Studio finds the chapters, you tune a short sample, then render the whole book.")
             } actions: {
                 Button("Import…", action: importWithPanel)
             }

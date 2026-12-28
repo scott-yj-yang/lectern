@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Home: where the Studio opens. The service at a glance, the book to continue with its next
-/// steps, every book, an import drop zone, and what happened lately (the running job, recent
+/// steps, every book, an import drop zone while there is none, and what happened lately (the running job, recent
 /// takes and renders). Every card is a button (keyboard and VoiceOver).
 struct HomeView: View {
     @Environment(AppState.self) private var state
@@ -20,11 +20,8 @@ struct HomeView: View {
                     HStack(alignment: .top, spacing: 22) {
                         HomeLibraryGrid()
                             .frame(maxWidth: .infinity, alignment: .topLeading)
-                        VStack(alignment: .leading, spacing: 18) {
-                            ImportDropZone(importAction: importAction)
-                            ActivityPanel()
-                        }
-                        .frame(width: 290)
+                        ActivityPanel()
+                            .frame(width: 290)
                     }
                 }
             }
@@ -314,7 +311,7 @@ private struct FirstImport: View {
                 Text("Everything stays on this Mac. Zotero keeps priority the whole time.")
                     .font(.system(size: 13)).foregroundStyle(.secondary)
             }
-            ImportDropZone(importAction: importAction, large: true)
+            ImportDropZone(importAction: importAction)
             HStack(alignment: .top, spacing: 14) {
                 step(1, "Import", "doc.badge.plus",
                      "The Studio finds the chapters and leaves out front matter, tables and the license. You can change any of it on Chapters.")
@@ -431,43 +428,29 @@ private struct BookCard: View {
 
 // MARK: - Import
 
+/// The first launch's main action. The window takes the drop (`BookDrop`); this says that it can.
 private struct ImportDropZone: View {
     @Environment(AppState.self) private var state
     var importAction: () -> Void
-    /// The first-launch version: the page's main action.
-    var large = false
-    @State private var targeted = false
 
     var body: some View {
-        VStack(spacing: large ? 10 : 7) {
+        VStack(spacing: 10) {
             if state.importing {
-                ProgressView().controlSize(large ? .regular : .small)
+                ProgressView().controlSize(.regular)
                 Text("Importing… finding the chapters").font(.system(size: 12)).foregroundStyle(.secondary)
             } else {
-                Image(systemName: "arrow.down.doc").font(.system(size: large ? 34 : 22, weight: .light)).foregroundStyle(.secondary)
-                Text("Drop an EPUB or PDF here")
-                    .font(.system(size: large ? 15 : 12.5, weight: .medium))
-                if large {
-                    Button("Choose a Book…", action: importAction)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .help("Choose an EPUB or PDF (⌘O)")
-                } else {
-                    Button("Choose File…", action: importAction).controlSize(.small)
-                }
+                Image(systemName: "arrow.down.doc").font(.system(size: 34, weight: .light)).foregroundStyle(.secondary)
+                Text("Drop an EPUB or PDF here").font(.system(size: 15, weight: .medium))
+                Button("Choose a Book…", action: importAction)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .help("Choose an EPUB or PDF (⌘O)")
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, large ? 44 : 18)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(targeted ? Tint.blue.opacity(0.12) : .clear))
+        .padding(.vertical, 44)
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(targeted ? Tint.blue : .secondary.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
-        .dropDestination(for: URL.self) { urls, _ in
-            let books = BookImport.books(in: urls)
-            guard !books.isEmpty else { return false }
-            Task { for url in books { await state.importBook(at: url) } }
-            return true
-        } isTargeted: { targeted = $0 }
+            .strokeBorder(.secondary.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Import a book: drop an EPUB or PDF, or choose a file")
     }

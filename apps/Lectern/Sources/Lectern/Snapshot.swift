@@ -73,6 +73,18 @@ enum Snapshot {
             state.goHome()
             host(LibrarySidebar(importAction: {}).environment(state), size: CGSize(width: 230, height: 1100),
                  to: dir.appendingPathComponent("sidebar-\(suffix).png"))
+            // A low window with more than fits: the last book is reachable and nothing lies over the footer.
+            let crowded = PreviewData.appState()
+            PreviewData.crowd(crowded)
+            crowded.page = .home
+            await hostScrolledToEnd(LibrarySidebar(importAction: {}).environment(crowded), size: CGSize(width: 212, height: 600),
+                                    to: dir.appendingPathComponent("sidebar-short-\(suffix).png"))
+            host(SidebarFooterGallery(), to: dir.appendingPathComponent("sidebar-footer-\(suffix).png"))
+            // Books dragged over a page.
+            let library = PreviewData.appState()
+            library.page = .library
+            host(LibraryView(importAction: {}).environment(library).overlay { DropOverlay() },
+                 size: CGSize(width: 1000, height: 560), to: dir.appendingPathComponent("drop-overlay-\(suffix).png"))
             // Settings, with the Apple Books group.
             host(SettingsView(draft: state.prefs).environment(state), to: dir.appendingPathComponent("settings-\(suffix).png"))
             state.showsHome = showedHome
@@ -168,6 +180,7 @@ enum Snapshot {
                     state.takes = [:]
                     state.jobs = [:]
                     state.status = PreviewData.idleStatus
+                    state.goHome()
                     await shot("studio-home-empty")
                     (state.books, state.takes, state.jobs, state.status) = (books, takes, jobs, status)
                 }
@@ -300,6 +313,26 @@ enum Snapshot {
     }
 
     private static func host(_ view: some View, size fixed: CGSize? = nil, to url: URL) {
+        write(hosted(view, size: fixed).view, to: url)
+    }
+
+    /// `host`, with the view's list scrolled to its last row first (a list builds its rows over a few turns of the loop).
+    private static func hostScrolledToEnd(_ view: some View, size: CGSize, to url: URL) async {
+        let (host, window) = hosted(view, size: size)
+        for _ in 0..<3 {
+            try? await Task.sleep(for: .seconds(0.3))
+            if let table = tables(in: host).first { table.scrollRowToVisible(table.numberOfRows - 1) }
+            host.layoutSubtreeIfNeeded()
+        }
+        withExtendedLifetime(window) { write(host, to: url) }
+    }
+
+    private static func tables(in view: NSView) -> [NSTableView] {
+        (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables(in:))
+    }
+
+    /// The view in a window of its own that is never shown, laid out.
+    private static func hosted(_ view: some View, size fixed: CGSize?) -> (view: NSView, window: NSWindow) {
         // Opaque: a hosted view draws on a clear background (dark captures looked blank).
         let host = NSHostingView(rootView: view.background(Color(nsColor: .windowBackgroundColor)))
         let size = fixed ?? host.fittingSize
@@ -308,7 +341,7 @@ enum Snapshot {
         window.contentView = host
         host.frame = NSRect(origin: .zero, size: size)
         host.layoutSubtreeIfNeeded()
-        write(host, to: url)
+        return (host, window)
     }
 
     /// The passage picker (Choose… on Tune) as the sheet it is: searching "valley" with two
@@ -538,6 +571,45 @@ private struct PlayerGallery: View {
                         .environment(sample.state)
                         .environment(\.controlPose, sample.pose)
                         .frame(width: sample.width)
+                }
+            }
+        }
+        .padding(24)
+    }
+}
+
+/// The sidebar's footer at its narrowest, usual and widest, and what its status button's popover says
+/// (`sidebar-footer-{light,dark}.png`).
+private struct SidebarFooterGallery: View {
+    private var states: [(String, AppState)] {
+        var quiet = PreviewData.status
+        quiet.job = nil
+        quiet.models.busy = nil
+        var reading = quiet
+        reading.zotero.active = true
+        let importing = PreviewData.appState()
+        importing.importing = true
+        let offline = PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true)
+        offline.workOffline = true
+        return [("Ready", PreviewData.appState(status: quiet)), ("Rendering", PreviewData.appState()),
+                ("Reading in Zotero", PreviewData.appState(status: reading)),
+                ("Another Mac", PreviewData.appState(status: quiet, remote: true)),
+                ("Nothing loaded", PreviewData.appState(status: PreviewData.idleStatus)),
+                ("Service down", PreviewData.appState(status: nil, connection: .unreachable("down"))),
+                ("Importing", importing), ("Offline", offline)]
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(states.enumerated()), id: \.offset) { _, sample in
+                Text(sample.0).font(.caption).foregroundStyle(.secondary)
+                HStack(alignment: .center, spacing: 18) {
+                    ForEach([190, 212, 300], id: \.self) { (width: CGFloat) in
+                        SidebarFooter(importAction: {}).environment(sample.1)
+                            .frame(width: width)
+                            .border(.primary.opacity(0.12))
+                    }
+                    ServiceDetails().environment(sample.1).popoverLook()
                 }
             }
         }

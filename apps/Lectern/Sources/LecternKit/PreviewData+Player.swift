@@ -94,3 +94,20 @@ extension PreviewData {
         return samples
     }
 }
+
+extension PreviewData {
+    /// Many more tags and books than a sidebar can show (the `sidebar-short-*` snapshot, scrolled to its end).
+    @MainActor
+    package static func crowd(_ state: AppState) {
+        let tags = ["Biography", "Botany", "Geology", "History", "Letters", "Natural history", "Philosophy", "Poetry",
+                    "Science", "Voyages"]
+        state.libraryInfo?.tags += tags
+        for i in state.libraryInfo?.items.indices ?? 0..<0 {
+            state.libraryInfo?.items[i].tags += [tags[i % tags.count]]
+        }
+        state.books += (1...12).map { n in
+            Book(id: "b_extra\(n)", title: "Journals of the High Country, Volume \(n)", author: "John Muir", source: "epub",
+                 addedAt: started - 900_000 - Double(n), wordsIncluded: 40_000, estAudioS: 15_000)
+        }
+    }
+}
