@@ -283,6 +283,10 @@ public final class AppState {
     // Jobs and settings
     public var jobs: [String: JobSummary] = [:]
     public var prefs: StudioPrefs?
+    /// The settings saved from here, in the order they were answered (`changePref`, `takePrefs`).
+    @ObservationIgnored var savedChanges: [PrefChange] = []
+    /// Seconds the service gets to scan the Apple Books folder before the library is read again (tests shorten it).
+    @ObservationIgnored var discoveryScanTime = 3.0
 
     public let player = AudioPlayer()
     /// A click whose audio isn't loaded yet (`nowPlaying` shows it as loading).
@@ -669,11 +673,12 @@ public final class AppState {
     /// is worked out from them. The settings go in first, so the default voice is there when the jobs count as read.
     private func loadJobsAndPrefs() async {
         let generation = connectionGeneration
+        let known = savedChanges.count
         async let prefsTask = try? client.prefs()
         async let jobsTask = client.jobs()
         let prefsRead = await prefsTask
         guard generation == connectionGeneration else { return }
-        if let p = prefsRead { prefs = p }
+        if let p = prefsRead { takePrefs(p, knowing: known) }
         if !Task.isCancelled { prefsFailed = prefs == nil }
         do {
             let list = try await jobsTask

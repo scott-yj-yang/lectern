@@ -183,6 +183,40 @@ import Testing
         #expect(sentHere["output_dir"] as? String == "~/Elsewhere" && sentHere["apple_books_dir"] as? String == edited.appleBooksDir)
     }
 
+    @Test func aChangeMadeOnTheStudioIsNeverSentToThisMac() async throws {
+        let here = StubServer(); try await here.on("PATCH /studio/settings", fixture: "settings")
+        let studio = StubServer()
+        let s = state(remoteClient(studio))
+        s.prefs = try decodeFixture(StudioPrefs.self, "settings")
+        let made = s.connectionGeneration
+        s.adopt(localClient(here))                                       // Settings › Connection › This Mac
+        for change in [PrefChange.outputDir("/Volumes/Studio/Audiobooks"), .batchHoldoffS(75)] {
+            #expect(await s.changePref(change, generation: made) == nil)  // dropped: no error on the new one either
+        }
+        #expect(await here.requests.isEmpty)
+        #expect(await studio.requests.isEmpty)
+        #expect(s.prefs == nil)
+    }
+
+    @Test(arguments: [PrefChange.outputDir("~/Elsewhere"), .appleBooksDir("~/Elsewhere"), .remoteBrowse(true)])
+    func theStudiosOwnSettingsAreRefusedHereWithoutAsking(_ change: PrefChange) async throws {
+        let studio = StubServer(); try await studio.on("PATCH /studio/settings", fixture: "settings")
+        let remote = state(remoteClient(studio)); remote.prefs = try decodeFixture(StudioPrefs.self, "settings")
+        let editor = SettingsEditor(state: remote)
+        editor.change(change)
+        #expect(editor.errors == [change.key: "This can only be changed on the Studio."] && editor.shown == remote.prefs)
+        await editor.flush()
+        #expect(await remote.changePref(change, generation: remote.connectionGeneration) == editor.errors[change.key])
+        #expect(await studio.requests.isEmpty)
+        editor.change(.batchHoldoffS(75))                                 // any other setting is the Studio's to save
+        await editor.flush()
+        #expect(bodyJSON(await studio.last)?.keys.sorted() == ["batch_holdoff_s"])
+        let here = StubServer(); try await here.on("PATCH /studio/settings", fixture: "settings")
+        let local = state(localClient(here)); local.prefs = try decodeFixture(StudioPrefs.self, "settings")
+        #expect(await local.changePref(change, generation: local.connectionGeneration) == nil)
+        #expect(bodyJSON(await here.last)?.keys.sorted() == [change.key.rawValue])
+    }
+
     @Test func aDraftFollowsTheSettingsOnlyWhileUntouched() throws {
         let saved = try decodeFixture(StudioPrefs.self, "settings")
         var changed = saved; changed.batchHoldoffS = 90

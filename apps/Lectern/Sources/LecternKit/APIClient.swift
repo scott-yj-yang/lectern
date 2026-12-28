@@ -495,6 +495,11 @@ public actor APIClient {
         try await get(StudioPrefs.self, "/studio/settings")
     }
 
+    /// Saves one setting (the service changes only the key it is sent) and answers with all of them.
+    public func patchPrefs(_ change: PrefChange) async throws -> StudioPrefs {
+        try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: change)
+    }
+
     /// `omitting`: wire keys left out of the body (the service changes only the keys it is sent).
     public func updatePrefs(_ prefs: StudioPrefs, omitting keys: [String] = []) async throws -> StudioPrefs {
         guard !keys.isEmpty else { return try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: prefs) }
