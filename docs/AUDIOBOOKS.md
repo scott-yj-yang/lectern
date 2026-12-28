@@ -217,7 +217,8 @@ plays, the Read page's toolbar has **Play this chapter**.
   the voice is doing and how far into the chapter it is.
 * **Speed:** 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75 or 2×, for everything it plays, and remembered.
 * **Voice** (a chapter read live): the book's voice, which the list names, or another Drama 3 voice. ▶ in its list plays a
-  voice's sample; choose a voice there and the reading goes on where it was.
+  voice's sample; choose a voice there and the reading goes on where it was. If it was paused, it stays paused until you
+  press ▶.
 * **A/B** (when the take in the player is one of the two you compare): switches to the other at the
   same place in the text.
 * **✕** stops and closes the player (on the Read page it goes back to offering that chapter).
@@ -270,10 +271,10 @@ The pitch is measured from the voice's recording and says nothing else about it:
   row. In its own language a voice plays the recording it was made from. In the other one it reads two short sentences; the
   Studio makes that sample the first time you ask, which takes a moment, and keeps it.
 * **Comparing two.** Tick them and press **Play both**: one and then the other, saying the same two sentences.
-* **⋯** (or a right-click) has *Use for "…"* (the open book: its next render, its next take, and reading it live), *Use as the default for
-  English* or *Mandarin*, *Rename…* and *Remove…*. A default reads the books in its language that have no voice yet. Lectern
-  tells the language from a book's text, not from its tag; every text that isn't Chinese counts as English here, and
-  without a default for Mandarin, Chinese books get the English one.
+* **⋯** (or a right-click) has *Use for "…"* (the open book: its next render, its next take, and reading it live, where a paused
+  chapter stays paused), *Use as the default for English* or *Mandarin*, *Rename…* and *Remove…*. A default reads the books
+  in its language that have no voice yet. Lectern tells the language from a book's text, not from its tag; every text
+  that isn't Chinese counts as English here, and without a default for Mandarin, Chinese books get the English one.
 * **Remove…** works for voices added on this Mac, not for those that come with Lectern. It is off while the voice is a
   default, or while a render or take that isn't finished, or a failed render, uses it; the menu says which. The recording is
   set aside, not deleted. If Zotero reads with the voice, choose another one there first: with a voice that is gone it stops

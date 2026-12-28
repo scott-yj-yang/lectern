@@ -205,7 +205,7 @@ extension AppState {
     // MARK: Actions
 
     /// Pauses or resumes what is loaded. While something is loading, drops it. With nothing sounding, a live piece that
-    /// couldn't be read is asked for again; a chapter read live to its end starts again.
+    /// couldn't be read, or is to be read in another voice, is asked for; a chapter read live to its end starts again.
     public func togglePlayback() async {
         if pendingPlayback != nil { return supersedePlayback() }
         if player.isPlaying, !player.isStarved { return player.togglePlay() }   // a piece ahead may have failed: still pause
@@ -257,14 +257,15 @@ extension AppState {
         if player.isPlaying, player.isStarved { enqueueLive() }   // paused before a last piece with nothing to say: the end
     }
 
-    /// Asks again for the live piece that failed; false when the live chapter loaded has none.
+    /// Asks for the live piece to go on with when nobody has: it failed, or another voice was chosen while it was paused.
+    /// False when the live chapter loaded has none.
     func retryLivePiece() async -> Bool {
-        guard let session = live, session.failure != nil,
+        guard let session = live, session.failure != nil || (!player.isPlaying && readerEnded == nil && !session.isAskedFor),
               player.item == .live(bookID: session.bookID, sectionID: session.sectionID),
               session.plan.pieces.indices.contains(session.current) else { return false }
         let piece = session.plan.pieces[session.current]
         await playLive(session.document, from: SentenceRef(segment: piece.segment, sentence: session.startSentence ?? piece.start),
-                       marksReading: playingMarksReading)
+                       follow: session.failure != nil, marksReading: playingMarksReading)
         return true
     }
 

@@ -336,11 +336,13 @@ public final class AudioPlayer {
 
     // MARK: Live pieces
 
-    /// Starts a live chapter (or jumps in it): nothing queued yet, playing as soon as a piece comes.
-    public func beginLive(item: Item, title: String) {
+    /// Starts a live chapter (or jumps in it): nothing queued yet, playing as soon as a piece comes. `playing` false: only
+    /// once Play is pressed.
+    public func beginLive(item: Item, title: String, playing: Bool = true) {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
         clearPieces()
+        if !playing { player.pause() }
         player.removeAllItems()
         dropSource()
         isPreview = false
@@ -355,7 +357,7 @@ public final class AudioPlayer {
         waveform = []
         piece = nil
         isStarved = true
-        (isPlaying, isMeantToPlay) = (true, true)
+        (isPlaying, isMeantToPlay) = (playing, playing)
     }
 
     /// The pieces queued, the playing one first.

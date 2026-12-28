@@ -639,6 +639,22 @@ struct VoicesPageTests {
         #expect(state.liveVoice(bookID: id) == "drama3-chinese-linden")
     }
 
+    /// Nobody pressed play: paused, it stays paused, and goes on in that voice once somebody does.
+    @Test func aVoiceForABookWhoseReadingIsPausedLeavesItPaused() async throws {
+        let state = PreviewData.appState(status: PreviewData.idleStatus, tab: .read), id = PreviewData.bookID
+        defer { state.stopPlayback() }
+        await state.openReaderSection("s09", bookID: id)
+        await state.playLive(try #require(state.readerDocument(bookID: id, sectionID: "s09")), from: SentenceRef(segment: 1, sentence: 3))
+        await state.playOrPause()
+        let place = try #require(state.livePlace(bookID: id)?.sentence), item = state.player.item
+        await state.useVoice(try VoiceLibraryTests.voice(state, "drama3-chinese-linden"), forBook: id)
+        #expect(!state.player.isPlaying && state.playButton == .paused && state.player.item == item)
+        #expect(state.livePlace(bookID: id)?.sentence == place && state.live?.voice == "drama3-chinese-linden")   // the player names it
+        await state.playOrPause()
+        #expect(state.player.isPlaying && !state.player.isStarved && state.live?.requestedVoice == "drama3-chinese-linden")
+        #expect(state.livePlace(bookID: id)?.sentence == place)
+    }
+
     /// As the service chooses it (`LiveReader.book_voice`): the newest render or take, whichever, else the default.
     @Test func theVoiceABookIsReadLiveWithByItself() throws {
         let state = PreviewData.appState(), id = PreviewData.bookID, i = try #require(state.books.firstIndex { $0.id == id })
@@ -849,6 +865,20 @@ struct VoicesPageTypingTests {
         #expect(await eventually { state.live == nil })
         try press(list.element("Linden"))
         #expect(await eventually { state.livePlace(bookID: id)?.sentence == sentence } && closed == 2)
+    }
+
+    /// Paused before that sample, it comes back paused.
+    @Test func aPausedReadingComesBackPausedAfterASample() async throws {
+        let (state, list) = try await readingLive {}
+        defer { state.stopPlayback() }
+        let id = PreviewData.bookID, item = state.player.item
+        await state.playOrPause()
+        let sentence = try #require(state.livePlace(bookID: id)?.sentence)
+        try press(await list.find("Play Linden"))
+        #expect(await eventually { state.player.item != item && state.player.isPlaying })
+        try press(list.element("Linden"))
+        #expect(await eventually { state.live?.requestedVoice == "drama3-chinese-linden" })
+        #expect(state.player.item == item && !state.player.isPlaying && state.livePlace(bookID: id)?.sentence == sentence)
     }
 
     @Test func aVoiceOfAnotherLanguageLeavesTheListOpenWithItsNote() async throws {

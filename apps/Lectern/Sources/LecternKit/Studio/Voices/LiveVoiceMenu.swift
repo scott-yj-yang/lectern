@@ -122,6 +122,8 @@ struct LiveVoiceChoice: Equatable {
 struct LivePlace: Equatable {
     var document: ReaderDocument
     var sentence: SentenceRef
+    /// The player showed it as playing: not paused, stopped or failed.
+    var plays: Bool
     var follows: Bool
     var marksReading: Bool
 }
@@ -146,7 +148,12 @@ extension AppState {
         guard pendingPlayback == nil, let session = live, session.bookID == bookID, readerPlayingItem()?.isLive == true else { return nil }
         let cursor = player.livePosition().flatMap { session.cursor(piece: $0.piece, time: $0.time) } ?? session.waitingCursor
         return LivePlace(document: session.document, sentence: cursor?.sentence ?? SentenceRef(segment: 0, sentence: 0),
-                         follows: readerFollow.isFollowing, marksReading: playingMarksReading)
+                         plays: playButton == .playing, follows: readerFollow.isFollowing, marksReading: playingMarksReading)
+    }
+
+    /// Reads on there, or stands there paused, as it was.
+    func goOn(from place: LivePlace) async {
+        await playLive(place.document, from: place.sentence, follow: place.follows, marksReading: place.marksReading, plays: place.plays)
     }
 
     /// A ▶ in the player's list of voices: the sample ends live reading, as anything else that is played does.
@@ -158,6 +165,6 @@ extension AppState {
     func readLive(voice: String?, bookID: String, from left: LivePlace?) async {
         if voice != liveVoice(bookID: bookID) { await setLiveVoice(voice, bookID: bookID) }
         guard let left, live == nil else { return }
-        await playLive(left.document, from: left.sentence, follow: left.follows, marksReading: left.marksReading)
+        await goOn(from: left)
     }
 }

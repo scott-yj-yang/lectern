@@ -301,7 +301,7 @@ extension AppState {
     func voice(ofBook bookID: String) -> String? { styleIsKnown(bookID) ? bookStyle(bookID).settings.voice : nil }
 
     /// Use for "<book>": its next render, its next take in Tune, and reading it live (a chapter that is being read goes on in
-    /// this voice). Everything else about how it sounds stays.
+    /// this voice, a paused one once you press Play). Everything else about how it sounds stays.
     func useVoice(_ voice: StudioVoice, forBook bookID: String) async {
         guard styleIsKnown(bookID) else { return }
         var take = tuneDraft(bookID)   // first: without changes of its own it follows from what the style does
