@@ -5,13 +5,15 @@ import SwiftUI
 /// of the window, like Apple Books, two side by side when it is wide enough. ← / →, Page Up / Down
 /// and Space, a sideways swipe, or a click in a margin turn pages; past the last page comes the next
 /// chapter, before the first the previous one's end. A click on a sentence plays from it. While the
-/// voice reads, the sentence is highlighted and the page turns when it moves off the spread, unless
-/// you turned pages yourself (*Back to Playing* then brings you back).
+/// voice reads, the sentence is highlighted and the page turns when the voice moves off the spread,
+/// unless you turned pages yourself (*Back to Playing* then brings you back). A turn changes the page
+/// at once or pushes it sideways, as the reader chose.
 ///
 /// TextKit lays the pages out (one layout manager, one text container per page), so a page breaks
 /// between lines; the look is the Scroll view's. The math is in `ReaderPaging.swift`.
 struct ReaderPagesView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var book: Book
     var section: BookSection
     var document: ReaderDocument
@@ -19,22 +21,25 @@ struct ReaderPagesView: View {
     @State private var info = PagesInfo()
 
     var body: some View {
+        let place = state.readerPlace(bookID: book.id)
         TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !state.isReadAloud(document))) { _ in
             PagedTextRepresentable(
                 content: PagedContent(documentID: document.id, segments: document.segments, titleIndex: document.titleIndex,
-                                      label: section.label, title: section.title, look: look, playable: document.isPlayable),
+                                      label: section.label, title: section.title, look: look, playable: document.isPlayable,
+                                      columns: place.columns),
                 cursor: state.readerCursor(for: document),
                 playing: state.isReadAloud(document),
                 following: state.readerFollow.isFollowing,
-                startParagraph: ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id),
-                                                                  sectionID: section.id),
+                startParagraph: state.readerMemory.opening(bookID: book.id, sectionID: section.id),
                 startAtEnd: state.readerOpensAtEnd == AppState.readingKey(book.id, section.id),
                 events: PagedEvents(
                     tap: { i, target in click(segment: i, target: target) },
                     turned: { state.readerFollow.userScrolled() },
                     edge: { step in edge(step) },
-                    top: { pid in state.rememberReaderParagraph(pid, bookID: book.id) },
-                    pages: { info = $0; if state.readerOpensAtEnd != nil { state.readerOpensAtEnd = nil } }))
+                    top: { state.readerMemory.saveSpot($0, bookID: book.id) },
+                    pages: { info = $0; if state.readerOpensAtEnd != nil { state.readerOpensAtEnd = nil } }),
+                slides: place.advance == .pagesSlide && !reduceMotion)
+                .clipped()   // the pages that slide out don't go over what is beside them
         }
         .overlay(alignment: .bottom) { chrome }
         .accessibilityElement(children: .contain)
@@ -118,6 +123,11 @@ struct PagedContent: Equatable {
     var title: String
     var look: ReaderLook
     var playable: Bool
+    var columns: ReaderColumns = .two
+
+    func geometry(in viewport: CGSize) -> PageGeometry {
+        PageGeometry(viewport: viewport, textSize: look.size, measure: look.measure, columns: columns)
+    }
 
     /// Whether both have the same lines in the same places: another theme is only drawn.
     func hasSameLayout(as other: PagedContent) -> Bool {
@@ -134,8 +144,8 @@ struct PagedEvents {
     var turned: () -> Void
     /// Past the last page (+1) or before the first (-1).
     var edge: (Int) -> Void
-    /// The paragraph at the top of the first page shown.
-    var top: (String) -> Void
+    /// Your place, after the pages were laid out or turned: where they opened, else the top of the first one shown.
+    var top: (ReaderSpot) -> Void
     var pages: (PagesInfo) -> Void
 }
 
@@ -145,9 +155,11 @@ struct PagedTextRepresentable: NSViewRepresentable {
     /// The voice reads the chapter now (it isn't paused).
     var playing = false
     var following: Bool
-    var startParagraph: String?
+    var startParagraph: ReaderSpot?
     var startAtEnd: Bool
     var events: PagedEvents
+    /// Turning pushes the pages sideways.
+    var slides = false
 
     func makeNSView(context: Context) -> PagedTextCanvas {
         let view = PagedTextCanvas()
@@ -182,7 +194,10 @@ final class PagedTextCanvas: NSView {
     /// Waits for the pointer to rest on the sentence, while the voice reads.
     private var resting: Task<Void, Never>?
     private var opened = false
-    private var pendingStart: (paragraph: String?, atEnd: Bool) = (nil, false)
+    private var pendingStart: (paragraph: ReaderSpot?, atEnd: Bool) = (nil, false)
+    /// The character the pages opened at or were turned to: another layout shows its page.
+    private var place: Int?
+    private var slides = false
     private var swipe = CGPoint.zero
     private var swipeTurned = false
     private var lastWheelTurn = Date.distantPast
@@ -205,6 +220,7 @@ final class PagedTextCanvas: NSView {
 
     func update(_ view: PagedTextRepresentable) {
         events = view.events
+        slides = view.slides
         let wasFollowing = following
         following = view.following
         var laidOut = false
@@ -214,19 +230,19 @@ final class PagedTextCanvas: NSView {
             self.content = view.content
             showVoice(repaint: true)
         } else if content != view.content {
-            let keep = content?.documentID == view.content.documentID ? firstShownCharacter() : nil
-            content = view.content
-            if keep == nil {
+            if content?.documentID != view.content.documentID {
                 opened = false
+                place = nil
                 pendingStart = (view.startParagraph, view.startAtEnd)
             }
+            content = view.content
             rebuild()
-            relayout(keeping: keep)
+            relayout()
             laidOut = true
         }
         if moved || following != wasFollowing || laidOut {
             showVoice()
-            if following { followCursor() }
+            if following { followCursor(slides: slides && !laidOut) }
             needsDisplay = true
         }
     }
@@ -235,15 +251,15 @@ final class PagedTextCanvas: NSView {
         let old = frame.size
         super.setFrameSize(newSize)
         guard newSize != old, let content else { return }
-        let next = PageGeometry(viewport: newSize, textSize: content.look.size, measure: content.look.measure)
+        let next = content.geometry(in: newSize)
         if next.pageSize != geometry.pageSize || next.columns != geometry.columns || next.pageRects != geometry.pageRects {
-            relayout(keeping: opened ? firstShownCharacter() : nil)
+            relayout()
         }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil { DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(self) } }
+        if window != nil { PageFocus.take(self) }
     }
 
     // MARK: Text and layout
@@ -349,10 +365,10 @@ final class PagedTextCanvas: NSView {
         inked.append(range)
     }
 
-    /// Lays the text out in pages for the current size; keeps `keeping` (a character) in view.
-    private func relayout(keeping: Int?) {
+    /// Lays the text out in pages for the current size, with your place still in view.
+    private func relayout() {
         guard let content else { return }
-        geometry = PageGeometry(viewport: bounds.size, textSize: content.look.size, measure: content.look.measure)
+        geometry = content.geometry(in: bounds.size)
         while !layoutManager.textContainers.isEmpty { layoutManager.removeTextContainer(at: layoutManager.textContainers.count - 1) }
         containers = []
         if bounds.width > 40, bounds.height > 40, storage.length > 0 {
@@ -366,7 +382,7 @@ final class PagedTextCanvas: NSView {
                 if NSMaxRange(range) >= layoutManager.numberOfGlyphs || range.length == 0 && containers.count > 1 { break }
             }
         }
-        turner.relayout(pageCount: containers.count, columns: geometry.columns, keeping: keeping.flatMap(page(ofCharacter:)) ?? turner.first)
+        turner.relayout(pageCount: containers.count, columns: geometry.columns, keeping: place.flatMap(page(ofCharacter:)) ?? turner.first)
         if !opened, !containers.isEmpty {
             opened = true
             openAtStart()
@@ -378,17 +394,17 @@ final class PagedTextCanvas: NSView {
     /// Where a chapter opens: at the voice while it is followed, else the paragraph you were at
     /// (or the previous chapter's last page, when you turned back into it).
     private func openAtStart() {
-        if pendingStart.atEnd {
-            turner.show(lastSpread: true)
-        } else if following, let page = cursorPage() {
+        let start = following ? spokenCharacter() ?? startCharacter() : startCharacter()
+        if !pendingStart.atEnd, let start, let page = page(ofCharacter: start) {
             turner.show(page: page)
-        } else if let pid = pendingStart.paragraph, let map, let i = content?.segments.firstIndex(where: { $0.paragraphId == pid }),
-                  let range = map.paragraphRange(segment: i), let page = page(ofCharacter: range.location) {
-            turner.show(page: page)
+            place = start
         } else {
-            turner.show(page: 0)
+            turner.show(lastSpread: pendingStart.atEnd)
+            place = firstShownCharacter()
         }
     }
+
+    private func startCharacter() -> Int? { pendingStart.paragraph.flatMap { map?.character(at: $0) } }
 
     private func page(ofCharacter location: Int) -> Int? {
         guard !containers.isEmpty, storage.length > 0 else { return nil }
@@ -410,14 +426,17 @@ final class PagedTextCanvas: NSView {
         return map.paragraphRange(segment: cursor.segment)
     }
 
-    private func cursorPage() -> Int? {
-        sentenceRange(cursor).flatMap { page(ofCharacter: $0.location) }
+    private func spokenCharacter() -> Int? {
+        guard let cursor, let map else { return nil }
+        return PageFollow.character(of: cursor, in: map)
     }
 
-    private func followCursor() {
-        guard let page = PageFollow.page(toShow: cursorPage(), turner: turner, following: following) else { return }
+    private func followCursor(slides: Bool) {
+        guard let spoken = spokenCharacter(),
+              let page = PageFollow.page(toShow: page(ofCharacter: spoken), turner: turner, following: following) else { return }
+        if slides { slide(forward: page > turner.first) }
         turner.show(page: page)
-        report()
+        turned(to: spoken)
     }
 
     // MARK: Turning
@@ -425,9 +444,9 @@ final class PagedTextCanvas: NSView {
     private func turn(_ step: Int) {
         switch turner.turn(step) {
         case .turned:
+            if slides { slide(forward: step > 0) }
             events?.turned()
-            needsDisplay = true
-            report()
+            turned(to: firstShownCharacter())
         case .pastEnd:
             events?.edge(1)
         case .beforeStart:
@@ -435,13 +454,36 @@ final class PagedTextCanvas: NSView {
         }
     }
 
+    /// Other pages show. The sentence pointed at was on the ones before, though it may go on here.
+    private func turned(to place: Int?) {
+        self.place = place
+        if hover != nil {
+            hover = nil
+            showVoice()
+        }
+        needsDisplay = true
+        report()
+    }
+
+    /// The next picture of the pages comes in from the side and pushes the one there now out. Another turn meanwhile starts
+    /// a push of its own, from the page that was coming.
+    private func slide(forward: Bool) {
+        let push = CATransition()
+        push.type = .push
+        push.subtype = forward ? .fromRight : .fromLeft
+        push.duration = 0.28
+        push.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer?.add(push, forKey: kCATransition)
+    }
+
     private func report() {
         let info = PagesInfo(pages: turner.pages, count: turner.pageCount, isLast: turner.isLastSpread)
-        let top = firstShownCharacter().flatMap { map?.segment(at: $0) }.flatMap { i in content?.segments.indices.contains(i) == true ? content?.segments[i].paragraphId : nil }
+        // Where they opened, as it was given: Scroll goes back to the very line.
+        let spot = place.flatMap { $0 == startCharacter() ? pendingStart.paragraph : map?.spot(at: $0) }
         DispatchQueue.main.async { [weak self] in
             guard let events = self?.events else { return }
             events.pages(info)
-            if let top { events.top(top) }
+            if let spot { events.top(spot) }
         }
     }
 

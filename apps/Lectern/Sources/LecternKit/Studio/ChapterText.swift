@@ -90,7 +90,6 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
             }
             footer
         }
-        .scrollTargetLayout()
         .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self) { -$0.frame(in: .scrollView).minY } action: { top in
             layout.top = top
@@ -136,6 +135,8 @@ final class ChapterTextLayout {
     var heights: [Int: CGFloat] = [:]
     /// The window's top edge, in the chapter's space.
     var top: CGFloat = 0
+    /// The window's height.
+    var viewport: CGFloat = 0
 
     func disappeared(_ segment: Int) { gone[segment] = frames.removeValue(forKey: segment) }
 
@@ -155,25 +156,82 @@ final class ChapterTextLayout {
     /// top isn't where you were reading, and isn't remembered.
     var settled: ReaderLook.LayoutKey?
 
+    /// Where the page went to when it opened or its look changed: while it stays there, you are where you were.
+    var rest: CGFloat?
+    /// Told the line on top once the page moved from `rest`, and the paragraph you are reading there.
+    var moved: ((Line, _ reading: Int) -> Void)?
+
     /// Remembers the line at the top of the window. `look`: the one the text is laid out in.
     func findLine(in look: ReaderLook) {
         guard settled == look.layoutKey,
               let (segment, frame) = frames.filter({ $0.value.maxY > top && $0.value.height > 0 }).min(by: { $0.key < $1.key }) else { return }
-        line = Line(segment: segment, fraction: (top - frame.minY) / frame.height)
+        let line = Line(segment: segment, fraction: (top - frame.minY) / frame.height)
+        self.line = line
+        if let rest, abs(top - rest) < 1 { return }
+        rest = nil
+        moved?(line, paragraphRead ?? segment)
     }
 
-    /// Whether the window's top is at a line.
-    func isOnTop(_ line: Line) -> Bool { y(of: line).map { abs($0 - top) < 1 } ?? false }
+    /// The first paragraph that shows more than a last bit: a tenth of itself, or of the window when it is taller than that.
+    private var paragraphRead: Int? {
+        frames.filter { _, frame in
+            min(frame.maxY, top + viewport) - max(frame.minY, top) >= min(frame.height, viewport) / 10
+        }.keys.min()
+    }
+
+    /// The first word on a line; nil: its paragraph's words aren't timed, or not drawn yet. `map`: its paragraph's.
+    func firstWord(on line: Line, map: TextHitMap?) -> Int? {
+        guard let map, let frame = frames[line.segment] else { return nil }
+        let below = map.boxes.filter { $0.word != nil && $0.rect.midY > frame.height * line.fraction }
+        guard let first = below.map(\.line).min() else { return nil }
+        return below.filter { $0.line == first }.compactMap(\.word).min()
+    }
+
+    /// Whether the window's top is at a line, or as near as it gets: `end` is how far down it goes.
+    func isOnTop(_ line: Line, end: CGFloat) -> Bool { y(of: line).map { abs(min($0, end) - top) < 1 } ?? false }
 
     /// What `scrollTo` needs to take the window's top to a line; nil: its paragraph isn't built.
     ///
     /// The anchor is a point of a paragraph and the same point of the window. That says nothing about a paragraph as tall as
-    /// the window, so the one that differs most from it takes the window there.
+    /// the window, so one that differs from it takes the window there; the nearest, for a far one is taken away on the
+    /// way, and then its height is a guess.
     func move(to line: Line, viewport: CGFloat) -> (segment: Int, anchor: UnitPoint)? {
         guard line.fraction > 0, let y = y(of: line) else { return nil }
-        let built = frames.compactMap { i, frame in heights[i].map { (segment: i, start: frame.maxY - $0, room: $0 - viewport) } }
-        guard let by = built.max(by: { abs($0.room) < abs($1.room) }), by.room != 0 else { return nil }
+        return move(toTop: y, viewport: viewport)
+    }
+
+    /// The same for any place `y` in the chapter's space; nil: nothing is built to go by.
+    func move(toTop y: CGFloat, viewport: CGFloat) -> (segment: Int, anchor: UnitPoint)? {
+        let built = frames.compactMap { i, frame in
+            heights[i].map { (segment: i, start: frame.maxY - $0, room: $0 - viewport, away: max(frame.maxY - $0 - y, y - frame.maxY, 0)) }
+        }
+        let nearest = built.filter { abs($0.room) > viewport / 4 }.min { $0.away < $1.away }
+        guard let by = nearest ?? built.max(by: { abs($0.room) < abs($1.room) }), by.room != 0 else { return nil }
         return (by.segment, UnitPoint(x: 0, y: (y - by.start) / by.room))
+    }
+
+    /// Whether `scrollTo` has taken the window there. Not by where that was when it was asked: the paragraphs above may have
+    /// been measured since. When the paragraph isn't built any more, the window did leave.
+    func isDone(_ move: (segment: Int, anchor: UnitPoint), viewport: CGFloat) -> Bool {
+        guard let frame = frames[move.segment], let height = heights[move.segment] else { return true }
+        return abs(frame.maxY - height + move.anchor.y * (height - viewport) - top) < 1
+    }
+
+    /// Where what is read is, in the chapter's space: the line of the word, else its whole sentence or paragraph, for the
+    /// voice can be anywhere in it. nil: it isn't built. `map`: its paragraph's.
+    func spoken(_ cursor: PlaybackCursor, map: TextHitMap?) -> CGRect? {
+        guard let frame = frames[cursor.segment] else { return nil }
+        guard let map, !map.boxes.isEmpty else { return frame }
+        let pieces: [TextHitMap.Box]
+        if let word = cursor.highlight.word, let line = map.boxes.first(where: { $0.word == word })?.line {
+            pieces = map.boxes.filter { $0.line == line }
+        } else if let sentence = cursor.highlight.sentence {
+            pieces = map.boxes.filter { $0.sentence == sentence }
+        } else {
+            pieces = []
+        }
+        guard let first = pieces.first else { return frame }
+        return pieces.dropFirst().reduce(first.rect) { $0.union($1.rect) }.offsetBy(dx: frame.minX, dy: frame.minY)
     }
 
     /// Where a line is, in the chapter's space. One in the space over its paragraph: where that space starts.

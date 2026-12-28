@@ -123,27 +123,30 @@ enum TextFollow {
         var duration: Double
     }
 
-    /// A point a fraction down a tall paragraph lands the same fraction down the window; a
-    /// paragraph that fits is centered when it starts playing.
+    /// A point a fraction down a tall paragraph lands the same fraction down the window, but not at its very edges (the
+    /// fraction is right to the line only); a paragraph that fits is centered when it starts playing.
     static func move(for cursor: PlaybackCursor, in segment: TakeSegment, height: CGFloat, viewport: CGFloat,
                      newParagraph: Bool) -> Move? {
-        let tall = viewport > 0 && height > viewport * 0.8
-        guard tall else { return newParagraph ? Move(anchor: .center, duration: 0.3) : nil }
+        guard isTall(height, viewport: viewport) else { return newParagraph ? Move(anchor: .center, duration: 0.3) : nil }
         let offset: Int
         switch cursor.highlight {
         case .word(let w, _) where segment.words.indices.contains(w): offset = segment.words[w].start
         case .sentence(let s) where segment.sentences.indices.contains(s): offset = segment.sentences[s].start
         default: offset = 0
         }
-        let fraction = min(0.9, max(0.08, Double(offset) / Double(max(1, segment.text.unicodeScalars.count))))
-        return Move(anchor: UnitPoint(x: 0, y: fraction), duration: 0.35)
+        let fraction = Double(offset) / Double(max(1, segment.text.unicodeScalars.count)), inWindow = min(0.9, max(0.12, fraction))
+        // The anchor is one point of both, so for two that differ: the one the window's top gets to the right place with.
+        let anchor = height > viewport ? (fraction * height - inWindow * viewport) / (height - viewport) : inWindow
+        return Move(anchor: UnitPoint(x: 0, y: anchor), duration: 0.35)
     }
+
+    static func isTall(_ height: CGFloat, viewport: CGFloat) -> Bool { viewport > 0 && height > viewport * 0.8 }
 
     @MainActor
     static func scroll(to cursor: PlaybackCursor, in segment: TakeSegment, height: CGFloat, viewport: CGFloat,
-                       newParagraph: Bool, proxy: ScrollViewProxy) {
+                       newParagraph: Bool, animated: Bool = true, proxy: ScrollViewProxy) {
         guard let move = move(for: cursor, in: segment, height: height, viewport: viewport, newParagraph: newParagraph) else { return }
-        withAnimation(.easeInOut(duration: move.duration)) { proxy.scrollTo(cursor.segment, anchor: move.anchor) }
+        withAnimation(animated ? .easeInOut(duration: move.duration) : nil) { proxy.scrollTo(cursor.segment, anchor: move.anchor) }
     }
 }
 

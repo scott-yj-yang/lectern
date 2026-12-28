@@ -155,7 +155,7 @@ struct HighlightStyleTests {
         let stored = #"{"sectionID":"s05","view":"Text","theme":"Sepia","textSize":18,"layout":"Pages","chineseFont":"automatic","#
             + #""spacing":"normal","width":"normal"}"#
         let place = try JSONDecoder().decode(ReaderPlace.self, from: Data(stored.utf8))
-        #expect(place == ReaderPlace(sectionID: "s05", theme: .sepia, textSize: 18, layout: .pages))
+        #expect(place == ReaderPlace(sectionID: "s05", theme: .sepia, textSize: 18, advance: .pagesAtOnce))
         #expect(place.highlight == .marker && place.tint == .yellow)
         // The colours it had: amber on Sepia.
         let palette = ReaderLook(place, appScheme: .light).palette
@@ -268,11 +268,12 @@ struct HighlightStyleTests {
 
     private static func canvas(_ look: ReaderLook, _ segments: [TakeSegment], cursor: PlaybackCursor?, playing: Bool = true,
                                on canvas: PagedTextCanvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 400, height: 340)),
-                               titleIndex: Int? = nil, title: String = "", label: String = "", pages: @escaping (PagesInfo) -> Void = { _ in }) -> PagedTextCanvas {
+                               titleIndex: Int? = nil, title: String = "", label: String = "", slides: Bool = false,
+                               pages: @escaping (PagesInfo) -> Void = { _ in }) -> PagedTextCanvas {
         canvas.update(PagedTextRepresentable(
             content: PagedContent(documentID: "d", segments: segments, titleIndex: titleIndex, label: label, title: title, look: look, playable: true),
             cursor: cursor, playing: playing, following: true, startParagraph: nil, startAtEnd: false,
-            events: PagedEvents(tap: { _, _ in }, turned: {}, edge: { _ in }, top: { _ in }, pages: pages)))
+            events: PagedEvents(tap: { _, _ in }, turned: {}, edge: { _ in }, top: { _ in }, pages: pages), slides: slides))
         return canvas
     }
 
@@ -363,6 +364,90 @@ struct HighlightStyleTests {
         let marker = Self.over((1, 1, 1), look.palette.word)
         #expect(!picture.rows.joined().contains { abs($0.b - marker.b) < 0.05 && $0.r > 0.9 })
         #expect(try picture != Self.picture(Self.canvas(look, Self.segments, cursor: nil, titleIndex: 0, title: "Fruit")))
+    }
+
+    // MARK: Over a page break
+
+    /// Three sentences in one paragraph, a second a word: a short one, one that goes on over the first page's end, another.
+    private static let long: [TakeSegment] = {
+        let text = "Plum apple fig. Banana " + Array(repeating: "lemon cherry orange mango", count: 16).joined(separator: " ")
+            + ". Quince " + Array(repeating: "melon", count: 12).joined(separator: " ") + "."
+        var (words, sentences) = PreviewData.timings(text, from: 0, to: 1)
+        for i in words.indices { (words[i].t0, words[i].t1) = (Double(i), Double(i + 1)) }
+        return [TakeSegment(paragraphId: "p", startS: 0, endS: Double(words.count), text: text, cues: [], words: words, sentences: sentences)]
+    }()
+
+    private static func reads(_ word: Int) -> PlaybackCursor { PlaybackCursor(segment: 0, highlight: .word(word, sentence: 1)) }
+
+    /// The first word of the second page.
+    private static func firstOverThePage(_ look: ReaderLook) throws -> Int {
+        let shown = try #require(canvas(look, long, cursor: reads(3)).accessibilityValue() as? String)
+        let count = shown.split(whereSeparator: \.isWhitespace).count
+        #expect(count > 10 && count < 60, "the sentence goes on over the page")
+        return count
+    }
+
+    /// The page turns in the middle of the sentence, and what is drawn on the next one is what a page opened there has: the
+    /// rest of the sentence, and in a spotlight only that. The words after it don't slide the page again.
+    @Test(arguments: HighlightStyle.allCases) func theHighlightGoesOnOverThePage(_ style: HighlightStyle) throws {
+        let look = ReaderLook(theme: .white, highlight: style, tint: .blue), next = try Self.firstOverThePage(look)
+        let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 400, height: 340))
+        canvas.wantsLayer = true
+        func push() -> CAAnimation? { canvas.layer?.animation(forKey: kCATransition) }
+        _ = Self.canvas(look, Self.long, cursor: Self.reads(next - 1), on: canvas, slides: true)
+        let before = try Self.picture(canvas)
+        #expect(push() == nil)
+        _ = Self.canvas(look, Self.long, cursor: Self.reads(next), on: canvas, slides: true)
+        #expect(push() != nil)
+        let first = try Self.picture(canvas)
+        #expect(try first != before && first == Self.picture(Self.canvas(look, Self.long, cursor: Self.reads(next))))
+        // While it slides the voice goes on.
+        canvas.layer?.removeAllAnimations()
+        _ = Self.canvas(look, Self.long, cursor: Self.reads(next + 1), on: canvas, slides: true)
+        #expect(push() == nil)
+        let second = try Self.picture(canvas)
+        #expect(try second == Self.picture(Self.canvas(look, Self.long, cursor: Self.reads(next + 1))))
+        #expect((second != first) == [.marker, .box, .underline, .colour, .readSoFar].contains(style))
+
+        guard style == .spotlight else { return }
+        /// Whether text in some points of the page's height has its full ink.
+        func isBright(_ picture: Picture, _ points: Range<Int>) -> Bool {
+            let rows = picture.rows, scale = rows.count / 340
+            return rows[(points.lowerBound * scale)..<(points.upperBound * scale)].joined().contains { $0.g < 0.2 }
+        }
+        #expect(isBright(first, 40..<120) && !isBright(first, 200..<270), "the rest of the sentence, and not the one after it")
+        let last = PlaybackCursor(segment: 0, highlight: .word(Self.long[0].words.count - 1, sentence: 2))
+        let after = try Self.picture(Self.canvas(look, Self.long, cursor: last, on: canvas))
+        #expect(!isBright(after, 40..<120) && isBright(after, 200..<270), "then the other way round")
+    }
+
+    /// The pointer is on the sentence when the page turns in the middle of it: the rest of it, on the next page, isn't what
+    /// it points at.
+    @Test(arguments: [HighlightStyle.underline, .spotlight], ["the voice", "a key"])
+    func aTurnLetsGoOfThePointedSentence(_ style: HighlightStyle, by turner: String) throws {
+        let look = ReaderLook(theme: .white, highlight: style), next = try Self.firstOverThePage(look), pointer = Pointer()
+        // The second has no pointer on it.
+        let windows = [CoverableWindow.make(width: 400, height: 340), CoverableWindow.make(width: 400, height: 340)]
+        let canvases = windows.map { window in
+            let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 400, height: 340))
+            window.contentView = canvas
+            return canvas
+        }
+        canvases[0].pointer = pointer.rest
+        // With a key, paused at the sentence before: a spotlight then dims nothing, and the sentence pointed at is lit.
+        let byKey = turner == "a key"
+        let start = byKey ? PlaybackCursor(segment: 0, highlight: .word(0, sentence: 0)) : Self.reads(next - 1)
+        for canvas in canvases { _ = Self.canvas(look, Self.long, cursor: start, playing: !byKey, on: canvas) }
+        #expect(try Self.picture(canvases[0]) == Self.picture(canvases[1]))
+        pointer.place.x = 1
+        canvases[0].mouseMoved(with: try #require(NSEvent.mouseEvent(
+            with: .mouseMoved, location: NSPoint(x: 100, y: 340 - 140), modifierFlags: [], timestamp: 0, windowNumber: windows[0].windowNumber,
+            context: nil, eventNumber: 0, clickCount: 0, pressure: 0)))
+        #expect(try Self.picture(canvases[0]) != Self.picture(canvases[1]), "pointed at")
+        for canvas in canvases {
+            if byKey { canvas.keyDown(with: try #require(.key(124))) } else { _ = Self.canvas(look, Self.long, cursor: Self.reads(next), on: canvas) }
+        }
+        #expect(try Self.picture(canvases[0]) == Self.picture(canvases[1]))
     }
 
     // MARK: A pointer left where it is
