@@ -1090,6 +1090,64 @@ struct NowPlayingTests {
         #expect(bodyJSON(asked)?["voice"] as? String == "drama3-other")
     }
 
+    /// The next chapter's first piece is read ahead, and is still on its way when another voice is chosen: nothing of the
+    /// next chapter sounds in the old one.
+    @Test func aPieceReadAheadInTheOldVoiceIsNotPlayed() async throws {
+        let server = try await Self.studio([])
+        let next = "/studio/books/b_off1/sections/s02/live", gate = RequestGate()
+        for sid in ["s01", "s02"] {
+            await server.on("GET /studio/books/b_off1/sections/\(sid)/reading",
+                            json: #"{"section_id": "\#(sid)", "rendered": false, "segments": []}"#)
+            await server.on("POST /studio/books/b_off1/sections/\(sid)/live", json: Self.soundingPiece)
+        }
+        let state = Self.state(gatedClient(server, holding: next, gate: gate))
+        defer { state.stopPlayback() }
+        state.books = Self.books(rendered: [])
+        for sid in ["s01", "s02"] { state.sectionTexts["b_off1/\(sid)"] = Self.text(sid) }
+        await state.playReader(try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01")), segment: 0, target: nil)
+        let session = try #require(state.live)
+        let ahead = Task { await state.readNextChapterAhead(after: session) }
+        try #require(await eventually { await gate.held == 1 })
+        await state.setLiveVoice("drama3-other", bookID: "b_off1")
+        await gate.open()
+        await ahead.value
+        await state.playNeighbor(1)
+        try #require(await eventually { state.player.item == Self.live("s02") && !state.player.isStarved })
+        #expect(state.live?.requestedVoice == "drama3-other")
+        // Its first piece was asked for again, in the voice chosen.
+        let first = await server.requests.filter { $0.url?.path == next }.compactMap(bodyJSON).filter { $0["paragraph_id"] as? String == "s02.title" }
+        #expect(first.map { $0["voice"] as? String } == [nil, "drama3-other"])
+    }
+
+    /// The chapter that ended was still being asked for its page's text: that request's end isn't the end of the next one's.
+    @Test func goingOnIsARequestOfItsOwn() async throws {
+        let server = try await Self.studio(["s01", "s02"])
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", status: 409, json: #"{"error":{"message":"Gone."}}"#)
+        await server.on("GET /studio/books/b_off1/sections/s01",
+                        json: #"{"id":"s01","title":"t","paragraphs":[{"id":"s01.p001","kind":"text","text":"One."}]}"#)
+        let text = RequestGate(), next = RequestGate()
+        let state = Self.state(APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
+                                         transport: { request in
+                                             switch request.url?.path {
+                                             case "/studio/books/b_off1/sections/s01": await text.hold()
+                                             case "/studio/books/b_off1/sections/s02/reading": await next.hold()
+                                             default: break
+                                             }
+                                             return try await server.handle(request)
+                                         }))
+        defer { state.stopPlayback() }
+        let first = Task { await state.playOffered("s01", bookID: "b_off1") }
+        try #require(await eventually { await text.held == 1 && state.player.item == Self.chapter("s01") })
+        let goingOn = Task { await state.continueReading(after: Self.chapter("s01")) }
+        try #require(await eventually { await next.held == 1 })
+        await text.open()
+        await first.value
+        #expect(state.nowPlaying?.kind == .chapter(sectionID: "s02") && state.nowPlaying?.isLoading == true)
+        await next.open()
+        await goingOn.value
+        #expect(state.player.item == Self.chapter("s02") && state.nowPlaying?.isLoading == false)
+    }
+
     /// The Studio goes while a chapter that isn't rendered is on its way: Drama 3 is there, so the finished one stays.
     @Test func theStudioGoneBetweenTwoChaptersLeavesTheFinishedOne() async throws {
         let server = try await Self.studio(["s01"])

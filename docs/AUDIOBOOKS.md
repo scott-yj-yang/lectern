@@ -192,7 +192,8 @@ highlighted and the page follows it. It reads with the book's voice (its last re
 the default voice; the player's voice menu picks another), a few sentences at a time, asking for the
 next ones while one plays, so it goes on without gaps; the player's two buttons beside play step by
 sentence. If the chapter's render finishes while you listen, live reading goes on to the chapter's end
-as before. Live reading is Zotero-like work: it goes before renders, which pause while you listen
+as before, and the highlight stays on the sentence being read.
+Live reading is Zotero-like work: it goes before renders, which pause while you listen
 (*Rendering pauses while you listen.*) and pick up 60 s after you stop. If Drama 3 isn't loaded (or
 a render's LLM is), the first sentence takes a moment more (*Loading the voice…*). What was read is
 kept in the audio cache (`~/Library/Caches/lectern/audio/`, shared with OpenReader), so reading it
@@ -255,7 +256,8 @@ read live). They don't start anything while the player is empty.
 
 **Offline** (another Mac without its Studio, or *Work Offline*) only downloaded chapters play.
 Previous, next and going on pass over the others, and on the Read page of a chapter that isn't
-downloaded the play button is off and the player says so. *Work Offline* stops live reading and
+downloaded the play button is off and the player says so, as do the contents, a *Next* button that
+leads to one, and a click in its text. *Work Offline* stops live reading and
 audio streamed from the Studio; a downloaded file plays on. When the Studio just stops answering, a
 stream plays until it fails by itself.
 

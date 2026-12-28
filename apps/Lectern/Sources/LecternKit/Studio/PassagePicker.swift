@@ -229,6 +229,7 @@ struct PassagePicker: View {
     private func row(_ section: BookSection) -> ReaderChapterRow {
         var row = ReaderChapterRow(section)
         row.isRendered = false
+        row.help = row.title   // a click here selects
         row.detail = "\(Format.count(section.words)) words"
         return row
     }

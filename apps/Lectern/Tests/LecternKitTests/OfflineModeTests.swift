@@ -118,7 +118,8 @@ import Testing
         #expect(s.player.source == .file(store.chapterAudio(bookID: "b_off1", sectionID: "s01")!))
     }
 
-    @Test func offlineLiveReadingNeedsTheStudioAtOnce() async throws {
+    /// With nothing playing, a click in the text of a chapter that isn't downloaded says so; no player opens over it.
+    @Test func offlineAClickInAChapterNotDownloadedOpensNothing() async throws {
         let server = StubServer()
         let (s, store) = try offlineAppState(server); s.setWorkOffline(true)
         try store.write(Data(#"{"id":"s02","title":"s02","paragraphs":[{"id":"s02.p001","kind":"text","text":"One. Two."}]}"#.utf8),
@@ -127,8 +128,26 @@ import Testing
         let doc = try #require(s.readerDocument(bookID: "b_off1", sectionID: "s02"))
         #expect(doc.isLive)
         await s.playReader(doc, segment: 0, target: nil)
-        #expect(s.live?.failure == "Needs the Studio")
+        #expect(s.alert == "This chapter isn't downloaded.")
+        #expect(s.live == nil && s.player.item == nil && s.nowPlaying == nil)
         #expect(await server.requests.filter { $0.url?.path.hasSuffix("/live") == true }.isEmpty)
+    }
+
+    /// The Studio goes while it reads a chapter live: the chapter stays in the player, which says what a click there needs.
+    @Test func aChapterReadLiveWhenTheStudioGoesNeedsIt() async throws {
+        let server = StubServer()
+        try await server.on("POST /studio/books/b_off1/sections/s02/live", fixture: "live_piece")
+        let (s, _) = try offlineAppState(server)
+        defer { s.stopPlayback() }
+        s.books = [offlineBook(rendered: ["s01": "j_1"])]
+        s.sectionTexts["b_off1/s02"] = SectionText(id: "s02", title: "Two", paragraphs: [
+            SectionParagraph(id: "s02.p001", kind: .text, text: "One. Two.")])
+        let doc = try #require(s.readerDocument(bookID: "b_off1", sectionID: "s02"))
+        await s.playReader(doc, segment: 0, target: nil)
+        s.connection = .unreachable("lost")
+        await s.playReader(doc, segment: 1, target: nil)
+        #expect(s.live?.failure == "Needs the Studio" && s.alert == nil)
+        #expect(s.player.item == .live(bookID: "b_off1", sectionID: "s02"))
     }
 
     /// A downloaded chapter plays on when you ask for one that isn't downloaded: from the page's own button, or by a

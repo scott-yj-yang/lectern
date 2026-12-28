@@ -29,15 +29,11 @@ struct ReaderTextView: View {
     /// The page has been at its place: from then on, that is what shows on top.
     @State private var opened = false
 
-    private var text: TimedText { TimedText(id: document.id, segments: document.segments, audio: document.item) }
-
     var body: some View {
-        let player = state.player
-        let text = self.text
         let selection = state.readerSelection(for: document)
         ScrollViewReader { proxy in
             ScrollView {
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !(text.isLoaded(in: player) && player.isPlaying))) { _ in
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !state.isReadAloud(document))) { _ in
                     let cursor = state.readerCursor(for: document)
                     ChapterTextColumn(sourceID: document.id, section: section, segments: document.segments,
                                       titleIndex: document.titleIndex, look: look, cursor: cursor,
@@ -225,7 +221,7 @@ struct ReaderNextChapter: View {
                                 .font(look.fonts.heading)
                                 .foregroundStyle(look.ink)
                                 .lineLimit(2)
-                            Text(Self.detail(next, continues: state.readerContinues))
+                            Text(Self.detail(next, continues: state.readerContinues, stored: state.playableOffline(in: book)))
                                 .font(.system(size: 11))
                                 .foregroundStyle(look.secondaryInk)
                         }
@@ -249,15 +245,18 @@ struct ReaderNextChapter: View {
         }
     }
 
-    /// "Rendered · 41:15", "Read live by Drama 3", "Not in the audiobook"; and whether the voice goes on.
-    static func detail(_ next: BookSection, continues: Bool) -> String {
+    /// "Rendered · 41:15", "Not rendered · read live", "Isn't downloaded"; and whether the voice goes on. `stored`: as
+    /// `ChapterPlayback`'s.
+    static func detail(_ next: BookSection, continues: Bool, stored: Set<String>?) -> String {
         let what: String
-        if let rendered = next.rendered {
-            what = rendered.durationS > 0 ? "Rendered · \(Format.clock(rendered.durationS))" : "Rendered"
-        } else if !next.include {
-            what = "Left out of the audiobook · read live"
-        } else {
-            what = "Not rendered · read live"
+        switch ChapterPlayback(next, stored: stored) {
+        case .rendered:
+            let length = next.rendered?.durationS ?? 0
+            what = length > 0 ? "Rendered · \(Format.clock(length))" : "Rendered"
+        case .live:
+            what = next.include ? "Not rendered · read live" : "Left out of the audiobook · read live"
+        case .notDownloaded:
+            return "Isn't downloaded"   // the voice passes over it
         }
         return continues && next.include && next.words > 0 ? what + " · plays next" : what
     }

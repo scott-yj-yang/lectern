@@ -18,7 +18,7 @@ package struct ReaderView: View {
         let document = section.flatMap { state.readerDocument(bookID: book.id, sectionID: $0.id) }
         HStack(spacing: 0) {
             if state.readerShowsContents {
-                ReaderContents(book: book, current: section?.id, look: look) { id in
+                ReaderContents(book: book, stored: state.playableOffline(in: book), current: section?.id, look: look) { id in
                     Task { await state.openReaderSection(id, bookID: book.id) }
                 }
                 .frame(width: 250)
@@ -111,6 +111,8 @@ package struct ReaderView: View {
 /// The book's sections in order; rendered ones carry a ▸ waveform and their length.
 private struct ReaderContents: View {
     var book: Book
+    /// As `ChapterPlayback`'s.
+    var stored: Set<String>?
     var current: String?
     var look: ReaderLook
     var open: (String) -> Void
@@ -129,7 +131,7 @@ private struct ReaderContents: View {
                         .padding(.top, 18)
                         .padding(.bottom, 8)
                         .accessibilityAddTraits(.isHeader)
-                    ForEach(ReaderChapterRow.rows(for: book)) { row in
+                    ForEach(ReaderChapterRow.rows(for: book, stored: stored)) { row in
                         ReaderContentsRow(row: row, isCurrent: row.id == current, look: look) { open(row.id) }
                             .id(row.id)
                     }
@@ -179,7 +181,7 @@ struct ReaderContentsRow: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .help(row.isRendered ? "\(row.title) · rendered: click a sentence to listen" : "\(row.title) · not rendered: click a sentence to hear it read live")
+        .help(row.help)
         .accessibilityLabel("\(row.title)\(row.isRendered ? ", rendered" : "")\(row.detail.map { ", \($0)" } ?? "")")
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }

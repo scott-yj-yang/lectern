@@ -233,7 +233,7 @@ extension AppState {
             finishPlayback(request)
             startedPlaying(item, marksReading: marksReading)
             player.showPreview(item: item, title: title, duration: audio.durationS, at: seconds, playing: autoplay)
-            readerRender = (item, audio)
+            readerRender = (item, audio, document)
             return
         }
         guard let source else {
@@ -259,7 +259,7 @@ extension AppState {
             if try await load(source, item: item, title: title, startAt: seconds, autoplay: autoplay, onChanged: onChanged,
                               confirm: confirm, marksReading: marksReading, request: request) {
                 startedPlaying(item, marksReading: marksReading)
-                readerRender = (item, audio)
+                readerRender = (item, audio, document)
             }
         } catch {
             if request == playbackRequest { report(error) }
@@ -378,6 +378,7 @@ extension AppState {
         guard let next, case .next(_, let movePage) = ReaderAdvance.decide(continues: readerContinues, next: next,
                                                                            pageShowsEnded: readerSection(of: book)?.id == sectionID)
         else { return }
+        supersedePlayback()   // a request of its own: the end of the one that played this chapter isn't its end
         await playFromStart(next, bookID: bookID, movePage: movePage, marksReading: playingMarksReading, request: playbackRequest)
     }
 
