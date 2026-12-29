@@ -45,13 +45,25 @@ def configure_logging(log_dir) -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
+def build_server(app, host: str, port: int):
+    """uvicorn with this service's options. What is still open when it stops has 30 s to end: audio on its way to Zotero
+    does, but the event streams of the apps would only use them up, so they are told."""
+    import uvicorn
+
+    class Server(uvicorn.Server):
+        async def shutdown(self, sockets=None) -> None:
+            app.state.studio.stopping = True
+            await super().shutdown(sockets)
+
+    return Server(uvicorn.Config(app, host=host, port=port, log_config=None, access_log=False,
+                                 timeout_graceful_shutdown=30, workers=1))
+
+
 def main() -> None:
     from .migrate import blocked_by_old_data
 
     if reason := blocked_by_old_data():   # never start beside unmigrated data (a second folder, a new token)
         sys.exit(reason)
-    import uvicorn
-
     from .app import create_app
     from .config import LOG_DIR, load_settings
 
@@ -60,8 +72,10 @@ def main() -> None:
     host, port = settings.server["host"], int(settings.server["port"])
     if reason := bind_refusal(host, settings):
         sys.exit(reason)
-    uvicorn.run(create_app(settings), host=host, port=port, log_config=None, access_log=False,
-                timeout_graceful_shutdown=30, workers=1)
+    try:
+        build_server(create_app(settings), host, port).run()
+    except KeyboardInterrupt:   # Ctrl-C, run by hand: it has stopped properly
+        pass
 
 
 if __name__ == "__main__":

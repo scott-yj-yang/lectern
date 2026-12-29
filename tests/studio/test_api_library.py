@@ -179,6 +179,7 @@ def test_a_failed_scan_answers_plainly_and_logs_no_path(lib_api, monkeypatch, ca
     monkeypatch.setattr(c.app.state.studio.discovery, "scan_now", boom)
     r = c.post("/studio/discovery/scan")
     assert r.status_code == 500 and "Secret" not in r.text and r.json()["error"]["code"] == "scan_failed"
+    assert "Settings" not in r.json()["error"]["message"]   # the app says it in that very row
     assert "Secret Title" not in caplog.text
 
 

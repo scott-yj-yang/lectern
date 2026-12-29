@@ -128,4 +128,13 @@ public struct IdleChoice: Sendable, Hashable, Identifiable {
         IdleChoice(seconds: 1800, label: "30 min"), IdleChoice(seconds: 3600, label: "1 h"),
         IdleChoice(seconds: 7200, label: "2 h"), IdleChoice(seconds: 0, label: "Never"),
     ]
+
+    /// All of them, and in its place among them a time that was set in another way.
+    public static func choices(current seconds: Int) -> [IdleChoice] {
+        guard !all.contains(where: { $0.seconds == seconds }) else { return all }
+        var choices = all
+        let place = choices.firstIndex { $0.seconds == 0 || $0.seconds > seconds } ?? choices.endIndex
+        choices.insert(IdleChoice(seconds: seconds, label: Format.duration(Double(seconds))), at: place)
+        return choices
+    }
 }

@@ -35,6 +35,7 @@ STUDIO_DEFAULTS: dict[str, Any] = {
     "asr_check": True,
     "asr_wer_threshold": 0.12,
     "default_voice": "drama3-narrator",
+    "default_voice_chinese": "",    # for books whose text is Chinese; "": default_voice
     "llm_base_url": "http://127.0.0.1:1234",
     "llm_model": "qwen3.8-27b-mlx",
     "llm_identifier": "atts-enricher",
@@ -55,6 +56,7 @@ STUDIO_DEFAULTS: dict[str, Any] = {
     "discover_interval_s": 300,     # how often discovery looks at that folder again
     "discover_quick_check_s": 5,    # between those looks, how often the books listed as in iCloud are re-checked
     "voice_candidates_dir": "voices/candidates",   # `lectern voices`: candidate takes (git-ignored, 0700)
+    "designed_voices_dir": "voices/designed",      # the takes kept as voices (git-ignored, 0700)
     "package_workers": 6,           # chapters packaged at once (repackaging); clamped to 1-16
 }
 
@@ -157,6 +159,7 @@ class Settings:
     voices: dict[str, VoiceSpec] = field(default_factory=dict)
     studio: dict[str, Any] = field(default_factory=lambda: dict(STUDIO_DEFAULTS))
     config_dir: Path = CONFIG_DIR
+    voice_overrides: dict[str, dict] = field(default_factory=dict)   # local.toml's [voices.<id>]
 
     @property
     def token_file(self) -> Path:
@@ -174,6 +177,33 @@ class Settings:
         return self.models[voice.model]
 
 
+def voice_spec(vid: str, raw: dict, models: dict[str, ModelSpec], override: dict | None = None,
+               defaults: dict | None = None) -> VoiceSpec:
+    """A voice from its `[voices.<id>]` block. `defaults`: the texts an `instruct = "@name"` stands for."""
+    raw = _deep_merge(dict(raw), override or {})
+    if isinstance(raw.get("instruct"), str) and raw["instruct"].startswith("@"):
+        raw["instruct"] = (defaults or {})[raw["instruct"][1:]]
+    if "ref_audio" in raw:
+        raw["ref_audio"] = expand_path(raw["ref_audio"])
+    if "ref_text_file" in raw:
+        raw["ref_text"] = expand_path(raw.pop("ref_text_file")).read_text().strip()
+    if raw["model"] not in models:
+        raise ValueError(f"voice {vid!r} names unknown model {raw['model']!r}")
+    return VoiceSpec(id=vid, **raw)
+
+
+def load_voices(config_dir: Path, models: dict[str, ModelSpec], overrides: dict[str, dict]) -> dict[str, VoiceSpec]:
+    """voices.toml, then voices.local.toml (git-ignored): the voices made on this Mac (`lectern voices add`, or the
+    Studio's Voices page). `overrides`: the fields local.toml changes."""
+    vraw = _load_toml(config_dir / "voices.toml")
+    local_voices = config_dir / "voices.local.toml"
+    added = _load_toml(local_voices).get("voices", {}) if local_voices.exists() else {}
+    if both := sorted(set(added) & set(vraw["voices"])):
+        raise ValueError(f"voices in both voices.toml and voices.local.toml: {', '.join(both)}")
+    return {vid: voice_spec(vid, raw, models, overrides.get(vid), vraw.get("defaults"))
+            for vid, raw in {**vraw["voices"], **added}.items()}
+
+
 def load_settings(config_dir: Path | None = None) -> Settings:
     cdir = config_dir or CONFIG_DIR
     main = _load_toml(cdir / "lectern.toml")
@@ -189,27 +219,7 @@ def load_settings(config_dir: Path | None = None) -> Settings:
             raw["path"] = expand_path(raw["path"])
         models[key] = ModelSpec(key=key, **raw)
 
-    vraw = _load_toml(cdir / "voices.toml")
-    defaults = vraw.get("defaults", {})
     overrides = main.get("voices", {})  # local.toml may override voice fields
-    # voices.local.toml (git-ignored): voices made on this Mac (`lectern voices add`), added after voices.toml
-    local_voices = cdir / "voices.local.toml"
-    added = _load_toml(local_voices).get("voices", {}) if local_voices.exists() else {}
-    if both := sorted(set(added) & set(vraw["voices"])):
-        raise ValueError(f"voices in both voices.toml and voices.local.toml: {', '.join(both)}")
-    voices: dict[str, VoiceSpec] = {}
-    for vid, raw in {**vraw["voices"], **added}.items():
-        raw = _deep_merge(dict(raw), overrides.get(vid, {}))
-        if isinstance(raw.get("instruct"), str) and raw["instruct"].startswith("@"):
-            raw["instruct"] = defaults[raw["instruct"][1:]]
-        if "ref_audio" in raw:
-            raw["ref_audio"] = expand_path(raw["ref_audio"])
-        if "ref_text_file" in raw:
-            raw["ref_text"] = expand_path(raw.pop("ref_text_file")).read_text().strip()
-        if raw["model"] not in models:
-            raise ValueError(f"voice {vid!r} names unknown model {raw['model']!r}")
-        voices[vid] = VoiceSpec(id=vid, **raw)
-
     return Settings(
         server=main["server"],
         auth=main["auth"],
@@ -218,7 +228,8 @@ def load_settings(config_dir: Path | None = None) -> Settings:
         cache=main["cache"],
         normalization=main["normalization"],
         models=models,
-        voices=voices,
+        voices=load_voices(cdir, models, overrides),
         studio={**STUDIO_DEFAULTS, **main.get("studio", {})},
         config_dir=cdir,
+        voice_overrides=overrides,
     )

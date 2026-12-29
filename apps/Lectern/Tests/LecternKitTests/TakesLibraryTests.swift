@@ -64,7 +64,6 @@ struct TakesLibraryTests {
     @Test func rowText() {
         let t = Self.take(7, Self.avalanche, created: 0, expressiveness: 55,
                           direction: "  Calm and unhurried, like a ranger telling a story by the fire.  ")
-        #expect(t.styleLine == "Natural 55")
         #expect(t.directionExcerpt(limit: 30) == "“Calm and unhurried, like a…”")
         #expect(t.directionExcerpt(limit: 200) == "“Calm and unhurried, like a ranger telling a story by the fire.”")
         #expect(Self.take(8, Self.avalanche, created: 0).directionExcerpt() == nil)
@@ -73,7 +72,19 @@ struct TakesLibraryTests {
                                checks: TakeChecks(fidelityOk: true, cues: 1, cuesPer1000: 2, wer: nil, droppedEdits: 0, failedUnits: 0))
         #expect(oneCue.checksLine == "1 cue")
         #expect(Self.take(10, Self.avalanche, created: 0, checks: nil).checksLine == nil)
-        #expect(Self.take(0, Self.avalanche, created: 0, expressiveness: 0).styleLine == "Monotone 0")
+    }
+
+    /// The level in the words Render has for it, and the length before the voice: a long name is cut off, the length isn't.
+    @Test @MainActor func aRowSaysTheLengthBeforeTheVoice() async {
+        let state = PreviewData.appState(tab: .tune)
+        let named = Self.take(7, Self.avalanche, created: 0, expressiveness: 55), plain = Self.take(8, Self.avalanche, created: 1, expressiveness: 0)
+        let failed = Self.take(9, Self.avalanche, created: 2, status: "failed")
+        state.takes[PreviewData.bookID] = [failed, plain, named]
+        state.takesFilter = .all
+        let list = AccessibilityTree(TakesLibraryView(book: PreviewData.book).environment(state), width: 320, height: 600)
+        for line in ["Natural, 55 · 1:10 · Narrator", "Plain read · 1:10 · Narrator", "Failed · Natural, 35"] {
+            #expect(await eventually(within: 5) { list.says(line) }, "\(line)")
+        }
     }
 
     @Test func relativeTimes() {

@@ -123,6 +123,8 @@ package struct PlaybackBar: View {
             state.book(id: now.bookID)?.sections.first { $0.id == sectionID }?.rendered?.durationS ?? 0
         case .take(let id):
             state.take(id: id)?.durationS ?? 0
+        case .sample(let id, _):
+            state.voiceLibrary?.candidates.first { $0.id == id }?.seconds ?? 0
         }
     }
 }
@@ -131,8 +133,8 @@ package struct PlaybackBar: View {
 
 /// The cover, the title and a line under it.
 private struct PlaybackTitle: View {
-    /// The book's, on a cover made for one that has none.
-    var book: String
+    /// The book's, on a cover made for one that has none; nil for a voice.
+    var book: String?
     var cover: NSImage?
     var title: String
     var subtitle: String
@@ -141,7 +143,9 @@ private struct PlaybackTitle: View {
 
     var body: some View {
         HStack(spacing: 11) {
-            if parts.cover { BookCover(title: book, image: cover, width: 40, aspect: 40.0 / 54.0) }
+            if parts.cover {
+                if let book { BookCover(title: book, image: cover, width: 40, aspect: 40.0 / 54.0) } else { VoiceMark(width: 40) }
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 13, weight: .semibold))
@@ -170,7 +174,8 @@ private struct PlayingTitle: View {
         let next = state.nextNamed(now)   // it changes near the end only, not with the position
         let hint = next.map { "Next: \($0.shortTitle)" }
         Button { Task { await state.returnToPlaying() } } label: {
-            PlaybackTitle(book: state.book(id: now.bookID)?.title ?? now.title, cover: now.bookID.flatMap { state.covers[$0] },
+            PlaybackTitle(book: now.isSample ? nil : state.book(id: now.bookID)?.title ?? now.title,
+                          cover: now.bookID.flatMap { state.covers[$0] },
                           title: parts.subtitle ? now.title : hint ?? now.title, subtitle: hint ?? now.subtitle,
                           look: look, parts: parts)
         }

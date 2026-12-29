@@ -5,11 +5,13 @@ import UniformTypeIdentifiers
 /// Home: where the Studio opens. The service at a glance, the book to continue with its next
 /// steps, every book, an import drop zone while there is none, and what happened lately (the running job, recent
 /// takes and renders). Every card is a button (keyboard and VoiceOver).
-struct HomeView: View {
+package struct HomeView: View {
     @Environment(AppState.self) private var state
     var importAction: () -> Void
 
-    var body: some View {
+    package init(importAction: @escaping () -> Void) { self.importAction = importAction }
+
+    package var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 ServiceStrip()
@@ -41,17 +43,11 @@ struct HomeView: View {
                        text: state.isRemote ? "The Lectern service on the Studio keeps your books, takes and renders."
                                             : "The Lectern service on this Mac keeps your books, takes and renders.")
         } else if !state.serviceUp {
-            HomeNotice(icon: state.isRemote ? "network.slash" : "power.circle",
-                       title: state.isRemote ? ConnectionCopy.serviceDownTitle(remote: true) : "The service isn't running",
-                       text: state.isRemote ? ConnectionCopy.serviceDownDetail(remote: true, host: state.client.baseURL.host)
-                                            : "The Studio talks to the Lectern service on this Mac; your books, takes and renders are kept there.") {
-                if state.isRemote {
-                    Button("Retry") { Task { await state.refreshStatus() } }
-                        .buttonStyle(.borderedProminent)
-                } else {
-                    Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(state.actionNote != nil)
+            HomeNotice(icon: state.isRemote ? "network.slash" : "power.circle", title: state.serviceDownTitle,
+                       text: state.serviceDownDetail(here: "The Studio talks to the Lectern service on this Mac; your books, takes and renders are kept there.")) {
+                VStack(spacing: 10) {
+                    ServiceDownButton().buttonStyle(PrimaryActionStyle())
+                    ServiceFailureLine().frame(maxWidth: 420)
                 }
             }
         } else if state.status?.isLegacy == true {
@@ -89,6 +85,15 @@ private struct ServiceStrip: View {
     @Environment(AppState.self) private var state
 
     var body: some View {
+        // Without books the page under it has the same button, and says there why it didn't work.
+        let saysWhy = !state.connection.isReachable && !state.books.isEmpty
+        VStack(alignment: .leading, spacing: 8) {
+            pills(offersLog: saysWhy)
+            if saysWhy { ServiceFailureLine() }
+        }
+    }
+
+    private func pills(offersLog: Bool) -> some View {
         HStack(spacing: 8) {
             if let s = state.status, state.serviceUp {
                 pill(dot: s.models.loaded.isEmpty ? .gray : Tint.green, icon: "waveform",
@@ -101,24 +106,16 @@ private struct ServiceStrip: View {
                      "Zotero has priority · \(s.zotero.active ? "reading now" : zoteroIdle(s.zotero))",
                      help: "Book work pauses while you read in Zotero and resumes after a quiet minute")
                 if let job = state.currentJob, job.status.isActive {
-                    pill(dot: Tint.blue, icon: job.kind == .take ? "text.badge.plus" : (job.kind == .align ? "text.word.spacing" : "books.vertical"),
+                    pill(dot: Tint.blue, icon: job.kind == .take ? "text.badge.plus" : (job.kind == .align ? "text.word.spacing" : (job.kind == .voices ? "person.wave.2" : "books.vertical")),
                          "\(job.kind.shortTitle) \(Format.percent(job.progress))",
                          help: job.current ?? job.displayTitle)
                 }
             } else {
                 pill(dot: Tint.red, icon: "power",
-                     state.connection.isReachable ? "Service starting…" : ConnectionCopy.serviceDownTitle(remote: state.isRemote),
+                     state.connection.isReachable ? "Service starting…" : state.serviceDownTitle,
                      help: state.isRemote ? "The Studio talks to the Lectern service on the Studio over Tailscale"
                                           : "The Studio talks to the Lectern service on this Mac")
-                if !state.connection.isReachable {
-                    if state.isRemote {
-                        Button("Retry") { Task { await state.refreshStatus() } }.controlSize(.small)
-                    } else {
-                        Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                            .controlSize(.small)
-                            .disabled(state.actionNote != nil)
-                    }
-                }
+                if !state.connection.isReachable { ServiceDownButton(offersLog: offersLog).buttonStyle(SecondaryActionStyle()) }
             }
             Spacer(minLength: 0)
         }
@@ -490,7 +487,9 @@ private struct RunningJob: View {
 
     var body: some View {
         Button {
-            if let id = job.bookId { Task { await state.open(bookID: id, tab: job.kind == .take ? .tune : (job.kind == .align ? .read : .render)) } }
+            if job.kind == .voices {
+                state.goVoices()
+            } else if let id = job.bookId { Task { await state.open(bookID: id, tab: job.kind == .take ? .tune : (job.kind == .align ? .read : .render)) } }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -508,7 +507,7 @@ private struct RunningJob: View {
         }
         .buttonStyle(.plain)
         .help("Show it")
-        .accessibilityLabel("\(job.kind == .take ? "Sample take" : "Render of \(job.displayTitle)"), \(Format.percent(job.progress)), \(detail)")
+        .accessibilityLabel("\(job.kind == .take || job.kind == .voices ? job.kind.title : "Render of \(job.displayTitle)"), \(Format.percent(job.progress)), \(detail)")
     }
 
     private var detail: String {
@@ -530,7 +529,7 @@ private struct RecentTakeRow: View {
                     .frame(width: 14)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(take.displayName) · \(take.passage.title)").font(.system(size: 12)).lineLimit(1)
-                    Text("\(take.styleLine) · \(Format.when(take.createdAt, now: state.now))")
+                    Text("\(StyleText.level(take.settings)) · \(Format.when(take.createdAt, now: state.now))")
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -539,7 +538,7 @@ private struct RecentTakeRow: View {
         }
         .buttonStyle(.plain)
         .help("Show it in Tune")
-        .accessibilityLabel("\(take.displayName), \(take.passage.title), \(take.styleLine), \(Format.when(take.createdAt, now: state.now))")
+        .accessibilityLabel("\(take.displayName), \(take.passage.title), \(StyleText.level(take.settings)), \(Format.when(take.createdAt, now: state.now))")
     }
 }
 

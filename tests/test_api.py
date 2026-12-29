@@ -171,6 +171,18 @@ def test_no_cache_header_bypasses_cache(client):
     assert client.post("/v1/audio/speech", json=body).headers["x-atts-cache"] == "miss"
 
 
+def test_english_text_keeps_its_place_in_the_audio_cache(client, settings):
+    """Built from literals, as on 2026-12-28: audio already cached for English text is still found."""
+    from lectern.cache import cache_key
+
+    text = "Rates rose by 12 ± 3 Hz at 37 °C (p < 0.05)."
+    spoken = "Rates rose by 12 plus or minus 3 Hz at 37 degrees Celsius (p less than 0.05)."
+    assert client.post("/v1/audio/speech", json={**OPENREADER_BODY, "input": text}).status_code == 200
+    voice = settings.voices["drama3-narrator"]
+    key = cache_key(1, voice.fingerprint(settings.model_for(voice)), spoken, 1, 1.0, "mp3", "128k", True, 0.97)
+    assert [f.stem for f in settings.cache_dir.glob("*/*.bin")] == [key]
+
+
 def test_design_voice_returns_wav(client):
     r = client.post("/admin/design-voice", json={"text": "A calm reading of a short scientific passage.", "seed": 7})
     assert r.status_code == 200 and r.content[:4] == b"RIFF" and float(r.headers["x-atts-audio-seconds"]) > 0
@@ -186,12 +198,22 @@ def test_design_voice_with_a_description(client):
     r = client.post("/admin/design-voice", json=body)
     assert r.status_code == 200 and r.content[:4] == b"RIFF" and r.headers["x-atts-sample-rate"] == "24000"
     assert FakeEngine.design_calls[-1] == {"model": QWEN, "text": DESIGN_TEXT, "seed": 7,
-                                           "instruct": "A warm, mid-pitched voice in its thirties"}
+                                           "instruct": "A warm, mid-pitched voice in its thirties",
+                                           "language": "english"}
     assert client.post("/admin/design-voice", json={**body, "instruct": None}).status_code == 400
     assert client.post("/admin/design-voice", json={**body, "instruct": "x" * 501}).status_code == 400
     drama = {"text": DESIGN_TEXT, "seed": 7, "instruct": "A calm voice"}            # Drama 3 takes no description
     assert client.post("/admin/design-voice", json=drama).status_code == 400
     assert client.post("/admin/design-voice", json={**body, "model": "nope"}).status_code == 400
+
+
+def test_design_voice_in_mandarin(client):
+    text = "清晨，山谷里起了薄雾。老人推开木门，看见远处湖面闪着微光。"
+    for body in ({"model": QWEN, "instruct": "A calm voice"}, {"model": "drama3-bf16"}):
+        r = client.post("/admin/design-voice", json={**body, "text": text, "seed": 7, "language": "chinese"})
+        assert r.status_code == 200, r.text
+        assert (FakeEngine.design_calls[-1]["model"], FakeEngine.design_calls[-1]["language"]) == (body["model"], "chinese")
+    assert client.post("/admin/design-voice", json={"text": text, "seed": 7, "language": "klingon"}).status_code == 400
 
 
 def test_a_design_take_that_waits_too_long_says_timeout(client, monkeypatch):
@@ -244,14 +266,9 @@ def _runtime(client):
     return client.app.state.runtime
 
 
-def _wait_unloaded(client, key, timeout=5.0):
-    import time
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if key not in _runtime(client).engines:
-            return True
-        time.sleep(0.02)
-    return False
+def _worker_idle(client):
+    """Everything queued on the GPU worker so far (an unload or a load that the test's last step asked for) is done."""
+    _runtime(client).submit("test:marker", lambda: None).future.result(5)
 
 
 def test_idle_unload_after_timeout(client):
@@ -261,7 +278,8 @@ def test_idle_unload_after_timeout(client):
     client.post("/admin/policy", json={"idle_unload_s": 1})
     rt.last_used["drama3-bf16"] -= 5          # pretend the last request was 5 s ago
     rt.idle_sweep()
-    assert _wait_unloaded(client, "drama3-bf16")
+    _worker_idle(client)
+    assert "drama3-bf16" not in rt.engines
     assert "idle" in client.get("/admin/status").json()["last_unload"]["reason"]
 
 
@@ -271,7 +289,7 @@ def test_never_unload_when_idle_is_zero(client):
     rt = _runtime(client)
     rt.last_used["drama3-bf16"] -= 10_000
     rt.idle_sweep()
-    import time; time.sleep(0.2)
+    _worker_idle(client)
     assert "drama3-bf16" in rt.engines
 
 
@@ -283,11 +301,12 @@ def test_memory_pressure_releases_idle_model(client, monkeypatch):
     monkeypatch.setattr(runtime_mod, "memory_pressure_level", lambda: "warn")
     rt.last_used["drama3-bf16"] -= 300                               # idle 5 min under "warn": kept
     rt.idle_sweep()
-    import time; time.sleep(0.2)
+    _worker_idle(client)
     assert "drama3-bf16" in rt.engines
     monkeypatch.setattr(runtime_mod, "memory_pressure_level", lambda: "critical")
     rt.idle_sweep()                                                  # same 5 min under "critical": released
-    assert _wait_unloaded(client, "drama3-bf16")
+    _worker_idle(client)
+    assert "drama3-bf16" not in rt.engines
     assert "pressure" in client.get("/admin/status").json()["last_unload"]["reason"]
 
 
@@ -296,7 +315,7 @@ def test_unloaded_model_is_not_reloaded_automatically(client):
     client.post("/admin/unload", json={})
     rt = _runtime(client)
     rt.idle_sweep()
-    import time; time.sleep(0.2)
+    _worker_idle(client)
     assert rt.engines == {}
     # ...until the next request, which loads it again
     r = client.post("/v1/audio/speech", json={**OPENREADER_BODY, "input": "Load again on demand."})

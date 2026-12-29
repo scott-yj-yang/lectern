@@ -29,7 +29,7 @@ from .. import audio as audiolib
 from ..config import PROJECT_ROOT, expand_path
 from ..normalize import normalize
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
-from ..text_units import HAN, reading_units
+from ..text_units import HAN, mostly_chinese, reading_units
 from .align import TIMING_REV, needs_timing, sentence_times
 from .assemble import (audio_encoding, concat, encode_m4a, build_m4b, flac_samples, package_chapter_file, probe_tags,
                        read_flac, silence, write_flac)
@@ -41,6 +41,7 @@ from .jobs import TERMINAL, JobContext, JobRecord, Step, StepInterrupted
 from .synth import Turn
 from .textmodel import WORDS_PER_MINUTE, Paragraph, Section
 from .textmodel import sentence_spans as _sentence_spans
+from .voices import book_language, default_voice_for
 
 log = logging.getLogger("lectern.studio.pipelines")
 
@@ -109,6 +110,7 @@ class Unit:
     part: int = 0
     cues: list[Cue] = field(default_factory=list)
     char_start: int = 0    # where plain_text starts in the paragraph's text
+    chinese: bool | None = None   # whether its whole paragraph is Chinese (None: not a part of one)
 
     @property
     def file_stem(self) -> str:
@@ -181,11 +183,12 @@ def plan_units(section: Section, cues: dict[str, list[Cue]], *, read_titles: boo
         pieces: list[tuple[int, int]] = []
         for a, b in ranges:
             pieces += _word_chunks(p.text, a, b, max_bytes) if len(p.text[a:b].encode()) > max_bytes else [(a, b)]
+        chinese = mostly_chinese(p.text)
         for i, (a, b) in enumerate(pieces):
             part = _part_cues(pc, a, b)
             last = i == len(pieces) - 1
             units.append(Unit(f"{p.id}#{i}", p.id, "text", render_tts_text(p.text[a:b], part), p.text[a:b],
-                              paragraph_pause_s if last else GAP_PART, i, part, char_start=a))
+                              paragraph_pause_s if last else GAP_PART, i, part, char_start=a, chinese=chinese))
     if units:
         units[-1].gap_after_s = GAP_CHAPTER_END
     return units
@@ -250,6 +253,8 @@ class StudioServices:
     library: object = None         # library.Library: reading status and tags (set by the app)
     gpu: object = None             # gpu.GPUSampler: GPU percent for remote callers (set by the app)
     discovery: object = None       # discover.Discovery: the Apple Books listing (set by the app)
+    voice_library: object = None   # voices.VoiceLibrary: samples, names, keeping and removing (set by the app)
+    stopping: bool = False         # the server is shutting down: event streams end (set by server.build_server)
     palette_path: Path = PROJECT_ROOT / "config" / "cues.toml"
     results_dir: Path = PROJECT_ROOT / "results"
     _palette: Palette | None = None
@@ -280,10 +285,11 @@ class StudioServices:
     def enricher(self) -> Enricher:
         return Enricher(self.llm, self.palette(), self.store.enrich_cache_dir())
 
-    def voice(self, voice_id: str | None):
-        vid = voice_id or self.studio.get("default_voice") or self.settings.server["default_voice"]
+    def voice(self, voice_id: str | None, book=None):
+        """The voice asked for; without one, the default for the language of the book's text."""
+        vid = voice_id or default_voice_for(self.settings, "english" if book is None else book_language(book))
         if vid not in self.settings.voices:
-            raise ValueError(f"unknown voice {vid!r}")
+            raise ValueError(f"The voice {vid!r} isn't there any more. Choose another one.")
         return self.settings.voices[vid]
 
     def package_pool(self) -> PackagePool:
@@ -351,7 +357,7 @@ class StudioServices:
         passage = self.passage(book_id, section.id, start, end, int(passage.get("start_sentence") or 0),
                                None if end_sentence is None else int(end_sentence))
         self.voice(settings.get("voice"))
-        settings = self.with_pauses(settings)
+        settings = self.with_pauses(settings, book)
         meta = self.store.book_meta(book_id)
         number = int(meta.get("takes", 0)) + 1
         self.store.update_book_meta(book_id, takes=number,
@@ -382,18 +388,18 @@ class StudioServices:
             self.store.write_json(f"takes/{take_id}/take.json", take)
             return take
 
-    def with_pauses(self, settings: dict | None) -> dict:
+    def with_pauses(self, settings: dict | None, book=None) -> dict:
         """Settings with the voice and the sentence pause made explicit (a take or render records
         what it used, even when the default was meant)."""
         settings = dict(settings or {})
-        settings["voice"] = self.voice(settings.get("voice")).id
+        settings["voice"] = self.voice(settings.get("voice"), book).id
         advanced = dict(settings.get("advanced") or {})
         advanced.setdefault("sentence_pause_s", float(self.studio.get("sentence_pause_s", 0.6)))
         settings["advanced"] = advanced
         return settings
 
     def take(self, take_id: str) -> dict:
-        take = self.store.read_json(f"takes/{take_id}/take.json")
+        take = self.store.take_record(take_id)
         if take is None:
             raise KeyError(take_id)
         take.setdefault("name", None)
@@ -424,11 +430,14 @@ class StudioServices:
             take = self.store.read_json(f"takes/{take_id}/take.json")
             if take is None:
                 raise KeyError(take_id)
+            name = take.get("name")
             if "favorite" in fields:
                 take["favorite"] = bool(fields["favorite"])
             if "name" in fields:
                 take["name"] = (fields["name"] or "").strip() or None
             self.store.write_json(f"takes/{take_id}/take.json", take)
+        if take.get("name") != name:
+            self.manager.publish_take(take_id)
         return self.take(take_id)
 
     def delete_take(self, take_id: str) -> None:
@@ -446,6 +455,7 @@ class StudioServices:
             self.manager.forget(job.id)
             shutil.rmtree(self.store.path(f"jobs/{job.id}"), ignore_errors=True)
         shutil.rmtree(self.store.path(f"takes/{take_id}"), ignore_errors=True)
+        self.manager.publish_take(take_id)
 
     def align_take(self, take_id: str) -> dict:
         """Word timings for a finished take's units that need them (takes made before word
@@ -504,7 +514,7 @@ class StudioServices:
         book = self.store.book(book_id)
         if from_take:
             settings = {**self.take(from_take)["settings"], **(settings or {})}
-        settings = self.with_pauses(settings or {"voice": None, "expressiveness": 35, "direction": ""})
+        settings = self.with_pauses(settings or {"voice": None, "expressiveness": 35, "direction": ""}, book)
         self.voice(settings.get("voice"))
         if sections:
             for sid in sections:
@@ -594,7 +604,7 @@ class StudioServices:
             start = t if scheduled else None
             if scheduled:
                 t += seconds
-            jobs.append({**job.to_summary(), "position": i + 1, "words": words, "est_remaining_s": round(seconds),
+            jobs.append({**self.manager.summary(job), "position": i + 1, "words": words, "est_remaining_s": round(seconds),
                          "est_start_at": start, "est_finish_at": t if scheduled else None})
         return {"held": self.manager.held, "seconds_per_word": round(spw, 3),
                 "est_finish_at": t if any(j["est_finish_at"] for j in jobs) else None, "jobs": jobs}
@@ -667,14 +677,11 @@ class StudioServices:
         state = {"job_id": job.id, "progress": float(ch.get("progress", 0.0)), "position": position}
         if job.status in ("running", "waiting"):
             if ch.get("status") == "running":
-                msg = "Waiting while you read in Zotero" if job.status == "waiting" else None
+                msg = (job.message or "Waiting while you read in Zotero") if job.status == "waiting" else None
                 return {**state, "state": "rendering", "message": msg}
             return {**state, "state": "queued", "message": "Up next in this render"}
         if job.status == "paused":
-            first = self.manager.active()
-            reasons = {"user": "Paused", "held": "Queue paused",
-                       "take": "Paused while a chapter is timed for the reader" if first is not None and first.kind == "align"
-                       else "Paused while a sample is made"}
+            reasons = {"user": "Paused", "held": "Queue paused", "take": job.message or "Paused while a sample is made"}
             return {**state, "state": "paused", "message": reasons.get(job.pause_reason or "", job.message or "Paused")}
         held = job.pause_reason == "held" or self.manager.held
         return {**state, "state": "queued", "message": "Queue paused" if held else None}
@@ -892,11 +899,19 @@ def _safe_name(name: str) -> str:
 
 # ---- narration ------------------------------------------------------------------------
 
-def _normalizer(settings):
+_ENGLISH_WORD = re.compile(r"[A-Za-z]{2,}")
+
+
+def _normalizer(settings, text: str, chinese: bool | None = None):
+    """The normalizer for the pieces of `text` (cues and sentences split it): whether it is Chinese is decided from the
+    whole, since a piece can be only "37°C" (`chinese`: when that is known already). A sentence that is English by itself,
+    as a quotation, is read as English."""
     if not settings.normalization.get("enabled", False):
         return lambda s: s
     pron = expand_path(settings.normalization["pronunciation_file"])
-    return lambda s: normalize(s, settings.normalization, pron)
+    chinese = mostly_chinese(text) if chinese is None else chinese
+    return lambda s: normalize(s, settings.normalization, pron, chinese=chinese and (
+        HAN.search(s) is not None or len(_ENGLISH_WORD.findall(s)) < 4))
 
 
 def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], index: int, units_dir: Path,
@@ -917,7 +932,7 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
     if first_text is not None and index > first_text:
         pin_path = units_dir / f"{units[first_text].file_stem}.first.npz"
         pinned = Turn.from_npz(pin_path) if pin_path.exists() else None
-    text = normalize_protected(unit.tts_text, _normalizer(services.settings))
+    text = normalize_protected(unit.tts_text, _normalizer(services.settings, unit.plain_text, unit.chinese))
     asr = bool(services.studio.get("asr_check", True)) and services.checker is not None
     threshold = float(services.studio.get("asr_wer_threshold", 0.12))
 
@@ -1770,7 +1785,7 @@ class CalibratePipeline:
             def clip(c: JobContext, kind=kind, name=name, p=p, t=t, i=i):
                 probe = PROBES[p]
                 text, cues = (probe[0], []) if not kind else _cued_text(kind, name, probe)
-                tts = normalize_protected(render_tts_text(text, cues), _normalizer(self.s.settings))
+                tts = normalize_protected(render_tts_text(text, cues), _normalizer(self.s.settings, text))
                 voice = self.s.voice(voice_id)
                 rt = self.s.runtime
 

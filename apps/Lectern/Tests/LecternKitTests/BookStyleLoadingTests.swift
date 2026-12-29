@@ -234,7 +234,7 @@ struct BookStyleLoadingTests {
     func aLoadCutShortIsDoneAgain(_ backBeforeItEnds: Bool) async throws {
         let server = await server(), gate = Gate()
         try await server.on("GET /studio/palette", fixture: "palette")
-        try await server.on("GET /v1/audio/voices", fixture: "voices")
+        try await server.on("GET /v1/audio/voices", fixture: "offered_voices")
         let state = app(server, holding: "/studio/palette", at: gate)
         state.handle(.event(.status(PreviewData.status)))
         let load = try #require(state.studioDataTask)
@@ -249,6 +249,29 @@ struct BookStyleLoadingTests {
         for _ in 0..<3 { await status(state) }
         #expect(state.palette != nil && !state.voices.isEmpty)
         #expect(await server.calls("GET /studio/books") == 2)
+    }
+
+    /// The palette or the voices fail once: they alone are asked for again. A service without the route is not.
+    @Test(arguments: ["GET /studio/palette", "GET /v1/audio/voices"])
+    func aPaletteOrVoicesThatFailedAreReadAgain(_ route: String) async throws {
+        let server = await server(), fixtures = ["GET /studio/palette": "palette", "GET /v1/audio/voices": "offered_voices"]
+        for (route, name) in fixtures { try await server.on(route, fixture: name) }
+        await server.on(route, status: 500, json: Self.failure)
+        let state = app(server)
+        func isThere() -> Bool { state.palette != nil && !state.voices.isEmpty }
+        for _ in 0..<2 { await status(state) }
+        #expect(!isThere())
+        try await server.on(route, fixture: fixtures[route]!)
+        for _ in 0..<3 { await status(state) }
+        #expect(isThere())
+        #expect(await server.calls(route) == 3)
+        for other in ["GET /studio/books", "GET /studio/jobs", "GET /studio/settings"] + fixtures.keys.filter({ $0 != route }) {
+            #expect(await server.calls(other) == 1, "\(other)")
+        }
+        await server.on(route, status: 404, json: Self.failure)
+        let older = app(server)
+        for _ in 0..<3 { await status(older) }
+        #expect(await server.calls(route) == 4)
     }
 
     /// The service restarts while the first load is under way: what was read before counts for nothing.
@@ -309,7 +332,10 @@ struct BookStyleLoadingTests {
         let state = app(server)
         _ = await state.loadStudioData()
         let job = try #require(state.jobs["j_1"])
+        state.renderChoosing = ["b_1"]
+        state.setRenderPage(.progress(jobID: "j_1"), bookID: "b_1")
         await state.deleteBook("b_1")
+        #expect(state.renderChoosing.isEmpty && state.renderPages.isEmpty)      // the same file imported again starts anew
         state.merge(job)
         #expect(state.jobs["j_1"] == nil)
         _ = await state.loadStudioData()   // a list read before the delete

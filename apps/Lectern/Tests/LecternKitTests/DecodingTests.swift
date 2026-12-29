@@ -288,9 +288,78 @@ struct DecodingTests {
     }
 
     @Test func voices() throws {
-        let v = try decodeFixture(VoicesResponse.self, "voices")
+        let v = try decodeFixture(VoicesResponse.self, "offered_voices")
         #expect(v.voices.count == 5)
         #expect(v.voices[0] == Voice(id: "drama3-narrator", name: "Drama 3 · Narrator (BF16)", model: "drama3-bf16"))
+    }
+
+    /// The service's own answer (`tests/studio/test_app_fixtures.py` writes it, and fails when a key is lost).
+    @Test func theVoiceLibrary() throws {
+        let library = try decodeFixture(VoiceLibrary.self, "voices")
+        #expect(library.voices.map(\.id) == ["drama3-narrator", "drama3-2008", "drama3-2009", "drama3-2005", "drama3-narrator-int8",
+                                             "drama3-zh-d3000", "drama3-q0001"])
+        let voices = [0, 1, 5, 6].map { library.voices[$0] }   // two that come with Lectern, a Mandarin one, a described one
+        #expect(voices.map(\.name) == ["Drama 3 · Narrator (BF16)", "Drama 3 · Voice 2008 (female)", "Linden", "Harbour"])
+        #expect(voices.map(\.language) == [.english, .english, .chinese, .english])
+        #expect(voices.map(\.band) == [.unknown, .unknown, .middle, .higher])
+        #expect(voices.map(\.f0Hz) == [nil, nil, 170, 230])
+        #expect(voices.map(\.made) == [.builtin, .builtin, .drama, .qwen])
+        #expect(voices.map(\.description) == [nil, nil, nil, "A bright, quick voice in its twenties"])
+        #expect(voices.map(\.defaultFor) == [[.english], [], [.chinese], []])
+        #expect(voices.map(\.removable) == [false, false, true, true])
+        #expect(voices.map(\.usedBy) == [[.default], [], [.render, .default], []])
+        #expect(voices.map { $0.hasSample(in: .english) } == [true, true, false, true])
+        #expect(voices.map { $0.hasSample(in: .chinese) } == [false, false, true, false])
+        #expect(voices.map(\.shortSample) == [.missing, .missing, .ready, .missing])
+        #expect(library.defaults.english == "drama3-narrator" && library.defaults.chinese == "drama3-zh-d3000")
+        #expect(library.languages == [.english, .chinese])
+        #expect(library.canDesign.drama && !library.canDesign.qwen)
+
+        #expect(library.candidates.map(\.status) == [.candidate, .kept, .candidate, .kept, .revoiceFailed, .rejected, .discarded])
+        let new = library.candidates[0], failed = library.candidates[4]
+        #expect(new.id == "zh-d3001" && new.language == .chinese && new.method == .drama && new.seed == 3001)
+        #expect(new.band == .higher && new.f0Hz == 215 && new.pace == 200 && new.paceUnit == .cpm && new.seconds == 22.5)
+        #expect(new.description == nil && new.reason == nil && new.madeAt == 1_798_416_360)
+        #expect(failed.method == .qwen && failed.paceUnit == .wpm && failed.reason == "said a word wrong")
+        #expect(failed.description == "A bright, quick voice in its twenties")
+    }
+
+    /// A newer service's words, and what a voice can lack: nothing blanks the page.
+    @Test func anOddVoiceDoesNotBreakTheLibrary() throws {
+        let json = #"""
+        {"voices": [{"name": "No id"}, {"id": "v1", "language": "klingon", "band": "booming", "made": "magic", "samples": null},
+                    {"id": "v2", "name": "", "f0_hz": "high", "default_for": null, "samples": {"english": "cooking"}}],
+         "candidates": null, "defaults": {"english": null}}
+        """#
+        let library = try StudioJSON.decode(VoiceLibrary.self, from: Data(json.utf8))
+        #expect(library.voices.map(\.id) == ["v1", "v2"] && library.voices.map(\.name) == ["v1", "v2"])
+        #expect(library.voices[0].language == .unknown && library.voices[0].band == .unknown && library.voices[0].made == .unknown)
+        #expect(library.voices[1].shortSample == nil)   // a service from before it
+        #expect(library.voices[1].f0Hz == nil && !library.voices[1].hasSample(in: .english) && !library.voices[1].removable)
+        #expect(library.candidates.isEmpty && library.defaults.english == "" && library.defaults.chinese == "")
+        #expect(library.languages.isEmpty && !library.canDesign.drama && !library.canDesign.qwen)
+    }
+
+    @Test func voicesJob() throws {
+        let job = try decodeFixture(JobSummary.self, "job-voices")
+        #expect(job.kind == .voices && job.phase == .voices && job.bookId == nil)
+        #expect(job.orderedPhases.map(\.name) == ["voices"] && job.phases["voices"] == PhaseProgress(done: 2, total: 12))
+        #expect(job.current == "Voice 3 of 12")
+        #expect(job.displayTitle == "New voices" && !job.isQueueKind)
+        #expect(abs(job.progress - 2.0 / 12) < 0.001 && job.status == .running && job.etaS == nil && job.settings == nil)
+    }
+
+    /// The settings fixture is a service's from before it.
+    @Test func theMandarinDefaultVoiceIsNilWhereTheServiceDoesNotKnowIt() throws {
+        #expect(try decodeFixture(StudioPrefs.self, "settings").defaultVoiceChinese == nil)
+        var fields = try #require(JSONSerialization.jsonObject(with: fixture("settings")) as? [String: Any])
+        fields["default_voice_chinese"] = "drama3-zh-d3000"
+        let prefs = try StudioJSON.decode(StudioPrefs.self, from: JSONSerialization.data(withJSONObject: fields))
+        #expect(prefs.defaultVoiceChinese == "drama3-zh-d3000" && prefs.defaultVoice == "drama3-narrator")
+        for (value, read) in [("" as Any, String?.some("")), (NSNull(), nil)] {   // none chosen
+            fields["default_voice_chinese"] = value
+            #expect(try StudioJSON.decode(StudioPrefs.self, from: JSONSerialization.data(withJSONObject: fields)).defaultVoiceChinese == read)
+        }
     }
 
     @Test func styleSettingsEncodeSnakeCaseWithExplicitNull() throws {

@@ -3,8 +3,8 @@ import SwiftUI
 
 /// The Read page in each theme and font (`read-theme-*`, `read-font-*`), a Chinese chapter in two faces
 /// (`read-chinese-*`) and with loose lines (`read-loose`), pages one or two to a window (`read-columns-*`), and each highlight style (`read-highlight-*`), in
-/// small windows while the voice reads; the contents (`read-contents*`), the smallest window (`read-minimum*`) and the Aa menu
-/// (`read-aa*`).
+/// small windows while the voice reads; the contents (`read-contents*`), the smallest window (`read-minimum*`), a chapter that
+/// can't be had as the service is stopped (`read-stopped*`) and the Aa menu (`read-aa*`).
 extension Snapshot {
     static func readerShots(to dir: URL) async {
         let english = PreviewData.appState(tab: .read)
@@ -45,6 +45,11 @@ extension Snapshot {
             let state = PreviewData.appState(tab: .read)
             state.readerShowsContents = true
             await readerShot(state, name, size: smallest, to: dir) { $0.theme = theme }
+        }
+        for (name, theme) in [("read-stopped", ReaderTheme.white), ("read-stopped-night", .night)] {
+            let state = PreviewData.appState(status: nil, connection: .unreachable("down"), tab: .read), book = PreviewData.book
+            state.changeReaderPlace(bookID: book.id) { ($0.theme, $0.sectionID) = (theme, "s11") }
+            host(VStack(spacing: 0) { ReaderView(book: book); PlaybackBar() }.environment(state), size: smallest, to: dir.appendingPathComponent("\(name).png"))
         }
         // Left alone while the voice reads.
         await readerShot(PreviewData.appState(tab: .read), "read-faded", size: smallest, fades: true, to: dir) { $0.theme = .paper }

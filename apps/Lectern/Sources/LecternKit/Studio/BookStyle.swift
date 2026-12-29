@@ -27,8 +27,10 @@ public struct BookStyle: Equatable, Sendable {
     public static func custom(_ settings: StyleSettings) -> BookStyle { BookStyle(source: .custom, settings: settings) }
 
     /// The style of a book you haven't changed: the newest render's settings (whatever became of it; calibrations
-    /// don't count), else the newest starred take's, else the default voice and expressiveness 35.
-    public static func initial(bookID: String, jobs: [JobSummary], takes: [Take], prefs: StudioPrefs?) -> BookStyle {
+    /// don't count), else the newest starred take's, else the default voice for the language of its text and
+    /// expressiveness 35.
+    public static func initial(bookID: String, jobs: [JobSummary], takes: [Take], prefs: StudioPrefs?,
+                               language: VoiceLanguage = .english) -> BookStyle {
         let newest = jobs.filter { $0.kind == .render && $0.bookId == bookID && $0.settings != nil }
             .max { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
         if let newest, let settings = newest.settings {
@@ -37,7 +39,7 @@ public struct BookStyle: Equatable, Sendable {
         if let take = LibraryQueuePlan.defaultTake(takes.filter { $0.bookId == bookID }) {
             return BookStyle(source: .take(id: take.id), settings: take.settings)
         }
-        return BookStyle(source: .standard, settings: .defaults(voice: prefs?.defaultVoice ?? StyleSettings.defaultVoice))
+        return BookStyle(source: .standard, settings: .defaults(voice: prefs?.defaultVoice(for: language) ?? StyleSettings.defaultVoice))
     }
 
     /// What switching a book to Custom shows: the settings you last set for it, else its last render's (or, with no

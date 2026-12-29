@@ -15,7 +15,7 @@ import Testing
     @Test(arguments: [
         "Remote access to the Studio is off: add your Tailscale login to [auth] allowed_tailscale_logins on the Studio.",
         "Remote access to the Studio works only through Tailscale Serve from your own (untagged) device.",
-        "The Studio has no remote key yet: run `lectern remote-key` on the Studio.",
+        "The Studio has no remote key yet: run “lectern remote-key” on the Studio.",
     ])
     func notConfiguredSaysTheStudiosOwnWords(_ said: String) async throws {
         let server = StubServer()
@@ -32,7 +32,7 @@ import Testing
     }
 
     @Test func theZoteroKeyMessageIsTheSpecsNotTheServers() async {
-        #expect(Refusal.remoteKeyRequired.message == "This key is the Zotero key; paste the remote key from `lectern remote-key`.")
+        #expect(Refusal.remoteKeyRequired.message == "This key is the Zotero key; paste the remote key from “lectern remote-key”.")
         let error = APIClient.authError(status: 403, data: Data(
             #"{"error":{"message":"This is the Zotero key; the Studio needs the remote key from `lectern remote-key`.","code":"remote_key_required"}}"#.utf8), remote: true)
         #expect(error.errorDescription == Refusal.remoteKeyRequired.message)
@@ -40,8 +40,8 @@ import Testing
 
     @Test func theFixedCopyOfTheOtherRefusals() {
         #expect(Refusal.localOnly.message == "Only the Studio itself can do this.")
-        #expect(Refusal.browseOff.message == "Browse on Studio is off; turn it on in Settings on the Studio.")   // the service's words
-        #expect(Refusal.badRemoteKey.message == "The Studio didn't accept the remote key. Paste it again from `lectern remote-key --show` on the Studio.")
+        #expect(Refusal.browseOff.message == "The Studio doesn't let other Macs browse its audiobooks. Turn on “Let other Macs browse this folder” in Settings › Library on the Studio.")
+        #expect(Refusal.badRemoteKey.message == "The Studio didn't accept the remote key. Paste it again from “lectern remote-key --show” on the Studio.")
         #expect(Refusal.loginNotAllowed.message == "Your Tailscale login isn't allowed on the Studio (allowed_tailscale_logins in its config/local.toml).")
     }
 

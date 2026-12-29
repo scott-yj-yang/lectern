@@ -11,16 +11,27 @@ final class AccessibilityTree {
     private let host: NSView
 
     init(_ view: some View, width: CGFloat = 1000, height: CGFloat = 200) {
-        // SwiftUI builds the elements once something asks for them as VoiceOver does.
-        let app = NSApplication.shared
-        let ask = NSSelectorFromString("accessibilitySetValue:forAttribute:")
-        if app.responds(to: ask) { _ = app.perform(ask, with: NSNumber(value: true), with: "AXEnhancedUserInterface") }
+        Self.ask()
         host = NSHostingView(rootView: view.frame(width: width))
         window = NSWindow(contentRect: NSRect(x: -5000, y: -5000, width: width, height: height), styleMask: [.titled],
                           backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         host.layoutSubtreeIfNeeded()
+    }
+
+    /// What another test window shows (a `TypingWindow`'s, say).
+    init(of window: NSWindow) throws {
+        Self.ask()
+        self.window = window
+        host = try #require(window.contentView)
+    }
+
+    /// SwiftUI builds the elements once something asks for them as VoiceOver does.
+    private static func ask() {
+        let app = NSApplication.shared
+        let ask = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+        if app.responds(to: ask) { _ = app.perform(ask, with: NSNumber(value: true), with: "AXEnhancedUserInterface") }
     }
 
     /// How many elements there are.
@@ -70,10 +81,36 @@ final class AccessibilityTree {
         return found
     }
 
+    /// The first plain text that is this, once it is there.
+    func text(_ text: String) async -> NSObject? {
+        var found: NSObject?
+        _ = await eventually { [self] in
+            host.layoutSubtreeIfNeeded()
+            found = all(under: host).first { Self.value($0) == text }
+            return found != nil
+        }
+        return found
+    }
+
+    /// What can be pressed there now, but for the parts of scroll bars: each one's label and size.
+    var controls: [(label: String, size: CGSize)] {
+        host.layoutSubtreeIfNeeded()
+        let roles = [NSAccessibility.Role.button, .link, .menuButton, .popUpButton, .checkBox].map(\.rawValue)
+        func role(_ element: NSObject) -> String { Self.text(element, "accessibilityRole") ?? "" }
+        let bars = Set(all(under: host).filter { role($0) == NSAccessibility.Role.scrollBar.rawValue }.flatMap(all(under:)))
+        return all(under: host).filter { roles.contains(role($0)) && !bars.contains($0) }.map { (Self.label($0), Self.frame($0).size) }
+    }
+
     /// Whether some text there contains this now.
     func says(_ text: String) -> Bool {
         host.layoutSubtreeIfNeeded()
         return all(under: host).contains { Self.label($0).contains(text) || Self.value($0)?.contains(text) == true }
+    }
+
+    /// The names of the text fields; one without a name is "".
+    var textFields: [String] {
+        host.layoutSubtreeIfNeeded()
+        return all(under: host).filter { Self.text($0, "accessibilityRole") == NSAccessibility.Role.textField.rawValue }.map(Self.label)
     }
 
     /// Whether an element held from before is still there, and says this now. Another one may have the label too, so

@@ -49,7 +49,8 @@ After a chapter is packaged: `units`, `failed_units`, `wer` (word-weighted, null
 
 ### Jobs (`job` summaries)
 `queue_pos` (float; order within the queue), `eta_at` (when `eta_s` was computed), and `stats`
-(`narrate_s`, `narrate_words`).
+(`narrate_s`, `narrate_words`). Since December 2026 also `from_take`: `{"id": str, "name": str|null}` for a
+render started from a take (`name` null when the take is gone), else `null`.
 
 ### Queue
 * `GET /studio/queue` →
@@ -62,5 +63,6 @@ After a chapter is packaged: `units`, `failed_units`, `wer` (word-weighted, null
   (others keep their relative order after them); returns the queue.
 * `POST /studio/queue/hold` / `POST /studio/queue/release` → pause / resume the whole queue: the
   running render stops after its current paragraph and waits (`status: "queued"`,
-  `pause_reason: "held"`); takes still run. Persists across restarts. Returns the queue.
+  `pause_reason: "held"`), as does one midway that waited for another job; takes still run.
+  Persists across restarts. Returns the queue.
 * Removing a job from the queue = `POST /studio/jobs/{id}/cancel` (exists).

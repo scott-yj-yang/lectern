@@ -261,7 +261,7 @@ def build_library_router(services, api_error, book_json) -> APIRouter:
             return await asyncio.to_thread(discovery().scan_now)
         except Exception as exc:   # never a traceback: it could carry a book's path
             log.warning("discovery scan failed: %s", type(exc).__name__)
-            raise api_error(500, "The scan of the Apple Books folder failed; see Settings › Apple Books.",
+            raise api_error(500, "The scan didn't finish. Try again; the service's log says what went wrong.",
                             type_="server_error", code="scan_failed")
 
     @router.get("/discovered/{entry_id}/cover")

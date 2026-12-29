@@ -26,8 +26,9 @@ public struct InspectorView: View {
                     // A half-typed number arrives as the controls go: of a book that went too, it is nobody's style.
                     StyleControls(settings: Binding(get: { state.tuneDraft(book.id) },
                                                     set: { if state.tuneDraftIsKnown(book.id) { state.setTuneDraft($0, bookID: book.id) } }),
-                                  voices: state.voices, palette: state.palette,
-                                  detailsExpanded: $state.tuneDetailsExpanded)
+                                  language: book.textLanguage, palette: state.palette,
+                                  detailsExpanded: $state.tuneDetailsExpanded,
+                                  makeVoices: { state.goVoices(making: book.textLanguage) })
                         .id(book.id)  // what is half typed stays with its book
                         .disabled(!state.tuneDraftIsKnown(book.id))
                         .padding(.horizontal, 14)
@@ -151,19 +152,17 @@ public struct InspectorView: View {
 /// book: what is half typed stays with it.
 struct StyleControls: View {
     @Binding var settings: StyleSettings
-    var voices: [Voice]
+    /// Of the book's text.
+    var language: VoiceLanguage
     var palette: Palette?
     /// Kept by the caller, so it stays open while you work.
     @Binding var detailsExpanded: Bool
+    /// As `VoiceField`'s.
+    var makeVoices: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 6) {
-                InspectorLabel("Voice")
-                MenuField("Voice", selection: $settings.voice, items: StyleText.voiceItems(voices, current: settings.voice),
-                          placeholder: "Choose a voice")
-                if let missing = StyleText.missingVoice(settings.voice, in: voices) { WarningLine(missing) }
-            }
+            VoiceField(voice: $settings.voice, language: language, makeVoices: makeVoices)
             ExpressivenessControl(value: $settings.expressiveness, info: palette?.caption(for: settings.level) ?? Self.timing)
             VStack(alignment: .leading, spacing: 6) {
                 InspectorLabel("Your direction")

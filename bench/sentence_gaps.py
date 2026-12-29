@@ -43,7 +43,7 @@ for tid in sys.argv[1:]:
         frame = int(sr * 0.01); n = len(audio) // frame
         thr = (20 * np.log10(np.sqrt(np.mean(audio[: n * frame].reshape(n, frame) ** 2, axis=1)) + 1e-10)).max() - 35
         # word index where each chunk after the first begins
-        chunks = split_text(normalize_protected(u.tts_text, _normalizer(S)))
+        chunks = split_text(normalize_protected(u.tts_text, _normalizer(S, u.plain_text, u.chinese)))
         counts = [len(word_spans(_MARKERS.sub("", c))) for c in chunks]
         chunk_first = set(np.cumsum(counts)[:-1].tolist())
         para = next(x for x in paras if x.id == u.paragraph_id)

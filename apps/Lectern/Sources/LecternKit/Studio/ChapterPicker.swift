@@ -44,7 +44,10 @@ struct ChapterPicker: View {
 
     private func pick(_ option: RenderScopeOption) {
         switch option.scope {
-        case .toDo, .attention:
+        case .toDo:
+            state.renderSelections[book.id] = nil       // what the book still has to do, also once that changes
+            state.renderChoosing.remove(book.id)
+        case .attention:
             state.changeRenderSelection(for: book) { $0.select(option.ids) }
             state.renderChoosing.remove(book.id)
         case .choose:
@@ -259,14 +262,13 @@ private struct ChapterRow: View {
         .accessibilityHidden(true)
     }
 
-    // Out of sight only their symbols go: VoiceOver and the keyboard still find the buttons.
+    // Out of sight only their symbols go: VoiceOver and the keyboard still find the buttons. A faded label has no name for
+    // VoiceOver, so the name stands on the button.
 
     private func info(isShown: Bool) -> some View {
-        let about = chapterState.needsAttention ? "What went wrong with" : "About"
-        return Button { showsInfo = true } label: {
-            Label("\(about) \(section.displayTitle)", systemImage: "info.circle").opacity(isShown ? 1 : 0)
-        }
+        Button { showsInfo = true } label: { Image(systemName: "info.circle").opacity(isShown ? 1 : 0) }
             .buttonStyle(IconActionStyle(size: 28))
+            .accessibilityLabel("\(chapterState.needsAttention ? "What went wrong with" : "About") \(section.displayTitle)")
             .focused($hasFocusInside)
             .help(chapterState.needsAttention ? "What went wrong" : "How it was rendered")
             .popover(isPresented: $showsInfo, arrowEdge: .trailing) { ChapterInfoView(book: book, section: section) }
@@ -276,10 +278,10 @@ private struct ChapterRow: View {
         Button {
             Task { await state.toggleChapter(bookID: book.id, sectionID: section.id, title: section.displayTitle) }
         } label: {
-            Label("\(isPlaying ? "Pause" : "Play") \(section.displayTitle)", systemImage: isPlaying ? "pause.fill" : "play.fill")
-                .opacity(isShown ? 1 : 0)
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill").opacity(isShown ? 1 : 0)
         }
         .buttonStyle(IconActionStyle(size: 28))
+        .accessibilityLabel("\(isPlaying ? "Pause" : "Play") \(section.displayTitle)")
         .focused($hasFocusInside)
         .help(isPlaying ? "Pause" : "Play this chapter")
     }

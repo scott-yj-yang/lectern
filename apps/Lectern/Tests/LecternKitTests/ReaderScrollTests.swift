@@ -145,8 +145,8 @@ final class ScrollPage {
         let document: ReaderDocument
 
         /// The voice is at a word. Paused: while it plays the page is drawn 30 times a second, for as long as the test waits.
-        func reads(_ word: Word) async {
-            await state.playReader(document, at: document.segments[word.segment].words[word.word].t0 + 0.01, autoplay: false)
+        func reads(_ word: Word, autoplay: Bool = false) async {
+            await state.playReader(document, at: document.segments[word.segment].words[word.word].t0 + 0.01, autoplay: autoplay)
         }
     }
 

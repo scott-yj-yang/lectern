@@ -28,6 +28,7 @@
     "direction": "Calm and unhurried, like a ranger telling a story by the fire.",
     "advanced": {"paragraph_pause_s": 0.75, "read_titles": true, "allowed_kinds": null}
   },
+  "from_take": {"id": "t_ab12cd34_004", "name": "Take 4"},
   "take_id": null,
   "output": {"folder": null, "m4b": null},
   "chapters": [

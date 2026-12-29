@@ -1,10 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// The direction, in plain English: a field that grows with its text, in a box that is all of it. Not a `TextEditor`:
-/// its text view takes files to paste their paths, and AppKit registers it for them again after the app says otherwise,
-/// so a book dropped on it was not imported. A field at rest takes no drags.
+/// The direction, in plain English, or a new voice's description: a field that grows with its text, in a box that is all
+/// of it. Not a `TextEditor`: its text view takes files to paste their paths, and AppKit registers it for them again after
+/// the app says otherwise, so a book dropped on it was not imported. A field at rest takes no drags.
 struct DirectionField: View {
+    var label = "Your direction"
+    var example = "Calm and unhurried, like a ranger telling a story by the fire."
+    /// Whatever gives it the focus, the cursor goes after the text that is there: one goes on in it.
+    var goesOn = false
     @Binding var text: String
     @FocusState private var focused: Bool
     @State private var box = DirectionBox()
@@ -12,11 +16,10 @@ struct DirectionField: View {
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        TextField("Your direction", text: $text,
-                  prompt: Text("e.g. Calm and unhurried, like a ranger telling a story by the fire."), axis: .vertical)
+        TextField(label, text: $text, prompt: Text("e.g. \(example)"), axis: .vertical)
             .textFieldStyle(.plain)
             .labelsHidden()
-            .accessibilityLabel("Your direction")
+            .accessibilityLabel(label)
             .font(.system(size: 12.5))
             .lineLimit(4...)
             .focused($focused)
@@ -43,7 +46,7 @@ struct DirectionField: View {
 
     /// Once such a click has given the field the focus: taking it selects everything, and the next key would replace it.
     private func cursorToEnd() {
-        guard focused, clickedBeside else { return }
+        guard focused, clickedBeside || goesOn else { return }
         clickedBeside = false
         guard let editor else { return }
         editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
@@ -72,7 +75,8 @@ struct DirectionField: View {
     }
 }
 
-/// Under the field: it takes the clicks in the box beside the text, and says which window the box is in.
+/// Under a plain text field (this one, the Voices page's filter): it takes the clicks in the box beside the text, and says
+/// which window the box is in.
 final class DirectionBox: NSView {
     /// nil while the field is off.
     var click: (() -> Void)? {
@@ -84,7 +88,7 @@ final class DirectionBox: NSView {
     override func resetCursorRects() { if click != nil { addCursorRect(bounds, cursor: .iBeam) } }
 }
 
-private struct DirectionBoxView: NSViewRepresentable {
+struct DirectionBoxView: NSViewRepresentable {
     let box: DirectionBox
     let click: (() -> Void)?
 

@@ -1,6 +1,6 @@
-"""Studio jobs: takes (samples), renders (whole books) and cue calibration.
+"""Studio jobs: takes (samples), new voices, renders (whole books) and cue calibration.
 
-One job runs at a time, chosen by priority (take > render > calibrate). A job is a
+One job runs at a time, chosen by priority (take > voices > render > calibrate). A job is a
 pipeline of *steps*, each with a stable key; finished keys are persisted, so a job resumed
 after a pause, a priority switch or a crash skips them. Between steps the manager
 honours cancel / pause / a higher-priority job. Before a step that needs a model it waits
@@ -27,10 +27,13 @@ from .llm import LLMError
 
 log = logging.getLogger("lectern.studio.jobs")
 
-# Takes, then a chapter's word timings for the reader (a render waits for them at a unit boundary,
-# as for a take), then renders and calibration (the render queue).
-KIND_PRIORITY = {"take": 0, "align": 0.5, "render": 1, "calibrate": 2}
-RESUMABLE_KINDS = ("render", "align")  # queued again by themselves after a restart
+# Takes, then a chapter's word timings for the reader and new voices (a render waits for them at a unit
+# boundary, as for a take), then renders and calibration (the render queue).
+KIND_PRIORITY = {"take": 0, "align": 0.5, "voices": 0.6, "render": 1, "calibrate": 2}
+RESUMABLE_KINDS = ("render", "align", "voices")  # queued again by themselves after a restart
+# What a job that stepped aside waits for, by the kind of the job that goes first (any other: a sample).
+WAITS_FOR = {"align": "Paused while a chapter is timed for the reader", "voices": "Paused while new voices are made"}
+WAITS_FOR_SAMPLE = "Paused for a voice's sample; goes on after a quiet minute"
 QUEUE_KINDS = ("render", "calibrate")   # the render queue; takes always go first and are not queued
 PHASE_WEIGHT = {"extract": 0.01, "enrich": 0.15, "narrate": 0.80, "package": 0.04}
 TERMINAL = ("done", "failed", "cancelled")
@@ -107,7 +110,8 @@ class JobRecord:
         known = {f for f in cls.__dataclass_fields__}
         return cls(**{k: v for k, v in d.items() if k in known})
 
-    def to_summary(self) -> dict:
+    def to_summary(self, from_take: dict | None) -> dict:
+        """What the app is told of the job. Only the manager can say `from_take`: ask `JobManager.summary`."""
         return {"id": self.id, "kind": self.kind, "book_id": self.book_id, "book_title": self.book_title,
                 "author": self.author, "status": self.status, "pause_reason": self.pause_reason,
                 "message": self.message, "phase": self.phase, "phases": self.phases, "progress": self.progress,
@@ -115,8 +119,8 @@ class JobRecord:
                 "queue_pos": self.queue_pos or self.created_at, "audio_done_s": round(self.audio_done_s, 1),
                 "audio_total_s": round(self.audio_total_s, 1), "created_at": self.created_at,
                 "started_at": self.started_at, "finished_at": self.finished_at,
-                "settings": self.payload.get("settings"), "take_id": self.take_id, "output": self.output,
-                "chapters": self.chapters, "events": self.events[-20:],
+                "settings": self.payload.get("settings"), "from_take": from_take, "take_id": self.take_id,
+                "output": self.output, "chapters": self.chapters, "events": self.events[-20:],
                 "stats": {"narrate_s": round(float(self.stats.get("narrate_s", 0.0)), 1),
                           "narrate_words": int(self.stats.get("narrate_words", 0))}}
 
@@ -173,6 +177,7 @@ class JobManager:
         self._llm_interrupted = threading.Event()
         self._llm_lock = threading.Lock()          # held while our LLM is being loaded
         self._save_lock = threading.Lock()         # job thread, API threads and the GPU worker all save
+        self._publish_lock = threading.Lock()      # a job's last live event is its latest state
         self._subscribers: list[queue.Queue] = []
         self._caffeinate: subprocess.Popen | None = None
         self._jobs: dict[str, JobRecord] = {}
@@ -189,9 +194,11 @@ class JobManager:
             if not state:
                 continue
             job = JobRecord.from_state(state)
+            self._settle(job)   # asked to stop just before the crash
             if job.status in ("running", "waiting"):
                 if job.kind in RESUMABLE_KINDS:
-                    job.status, job.pause_reason = "queued", None
+                    job.status, job.pause_reason, job.message = "queued", None, None   # `message`: what it waited for
+                    self._settle(job)   # the queue may be paused
                     job.events.append({"at": time.time(), "text": "Resumed after a restart"})
                 else:
                     job.status, job.pause_reason, job.message = "paused", "user", "Interrupted by a restart"
@@ -219,19 +226,39 @@ class JobManager:
     # ---- public API ----------------------------------------------------------------
 
     def submit(self, kind: str, book_id: str | None, payload: dict, *, take_id: str | None = None,
-               book_title: str = "", author: str = "") -> JobRecord:
+               book_title: str = "", author: str = "", phases: dict[str, int] | None = None) -> JobRecord:
+        """`phases`: what the job will count (phase: total), for one that can say so before it starts."""
         if kind not in self.pipelines:
             raise ValueError(f"unknown job kind {kind!r}")
         job = JobRecord(id=f"j_{time.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(2)}", kind=kind, book_id=book_id,
                         payload=payload, take_id=take_id, book_title=book_title, author=author, queue_pos=time.time())
+        if phases:
+            job.phase, job.phases = next(iter(phases)), {p: {"done": 0, "total": n} for p, n in phases.items()}
         with self._cv:
             self._jobs[job.id] = job
-            self._save(job)
+            self._write(job)
             self._cv.notify_all()
+        self._publish(job)
         return job
 
     def job(self, job_id: str) -> JobRecord:
         return self._jobs[job_id]
+
+    def summary(self, job: JobRecord) -> dict:
+        """What every route says of a job, as its live events do."""
+        return job.to_summary(self._from_take(job))
+
+    def _from_take(self, job: JobRecord) -> dict | None:
+        """The take a render was started from, as it is called now. Reads its file, so never under a lock."""
+        take_id = job.payload.get("from_take") if job.kind == "render" else None
+        return {"id": take_id, "name": self.store.take_name(take_id)} if take_id else None
+
+    def publish_take(self, take_id: str) -> None:
+        """The take was renamed or deleted: tell the event streams, for each render started from it. Reads its file, so
+        never under a lock."""
+        with self._cv:
+            jobs = [j for j in self._jobs.values() if j.kind == "render" and j.payload.get("from_take") == take_id]
+        self._publish(*jobs)
 
     def jobs(self) -> list[JobRecord]:
         return sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
@@ -268,26 +295,34 @@ class JobManager:
             ordered = first + [j for j in current if j.id not in set(job_ids)]
             for i, job in enumerate(ordered):
                 job.queue_pos = float(i + 1)
-                self._save(job)
+                self._write(job)
             self._cv.notify_all()
+        self._publish(*ordered)
         return self.queue_order()
 
     def hold(self) -> None:
-        """Pause the queue: the running render stops after its current paragraph; takes still run."""
+        """Pause the queue: the running render stops after its current paragraph; takes and new voices are still made. One
+        midway that waits for another job is stopped already, and no longer waits for that."""
         with self._cv:
             self._held = True
             self.store.write_json("queue.json", {"held": True})
+            waiting = [j for j in self._jobs.values() if j.kind in QUEUE_KINDS and j.id != self._active]
+            stopped = [j for j in waiting if self._settle(j)]
+            for job in stopped:
+                self._write(job)
             self._cv.notify_all()
+        self._publish(*stopped)
 
     def release(self) -> None:
         with self._cv:
             self._held = False
             self.store.write_json("queue.json", {"held": False})
-            for job in self._jobs.values():
-                if job.pause_reason == "held" and job.status == "queued":
-                    job.pause_reason = None
-                    self._save(job)
+            stopped = [j for j in self._jobs.values() if j.pause_reason == "held" and j.status == "queued"]
+            for job in stopped:
+                job.pause_reason = None
+                self._write(job)
             self._cv.notify_all()
+        self._publish(*stopped)
 
     def pause(self, job_id: str) -> JobRecord:
         job = self._jobs[job_id]
@@ -295,9 +330,10 @@ class JobManager:
             if job.status not in TERMINAL:
                 job.user_paused = True
                 if job.id != self._active:
-                    job.status, job.pause_reason = "paused", "user"
-                self._save(job)
+                    self._settle(job)
+                self._write(job)
                 self._cv.notify_all()
+        self._publish(job)
         return job
 
     def resume(self, job_id: str) -> JobRecord:
@@ -306,8 +342,11 @@ class JobManager:
             job.user_paused = False
             if job.status in ("paused", "failed"):   # a failed job resumes from its next undone step
                 job.status, job.pause_reason, job.message, job.finished_at = "queued", None, None, None
-            self._save(job)
+                if job.id != self._active:
+                    self._settle(job)   # the queue may be paused
+            self._write(job)
             self._cv.notify_all()
+        self._publish(job)
         return job
 
     def cancel(self, job_id: str) -> JobRecord:
@@ -316,9 +355,10 @@ class JobManager:
             if job.status not in TERMINAL:
                 job.cancel_requested = True
                 if job.id != self._active:
-                    job.status, job.finished_at = "cancelled", time.time()
-                self._save(job)
+                    self._settle(job)
+                self._write(job)
                 self._cv.notify_all()
+        self._publish(job)
         return job
 
     def forget(self, job_id: str) -> None:
@@ -342,15 +382,28 @@ class JobManager:
     # ---- internals -----------------------------------------------------------------
 
     def _save(self, job: JobRecord) -> None:
+        """Not while holding `_cv`: there, `_write` under it and `_publish` after it."""
+        self._write(job)
+        self._publish(job)
+
+    def _write(self, job: JobRecord) -> None:
         with self._save_lock:
             state = job.to_state()
             self.store.write_json(f"jobs/{job.id}/state.json", state)
-        summary = job.to_summary()
-        for q in list(self._subscribers):
-            try:
-                q.put_nowait(summary)
-            except queue.Full:
-                pass
+
+    def _publish(self, *jobs: JobRecord) -> None:
+        """Send the jobs as they are now to the event streams."""
+        if not self._subscribers:
+            return
+        for job in jobs:
+            from_take = self._from_take(job)
+            with self._publish_lock:
+                summary = job.to_summary(from_take)
+                for q in list(self._subscribers):
+                    try:
+                        q.put_nowait(summary)
+                    except queue.Full:
+                        pass
 
     def _event(self, job: JobRecord, text: str) -> None:
         entry = {"at": time.time(), "text": text}
@@ -366,6 +419,40 @@ class JobManager:
         return [j for j in self._jobs.values() if not j.cancel_requested and not j.user_paused
                 and not (self._held and j.kind in QUEUE_KINDS)
                 and (j.status == "queued" or (j.status == "paused" and j.pause_reason == "take"))]
+
+    def _stepped_aside(self) -> list[JobRecord]:
+        return [j for j in self._jobs.values() if j.status == "paused" and j.pause_reason == "take"
+                and not j.user_paused and not j.cancel_requested]
+
+    def _settle(self, job: JobRecord) -> bool:
+        """A job the worker is not on stands as it was asked to: cancelled, paused by you, or, once it has begun, stopped with
+        the queue, with no word of what it waited for. Whether that changed it. Under `_cv`; the caller writes and publishes."""
+        if job.status in TERMINAL:
+            return False
+        waits = job.pause_reason == "take" or (job.status == "queued" and job.started_at)
+        if job.cancel_requested:
+            now = ("cancelled", None)
+            job.finished_at = time.time()
+        elif job.user_paused:
+            now = ("paused", "user")
+        elif self._held and job.kind in QUEUE_KINDS and waits:
+            now = ("queued", "held")
+        else:
+            return False
+        changed = now != (job.status, job.pause_reason)
+        job.status, job.pause_reason, job.message = *now, None
+        return changed
+
+    def _tell_who_waits(self, first: JobRecord) -> None:
+        """The jobs that stepped aside say for which job: after a sample, new voices may go before them too. Behind another
+        render they wait their turn."""
+        now = ("queued", None, None) if first.kind in QUEUE_KINDS else ("paused", "take", WAITS_FOR.get(first.kind))
+        with self._cv:
+            changed = [j for j in self._stepped_aside() if j is not first and (j.status, j.pause_reason, j.message) != now]
+            for job in changed:
+                job.status, job.pause_reason, job.message = now
+                self._write(job)
+        self._publish(*changed)
 
     def _pick(self) -> JobRecord | None:
         runnable = self._runnable()
@@ -388,6 +475,7 @@ class JobManager:
         return self._interrupt_reason(job, mid_step=True) is not None or self._llm_interrupted.is_set()
 
     def _suspend(self, job: JobRecord, reason: str) -> None:
+        job.message = None   # what it waited for until now
         if reason == "cancel":
             job.status, job.finished_at, job.pause_reason = "cancelled", time.time(), None
             self._event(job, "Cancelled")
@@ -395,11 +483,11 @@ class JobManager:
             job.status, job.pause_reason = "paused", "user"
             self._event(job, "Paused")
         elif reason == "take":   # a shorter job goes first (pause_reason stays "take" for the app)
-            job.status, job.pause_reason = "paused", "take"
-            with self._cv:
+            with self._cv:   # all at once: Pause Queue may come right after
                 first = self._pick()
-            self._event(job, "Paused while a chapter is timed for the reader" if first is not None and first.kind == "align"
-                        else "Paused while a sample is made in Tune")
+                why = WAITS_FOR.get(first.kind if first is not None else "")   # the app's own words are for a sample
+                job.status, job.pause_reason, job.message = "paused", "take", why
+            self._event(job, why or "Paused while a sample is made in Tune")
         elif reason == "held":
             job.status, job.pause_reason = "queued", "held"
             self._event(job, "Queue paused")
@@ -413,21 +501,36 @@ class JobManager:
             return float(studio.get("enrich_holdoff_s", 300))
         return float(studio.get("batch_holdoff_s", 60))
 
+    def _waits_for(self, holdoff: float) -> str | None:
+        """What a step that needs a model still waits for: "reading", or "sample". After a voice's sample the short
+        hold-off of all batch work is enough: somebody hearing voices isn't reading."""
+        if self.runtime.reading_idle_s() < holdoff:
+            return "reading"
+        short = float((getattr(self.settings, "studio", {}) or {}).get("batch_holdoff_s", 60))
+        return "sample" if self.runtime.interactive_idle_s() < min(holdoff, short) else None
+
     def _wait_zotero(self, job: JobRecord, holdoff: float) -> bool:
-        if self.runtime.interactive_idle_s() >= holdoff:
+        why = self._waits_for(holdoff)
+        if why is None:
             return True
-        started = time.time()
-        job.status, job.pause_reason = "waiting", "zotero"
-        self._save(job)
-        while self.runtime.interactive_idle_s() < holdoff:
+        started, reading, said = time.time(), False, None
+        while why is not None:
+            if why != said:   # to the app either is "zotero"; the message says when it is a sample
+                reading, said = reading or why == "reading", why
+                job.status, job.pause_reason, job.message = "waiting", "zotero", WAITS_FOR_SAMPLE if why == "sample" else None
+                self._save(job)
             if self._interrupt_reason(job):
                 return False
             with self._cv:
                 self._cv.wait(0.05)
+            why = self._waits_for(holdoff)
         minutes = (time.time() - started) / 60
-        job.status, job.pause_reason = "running", None
-        self._event(job, f"Paused {minutes:.0f} min: you were reading in Zotero" if minutes >= 1
-                    else "Waited for Zotero to finish")
+        job.status, job.pause_reason, job.message = "running", None, None
+        if not reading:
+            self._event(job, "Waited after a voice's sample was made")
+        else:
+            self._event(job, f"Paused {minutes:.0f} min: you were reading in Zotero" if minutes >= 1
+                        else "Waited for Zotero to finish")
         return True
 
     def _release_llm(self) -> None:
@@ -446,7 +549,7 @@ class JobManager:
             if not (self._llm_ours and self.llm.is_loaded()):
                 job.current = job.current or "Loading the LLM…"
                 self.runtime.unload(None, "audiobook: making room for the LLM", lane="batch", priority=-1).future.result()
-                if self.runtime.interactive_idle_s() < self._holdoff(job, needs):
+                if self._waits_for(self._holdoff(job, needs)):
                     return False  # Zotero started while Drama 3 was being evicted: wait again
                 with self._llm_lock:
                     # Ours from the moment the load starts: a Zotero request may arrive while
@@ -481,7 +584,8 @@ class JobManager:
             self._llm_ours = False
         job = self._jobs.get(self._active or "")
         if job is not None:
-            self._event(job, "Zotero needed the memory: the LLM was unloaded; enrichment continues later")
+            who = "A voice's sample" if self.runtime.sampling else "Zotero"
+            self._event(job, f"{who} needed the memory: the LLM was unloaded; enrichment continues later")
         return True
 
     def _set_awake(self, on: bool) -> None:
@@ -507,10 +611,16 @@ class JobManager:
                 self._active = job.id
             self._set_awake(True)
             try:
+                self._tell_who_waits(job)
                 self._run_job(job)
             finally:
                 with self._cv:
                     self._active = None
+                    settled = self._settle(job)   # Pause, Cancel or Pause Queue, pressed as the worker let go of it
+                    if settled:
+                        self._write(job)
+                if settled:
+                    self._publish(job)
 
     def _run_job(self, job: JobRecord) -> None:
         pipeline = self.pipelines[job.kind]

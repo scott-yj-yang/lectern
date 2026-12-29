@@ -9,7 +9,7 @@ import stat
 import sys
 
 import pytest
-from fake_studio import BOOK_TEXT, FakeStudio
+from fake_studio import BOOK_TEXT, FakeStudio, _job
 
 from lectern import cli, control
 
@@ -191,6 +191,15 @@ def test_jobs_filter_by_book_status_and_kind(studio, capsys):
     rc, body = run_json(capsys, "jobs", "--status", "paused,done", "--limit", "2")
     assert [j["id"] for j in body["jobs"]] == ["j_3", "j_4"]
     assert cli.main(["studio", "jobs", "--status", "sleeping"]) == 2      # a usage error
+
+
+def test_jobs_that_make_voices_are_listed(studio, capsys):
+    studio.jobs["j_v"] = _job("j_v", "voices", None, "", "running", progress=0.25, phase="voices", current="Voice 4 of 12")
+    rc, body = run_json(capsys, "jobs", "--kind", "voices")
+    assert rc == 0 and [(j["id"], j["current"]) for j in body["jobs"]] == [("j_v", "Voice 4 of 12")]
+    assert cli.main(["studio", "job", "j_v"]) == 0
+    line = capsys.readouterr().out.splitlines()[0]
+    assert "voices" in line and "25%" in line and "Voice 4 of 12" in line
 
 
 def test_job_details_events_and_eta(studio, capsys):

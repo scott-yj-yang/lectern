@@ -24,10 +24,12 @@ enum ServiceSummary {
         }
     }
 
-    /// `connecting`: nothing has answered yet, which is not the same as down.
+    /// `connecting`: nothing has answered yet, which is not the same as down. `problem`: why it refuses requests; the
+    /// `status` is then an old one.
     static func line(status: StudioStatus?, serviceUp: Bool, offline: Bool, remote: Bool,
-                     connecting: Bool = false) -> (text: String, level: Level) {
+                     connecting: Bool = false, problem: String? = nil) -> (text: String, level: Level) {
         if offline { return ("Offline", .off) }
+        if let problem { return (problem, .warning) }
         guard serviceUp, let s = status else {
             return connecting ? ("Connecting…", .off) : (ConnectionCopy.serviceDownTitle(remote: remote), .warning)
         }
@@ -36,6 +38,8 @@ enum ServiceSummary {
             ("Zotero: reading now", .busy)
         } else if s.job?.kind == .render && s.job?.status == .running {
             ("Rendering", .busy)
+        } else if s.job?.kind == .voices && s.job?.status == .running {
+            ("Making voices", .busy)
         } else if s.llm.loaded {
             ("LLM: loaded", .busy)
         } else if !s.models.loaded.isEmpty {
@@ -50,7 +54,7 @@ enum ServiceSummary {
 extension AppState {
     var serviceSummary: (text: String, level: ServiceSummary.Level) {
         ServiceSummary.line(status: status, serviceUp: serviceUp, offline: isOffline, remote: isRemote,
-                            connecting: connection == .connecting)
+                            connecting: connection == .connecting, problem: connectionProblem)
     }
 }
 
@@ -140,16 +144,23 @@ private struct ServiceStatusButton: View {
     }
 }
 
-/// What the status button's popover holds: Drama 3, the LLM and Zotero, and the memory.
+/// What the status button's popover holds: Drama 3, the LLM and Zotero, the memory, and the way to the connection.
 package struct ServiceDetails: View {
     @Environment(AppState.self) private var state
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.dismiss) private var dismiss
 
     package init() {}
 
     package var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let s = state.status, state.serviceUp, !state.isOffline {
-                if state.isRemote { Text("On the Studio").font(.system(size: 12.5, weight: .semibold)) }
+            if let s = state.status, state.serviceUp, !state.isOffline, state.connectionProblem == nil {
+                // Of a busy service: what its symbol stands for. The rows say the rest.
+                if state.serviceSummary.level == .busy {
+                    summary.fontWeight(.semibold)
+                } else if state.isRemote {
+                    Text("On the Studio").fontWeight(.semibold)
+                }
                 drama3(s)
                 if s.isLegacy {
                     row(ServiceSummary.Level.warning.color, "LLM", "Studio: needs service 0.2")
@@ -158,19 +169,33 @@ package struct ServiceDetails: View {
                 }
                 row(s.zotero.active ? Tint.orange : Tint.green, "Zotero", s.zotero.active ? "Reading now" : "Idle")
                 Divider()
-                Text("Memory: \(Format.gb(s.memory.freeGb)) free of \(Format.gb(s.memory.totalGb))")
-                    .foregroundStyle(.secondary)
+                Text("Memory: \(Format.gb(s.memory.freeGb)) free").foregroundStyle(.secondary)
             } else {
-                let line = state.serviceSummary
-                HStack(spacing: 7) {
-                    Image(systemName: line.level.symbol).foregroundStyle(line.level.color)
-                    Text(line.text)
-                }
+                summary
             }
+            Button {
+                state.settingsCategory = .connection
+                dismiss()
+                AppActivation.bringToFront()
+                openSettings()
+            } label: {
+                Text("Connection settings…").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SecondaryActionStyle())
+            .padding(.top, 2)
         }
         .font(.system(size: 12.5))
         .frame(width: 220, alignment: .leading)
         .padding(14)
+    }
+
+    private var summary: some View {
+        let line = state.serviceSummary
+        return HStack(spacing: 7) {
+            Image(systemName: line.level.symbol).foregroundStyle(line.level.color).accessibilityHidden(true)
+            Text(line.text)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func drama3(_ s: StudioStatus) -> some View {

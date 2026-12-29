@@ -384,6 +384,17 @@ def test_a_render_paused_for_an_align_job_says_so(studio):
     services.manager = manager
 
 
+def test_a_chapter_that_waits_for_a_voices_sample_does_not_name_zotero(studio):
+    from lectern.studio.jobs import WAITS_FOR_SAMPLE, JobRecord
+
+    services, _manager, _ = studio
+    job = JobRecord(id="j_render", kind="render", book_id="b_x", payload={}, status="waiting", pause_reason="zotero")
+    chapter = {"status": "running"}
+    assert services._render_state(job, chapter, 1)["message"] == "Waiting while you read in Zotero"
+    job.message = WAITS_FOR_SAMPLE
+    assert services._render_state(job, chapter, 1)["message"] == WAITS_FOR_SAMPLE
+
+
 # ---- Chinese, and timings the old word mapper left empty ---------------------------------------
 
 ZH = "月亮升起来。他说：“你好！”"

@@ -37,4 +37,4 @@ est_memory_gb = 6           # 4.6 GB resident, measured 2026-12-15 beside Drama 
 pinned = false
 preload = false
 idle_unload_s = 300
-description = "Qwen3-TTS 1.7B VoiceDesign (Apache-2.0): makes new voices from a written description, only for `lectern voices design --method qwen`; never reads."
+description = "Qwen3-TTS 1.7B VoiceDesign (Apache-2.0): makes new voices from a written description, only for `lectern voices design --method qwen` and the Studio's Voices page; never reads."

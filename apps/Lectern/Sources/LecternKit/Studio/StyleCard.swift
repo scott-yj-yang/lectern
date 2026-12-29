@@ -15,6 +15,19 @@ public enum StyleText {
         return text.isEmpty ? "No direction" : "“\(text)”"
     }
 
+    /// "“Calm and unhurried, like a ranger…”", on one line: cut after `limit` characters, between words where it has any
+    /// near there. nil when there is no direction.
+    static func direction(_ settings: StyleSettings, cutAt limit: Int) -> String? {
+        let text = settings.direction.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !text.isEmpty else { return nil }
+        guard text.count > limit else { return "“\(text)”" }
+        let start = text.prefix(limit)
+        let next = text[start.endIndex]
+        // A space far from the end (one early in a Chinese text) would leave too little.
+        let words = next == " " ? start : start.lastIndex(of: " ").map { start[..<$0] }.flatMap { $0.count >= limit * 2 / 3 ? $0 : nil }
+        return "“\(words ?? start)…”"
+    }
+
     /// "From take 4, Warm, slower"
     public static func source(_ style: BookStyle, takes: [Take]) -> String {
         switch style.source {
@@ -38,12 +51,7 @@ public enum StyleText {
         guard let voice = voices.first(where: { $0.id == id }) else {
             return id.replacingOccurrences(of: "drama3-", with: "").capitalizedFirst
         }
-        return voices.count { $0.shortName == voice.shortName } > 1 ? whole(voice) : voice.shortName
-    }
-
-    /// "Narrator (BF16)" for "Drama 3 · Narrator (BF16)"
-    private static func whole(_ voice: Voice) -> String {
-        voice.name.range(of: " · ").map { String(voice.name[$0.upperBound...]) } ?? voice.name
+        return voices.count { $0.shortName == voice.shortName } > 1 ? voice.wholeName : voice.shortName
     }
 
     /// Said of a voice that isn't in the list, once there is a list.
@@ -52,26 +60,35 @@ public enum StyleText {
         return "The voice “\(voice(id, in: voices))” is no longer there."
     }
 
-    /// The voices to choose from: "Voice 2008", with "female" beside it. Until the list is loaded only the one in use, which
-    /// a list without it doesn't offer.
-    static func voiceItems(_ voices: [Voice], current: String) -> [MenuFieldItem<String>] {
+    /// The voices to choose from: by language, `first` before the others, then from lower to higher, with that beside the
+    /// name. `library` knows it; without it (an older service) they are listed as they come. Until the voices are loaded only
+    /// the one in use, which a list without it doesn't offer.
+    static func voiceItems(_ voices: [Voice], library: [StudioVoice], first: VoiceLanguage, current: String) -> [MenuFieldItem<String>] {
         guard !voices.isEmpty else { return [MenuFieldItem(value: current, title: voice(current, in: []))] }
-        return voices.map { voice in
-            let title = self.voice(voice.id, in: voices)
-            let rest = whole(voice).dropFirst(title.count).trimmingCharacters(in: CharacterSet(charactersIn: " ()"))
-            return MenuFieldItem(value: voice.id, title: title, detail: rest.nilIfEmpty)
+        let known = VoiceGroups.make(library, first: first).flatMap(\.voices).filter { voice in voices.contains { $0.id == voice.id } }
+        let others = voices.filter { voice in !known.contains { $0.id == voice.id } }
+        return known.map {
+            MenuFieldItem(value: $0.id, title: voice($0.id, in: voices), detail: VoiceText.sound($0.language, $0.band), section: $0.language.title)
+        } + others.map {
+            MenuFieldItem(value: $0.id, title: voice($0.id, in: voices), section: known.isEmpty ? nil : "Other voices")
         }
     }
 
-    /// "Paragraphs 0.75 s, sentences 0.6 s"
-    public static func pauses(_ advanced: AdvancedSettings) -> String {
-        "Paragraphs \(StepFormat.seconds.text(advanced.paragraphPauseS)), sentences \(StepFormat.seconds.text(advanced.sentencePauseS))"
+    /// "Paragraphs 0.75 s, sentences 0.6 s", or one of the two
+    public static func pauses(_ advanced: AdvancedSettings, paragraphs: Bool = true, sentences: Bool = true) -> String {
+        [paragraphs ? "paragraphs \(StepFormat.seconds.text(advanced.paragraphPauseS))" : nil,
+         sentences ? "sentences \(StepFormat.seconds.text(advanced.sentencePauseS))" : nil]
+            .compactMap { $0 }.joined(separator: ", ").capitalizedFirst
     }
 
-    /// "Pauses, pace"
-    public static func cueTypes(_ advanced: AdvancedSettings, choices: [CueTypeChoice]) -> String {
-        let on = choices.filter { advanced.allows($0.kind) }.map { $0.title.lowercased() }
-        return on.isEmpty ? "None" : on.joined(separator: ", ").capitalizedFirst
+    /// Of the chapters' titles: "Read aloud"
+    public static func titles(_ advanced: AdvancedSettings) -> String { advanced.readTitles ? "Read aloud" : "Not read" }
+
+    /// Of the types of cue to choose from, the ones that are used: "Pauses, pace", "All" or "None". A plain read has none.
+    public static func cueTypes(_ advanced: AdvancedSettings, isPlain: Bool, choices: [CueTypeChoice]) -> String {
+        let on = isPlain ? [] : choices.filter { advanced.allows($0.kind) }
+        if on.isEmpty { return "None" }
+        return on.count == choices.count ? "All" : on.map { $0.title.lowercased() }.joined(separator: ", ").capitalizedFirst
     }
 }
 
@@ -83,6 +100,7 @@ struct StyleCard: View {
 
     var body: some View {
         let settings = style.style.settings
+        let isPlain = settings.expressiveness <= 0
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 11) {
                 if let take { PlayTakeButton(take: take) }
@@ -96,11 +114,16 @@ struct StyleCard: View {
                 }
             }
             if let missing = StyleText.missingVoice(settings.voice, in: state.voices) { WarningLine(missing) }
-            Text(StyleText.direction(settings))
-                .font(.system(size: 12.5))
-                .foregroundStyle(settings.direction.isEmpty ? .secondary : .primary)
-                .lineLimit(2)
-                .help(settings.direction)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(StyleText.direction(settings))
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(settings.direction.isEmpty || isPlain ? .secondary : .primary)
+                    .lineLimit(2)
+                    .help(settings.direction)
+                if isPlain, !settings.direction.isEmpty {
+                    Text("Not used in a plain read").font(.system(size: 12)).foregroundStyle(.secondary)
+                }
+            }
             HStack(spacing: 8) {
                 Text(StyleText.source(style.style, takes: style.takes))
                     .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -166,7 +189,7 @@ struct UnknownStyleLine: View {
                 if failure == .style {
                     Button("Use the default style", action: useDefault)
                         .buttonStyle(SecondaryActionStyle())
-                        .disabled(state.defaultStyle == nil)
+                        .disabled(state.prefs == nil)
                 }
             }
         } else {

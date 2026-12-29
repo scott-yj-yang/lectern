@@ -110,6 +110,7 @@ struct PlaybackBarTests {
         #expect(Self.offersPage(Self.rendered, nowPlaying: Self.now(.chapter(sectionID: "s03"))))
         #expect(Self.offersPage(Self.rendered, nowPlaying: Self.now(.chapter(sectionID: "s05"), bookID: "b_other")))
         #expect(Self.offersPage(Self.live, nowPlaying: Self.now(.take(id: "t_4"))))
+        #expect(Self.offersPage(Self.live, nowPlaying: Self.now(.sample(id: "v", language: .english))))
         #expect(!Self.offersPage(Self.empty, nowPlaying: Self.now()))
         #expect(!Self.offersPage(nil, nowPlaying: Self.now()))
         #expect(!Self.offersPage(Self.live, nowPlaying: Self.now(), isOffline: true))      // it couldn't play

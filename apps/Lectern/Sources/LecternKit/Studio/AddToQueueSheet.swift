@@ -23,8 +23,8 @@ struct QueuePicks: Equatable {
     }
 }
 
-/// Add to Render Queue: which chapters, and how each of the books will sound. What is changed here is for these renders;
-/// the books keep their styles.
+/// Add to Render Queue: which chapters, and how each of the books will sound. What is changed here is for these renders. A
+/// style chosen for a book stays; a book without one starts from its newest render's next time, which is then this one.
 public struct AddToQueueSheet: View {
     @Environment(AppState.self) private var state
     @Environment(\.dismiss) private var dismiss
@@ -38,9 +38,14 @@ public struct AddToQueueSheet: View {
     @State private var picks = QueuePicks()
     @State private var editing: Entry?
     @State private var adding = false
+    /// The Studio was lost while the books were being added: the ones that were, which have left the list, and what is said.
+    @State private var added: Set<String> = []
+    @State private var cutShort: String?
+    /// The books as they were at first: with the Studio out of reach the library may be without them.
+    @State private var opened: [String: Book] = [:]
 
     public var body: some View {
-        let books = bookIDs.compactMap { state.book(id: $0) }
+        let books = bookIDs.filter { !added.contains($0) }.compactMap { state.book(id: $0) ?? opened[$0] }
         let entries = books.map(entry)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
@@ -63,7 +68,7 @@ public struct AddToQueueSheet: View {
                     ForEach(entries) { entry in
                         if entry.id != entries.first?.id { Divider() }
                         QueueBookRow(entry: entry, change: { editing = entry },
-                                     useDefault: { if let style = state.defaultStyle { picks.pick(style, for: entry.id) } })
+                                     useDefault: { if let style = state.defaultStyle(entry.id) { picks.pick(style, for: entry.id) } })
                     }
                 }
                 .padding(.horizontal, 20)
@@ -74,6 +79,8 @@ public struct AddToQueueSheet: View {
             footer(entries).padding(20)
         }
         .frame(width: 640)
+        .interactiveDismissDisabled(adding)
+        .onAppear { opened = Dictionary(books.map { ($0.id, $0) }) { first, _ in first } }
         .sheet(item: $editing) { entry in
             StyleEditor(book: entry.book, draft: StyleDraft(entry.style, choosingVoice: entry.voiceIsGone(state.voices)),
                         hasOthers: books.count > 1) { draft, forEveryBook in
@@ -129,12 +136,14 @@ public struct AddToQueueSheet: View {
                 if let replaces = RenderSentence.replaces(count: chosen.flatMap(\.sections).count { $0.rendered != nil }) { WarningLine(replaces) }
                 ForEach(held, id: \.self) { WarningLine($0) }
                 if !state.serviceUp { WarningLine("\(ConnectionCopy.serviceDownTitle(remote: state.isRemote)).") }
+                if let cutShort { WarningLine(cutShort) }
             }
             Spacer(minLength: 8)
             Button("Cancel") { dismiss() }
                 .buttonStyle(SecondaryActionStyle(height: PrimaryActionStyle.height, padding: 16))
                 .keyboardShortcut(.cancelAction)
-            Button(adding ? "Adding…" : RenderAction.addToQueue.title) { add(chosen) }
+                .disabled(adding)       // it would only close the sheet: the books are added all the same
+            Button(adding ? RenderAction.addToQueue.busyTitle : RenderAction.addToQueue.title) { add(chosen) }
                 .buttonStyle(PrimaryActionStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(chosen.isEmpty || !held.isEmpty || adding || !state.serviceUp)
@@ -144,10 +153,14 @@ public struct AddToQueueSheet: View {
     private func add(_ chosen: [Entry]) {
         let requests = chosen.map { $0.style.style.request(bookID: $0.id, sections: $0.sections.map(\.id)) }
         adding = true
+        cutShort = nil
         Task {
-            await state.queueRenders(requests)
+            let done = await state.queueRenders(requests)
             adding = false
-            dismiss()
+            guard done.isCutShort else { return dismiss() }
+            let left = requests.count - done.queued.count
+            added.formUnion(done.queued)
+            cutShort = RenderSentence.cutShort(added: added.count, of: added.count + left, remote: state.isRemote)
         }
     }
 }

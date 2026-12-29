@@ -107,7 +107,7 @@ extension AppState {
         let loaded = player.item == item && readerRender?.item == item ? readerRender?.audio : nil
         let played = loaded == nil ? nil : readings[key].map { ReaderDocument(bookID: bookID, reading: $0) }
         await loadReading(bookID: bookID, sectionID: sectionID)
-        guard let loaded, let played, !isOffline, player.item == item,
+        guard let loaded, let played, !isOffline, player.item == item, staleRender == nil,   // the page's own read saw it first
               let now = readings[key]?.audio, !now.isSameRender(as: loaded) else { return }
         await reloadChangedChapter(bookID: bookID, sectionID: sectionID, at: player.currentTime, from: played)
     }
@@ -124,16 +124,18 @@ extension AppState {
         afterRemoving()
     }
 
-    /// "Remove All Downloads…": every stored book, and what is queued.
-    public func removeAllDownloads() {
-        guard let downloads, let offline else { return }
+    /// Settings › Downloads: every stored book, and what is queued. Returns why some of it stayed, for its row.
+    public func removeAllDownloads() -> String? {
+        guard let downloads, let offline else { return nil }
         // Stored books, and books only queued (nothing stored for them yet).
         var ids = offline.bookIDs()
         for id in (downloads.queue + [downloads.current].compactMap { $0 }).map(\.bookID) where !ids.contains(id) { ids.append(id) }
+        var failure: String?
         for id in ids {
-            do { try downloads.remove(bookID: id) } catch { report(error) }
+            do { try downloads.remove(bookID: id) } catch { failure = rowMessage(error) }
         }
         afterRemoving()
+        return failure
     }
 
     private func afterRemoving() {

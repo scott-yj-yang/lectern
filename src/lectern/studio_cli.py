@@ -58,7 +58,7 @@ def add_parsers(ss) -> None:
     x = cmd("jobs", "jobs, newest first")
     x.add_argument("--book")
     x.add_argument("--status", help="comma list: queued, running, waiting, paused, done, failed, cancelled, unfinished")
-    x.add_argument("--kind", help="comma list: render, take, align, calibrate, repackage")
+    x.add_argument("--kind", help="comma list: render, take, align, voices, calibrate, repackage")
     x.add_argument("--limit", type=int)
     x = cmd("job", "one job: chapters, recent events, ETA")
     x.add_argument("job")

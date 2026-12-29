@@ -6,11 +6,13 @@ __pycache__/
 *.token
 config/local.toml
 config/voices.local.toml
+config/*.part
 # Voice references: personal recordings stay private; the synthetic narrator is tracked
 voices/**
 !voices/README.md
 !voices/narrator.wav
 !voices/narrator.txt
+!voices/narrator.zh.txt
 !voices/drama3-[0-9]*.wav
 !voices/drama3-[0-9]*.txt
 results/*/audio/

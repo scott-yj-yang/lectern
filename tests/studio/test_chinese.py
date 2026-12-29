@@ -66,6 +66,21 @@ def test_chinese_speech_checks():
     assert plausibility(np.ones(30000), 1000, "x" * 100) is not None
 
 
+def test_a_paragraph_decides_for_all_its_parts(studio):
+    """A long one is read in parts, and the last can be little but numbers."""
+    from lectern.studio.pipelines import _normalizer, plan_units
+    from lectern.studio.textmodel import Section
+    services = studio[0]
+    p = Paragraph("s01.p001", "text", "窗外下雨了。" * 200 + "GDP 3.5–4.5 USD。")
+    last = plan_units(Section("s01", 1, "", "", "chapter", True, None, [p]), {}, read_titles=False)[-1]
+    assert last.part > 0
+    last.plain_text = last.tts_text = "GDP 3.5–4.5 USD。"
+    assert _normalizer(services.settings, last.plain_text, last.chinese)(last.tts_text) == "GDP 3.5到4.5 USD。"
+    # A whole English sentence quoted there is read as English all the same.
+    quoted = "The rate rose by 5 ± 2 percent that year."
+    assert _normalizer(services.settings, p.text)(quoted) == "The rate rose by 5 plus or minus 2 percent that year."
+
+
 def test_resume_pre_tokenizer_job(studio):
     services, manager, tmp = studio
     book = book_with(tmp, services.store)
@@ -146,3 +161,35 @@ def test_chinese_epub_counts_body_without_enabling_copyright(epub_factory):
     path = epub_factory([("版权信息", [text]), ("序言", [text]), ("", [text])])
     book = ingest(path)
     assert [s.include for s in book.sections] == [False, True, True]
+
+
+def test_a_number_cut_off_by_a_cue_is_still_read_in_chinese(studio):
+    """Cues split a paragraph into pieces before its symbols are spelled out: "37°C" alone holds no Han character."""
+    from conftest import FakeEngine
+
+    from .test_pipelines import wait_done
+
+    services, manager, tmp = studio
+    book = book_with(tmp, services.store)
+    p = book.sections[0].paragraphs[0]
+    p.text = "窗外下雨了。" * 30 + "气温是37°C。"
+    services.store.save_book(book)
+    services.llm.chat_json = FakeLLM([{"sentence": 31, "kind": "pause", "phrase": "37"}]).chat_json
+    _take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 1}, {"expressiveness": 60})
+    job = wait_done(manager, job.id)
+    assert job.status == "done", job.message
+    assert "".join(c["text"] for c in FakeEngine.unit_calls).endswith("气温是[pause] 37摄氏度。")
+
+
+def test_a_sentence_read_live_follows_its_paragraph(studio):
+    from lectern.studio.live import LiveReader
+
+    services, _manager, tmp = studio
+    book = book_with(tmp, services.store)
+    chinese, english = book.sections[0].paragraphs
+    chinese.text = "今天外面有多热？37°C。"
+    english.text = "How hot is it today? 37 °C. The sign says 热±3."
+    services.store.save_book(book)
+    live = LiveReader(services, None)
+    assert live.plan(book.id, "s01", chinese.id, 1, 2, None)["spoken"] == ["37摄氏度。"]
+    assert live.plan(book.id, "s01", english.id, 1, 2, None)["spoken"] == ["37 degrees Celsius."]

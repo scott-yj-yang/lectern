@@ -21,10 +21,10 @@ struct ReaderPagesView: View {
     @State private var info = PagesInfo()
 
     var body: some View {
-        let place = state.readerPlace(bookID: book.id)
+        let place = state.readerPlace(bookID: book.id), textID = document.textID
         TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !state.isReadAloud(document))) { _ in
             PagedTextRepresentable(
-                content: PagedContent(documentID: document.id, segments: document.segments, titleIndex: document.titleIndex,
+                content: PagedContent(documentID: textID, segments: document.segments, titleIndex: document.titleIndex,
                                       label: section.label, title: section.title, look: look, playable: document.isPlayable,
                                       columns: place.columns),
                 cursor: state.readerCursor(for: document),
@@ -132,6 +132,7 @@ struct PagesInfo: Equatable {
 
 /// The text and look the pages are made of.
 struct PagedContent: Equatable {
+    /// `ReaderDocument.textID`: the pages open anew for another one.
     var documentID: String
     var segments: [TakeSegment]
     var titleIndex: Int?

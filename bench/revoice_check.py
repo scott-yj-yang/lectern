@@ -25,9 +25,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from lectern import voices_cli as vc  # noqa: E402
+from lectern import voicemaking as vm  # noqa: E402
 from lectern.config import expand_path, load_settings  # noqa: E402
 from lectern.voicelab import band_energy_db, median_f0  # noqa: E402
+from lectern.voices_cli import HttpService  # noqa: E402
 
 TEXTS = ("The committee met again on Thursday, and by evening the plan had changed twice.",
          "Light from the far shore reached us slowly, bending across the cold water like a question.")
@@ -40,27 +41,27 @@ def main() -> None:
     ap.add_argument("--folder", type=Path, help="the candidates folder the service uses (default: this tree's)")
     a = ap.parse_args()
     settings = load_settings()
-    store = vc.CandidateStore(a.folder or expand_path(str(settings.studio.get("voice_candidates_dir")
+    store = vm.CandidateStore(a.folder or expand_path(str(settings.studio.get("voice_candidates_dir")
                                                           or "voices/candidates")))
     qwen = [r for r in store.records.values() if r.get("method") == "qwen" and r.get("status") == "candidate"
-            and r.get("source") and r.get("file") != r.get("source")]
+            and r.get("language", "english") == "english" and r.get("source") and r.get("file") != r.get("source")]
     ids = a.ids or [r["id"] for r in sorted(qwen, key=lambda r: r["id"])[:3]]
     if len(ids) < 3 and not a.ids:
         raise SystemExit(f"need 3 usable re-voiced Qwen candidates, have {len(ids)}")
-    service, passage = vc.HttpService(settings), vc.PASSAGE_FILE.read_text().strip()
+    service = HttpService(settings)
     out = store.folder / "revoice-check"
     out.mkdir(mode=0o700, exist_ok=True)
     rows = []
     for cid in ids:
         rec = store.records[cid]
-        src_f0 = rec["source_measures"]["f0_hz"]
+        src_f0, passage = rec["source_measures"]["f0_hz"], vm.passage(rec.get("language", "english"))
         for side, ref in (("a", rec["source"]), ("b", rec["file"])):
             for ti, text in enumerate(TEXTS):
                 for seed in SEEDS:
-                    data = vc._post(service, "/admin/revoice", {"model": vc.DRAMA, "candidate": ref, "ref_text": passage,
-                                                                "text": text, "seed": seed})
-                    vc._write_private(out / f"{cid}-{side}-t{ti + 1}-s{seed}.wav", data)
-                    audio, sr = vc._decode(data)
+                    data = vm.post_wav(service, "/admin/revoice", {"model": vm.DRAMA, "candidate": ref,
+                                                                   "ref_text": passage, "text": text, "seed": seed})
+                    vm.write_private(out / f"{cid}-{side}-t{ti + 1}-s{seed}.wav", data)
+                    audio, sr = vm.decode_wav(data)
                     f0 = median_f0(audio, sr)
                     rows.append({"id": cid, "side": side, "text": ti + 1, "seed": seed, "sr": sr,
                                  "hf_12_16_db": round(band_energy_db(audio, sr, 12000, 16000), 1),

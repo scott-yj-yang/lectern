@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import threading
 import time
 
 import pytest
@@ -47,7 +48,7 @@ def _wait_job(c, job_id, timeout=30):
         job = c.get(f"/studio/jobs/{job_id}").json()
         if job["status"] in ("done", "failed", "paused", "cancelled"):
             return job
-        time.sleep(0.05)
+        time.sleep(0.01)
     raise AssertionError("job did not finish")
 
 
@@ -249,7 +250,8 @@ def test_studio_refuses_tailnet_requests(api):
 
 def test_output_dir_must_be_in_home(api):
     c, _ = api
-    assert c.patch("/studio/settings", json={"output_dir": "/etc/audiobooks"}).status_code == 400
+    r = c.patch("/studio/settings", json={"output_dir": "/etc/audiobooks"})
+    assert (r.status_code, r.json()["error"]["message"]) == (400, "The audiobooks folder must be inside your home folder.")
     assert c.patch("/studio/settings", json={"output_dir": "~/Audiobooks"}).status_code == 200
 
 
@@ -272,19 +274,24 @@ def test_deleting_a_book_right_after_its_job_finishes_leaves_nothing(api, monkey
     job's folder and then see the worker write it again (CI flake in test_delete_book_removes_its_takes_and_jobs)."""
     c, tmp_path = api
     manager = c.app.state.studio.manager
-    release = manager._release_llm
+    release, cancel, deleting = manager._release_llm, manager.cancel, threading.Event()
 
-    def slow_release():   # widen the gap between "done" and the worker's final save
-        time.sleep(0.5)
+    def slow_release():   # widen the gap between "done" and the worker's final save: until 0.3 s into the delete
+        assert deleting.wait(20)
+        time.sleep(0.3)
         release()
 
     monkeypatch.setattr(manager, "_release_llm", slow_release)
+    monkeypatch.setattr(manager, "cancel", lambda job_id: (deleting.set(), cancel(job_id))[1])   # a delete's first step
     book = _import(c, tmp_path)
     r = c.post(f"/studio/books/{book['id']}/takes", json={
         "passage": {"section_id": "s01", "start": 0, "end": 1}, "settings": {"expressiveness": 0}})
     job = _wait_job(c, r.json()["id"])
     assert c.delete(f"/studio/books/{book['id']}").status_code == 200
-    time.sleep(0.8)        # long enough for a late write to land
+    deadline = time.monotonic() + 20
+    while manager._active is not None:                 # the worker is done: a late write would have landed
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
     assert not (tmp_path / "studio" / "jobs" / job["id"]).exists()
     assert all(j["book_id"] != book["id"] for j in c.get("/studio/jobs").json()["jobs"])
 
@@ -472,6 +479,92 @@ def test_queue_runs_books_in_the_order_you_set(api):
     done_b, done_a = _wait_job(c, jb["id"], timeout=60), _wait_job(c, ja["id"], timeout=60)
     assert done_b["status"] == done_a["status"] == "done" and done_b["started_at"] < done_a["started_at"]
     assert c.get("/studio/queue").json()["jobs"] == []
+
+
+def _reports(c, job_id):
+    """What every route, the live event and the status say of one job's `from_take`."""
+    manager = c.app.state.studio.manager
+    live = manager.subscribe()
+    try:
+        manager._save(manager.job(job_id))
+        event = live.get(timeout=5)
+    finally:
+        manager.unsubscribe(live)
+    return {"queue": next(j for j in c.get("/studio/queue").json()["jobs"] if j["id"] == job_id)["from_take"],
+            "jobs": next(j for j in c.get("/studio/jobs").json()["jobs"] if j["id"] == job_id)["from_take"],
+            "job": c.get(f"/studio/jobs/{job_id}").json()["from_take"],
+            "status": c.get("/studio/status").json()["job"]["from_take"],
+            "live": event["from_take"]}
+
+
+def test_a_render_says_which_take_it_was_started_from(api):
+    """The name is the take's as it is called now: "Take 1" without one, null once the take is gone."""
+    c, tmp_path = api
+    book, take = _make_take(c, tmp_path)
+    c.post("/studio/queue/hold")
+    started = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01"], "from_take": take["id"]})
+    assert started.status_code == 200, started.text
+    job = started.json()
+
+    def says(name):
+        said = _reports(c, job["id"])
+        assert said == dict.fromkeys(said, {"id": take["id"], "name": name})
+
+    assert job["from_take"] == {"id": take["id"], "name": "Take 1"}
+    says("Take 1")
+    c.patch(f"/studio/takes/{take['id']}", json={"name": "Warm, slower"})
+    says("Warm, slower")
+    assert c.post(f"/studio/jobs/{job['id']}/pause").json()["from_take"]["name"] == "Warm, slower"
+    c.patch(f"/studio/takes/{take['id']}", json={"name": None})
+    says("Take 1")
+    assert c.delete(f"/studio/takes/{take['id']}").status_code == 200
+    says(None)
+
+
+def test_a_renamed_or_deleted_take_is_told_to_the_renders_from_it(api):
+    """A waiting render sends no events of its own: the app would go on showing the take's old name."""
+    c, tmp_path = api
+    book, take = _make_take(c, tmp_path)
+    c.post("/studio/queue/hold")
+    render = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01"], "from_take": take["id"]}).json()
+    c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s02"]})   # from no take: says nothing
+    manager = c.app.state.studio.manager
+    live = manager.subscribe()
+
+    def told():
+        events = []
+        while not live.empty():
+            events.append(live.get_nowait())
+        return [(e["id"], e["from_take"]) for e in events]
+
+    try:
+        c.patch(f"/studio/takes/{take['id']}", json={"name": "Warm, slower"})
+        assert told() == [(render["id"], {"id": take["id"], "name": "Warm, slower"})]
+        c.patch(f"/studio/takes/{take['id']}", json={"favorite": True})
+        assert told() == []                                                      # the name is the same
+        c.patch(f"/studio/takes/{take['id']}", json={"name": None})
+        assert told() == [(render["id"], {"id": take["id"], "name": "Take 1"})]
+        assert c.delete(f"/studio/takes/{take['id']}").status_code == 200
+        assert told() == [(render["id"], {"id": take["id"], "name": None})]
+    finally:
+        manager.unsubscribe(live)
+
+
+def test_only_a_render_from_a_take_says_so(api):
+    c, tmp_path = api
+    book, take = _make_take(c, tmp_path)
+    assert [j["from_take"] for j in c.get("/studio/jobs").json()["jobs"]] == [None]   # the take's own job
+    c.post("/studio/queue/hold")
+    render = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s01"]}).json()
+    calibration = c.post("/studio/calibrate").json()
+    assert render["from_take"] is None and calibration["from_take"] is None
+    for job in (render, calibration):
+        assert next(j for j in c.get("/studio/queue").json()["jobs"] if j["id"] == job["id"])["from_take"] is None
+    said = _reports(c, render["id"])
+    assert said == dict.fromkeys(said)
+    for odd in (f"../takes/{take['id']}", "t_gone_009"):          # not a take's id, and one of no take
+        r = c.post(f"/studio/books/{book['id']}/renders", json={"sections": ["s02"], "from_take": odd})
+        assert r.status_code == 400, r.text
 
 
 def test_sections_say_what_is_queued_rendered_and_needs_attention(api, monkeypatch):

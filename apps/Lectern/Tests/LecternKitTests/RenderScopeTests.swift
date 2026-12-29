@@ -156,6 +156,30 @@ struct RenderSentenceTests {
                 == [nil, "Replaces the file of 1 chapter.", "Replaces the files of 5 chapters."])
     }
 
+    /// A book whose headings are plain titles has no numbers to put together: its names are cut short as well.
+    @Test func manyPlainTitlesAreCutShort() {
+        let titles = ["Wild Wool", "Shasta Rambles", "Summer Days", "The City of the Saints", "A Great Storm"]
+        func sections(_ count: Int) -> [BookSection] {
+            (0..<count).map { ChapterStatesTests.section("s\($0)", "", $0 < titles.count ? titles[$0] : "A plain title, number \($0)") }
+        }
+        #expect(RenderSentence.replaces(sections(3)) == "Replaces the files of Wild Wool, Shasta Rambles and Summer Days.")
+        #expect(RenderSentence.replaces(sections(4)) == "Replaces the files of Wild Wool, Shasta Rambles, Summer Days and 1 more.")
+        #expect(RenderSentence.replaces(sections(40)) == "Replaces the files of Wild Wool, Shasta Rambles, Summer Days and 37 more.")
+        // Numbered chapters stand where the first of them is, and aren't counted among the names left out.
+        let numbered = (1...9).map { ChapterStatesTests.section("c\($0)", "Chapter \($0)", "C\($0)") }
+        #expect(RenderScopeModel.describe(sections(2) + numbered + Array(sections(5).suffix(3)))
+                == "Wild Wool, Shasta Rambles, chapters 1–9, Summer Days and 2 more")
+    }
+
+    /// The Studio was lost while books were being added.
+    @Test func howManyBooksWereAdded() {
+        func said(_ added: Int, _ books: Int, remote: Bool = true) -> String { RenderSentence.cutShort(added: added, of: books, remote: remote) }
+        #expect(said(1, 3) == "1 of 3 books was added. Add the rest once the Studio answers.")
+        #expect(said(2, 3, remote: false) == "2 of 3 books were added. Add the rest once the service is running.")
+        #expect(said(0, 3) == "None of the 3 books was added. Try again once the Studio answers.")
+        #expect(said(0, 1) == "The book wasn't added. Try again once the Studio answers.")
+    }
+
     /// Why Add to Queue is off, for rows that may be out of sight.
     @Test func whatHoldsTheButtonBack() {
         func held(_ noVoice: [String] = [], _ reading: [String] = [], _ failed: [String] = []) -> [String] {
@@ -170,10 +194,12 @@ struct RenderSentenceTests {
     }
 
     @Test func whatTheButtonDoes() {
-        #expect(RenderAction(voiceIsGone: false, queueIsEmpty: true) == .renderNow)
-        #expect(RenderAction(voiceIsGone: false, queueIsEmpty: false) == .addToQueue)
-        #expect(RenderAction(voiceIsGone: true, queueIsEmpty: true) == .chooseVoice)
-        #expect(RenderAction(voiceIsGone: true, queueIsEmpty: false) == .chooseVoice)
+        #expect(RenderAction(voiceIsGone: false, queueIsEmpty: true, held: false) == .renderNow)
+        #expect(RenderAction(voiceIsGone: false, queueIsEmpty: false, held: false) == .addToQueue)
+        #expect(RenderAction(voiceIsGone: false, queueIsEmpty: true, held: true) == .addToQueue)   // nothing starts now
+        for (empty, held) in [(true, false), (false, false), (true, true)] {
+            #expect(RenderAction(voiceIsGone: true, queueIsEmpty: empty, held: held) == .chooseVoice)
+        }
         #expect([RenderAction.renderNow, .addToQueue, .chooseVoice].map(\.title) == ["Render Now", "Add to Queue", "Choose a voice"])
     }
 }

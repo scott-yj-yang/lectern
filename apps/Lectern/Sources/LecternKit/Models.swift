@@ -235,8 +235,8 @@ public struct PolicyInfo: Codable, Sendable, Equatable {
 // MARK: - Jobs
 
 public enum JobKind: String, LenientStringEnum, CaseIterable {
-    /// `align`: times the words of a rendered chapter for the Read page (reader round).
-    case take, render, calibrate, align, unknown
+    /// `align`: times the words of a rendered chapter for the Read page (reader round). `voices`: makes new voices.
+    case take, render, calibrate, align, voices, unknown
     public static var fallback: JobKind { .unknown }
 
     /// What the panel and Home call a job of this kind.
@@ -245,6 +245,7 @@ public enum JobKind: String, LenientStringEnum, CaseIterable {
         case .take: return "Sample take"
         case .calibrate: return "Cue calibration"
         case .align: return "Timing chapter for the reader"
+        case .voices: return "New voices"
         case .render, .unknown: return "Audiobook"
         }
     }
@@ -255,6 +256,7 @@ public enum JobKind: String, LenientStringEnum, CaseIterable {
         case .take: return "Take"
         case .align: return "Timing"
         case .calibrate: return "Calibration"
+        case .voices: return "Voices"
         case .render, .unknown: return "Render"
         }
     }
@@ -278,8 +280,8 @@ public enum PauseReason: String, LenientStringEnum, CaseIterable {
 }
 
 public enum JobPhase: String, LenientStringEnum, CaseIterable {
-    /// `align`: an align job's only phase (reader round).
-    case extract, enrich, narrate, package, align, unknown
+    /// `align`: an align job's only phase (reader round); `voices`: that of a job making voices.
+    case extract, enrich, narrate, package, align, voices, unknown
     public static var fallback: JobPhase { .unknown }
 
     public static let order: [String] = ["extract", "enrich", "narrate", "package"]
@@ -439,6 +441,10 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
     /// When `etaS` was computed (the time left is `etaS` minus the time since).
     public var etaAt: Double?
     public var stats: JobStats?
+    /// The take a render was started from (nil: from none, or an older service).
+    public var fromTake: JobTake?
+    /// What the job was not told of its style: `settings` has the defaults there.
+    public var unsaid: Set<StyleField>
 
     public init(id: String, kind: JobKind, bookId: String?, bookTitle: String?, author: String?, status: JobStatus,
                 pauseReason: PauseReason? = nil, message: String? = nil, phase: JobPhase?, phases: [String: PhaseProgress],
@@ -446,7 +452,7 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
                 audioTotalS: Double? = nil, createdAt: Double, startedAt: Double? = nil, finishedAt: Double? = nil,
                 settings: StyleSettings? = nil, takeId: String? = nil, output: OutputInfo? = nil,
                 chapters: [ChapterProgress] = [], events: [JobEvent] = [], queuePos: Double? = nil, etaAt: Double? = nil,
-                stats: JobStats? = nil) {
+                stats: JobStats? = nil, fromTake: JobTake? = nil, unsaid: Set<StyleField> = []) {
         self.id = id
         self.kind = kind
         self.bookId = bookId
@@ -473,6 +479,8 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         self.queuePos = queuePos
         self.etaAt = etaAt
         self.stats = stats
+        self.fromTake = fromTake
+        self.unsaid = unsaid
     }
 
     public init(from decoder: any Decoder) throws {
@@ -503,6 +511,10 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         queuePos = (try? c.decodeIfPresent(Double.self, forKey: .queuePos)) ?? nil
         etaAt = (try? c.decodeIfPresent(Double.self, forKey: .etaAt)) ?? nil
         stats = (try? c.decodeIfPresent(JobStats.self, forKey: .stats)) ?? nil
+        fromTake = (try? c.decodeIfPresent(JobTake.self, forKey: .fromTake)) ?? nil
+        // A job of ours that was encoded says it itself: its `settings` were written out whole.
+        unsaid = (try? c.decodeIfPresent(Set<StyleField>.self, forKey: .unsaid))
+            ?? (try? c.nestedContainer(keyedBy: StyleSettings.CodingKeys.self, forKey: .settings)).map(StyleField.unsaid) ?? []
     }
 
     /// Phases in pipeline order (extract, enrich, narrate, package), unknown names last.
@@ -514,9 +526,9 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
-    /// Paused or waiting because Zotero/OpenReader is being used.
+    /// Paused or waiting because Zotero/OpenReader is being used. With a message it was a voice's sample, not Zotero.
     public var isHeldForZotero: Bool {
-        (status == .paused || status == .waiting) && pauseReason == .zotero
+        (status == .paused || status == .waiting) && pauseReason == .zotero && message == nil
     }
 
     /// The last chapter whose audio is finished (for "Play ch. N").
@@ -532,13 +544,48 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// The take a render was started from, as it is called now: its name, or "Take 4". No name: it is gone.
+public struct JobTake: Codable, Sendable, Equatable {
+    public var id: String
+    public var name: String?
+
+    public init(id: String, name: String?) {
+        self.id = id
+        self.name = name
+    }
+}
+
 // MARK: - Settings (a take's or render's style)
+
+/// A part of a style that a job may leave out (an older client's, or the `lectern` command's).
+public enum StyleField: String, Codable, Sendable, CaseIterable {
+    case voice, expressiveness, paragraphPause, sentencePause, readTitles, cueTypes
+
+    /// The parts these settings don't say, where `StyleSettings` puts its default.
+    static func unsaid(in style: KeyedDecodingContainer<StyleSettings.CodingKeys>) -> Set<StyleField> {
+        let advanced = try? style.nestedContainer(keyedBy: AdvancedSettings.CodingKeys.self, forKey: .advanced)
+        func says<T: Decodable>(_ key: AdvancedSettings.CodingKeys, _ type: T.Type) -> Bool {
+            (try? advanced?.decodeIfPresent(type, forKey: key)) != nil
+        }
+        let said: [StyleField: Bool] = [
+            .voice: (try? style.decodeIfPresent(String.self, forKey: .voice)) != nil,
+            .expressiveness: (try? style.decodeIfPresent(Int.self, forKey: .expressiveness)) != nil,
+            .paragraphPause: says(.paragraphPauseS, Double.self),
+            .sentencePause: says(.sentencePauseS, Double.self),
+            .readTitles: says(.readTitles, Bool.self),
+            .cueTypes: says(.allowedKinds, [String].self) || (try? advanced?.decodeNil(forKey: .allowedKinds)) == true,   // null: all
+        ]
+        return Set(allCases.filter { said[$0] != true })
+    }
+}
 
 public struct StyleSettings: Codable, Sendable, Equatable, Hashable {
     public var voice: String
     public var expressiveness: Int
     public var direction: String
     public var advanced: AdvancedSettings
+
+    enum CodingKeys: String, CodingKey { case voice, expressiveness, direction, advanced }
 
     public init(voice: String, expressiveness: Int, direction: String, advanced: AdvancedSettings) {
         self.voice = voice
@@ -652,7 +699,10 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var title: String
     public var author: String
+    /// As the file is tagged, which is often wrong: `textLanguage` is what its text is in.
     public var language: String
+    /// The language its voice should speak: Chinese when most of its text is, else English.
+    public var textLanguage: VoiceLanguage
     public var source: String
     public var addedAt: Double
     public var hasCover: Bool
@@ -664,14 +714,15 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
     /// Newest of: added, a take, a job created or finished (render queue round).
     public var updatedAt: Double?
 
-    public init(id: String, title: String, author: String, language: String = "en", source: String = "epub",
-                addedAt: Double = 0, hasCover: Bool = false, status: BookStatus = .new, wordsIncluded: Int = 0,
+    public init(id: String, title: String, author: String, language: String = "en", textLanguage: VoiceLanguage = .english,
+                source: String = "epub", addedAt: Double = 0, hasCover: Bool = false, status: BookStatus = .new, wordsIncluded: Int = 0,
                 estAudioS: Double = 0, sections: [BookSection] = [], output: OutputInfo = OutputInfo(),
                 updatedAt: Double? = nil) {
         self.id = id
         self.title = title
         self.author = author
         self.language = language
+        self.textLanguage = textLanguage
         self.source = source
         self.addedAt = addedAt
         self.hasCover = hasCover
@@ -689,6 +740,9 @@ public struct Book: Codable, Sendable, Equatable, Identifiable {
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Untitled"
         author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
         language = try c.decodeIfPresent(String.self, forKey: .language) ?? "en"
+        let textLanguage = (try? c.decodeIfPresent(VoiceLanguage.self, forKey: .textLanguage)) ?? .unknown
+        // a service from before the Voices page doesn't say it: the tag is all there is
+        self.textLanguage = textLanguage != .unknown ? textLanguage : VoiceLanguage(tag: language)
         source = try c.decodeIfPresent(String.self, forKey: .source) ?? "epub"
         addedAt = try c.decodeIfPresent(Double.self, forKey: .addedAt) ?? 0
         hasCover = try c.decodeIfPresent(Bool.self, forKey: .hasCover) ?? false
@@ -1616,8 +1670,8 @@ extension String {
 
 public struct StudioPrefs: Codable, Sendable, Equatable {
     public static let defaultAppleBooksDir = "~/Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"
-    /// Settings only the Studio itself changes (the service refuses them from another Mac with `local_only`): the app
-    /// leaves them out of a remote Save. Its folders, and whether other Macs may browse them.
+    /// Settings only the Studio itself changes (the service refuses them from another Mac with `local_only`): from there
+    /// the app never sends them, and their rows only show them. Its folders, and whether other Macs may browse them.
     public static let localOnlyKeys = ["output_dir", "apple_books_dir", "remote_browse"]
 
     public var batchHoldoffS: Double
@@ -1626,6 +1680,9 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
     public var asrCheck: Bool
     public var llmModel: String
     public var defaultVoice: String
+    /// The voice of Chinese books ("": none was chosen, and they get `defaultVoice`; nil: a service from before it, which
+    /// has one default for every language and refuses this one).
+    public var defaultVoiceChinese: String?
     /// List the books in Apple Books' iCloud folder (read only; a listed book is imported when opened).
     public var discoverAppleBooks: Bool
     public var appleBooksDir: String
@@ -1636,7 +1693,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
     public init(batchHoldoffS: Double, enrichHoldoffS: Double, outputDir: String, asrCheck: Bool,
                 llmModel: String, defaultVoice: String, discoverAppleBooks: Bool = true,
                 appleBooksDir: String = StudioPrefs.defaultAppleBooksDir, discoverIntervalS: Double = 300,
-                remoteBrowse: Bool = false) {
+                remoteBrowse: Bool = false, defaultVoiceChinese: String? = nil) {
         self.batchHoldoffS = batchHoldoffS
         self.enrichHoldoffS = enrichHoldoffS
         self.outputDir = outputDir
@@ -1647,6 +1704,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         self.appleBooksDir = appleBooksDir
         self.discoverIntervalS = discoverIntervalS
         self.remoteBrowse = remoteBrowse
+        self.defaultVoiceChinese = defaultVoiceChinese
     }
 
     public init(from decoder: any Decoder) throws {
@@ -1663,6 +1721,7 @@ public struct StudioPrefs: Codable, Sendable, Equatable {
         discoverIntervalS = ((try? c.decodeIfPresent(Double.self, forKey: .discoverIntervalS)) ?? nil) ?? 300
         // a service from before Browse on Studio has no switch: off
         remoteBrowse = ((try? c.decodeIfPresent(Bool.self, forKey: .remoteBrowse)) ?? nil) ?? false
+        defaultVoiceChinese = (try? c.decodeIfPresent(String.self, forKey: .defaultVoiceChinese)) ?? nil
     }
 }
 

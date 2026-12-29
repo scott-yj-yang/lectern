@@ -136,12 +136,10 @@ enum Snapshot {
             library.page = .library
             host(LibraryView(importAction: {}).environment(library).overlay { DropOverlay() },
                  size: CGSize(width: 1000, height: 560), to: dir.appendingPathComponent("drop-overlay-\(suffix).png"))
-            // Settings, with the Apple Books group.
-            host(SettingsView(draft: state.prefs).environment(state), to: dir.appendingPathComponent("settings-\(suffix).png"))
+            settingsShots(suffix: suffix, to: dir)
             state.showsHome = showedHome
-            // Another Mac: the connection with a saved key and read-only folders, and the panel without service items.
+            // Another Mac: the panel without service items.
             let remote = PreviewData.appState(remote: true)
-            host(SettingsView(draft: remote.prefs, hasSavedKey: remote.remoteKeyStore.read() != nil).environment(remote), to: dir.appendingPathComponent("settings-remote-\(suffix).png"))
             host(PanelView().environment(remote), to: dir.appendingPathComponent("panel-remote-\(suffix).png"))
             browseShots(remote, suffix: suffix, to: dir)
             if appearance == .aqua { offlineLibraryShots(to: dir) }
@@ -179,6 +177,7 @@ enum Snapshot {
                 window.setContentSize(NSSize(width: 1240, height: 1180))
                 state.goRendering()
                 await shot("studio-rendering")
+                if demo { await queueShots(state: state, window: window, suffix: suffix, to: dir, shot: shot) }
                 // Every render paused by you: the first shows with its Resume button; Resume All.
                 if demo, appearance == .aqua {
                     let saved = (state.queue, state.jobs)
@@ -230,6 +229,7 @@ enum Snapshot {
                                          to: dir.appendingPathComponent("library-add-to-queue-style-\(suffix).png"))
                 }
                 window.setContentSize(size)
+                if demo { await voiceShots(state: state, window: window, suffix: suffix, to: dir) { await shot($0, wait: $1) } }
                 if demo, appearance == .aqua {
                     // A first launch: no books yet.
                     let (books, takes, jobs, status) = (state.books, state.takes, state.jobs, state.status)
@@ -258,6 +258,12 @@ enum Snapshot {
                 let bookID = state.selectedBookID ?? PreviewData.bookID
                 state.setRenderPage(.automatic, bookID: bookID)
                 await shot("studio-render-progress")
+                if demo {
+                    let size = window.frame.size
+                    window.setContentSize(NSSize(width: 1000, height: 600))
+                    await shot("studio-render-progress-small", wait: 1.2)
+                    await restore(window, to: size)
+                }
                 await renderShots(state: state, window: window, demo: demo, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot)
                 state.setRenderPage(.automatic, bookID: bookID)
                 if demo { await playerShots(state: state, window: window, light: appearance == .aqua, suffix: suffix, to: dir, shot: shot) }
@@ -284,10 +290,11 @@ enum Snapshot {
             if options.lists { print(SnapshotOptions.names(of: files).joined(separator: "\n")) }
             let unknown = options.unknown(among: files)
             if !unknown.isEmpty {
-                for other in SnapshotOptions.Appearance.allCases where !options.appearances.contains(other) {
+                // The names this run didn't come by: the other appearance's, and on your own books the demo's of both.
+                for other in SnapshotOptions.Appearance.allCases where !demo || !options.appearances.contains(other) {
                     files += again(SnapshotOptions.listing(other))?() ?? []
                 }
-                fail(SnapshotOptions.message(about: unknown, files: files))
+                fail(SnapshotOptions.message(about: unknown, files: files, onOwnData: demo ? [] : options.appearances))
             }
         }
         NSApp.terminate(nil)
@@ -400,6 +407,29 @@ enum Snapshot {
         return (host, window)
     }
 
+    /// The size back, and a moment to lay it out: a covered window that is given another page at once can keep showing the old one.
+    private static func restore(_ window: NSWindow, to size: NSSize) async {
+        window.setContentSize(size)
+        try? await Task.sleep(for: .seconds(0.3))
+    }
+
+    /// Rendering with the waiting books' settings open, in a wide window and in the narrowest one, and what a direction opens.
+    private static func queueShots(state: AppState, window: NSWindow, suffix: String, to dir: URL,
+                                   shot: (String, Double) async -> Void) async {
+        let size = window.frame.size
+        state.openQueueSettings = Set(state.liveQueue.upNext.map(\.id))
+        await shot("studio-rendering-settings", 1.2)
+        window.setContentSize(NSSize(width: 1000, height: 1800))    // the system's card stands above the waiting books
+        await shot("studio-rendering-narrow", 1.2)
+        state.openQueueSettings = []
+        window.setContentSize(NSSize(width: 1000, height: 600))
+        await shot("studio-rendering-small", 1.2)
+        await restore(window, to: size)
+        if let direction = state.liveQueue.upNext.first?.job.settings?.direction {
+            host(DirectionText(direction: direction), to: dir.appendingPathComponent("rendering-direction-\(suffix).png"))
+        }
+    }
+
     /// Render's setup page, in the window as it opens and as small as it gets, and what its buttons open.
     private static func renderShots(state: AppState, window: NSWindow, demo: Bool, light: Bool, suffix: String, to dir: URL,
                                     shot: (String, Double) async -> Void) async {
@@ -449,6 +479,11 @@ enum Snapshot {
         let unread = PreviewData.unreadStyleState()
         host(RenderView(book: unread.selectedBook ?? book).environment(unread), size: small,
              to: dir.appendingPathComponent("studio-render-unread-\(suffix).png"))
+        // A render that waits behind another one, as the service tells of it: its chapters aren't known yet.
+        let waiting = PreviewData.appState(tab: .render)
+        for id in Array(waiting.jobs.keys) where waiting.jobs[id]?.status == .queued { waiting.jobs[id]?.chapters = [] }
+        host(RenderView(book: PreviewData.secondBook).environment(waiting), size: small,
+             to: dir.appendingPathComponent("studio-render-queued-\(suffix).png"))
         // Add to Queue held back by two of its books, and why.
         unread.setBookStyle(.custom(.defaults(voice: "drama3-grandfather")), bookID: book.id)
         host(AddToQueueSheet(bookIDs: [book.id, unread.selectedBook?.id ?? ""]).environment(unread),
@@ -803,12 +838,14 @@ private struct SidebarFooterGallery: View {
         importing.runningImports = 1
         let offline = PreviewData.appState(status: nil, connection: .unreachable("offline"), remote: true)
         offline.workOffline = true
+        let refused = PreviewData.appState(remote: true)
+        refused.handle(.problem(Refusal.badRemoteKey.message))
         return [("Ready", PreviewData.appState(status: quiet)), ("Rendering", PreviewData.appState()),
                 ("Reading in Zotero", PreviewData.appState(status: reading)),
                 ("Another Mac", PreviewData.appState(status: quiet, remote: true)),
                 ("Nothing loaded", PreviewData.appState(status: PreviewData.idleStatus)),
                 ("Service down", PreviewData.appState(status: nil, connection: .unreachable("down"))),
-                ("Importing", importing), ("Offline", offline)]
+                ("Key refused", refused), ("Importing", importing), ("Offline", offline)]
     }
 
     var body: some View {

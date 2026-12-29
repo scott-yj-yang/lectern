@@ -12,17 +12,20 @@ public final class AudioPlayer {
         case chapter(bookID: String, sectionID: String)
         /// A chapter read live (live-reading round): `piece` says which of its pieces is playing.
         case live(bookID: String, sectionID: String)
+        /// A voice reading its sample in a language, or a new voice (a candidate) reading its own. `short`: the short
+        /// sentences in a voice's own language, where its sample is the recording it was made from (`StudioVoice.shortSample`).
+        case sample(id: String, language: VoiceLanguage, short: Bool = false)
 
         public var isLive: Bool {
             if case .live = self { return true }
             return false
         }
 
-        /// The chapter it plays (rendered or live); nil for a take.
+        /// The chapter it plays (rendered or live); nil for a take or a sample.
         public var chapter: (bookID: String, sectionID: String)? {
             switch self {
             case .chapter(let bookID, let sectionID), .live(let bookID, let sectionID): return (bookID, sectionID)
-            case .take: return nil
+            case .take, .sample: return nil
             }
         }
     }
@@ -43,14 +46,14 @@ public final class AudioPlayer {
     /// Play was asked for last, not a pause, and the audio hasn't come to its end. What AVPlayer says of itself comes late
     /// (`tick`), and audio that fails stops without a pause.
     @ObservationIgnored private(set) var isMeantToPlay = false
-    /// Where it was when it was last told to play.
-    @ObservationIgnored private var playedFrom = 0.0
+    /// When AVPlayer was last told to play.
+    @ObservationIgnored var playedAt = ContinuousClock.now
     /// Meant to play, and not stopped by AVPlayer itself (as when the output device goes): what replaces this audio plays
-    /// on. A rate of 0 is no stop while the clock is still where Play was pressed (AVPlayer says it late), nor when the item
-    /// failed (its watch is over): that one was cut off.
+    /// on. A rate of 0 is no stop just after Play (AVPlayer says it late), nor when the item failed (its watch is over): that
+    /// one was cut off.
     var goesOn: Bool {
         guard isMeantToPlay else { return false }
-        return player.rate != 0 || ranOut || failureWatch == nil || abs(playbackTime() - playedFrom) < 0.1
+        return player.rate != 0 || ranOut || failureWatch == nil || .now - playedAt < .seconds(1)
     }
     public private(set) var currentTime: Double = 0 { didSet { noticeEnd() } }
     public private(set) var duration: Double = 0 { didSet { noticeEnd() } }
@@ -101,6 +104,8 @@ public final class AudioPlayer {
     @ObservationIgnored private var isHeld = false
     /// The audio came to its end under the held thumb.
     @ObservationIgnored private(set) var ranOut = false
+    /// Where an end came too early and was passed over as old news. A second one there is the end of a file cut short.
+    @ObservationIgnored private var earlyEnd: Double?
     /// Previews: the live piece shown.
     @ObservationIgnored private var previewPiece: Int?
 
@@ -125,6 +130,8 @@ public final class AudioPlayer {
     /// Where a seek is going until AVPlayer has got there (its clock still reports the old time
     /// for a moment, which would flash the previous word).
     @ObservationIgnored private var seekTarget: Double?
+    /// Numbers the seeks. A newer one ends the one before it at once, and that end says nothing of where the audio is.
+    @ObservationIgnored private var seeks = 0
 
     /// The exact position from AVPlayer's clock (not the 10 Hz `currentTime`), for the word
     /// highlight, which polls it at 30 Hz while playing. Not observed: read it from a timeline.
@@ -225,7 +232,8 @@ public final class AudioPlayer {
         }
         guard player.currentItem != nil else { return }
         if isAtEnd(currentTime) { seek(to: 0) }
-        playedFrom = playbackTime()
+        earlyEnd = nil
+        playedAt = .now
         player.playImmediately(atRate: rate)
         (isPlaying, isMeantToPlay) = (true, true)
     }
@@ -244,16 +252,19 @@ public final class AudioPlayer {
         if !isHeld { jumps += 1 }
         guard player.currentItem != nil, !isPreview else { return }
         seekTarget = t
+        seeks += 1
+        let seek = seeks
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor in
-                if self?.seekTarget == t { self?.seekTarget = nil }
-            }
+            // At once, not a turn later: the news of the end may be next in line, and is judged by it (`didEnd`).
+            if Thread.isMainThread { MainActor.assumeIsolated { self?.seekEnded(seek) } } else { Task { @MainActor in self?.seekEnded(seek) } }
         }
         Task { [weak self] in  // never trust the clock less than this long (an item that fails to load)
             try? await Task.sleep(for: .seconds(2))
-            if self?.seekTarget == t { self?.seekTarget = nil }
+            self?.seekEnded(seek)
         }
     }
+
+    private func seekEnded(_ seek: Int) { if seek == seeks { seekTarget = nil } }
 
     // MARK: The scrubber's thumb
 
@@ -286,6 +297,7 @@ public final class AudioPlayer {
     /// The audio had run out under the thumb, which moved back: it sounds again.
     private func playOn() {
         ranOut = false
+        playedAt = .now
         player.playImmediately(atRate: rate)
         isPlaying = true
     }
@@ -333,11 +345,13 @@ public final class AudioPlayer {
 
     // MARK: Live pieces
 
-    /// Starts a live chapter (or jumps in it): nothing queued yet, playing as soon as a piece comes.
-    public func beginLive(item: Item, title: String) {
+    /// Starts a live chapter (or jumps in it): nothing queued yet, playing as soon as a piece comes. `playing` false: only
+    /// once Play is pressed.
+    public func beginLive(item: Item, title: String, playing: Bool = true) {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
         clearPieces()
+        if !playing { player.pause() }
         player.removeAllItems()
         dropSource()
         isPreview = false
@@ -352,7 +366,7 @@ public final class AudioPlayer {
         waveform = []
         piece = nil
         isStarved = true
-        (isPlaying, isMeantToPlay) = (true, true)
+        (isPlaying, isMeantToPlay) = (playing, playing)
     }
 
     /// The pieces queued, the playing one first.
@@ -477,7 +491,11 @@ public final class AudioPlayer {
 
     func didEnd() {
         guard isMeantToPlay else { return }   // paused in its last moment: the news comes after
-        if player.currentTime().seconds < duration - 1 { return playOn() }   // and so it does when it was played again
+        let place = playbackTime()            // moved back in that moment: where to, AVPlayer's clock may not be there yet
+        if place < duration - 1, earlyEnd.map({ abs(place - $0) < 0.1 }) != true {   // and when it was played again
+            earlyEnd = place
+            return playOn()
+        }
         currentTime = duration
         if isHeld {
             ranOut = true

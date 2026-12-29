@@ -14,10 +14,10 @@ public enum Refusal: String, Sendable, Equatable, CaseIterable {
 
     public var message: String {
         switch self {
-        case .remoteKeyRequired: return "This key is the Zotero key; paste the remote key from `lectern remote-key`."
+        case .remoteKeyRequired: return "This key is the Zotero key; paste the remote key from “lectern remote-key”."
         case .localOnly: return "Only the Studio itself can do this."
-        case .browseOff: return "Browse on Studio is off; turn it on in Settings on the Studio."   // the service's own words
-        case .badRemoteKey: return "The Studio didn't accept the remote key. Paste it again from `lectern remote-key --show` on the Studio."
+        case .browseOff: return "The Studio doesn't let other Macs browse its audiobooks. Turn on “Let other Macs browse this folder” in Settings › Library on the Studio."   // the service's own words
+        case .badRemoteKey: return "The Studio didn't accept the remote key. Paste it again from “lectern remote-key --show” on the Studio."
         case .loginNotAllowed: return "Your Tailscale login isn't allowed on the Studio (allowed_tailscale_logins in its config/local.toml)."
         }
     }
@@ -41,7 +41,7 @@ public enum APIClientError: Error, Equatable, LocalizedError, Sendable {
     case notConfigured(String)
 
     /// `notConfigured`'s copy when the Studio's answer carries no message.
-    static let notConfiguredFallback = "The Studio isn't set up for remote access yet: on the Studio, run `lectern remote-key` and add your Tailscale login to allowed_tailscale_logins (docs/TAILSCALE.md)."
+    static let notConfiguredFallback = "The Studio isn't set up for remote access yet: on the Studio, run “lectern remote-key” and add your Tailscale login to allowed_tailscale_logins (docs/TAILSCALE.md)."
 
     public var errorDescription: String? {
         switch self {
@@ -167,7 +167,7 @@ public actor APIClient {
         switch response.statusCode {
         case 200..<300: return (data, response)
         case 401, 403: throw Self.authError(status: response.statusCode, data: data, remote: isRemote)
-        default: throw APIClientError.http(status: response.statusCode, message: Self.message(from: data, status: response.statusCode))
+        default: throw APIClientError.http(status: response.statusCode, message: Self.message(from: data, status: response.statusCode, remote: isRemote))
         }
     }
 
@@ -187,8 +187,9 @@ public actor APIClient {
         return .unauthorized
     }
 
-    /// FastAPI `{"detail": "…"}` / `{"detail": [{"msg": …}]}` or the service's `{"error": {"message": …}}`.
-    static func message(from data: Data, status: Int) -> String {
+    /// FastAPI `{"detail": "…"}` / `{"detail": [{"msg": …}]}` or the service's `{"error": {"message": …}}`. A 502, 503 or
+    /// 504 without one, from another Mac, is not the service's: Tailscale Serve answers for it while it is stopped.
+    static func message(from data: Data, status: Int, remote: Bool) -> String {
         if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
             if let detail = obj["detail"] as? String { return detail }
             if let details = obj["detail"] as? [[String: Any]] {
@@ -198,6 +199,7 @@ public actor APIClient {
             if let error = obj["error"] as? [String: Any], let message = error["message"] as? String { return message }
             if let message = obj["message"] as? String { return message }
         }
+        if remote, 502...504 ~= status { return ConnectionCopy.studioStopped }
         return HTTPURLResponse.localizedString(forStatusCode: status).capitalizedFirst
     }
 
@@ -495,13 +497,54 @@ public actor APIClient {
         try await get(StudioPrefs.self, "/studio/settings")
     }
 
-    /// `omitting`: wire keys left out of the body (the service changes only the keys it is sent).
-    public func updatePrefs(_ prefs: StudioPrefs, omitting keys: [String] = []) async throws -> StudioPrefs {
-        guard !keys.isEmpty else { return try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: prefs) }
-        var body = (try JSONSerialization.jsonObject(with: StudioJSON.encode(prefs)) as? [String: Any]) ?? [:]
-        for key in keys { body.removeValue(forKey: key) }
-        let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
-        return try decode(StudioPrefs.self, try await perform(request("PATCH", "/studio/settings", body: data)), "/studio/settings")
+    /// Saves one setting (the service changes only the key it is sent) and answers with all of them.
+    public func patchPrefs(_ change: PrefChange) async throws -> StudioPrefs {
+        try await send(StudioPrefs.self, "PATCH", "/studio/settings", json: change)
+    }
+
+    // MARK: Voices
+
+    public func voiceLibrary() async throws -> VoiceLibrary {
+        try await get(VoiceLibrary.self, "/studio/voices")
+    }
+
+    /// Has the Studio make a voice's sample and keep it; it answers when the sample is ready. Long timeout: Drama 3 may
+    /// have to load first. `short`: the short sentences also in the voice's own language, from a service that lists a
+    /// `shortSample`; it isn't sent otherwise, an older one refuses a key it doesn't know.
+    public func makeSample(voiceID: String, language: VoiceLanguage, short: Bool = false) async throws {
+        try await sendIgnoringBody("POST", "/studio/voices/\(voiceID)/sample", json: SampleBody(language: language, short: short ? true : nil),
+                                   timeout: 300)
+    }
+
+    /// A voice's sample in a temp file (404: not made yet).
+    public func sampleAudio(voiceID: String, language: VoiceLanguage, short: Bool = false) async throws -> URL {
+        try await downloadAudio(path: "/studio/voices/\(voiceID)/sample", query: [URLQueryItem(name: "language", value: language.rawValue)]
+                                + (short ? [URLQueryItem(name: "short", value: "true")] : []))
+    }
+
+    public func candidateAudio(id: String) async throws -> URL {
+        try await downloadAudio(path: "/studio/voices/candidates/\(id)/audio")
+    }
+
+    public func keepCandidate(id: String, name: String) async throws -> StudioVoice {
+        try await send(StudioVoice.self, "POST", "/studio/voices/candidates/\(id)/keep", json: VoiceNameBody(name))
+    }
+
+    public func discardCandidate(id: String) async throws {
+        try await sendIgnoringBody("POST", "/studio/voices/candidates/\(id)/discard", json: Empty())
+    }
+
+    public func renameVoice(id: String, name: String) async throws {
+        try await sendIgnoringBody("PATCH", "/studio/voices/\(id)", json: VoiceNameBody(name))
+    }
+
+    public func removeVoice(id: String) async throws {
+        _ = try await perform(request("DELETE", "/studio/voices/\(id)"))
+    }
+
+    /// Queues a job that makes new voices (409: its model isn't installed).
+    public func makeVoices(_ new: NewVoices) async throws -> JobSummary {
+        try await send(JobSummary.self, "POST", "/studio/voices/make", json: new)
     }
 
     // MARK: Browse on Studio
@@ -541,14 +584,17 @@ public actor APIClient {
 
     // MARK: Audio
 
-    /// Downloads `/studio/takes/{id}/audio` or a chapter's audio with the Authorization header into
-    /// a temp `.m4a` and returns its file URL (AVPlayer then plays the local file).
-    public func downloadAudio(path: String) async throws -> URL {
-        let data = try await perform(request("GET", path, accept: "audio/mp4", timeout: 300))
+    /// Downloads `/studio/takes/{id}/audio`, a chapter's audio or a voice's sample with the Authorization header into
+    /// a temp file and returns its URL (AVPlayer then plays the local file). It is named for what it holds: AVFoundation
+    /// goes by the extension.
+    public func downloadAudio(path: String, query: [URLQueryItem] = []) async throws -> URL {
+        let data = try await perform(request("GET", path, query: query, accept: "audio/*", timeout: 300))
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-audio", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let name = path.split(separator: "/").filter { $0 != "studio" && $0 != "audio" }.joined(separator: "-")
-        let file = dir.appendingPathComponent((name.isEmpty ? UUID().uuidString : name) + ".m4a")
+        let parts = path.split(separator: "/").map(String.init).filter { $0 != "studio" && $0 != "audio" }
+        let name = (parts + query.compactMap(\.value)).joined(separator: "-")
+        let isWAV = data.starts(with: Data("RIFF".utf8))
+        let file = dir.appendingPathComponent((name.isEmpty ? UUID().uuidString : name) + (isWAV ? ".wav" : ".m4a"))
         try data.write(to: file, options: .atomic)
         return file
     }
@@ -595,6 +641,14 @@ private struct RenameBody: Encodable {
     }
 }
 private struct PolicyBody: Encodable { let idleUnloadS: Int }
+private struct SampleBody: Encodable {
+    let language: VoiceLanguage
+    let short: Bool?
+}
+private struct VoiceNameBody: Encodable {
+    let name: String
+    init(_ name: String) { self.name = name.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
 
 private struct StatusBody: Encodable {
     let status: ReadingStatus?

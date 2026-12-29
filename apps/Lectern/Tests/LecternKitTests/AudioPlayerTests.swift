@@ -156,11 +156,91 @@ struct AudioPlayerTests {
         #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < LongSilence.half })
     }
 
+    /// The same in its last moment, while AVPlayer's clock may still stand there: it goes to the new place once AVPlayer has got
+    /// there. The next chapter must not start. Moved there twice: AVPlayer says at once that the first of them is over.
+    @Test(arguments: [1, 2]) func movedBackInItsLastMomentTheAudioPlaysOn(times: Int) async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        let last = player.duration - 0.5
+        // So slowly that AVPlayer doesn't come to the end by itself as well before it has moved, which takes seconds on a busy
+        // Mac: `didEnd()` here is the end's news, and a second one would count (`anEndThatComesAgainIsTheEnd`).
+        player.rate = 0.01
+        for _ in 0..<8 {
+            player.pause()
+            player.seek(to: last)
+            try #require(await eventually { player.player.currentTime().seconds == last })
+            player.play()
+            for _ in 0..<times { player.seek(to: 1) }
+            player.didEnd()
+            #expect(ends.count == 0 && player.isPlaying)
+        }
+        player.rate = 1
+        #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < LongSilence.half })
+    }
+
+    /// The app is busy from a jump into the chapter's last moments until its audio has run out: the news that AVPlayer got there
+    /// and the news of the end, which comes only once, wait for it together. The book must go on.
+    /// It keeps the main thread for one to two seconds, and every other test that needs it waits as long.
+    @Test func anEndThatCameWhileTheAppWasBusyIsTheEnd() async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        func isBusyUntilItRanOut() {
+            let giveUp = Date.now + 5
+            while player.player.currentTime().seconds < player.duration - 0.01, Date.now < giveUp { Thread.sleep(forTimeInterval: 0.01) }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        player.rate = 2
+        try #require(await eventually { player.player.rate == 2 })
+        player.seek(to: player.duration - 1.2)
+        isBusyUntilItRanOut()
+        #expect(await eventually { ends.count > 0 })   // on a slow Mac AVPlayer itself says it many seconds later
+        #expect(ends.count == 1 && !player.isPlaying)
+    }
+
+    /// A file cut short ends before its length says: the first such end may be an old one, the next at that place is the end.
+    @Test func anEndThatComesAgainIsTheEnd() async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        func endsEarly() {
+            player.seek(to: 1)
+            player.player.pause()
+            player.didEnd()
+        }
+        endsEarly()
+        #expect(ends.count == 0 && player.isPlaying)
+        endsEarly()
+        #expect(ends.count == 1 && !player.isPlaying)
+        player.play()             // again, and the first one may be old again
+        endsEarly()
+        #expect(ends.count == 1 && player.isPlaying)
+    }
+
+    /// AVPlayer may say late that it plays, but not for long: after that it has stopped, though it never left the place.
+    @Test(arguments: ["Play", "the thumb let go"])
+    func aStopWhereItStartedIsAStop(_ start: String) async throws {
+        let player = try await playing(Ends())
+        defer { player.stop() }
+        if start == "Play" {
+            player.pause()
+            player.play()
+        } else {
+            player.drag(to: player.duration)
+            try #require(await eventually { player.ranOut })
+            player.release(at: 100)
+        }
+        player.player.pause()
+        #expect(player.goesOn)
+        #expect(await eventually(within: 3) { !player.goesOn })
+    }
+
     /// What takes its place plays on when it was cut off, not when AVPlayer stopped by itself.
     @Test func whatFailsWasPlayingWhatStoppedWasNot() async throws {
         let player = try await playing(Ends())
         defer { player.stop() }
-        try #require(await eventually { player.currentTime > 0.5 })
+        try #require(await eventually { player.currentTime > 1.1 })   // well past its start
         #expect(player.goesOn)
         player.player.pause()
         #expect(!player.goesOn)

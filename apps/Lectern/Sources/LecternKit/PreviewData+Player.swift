@@ -63,6 +63,9 @@ extension PreviewData {
         }
         await add("Take, A/B", [1240, 1000, 760, 700]) { take($0) }
         await add("Take, hovered", [1000], pose: ControlPose(hovered: true)) { take($0) }
+        await add("Voice sample", [1000, 700]) { state in
+            if let voice = voiceLibrary.voices.last { await state.playSample(voice: voice, language: .chinese) }
+        }
         await add("Read live", [1000, 700]) { await live($0) }
         await add("Waiting", [1000, 700]) { state in
             await live(state)

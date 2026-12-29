@@ -30,7 +30,7 @@ from ..cache import AudioCache, cache_key
 from ..normalize import NORMALIZER_VERSION
 from .cues import escape_book_text, normalize_protected
 from .synth import has_words
-from .textmodel import Section
+from .textmodel import Book, Section
 
 log = logging.getLogger("lectern.studio.live")
 
@@ -116,23 +116,27 @@ class LiveReader:
 
     # -- what to read ---------------------------------------------------------------------
 
-    def book_voice(self, book_id: str) -> str:
-        """The voice of the book's newest render or take (whichever is newer), else the Studio's
-        default voice."""
+    def book_voice(self, book: Book) -> str:
+        """The voice of the book's newest render or take (whichever is newer), else the default voice
+        for the language of its text."""
         services = self.services
         found: list[tuple[float, str]] = []
         for job in services.manager.jobs():
             voice = ((job.payload or {}).get("settings") or {}).get("voice")
-            if job.kind == "render" and job.book_id == book_id and voice:
+            if job.kind == "render" and job.book_id == book.id and voice:
                 found.append((job.created_at, voice))
-        for take in services.takes(book_id):
+        for take in services.takes(book.id):
             voice = (take.get("settings") or {}).get("voice")
             if voice:
                 found.append((float(take.get("created_at") or 0.0), voice))
         for _at, voice in sorted(found, reverse=True):
             if voice in services.settings.voices:
                 return voice
-        return services.voice(None).id
+        return services.voice(None, book).id
+
+    def forget(self, voice_id: str) -> None:
+        """The voice was removed, or is another recording now."""
+        self._fingerprints.pop(voice_id, None)
 
     def plan(self, book_id: str, section_id: str, paragraph_id: str, start_sentence: int,
              end_sentence: int | None, voice_id: str | None) -> dict:
@@ -142,15 +146,17 @@ class LiveReader:
         from .pipelines import _normalizer
 
         services = self.services
-        section = services.store.book(book_id).section(section_id)
+        book = services.store.book(book_id)
+        section = book.section(section_id)
         studio = services.studio
         piece = live_piece(section, paragraph_id, start_sentence, end_sentence,
                            sentence_pause_s=float(studio.get("sentence_pause_s", 0.6)),
                            paragraph_pause_s=float(studio.get("paragraph_pause_s", 0.75)))
-        voice = services.voice(voice_id or self.book_voice(book_id))
+        voice = services.voice(voice_id or self.book_voice(book))
         if services.settings.models[voice.model].engine != "drama3":
             raise ValueError(f"Voice '{voice.id}' can't read live: the Studio reads with Drama 3 voices.")
-        spoken = spoken_pieces(piece, _normalizer(services.settings))
+        paragraph = next((p.text for p in section.paragraphs if p.id == paragraph_id), section.spoken_title)
+        spoken = spoken_pieces(piece, _normalizer(services.settings, paragraph))
         audio_cfg = services.settings.audio
         normalized = bool(services.settings.normalization.get("enabled", False))
         key = cache_key("studio-live", LIVE_SCHEMA, self._fingerprint(voice), spoken,

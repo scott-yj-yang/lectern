@@ -80,7 +80,7 @@
 
 ## Zotero first: interactive and batch lanes
 * The GPU worker takes jobs from two lanes. **Interactive** (bounded FIFO): `/v1/audio/speech`
-  (OpenReader) and `/admin/*`. **Batch** (priority queue: take > render > calibration): all
+  (OpenReader) and `/admin/*`. **Batch** (priority queue: take > voices > render > calibration): all
   Audiobook Studio work.
 * An interactive job always runs first. A batch job starts only when no interactive request has
   arrived or finished for `studio.batch_holdoff_s` (60 s), so book work pauses while you read.
@@ -91,7 +91,8 @@
   chance to free memory. The Studio's hook unloads its LM Studio instance (`atts-enricher`) whenever
   it is loaded, so the LLM (≈ 30 GB) and Drama 3 BF16 (≈ 77 GB) are never resident together; an
   interrupted enrichment step is redone later. Renders evict Drama 3 for the LLM only after
-  `studio.enrich_holdoff_s` (300 s) of Zotero silence.
+  `studio.enrich_holdoff_s` (300 s) of Zotero silence. A voice's sample runs on the interactive lane too, but nobody is
+  reading: after one the LLM waits for `studio.batch_holdoff_s` only.
 
 ## Audiobook Studio (`lectern.studio`, `/studio/*`)
 ```
@@ -100,6 +101,7 @@ SwiftUI app (menu bar panel + Studio window) ──HTTP /studio/* + SSE──▶
   jobs: JobManager thread, one job at a time, steps with stable keys (resume after crash)
     take:      enrich → narrate units → take.m4a + take.json (segments, cue offsets, timings)
     render:    extract → enrich (4 windows at a time) → per chapter: narrate units → .m4a → .m4b
+    voices:    per new voice: design (Drama 3, or Qwen and then Drama 3 again) → Whisper + pitch, pace → candidates folder
     calibrate: probe sentences ± each cue → Whisper + signal metrics → config/cues.toml
   enrich: LM Studio JSON edits (sentence, kind, cue, phrase) → offsets over the text (verified)
   synth:  Drama 3 generation per paragraph with history (chapter's first chunk + previous chunk)

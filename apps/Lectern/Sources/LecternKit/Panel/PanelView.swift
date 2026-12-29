@@ -58,8 +58,10 @@ struct NowPlayingRow: View {
             HStack(spacing: 6) {
                 Button { Task { await state.showPlayingInStudio(openStudio) } } label: {
                     HStack(spacing: 10) {
-                        BookCover(title: state.book(id: now.bookID)?.title ?? now.title,
-                                  image: now.bookID.flatMap { state.covers[$0] }, width: 27, aspect: 40.0 / 54.0)
+                        if now.isSample { VoiceMark(width: 27) } else {
+                            BookCover(title: state.book(id: now.bookID)?.title ?? now.title,
+                                      image: now.bookID.flatMap { state.covers[$0] }, width: 27, aspect: 40.0 / 54.0)
+                        }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(now.title).font(.system(size: 13, weight: .semibold))
                             if !now.subtitle.isEmpty {
@@ -157,13 +159,15 @@ struct ServiceMenu<Label: View>: View {
 
     var body: some View {
         Menu {
-            if state.controls.serviceControls {
-                let up = state.serviceUp
+            let up = state.serviceUp, hasCommands = !state.serviceCommands.isEmpty
+            if hasCommands {
                 let busy = state.actionNote != nil
-                Button("Start Service") { Task { await state.runService(.start) } }.disabled(up || busy)
-                Button("Restart Service") { Task { await state.runService(.restart) } }.disabled(!up || busy)
-                Button("Stop Service (frees all memory)") { Task { await state.runService(.stop) } }.disabled(!up || busy)
+                Button(ServiceCommand.start.title) { Task { await state.runService(.start) } }.disabled(up || busy)
+                Button(ServiceCommand.restart.title) { Task { await state.runService(.restart) } }.disabled(!up || busy)
+                Button("\(ServiceCommand.stop.title) (frees all memory)") { Task { await state.runService(.stop) } }.disabled(!up || busy)
                 Divider()
+            }
+            if state.controls.serviceControls, up || hasCommands {
                 Button("Copy API Key") { ServiceControl.copyAPIKey(tokenURL: state.client.tokenURL) }
                 Button("Open Log") { ServiceControl.openLog() }
                 Divider()
@@ -214,8 +218,8 @@ struct ServiceDownCard: View {
                     }
                 }
                 HStack(spacing: 7) {
-                    if state.controls.serviceControls {
-                        Button(state.actionNote ?? "Restart Service") { Task { await state.runService(.restart) } }
+                    if state.serviceCommands.contains(.restart) {
+                        Button(state.actionNote ?? ServiceCommand.restart.title) { Task { await state.runService(.restart) } }
                             .buttonStyle(PanelButtonStyle(prominent: true))
                             .disabled(state.actionNote != nil)
                         Button("Open Log") { ServiceControl.openLog() }
@@ -226,33 +230,31 @@ struct ServiceDownCard: View {
                     }
                 }
                 .padding(.top, 10)
+                ServiceFailureLine().padding(.top, 8)
             } else {
-                let remote = state.isRemote
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: remote ? "network.slash" : "power.circle")
+                    Image(systemName: state.isRemote ? "network.slash" : "power.circle")
                         .font(.system(size: 26, weight: .light))
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(ConnectionCopy.serviceDownTitle(remote: remote)).font(.system(size: 13, weight: .semibold))
-                        Text(ConnectionCopy.serviceDownDetail(remote: remote, host: state.client.baseURL.host))
+                        Text(state.serviceDownTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(state.serviceDownDetail(here: ConnectionCopy.serviceDownDetail(remote: false, host: nil)))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 HStack(spacing: 7) {
-                    if remote {
-                        Button("Retry") { Task { await state.refreshStatus() } }
-                            .buttonStyle(PanelButtonStyle(prominent: true))
-                    } else {
-                        Button(state.actionNote ?? "Start Service") { Task { await state.runService(.start) } }
-                            .buttonStyle(PanelButtonStyle(prominent: true))
-                            .disabled(state.actionNote != nil)
+                    ServiceDownButton(offersLog: false).buttonStyle(PanelButtonStyle(prominent: true))
+                    if !state.serviceCommands.isEmpty {
                         Button("Open Log") { ServiceControl.openLog() }
                             .buttonStyle(PanelButtonStyle())
                     }
                 }
                 .padding(.top, 10)
+                ServiceFailureLine().padding(.top, 8)
             }
         }
     }
@@ -303,11 +305,14 @@ struct PanelFooter: View {
     }
 
     private var serviceText: String {
-        let remote = state.isRemote
-        guard state.serviceUp, let s = state.status else { return remote ? "Studio: not answering" : "Service: stopped · ⋯ start" }
+        let remote = state.isRemote, hasCommands = !state.serviceCommands.isEmpty
+        guard state.serviceUp, let s = state.status else {
+            if remote { return "Studio: not answering" }
+            return hasCommands ? "Service: stopped · ⋯ start" : "Service: not installed"
+        }
         let version = s.isLegacy ? "" : " \(s.service.version)"
         if remote { return "Studio\(version): connected" }
-        return "Service\(version): running · ⋯ restart / stop"
+        return "Service\(version): running" + (hasCommands ? " · ⋯ restart / stop" : "")
     }
 }
 

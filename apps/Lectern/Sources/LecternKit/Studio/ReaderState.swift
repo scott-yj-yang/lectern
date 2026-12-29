@@ -63,7 +63,7 @@ extension AppState {
 
     /// Loads a chapter's reading, and its text when it has nothing to play.
     public func loadReader(bookID: String, sectionID: String) async {
-        await loadReading(bookID: bookID, sectionID: sectionID)
+        await refreshReading(bookID: bookID, sectionID: sectionID)
         if reading(bookID: bookID, sectionID: sectionID)?.isPlayable != true {
             await loadSection(bookID: bookID, sectionID: sectionID)
         }
@@ -76,17 +76,25 @@ extension AppState {
         await loadReading(bookID: bookID, sectionID: sectionID, quiet: false)
     }
 
-    /// `quiet`: a failure isn't said (the chapter's file plays without its reading); a lost Studio still counts.
-    func loadReading(bookID: String, sectionID: String, quiet: Bool) async {
+    /// `quiet`: a failure isn't said (the chapter's file plays without its reading); a lost Studio still counts. False:
+    /// the Studio didn't say what the chapter is now (no answer, or one of no use).
+    @discardableResult
+    func loadReading(bookID: String, sectionID: String, quiet: Bool) async -> Bool {
         let key = Self.readingKey(bookID, sectionID)
         if isPreview {
             if readings[key] == nil { readings[key] = PreviewData.reading(bookID: bookID, sectionID: sectionID) }
-            return
+            return true
         }
-        if isOffline { return showStoredReading(bookID: bookID, sectionID: sectionID) }
+        guard !isOffline else {
+            showStoredReading(bookID: bookID, sectionID: sectionID)
+            return false
+        }
         do {
             let fresh = try await fromService { try await $0.reading(bookID: bookID, sectionID: sectionID) }
-            if isOffline { return showStoredReading(bookID: bookID, sectionID: sectionID) }   // gone offline meanwhile
+            guard !isOffline else {   // gone offline meanwhile
+                showStoredReading(bookID: bookID, sectionID: sectionID)
+                return false
+            }
             if readings[key] != fresh { readings[key] = fresh }
             if readingProblems[key] != nil { readingProblems[key] = nil }
             if fresh.needsAlignment, !alignAsked.contains(key) { await requestAlign(bookID: bookID, sectionID: sectionID) }
@@ -100,7 +108,9 @@ extension AppState {
         } catch {
             if case APIClientError.unreachable? = error as? APIClientError { report(error) } else if !quiet { report(error) }
             if isOffline { showStoredReading(bookID: bookID, sectionID: sectionID) }   // the Studio just went
+            return false
         }
+        return true
     }
 
     func requestAlign(bookID: String, sectionID: String) async {
@@ -135,8 +145,21 @@ extension AppState {
     func refreshReadings(bookID: String, sectionIDs: [String]) {
         guard !isPreview else { return }
         for sectionID in sectionIDs where readings[Self.readingKey(bookID, sectionID)] != nil {
-            Task { await loadReading(bookID: bookID, sectionID: sectionID) }
+            Task { await refreshReading(bookID: bookID, sectionID: sectionID) }
         }
+    }
+
+    /// Reads a chapter's reading again. When the Studio has another render of it than the file in the player, that one
+    /// goes on in its place: now if it plays, else once it is to play. A stream finds out for itself (`onChanged`).
+    private func refreshReading(bookID: String, sectionID: String) async {
+        await loadReading(bookID: bookID, sectionID: sectionID)
+        guard !isOffline, staleRender == nil, let loaded = readerRender, player.item == loaded.item,
+              loaded.item == .chapter(bookID: bookID, sectionID: sectionID),
+              let fresh = reading(bookID: bookID, sectionID: sectionID), fresh.isPlayable,
+              fresh.audio?.isSameRender(as: loaded.audio) == false else { return }
+        if case .stream? = player.source { return }
+        staleRender = (loaded.document, isReloading: false)
+        reloadToPlay()
     }
 
     // MARK: Selecting a passage
@@ -298,26 +321,35 @@ extension AppState {
     /// was playing at `seconds` in the old one (`from`: the document that played; default the chapter's reading now).
     /// The old audio sounds on until the reading is here, so what you do meanwhile counts: paused it stays paused, and
     /// moved it goes on from there. Over by then, or with something else on its way, it is left as it is until you play it
-    /// (`reloadToPlay`). Returns where it goes on from; nil when it doesn't.
+    /// (`reloadToPlay`), and so it is when nobody answers: nobody said that the old one is gone. `standsStill`: the old audio
+    /// has nothing left to play. Returns where it goes on from; nil when it doesn't.
     @discardableResult
     public func reloadChangedChapter(bookID: String, sectionID: String, at seconds: Double,
-                                     from played: ReaderDocument? = nil) async -> Double? {
+                                     from played: ReaderDocument? = nil, standsStill: Bool = false) async -> Double? {
         let key = Self.readingKey(bookID, sectionID)
         guard let old = played ?? readings[key].map({ ReaderDocument(bookID: bookID, reading: $0) }) else { return nil }
-        let (playing, jumps) = (player.item, player.jumps)
+        let (playing, jumps, before, problem) = (player.item, player.jumps, readings[key], readingProblems[key])
         staleRender = (old, isReloading: true)
-        readings[key] = nil
-        await loadReading(bookID: bookID, sectionID: sectionID)
-        guard player.item == playing, staleRender != nil else { return nil }   // something else is loaded, or its new render
-        guard pendingPlayback == nil, readerEnded != key else {
+        let isAnswered = await loadReading(bookID: bookID, sectionID: sectionID, quiet: false)
+        guard player.item == playing, staleRender?.document == old else { return nil }   // something else is loaded
+        // Offline a stored copy, whichever render it is, plays on in its place.
+        let staysOld = !isAnswered && !(isOffline && readings[key]?.isPlayable == true)
+        if staysOld { (readings[key], readingProblems[key]) = (before, problem) }
+        guard pendingPlayback == nil, readerEnded != key, !staysOld else {
             staleRender?.isReloading = false
+            if staysOld, standsStill, player.isMeantToPlay {
+                player.pause()
+                if isOffline { alert = Self.notDownloaded }
+            } else if staysOld, case .stream? = player.source {
+                Task { await watchOldStream() }
+            }
             return nil
         }
         let place = player.jumps == jumps ? seconds : player.playbackTime()
         let autoplay = playing == nil || player.goesOn
         player.stop()   // so `playReader` loads the new file rather than seeking in the one that failed
         guard let reading = readings[key], reading.isPlayable else {
-            if isOffline { alert = Self.notDownloaded }
+            alert = readingProblems[key] ?? "This chapter's audio is no longer on the Studio."
             return nil
         }
         let new = ReaderDocument(bookID: bookID, reading: reading)
@@ -327,7 +359,24 @@ extension AppState {
         return player.item == new.item ? time : nil
     }
 
-    /// After Play: a stale chapter whose reload was called off is loaded again, from where it plays.
+    /// The stream of a chapter rendered again has no more than its buffer, and after that AVPlayer is silent for good, often
+    /// without saying so. Once its clock stands still, the Studio is asked again; without an answer the chapter pauses, and
+    /// says why (`reloadChangedChapter`).
+    private func watchOldStream() async {
+        var place = player.playbackTime()
+        while true {
+            try? await Task.sleep(for: .seconds(2))
+            guard player.isMeantToPlay, let (stale, isReloading) = staleRender, !isReloading, player.item == stale.item else { return }
+            let now = player.playbackTime()
+            if now == place {
+                await reloadChangedChapter(bookID: stale.bookID, sectionID: stale.sectionID, at: now, from: stale, standsStill: true)
+                return
+            }
+            place = now
+        }
+    }
+
+    /// After Play: a stale chapter whose reload was called off, or got no answer, is loaded again, from where it plays.
     func reloadToPlay() {
         guard player.isMeantToPlay, let (stale, isReloading) = staleRender, !isReloading, player.item == stale.item else { return }
         Task.immediate {
@@ -361,6 +410,7 @@ extension AppState {
 
     /// A chapter the Read page played came to its end: on with the next chapter (`continueReading`).
     func playbackFinished(_ item: AudioPlayer.Item) {
+        if case .sample = item { return playSampleToFollow(item) }
         guard item == readerItem else { return }
         Task { await continueReading(after: item) }
     }

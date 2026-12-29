@@ -30,6 +30,14 @@ import Testing
         #expect(line(held) == ("Drama 3 in memory", .ready))
     }
 
+    @Test func makingVoices() {
+        var s = PreviewData.status
+        s.job = PreviewData.voicesJob
+        #expect(line(s) == ("Making voices", .busy))
+        s.job?.status = .paused
+        #expect(line(s) == ("Drama 3 in memory", .ready))
+    }
+
     @Test func readingInZoteroComesBeforeTheRender() {
         var s = PreviewData.status
         s.zotero.active = true
@@ -67,6 +75,17 @@ import Testing
         let symbols = ServiceSummary.Level.allCases.map(\.symbol)
         #expect(Set(symbols).count == symbols.count)
         #expect(symbols.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil })
+    }
+
+    /// The popover says what the busy symbol means, and gives no other size of the Mac's memory than Rendering does.
+    @MainActor @Test func thePopoverSaysWhatIsGoingOn() async {
+        let state = PreviewData.appState()
+        let details = AccessibilityTree(ServiceDetails().environment(state), width: 260, height: 260)
+        #expect(await eventually { details.says("Rendering") })
+        #expect(details.says("Memory: \(Format.gb(PreviewData.status.memory.freeGb)) free") && !details.says("137.4"))
+        state.status = ready
+        #expect(await eventually { !details.says("Rendering") })     // the rows say the rest
+        #expect(details.says("In memory"))
     }
 }
 

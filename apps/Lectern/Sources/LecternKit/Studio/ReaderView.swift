@@ -42,7 +42,12 @@ package struct ReaderView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
-                .overlay { MenuClickShield(isMenuOpen: isAppearanceOpen) { isAppearanceOpen = false } }
+                .overlay {   // the Aa menu, and the player's list of voices
+                    MenuClickShield(isMenuOpen: isAppearanceOpen || state.choosingLiveVoice != nil) {
+                        isAppearanceOpen = false
+                        state.choosingLiveVoice = nil
+                    }
+                }
                 .overlay { ReaderContentsDrawer(book: book, current: section?.id, look: look) }
             }
         }
@@ -53,6 +58,9 @@ package struct ReaderView: View {
         .task(id: section.map { "\(book.id)/\($0.id)" }) {
             guard let section else { return }
             await state.loadReader(bookID: book.id, sectionID: section.id)
+        }
+        .onChange(of: state.connection.isReachable) { _, answers in   // again: a chapter that couldn't be had
+            if answers, let section, document == nil { Task { await state.loadReader(bookID: book.id, sectionID: section.id) } }
         }
         .onChange(of: book.id) { state.closeReaderDrawer() }
         .onDisappear { state.closeReaderDrawer() }
@@ -72,15 +80,17 @@ package struct ReaderView: View {
 
     @ViewBuilder
     private func content(section: BookSection, document: ReaderDocument?, place: ReaderPlace, look: ReaderLook) -> some View {
-        if place.view == .original && ReaderLook.hasOriginalPages(book) {
+        if document == nil, case .unreachable = state.connection, !state.isOffline {
+            ServiceDownPage()   // the sidebar, which says so on the other pages, is away
+        } else if place.view == .original && ReaderLook.hasOriginalPages(book) {
             ReaderOriginalView(book: book, section: section, document: document, look: look)
                 .id("\(book.id)/\(section.id)")
         } else if let document, showsPages(place) {
             ReaderPagesView(book: book, section: section, document: document, look: look)
-                .id(document.id)
+                .id(document.textID)
         } else if let document {
             ReaderTextView(book: book, section: section, document: document, look: look)
-                .id(document.id)
+                .id(document.textID)
         } else {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         }

@@ -81,8 +81,12 @@ public struct RenderScopeModel: Sendable {
 
     // MARK: Words
 
-    /// "Chapter 7", "Chapters 1–3, 7", "Preface, chapters 7–8 and Appendix A", "Chapters 1, 3, 5, 7 +11 more".
+    /// "Chapter 7", "Chapters 1–3, 7", "Preface, chapters 7–8 and Appendix A", "Chapters 1, 3, 5, 7 +11 more",
+    /// "Wild Wool, Shasta Rambles, Summer Days and 37 more".
     public static func describe(_ sections: [BookSection]) -> String { phrase(sections).capitalizedFirst }
+
+    /// How many sections without a number are named: a book of plain titles has nothing else.
+    private static let namesShown = 3
 
     /// The same inside a sentence: "chapters 1–3, 7".
     static func phrase(_ sections: [BookSection]) -> String {
@@ -99,12 +103,17 @@ public struct RenderScopeModel: Sendable {
             }
         }
         let phrase = chaptersPhrase(numbers)
-        let parts = items.map { item -> String in
+        var parts: [String] = []
+        var names = 0
+        for item in items {
             switch item {
-            case .chapters: return phrase
-            case .name(let n): return n
+            case .chapters: parts.append(phrase)
+            case .name(let n):
+                names += 1
+                if names <= namesShown { parts.append(n) }
             }
         }
+        if names > namesShown { parts.append("\(names - namesShown) more") }
         guard parts.count > 1 else { return parts.first ?? "" }
         return parts.dropLast().joined(separator: ", ") + " and " + parts.last!
     }

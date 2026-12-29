@@ -296,6 +296,18 @@ public struct ReaderDocument: Equatable, Sendable {
     /// What its paragraphs' drawings are kept for (a new render or new timings draw them again).
     public var id: String { "\(bookID)/\(sectionID)/\(isLive ? "live" : (audio?.jobId ?? "audio"))" }
 
+    /// What the page is built for: these words, whoever read them. Rendered while it was read live, or rendered again, the
+    /// page stays as it is, with its lines and your place in it.
+    var textID: String {
+        var words = Hasher()
+        for segment in segments {
+            words.combine(segment.paragraphId)
+            words.combine(segment.text)
+            words.combine(segment.kind ?? .text)
+        }
+        return "\(bookID)/\(sectionID)/\(words.finalize())"
+    }
+
     /// The spoken title's index (`sNN.title`, sent as a heading): the page shows it as the
     /// chapter heading.
     public var titleIndex: Int? {
