@@ -42,7 +42,7 @@ public final class AudioPlayer {
     /// Where the loaded take or chapter plays from (nil for live pieces, previews and when stopped).
     public private(set) var source: AudioSource?
     public private(set) var title = ""
-    public private(set) var isPlaying = false
+    public private(set) var isPlaying = false { didSet { if oldValue, !isPlaying { onPause?() } } }
     /// Play was asked for last, not a pause, and the audio hasn't come to its end. What AVPlayer says of itself comes late
     /// (`tick`), and audio that fails stops without a pause.
     @ObservationIgnored private(set) var isMeantToPlay = false
@@ -74,6 +74,8 @@ public final class AudioPlayer {
     /// The speed was changed (it is remembered).
     @ObservationIgnored public var onRateChange: (@MainActor (Float) -> Void)?
 
+    /// Called when the audio stops, whoever stopped it and whether it can go on, while it is still loaded.
+    @ObservationIgnored var onPause: (@MainActor () -> Void)?
     /// Called when an item plays to its end (the Read page goes on to the next chapter).
     @ObservationIgnored public var onFinish: (@MainActor (Item) -> Void)?
     /// Live: called when a piece has played to its end (or couldn't be played), with its index.
@@ -130,6 +132,8 @@ public final class AudioPlayer {
     /// Where a seek is going until AVPlayer has got there (its clock still reports the old time
     /// for a moment, which would flash the previous word).
     @ObservationIgnored private var seekTarget: Double?
+    /// Numbers the seeks. A newer one ends the one before it at once, and that end says nothing of where the audio is.
+    @ObservationIgnored private var seeks = 0
 
     /// The exact position from AVPlayer's clock (not the 10 Hz `currentTime`), for the word
     /// highlight, which polls it at 30 Hz while playing. Not observed: read it from a timeline.
@@ -250,16 +254,19 @@ public final class AudioPlayer {
         if !isHeld { jumps += 1 }
         guard player.currentItem != nil, !isPreview else { return }
         seekTarget = t
+        seeks += 1
+        let seek = seeks
         player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor in
-                if self?.seekTarget == t { self?.seekTarget = nil }
-            }
+            // At once, not a turn later: the news of the end may be next in line, and is judged by it (`didEnd`).
+            if Thread.isMainThread { MainActor.assumeIsolated { self?.seekEnded(seek) } } else { Task { @MainActor in self?.seekEnded(seek) } }
         }
         Task { [weak self] in  // never trust the clock less than this long (an item that fails to load)
             try? await Task.sleep(for: .seconds(2))
-            if self?.seekTarget == t { self?.seekTarget = nil }
+            self?.seekEnded(seek)
         }
     }
+
+    private func seekEnded(_ seek: Int) { if seek == seeks { seekTarget = nil } }
 
     // MARK: The scrubber's thumb
 
@@ -486,9 +493,9 @@ public final class AudioPlayer {
 
     func didEnd() {
         guard isMeantToPlay else { return }   // paused in its last moment: the news comes after
-        let clock = player.currentTime().seconds
-        if clock < duration - 1, earlyEnd.map({ abs(clock - $0) < 0.1 }) != true {   // and when it was played again
-            earlyEnd = clock
+        let place = playbackTime()            // moved back in that moment: where to, AVPlayer's clock may not be there yet
+        if place < duration - 1, earlyEnd.map({ abs(place - $0) < 0.1 }) != true {   // and when it was played again
+            earlyEnd = place
             return playOn()
         }
         currentTime = duration

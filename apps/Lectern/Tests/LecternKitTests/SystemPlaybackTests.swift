@@ -4,7 +4,7 @@ import Testing
 @testable import LecternKit
 
 /// What Control Centre and the media keys see of the player, through a fake centre: the real one is the app's alone.
-@Suite("Media keys and Control Centre")
+@Suite("Media keys and Control Centre", .sounding)
 @MainActor
 struct SystemPlaybackTests {
     private final class FakeCenter: NowPlayingCenter {

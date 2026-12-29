@@ -5,7 +5,7 @@ import Testing
 
 /// The persistent player's model: what is playing, whatever page or book shows, and the actions the bar, the menus
 /// and the media keys call.
-@Suite("Now playing")
+@Suite("Now playing", .sounding)
 @MainActor
 struct NowPlayingTests {
 
@@ -720,6 +720,26 @@ struct NowPlayingTests {
         #expect(await Self.patches(server) == 0)
     }
 
+    /// Next, pressed again before the chapter is here: the Read page goes along with one you read there, not with one from a list.
+    @Test(arguments: [true, false]) func pressingNextWhileAChapterLoadsTakesThePageAlongOnlyWhenYouReadIt(_ isRead: Bool) async throws {
+        let server = try await Self.studio()
+        let gate = RequestGate()
+        let state = Self.state(gatedClient(server, holding: "/studio/books/b_off1/sections/s02/reading", gate: gate))
+        defer { state.stopPlayback() }
+        await state.loadReading(bookID: "b_off1", sectionID: "s01")
+        await state.playReader(try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01")), at: 0)
+        state.changeReaderPlace(bookID: "b_off1") { $0.sectionID = isRead ? "s01" : "s02" }
+        let first = Task {
+            if isRead { await state.playNeighbor(1) } else { await state.playChapter(bookID: "b_off1", sectionID: "s02", title: "2") }
+        }
+        #expect(await eventually { await gate.held == 1 })
+        await state.playNeighbor(1)
+        await gate.open()
+        await first.value
+        #expect(state.player.item == Self.chapter("s03"))
+        #expect(state.readerPlace(bookID: "b_off1").sectionID == (isRead ? "s03" : "s02"))
+    }
+
     @Test(arguments: ["loads", "play pressed"])
     func theOfferedNextChapterShowsAsLoadingAndPlayDropsIt(_ how: String) async throws {
         let server = try await Self.studio()
@@ -939,11 +959,16 @@ struct NowPlayingTests {
     // MARK: Between two chapters
 
     /// A piece read live that sounds for ten minutes (the fixture's can't be played, so it ends as it comes).
-    private static let soundingPiece = #"""
+    private static let soundingPiece = sounding(secondUntil: 6)
+
+    /// Its first and third sentence take three seconds, its second lasts from the third second until `end`.
+    private static func sounding(secondUntil end: Double) -> String {
+        #"""
         {"paragraph_id": "s01.p001", "format": "m4a", "voice": "drama3-narrator", "duration_s": \#(LongSilence.seconds),
-         "sentences": [{"start": 0, "end": 4, "t0": 0, "t1": 3}, {"start": 5, "end": 9, "t0": 3, "t1": 6},
-                       {"start": 10, "end": 16, "t0": 6, "t1": 9}], "audio": "\#(LongSilence.audio.base64EncodedString())"}
+         "sentences": [{"start": 0, "end": 4, "t0": 0, "t1": 3}, {"start": 5, "end": 9, "t0": 3, "t1": \#(end)},
+                       {"start": 10, "end": 16, "t0": \#(end), "t1": \#(end + 3)}], "audio": "\#(LongSilence.audio.base64EncodedString())"}
         """#
+    }
 
     /// Paragraphs of three sentences.
     private static func text(_ sid: String, paragraphs: Int = 3) -> SectionText {
@@ -1107,6 +1132,64 @@ struct NowPlayingTests {
         #expect(bodyJSON(asked)?["voice"] as? String == "drama3-other")
     }
 
+    /// The next chapter's first piece is read ahead, and is still on its way when another voice is chosen: nothing of the
+    /// next chapter sounds in the old one.
+    @Test func aPieceReadAheadInTheOldVoiceIsNotPlayed() async throws {
+        let server = try await Self.studio([])
+        let next = "/studio/books/b_off1/sections/s02/live", gate = RequestGate()
+        for sid in ["s01", "s02"] {
+            await server.on("GET /studio/books/b_off1/sections/\(sid)/reading",
+                            json: #"{"section_id": "\#(sid)", "rendered": false, "segments": []}"#)
+            await server.on("POST /studio/books/b_off1/sections/\(sid)/live", json: Self.soundingPiece)
+        }
+        let state = Self.state(gatedClient(server, holding: next, gate: gate))
+        defer { state.stopPlayback() }
+        state.books = Self.books(rendered: [])
+        for sid in ["s01", "s02"] { state.sectionTexts["b_off1/\(sid)"] = Self.text(sid) }
+        await state.playReader(try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01")), segment: 0, target: nil)
+        let session = try #require(state.live)
+        let ahead = Task { await state.readNextChapterAhead(after: session) }
+        try #require(await eventually { await gate.held == 1 })
+        await state.setLiveVoice("drama3-other", bookID: "b_off1")
+        await gate.open()
+        await ahead.value
+        await state.playNeighbor(1)
+        try #require(await eventually { state.player.item == Self.live("s02") && !state.player.isStarved })
+        #expect(state.live?.requestedVoice == "drama3-other")
+        // Its first piece was asked for again, in the voice chosen.
+        let first = await server.requests.filter { $0.url?.path == next }.compactMap(bodyJSON).filter { $0["paragraph_id"] as? String == "s02.title" }
+        #expect(first.map { $0["voice"] as? String } == [nil, "drama3-other"])
+    }
+
+    /// The chapter that ended was still being asked for its page's text: that request's end isn't the end of the next one's.
+    @Test func goingOnIsARequestOfItsOwn() async throws {
+        let server = try await Self.studio(["s01", "s02"])
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", status: 409, json: #"{"error":{"message":"Gone."}}"#)
+        await server.on("GET /studio/books/b_off1/sections/s01",
+                        json: #"{"id":"s01","title":"t","paragraphs":[{"id":"s01.p001","kind":"text","text":"One."}]}"#)
+        let text = RequestGate(), next = RequestGate()
+        let state = Self.state(APIClient(baseURL: URL(string: "https://studio.example.ts.net")!, token: .remoteKey(remoteKeyStore()),
+                                         transport: { request in
+                                             switch request.url?.path {
+                                             case "/studio/books/b_off1/sections/s01": await text.hold()
+                                             case "/studio/books/b_off1/sections/s02/reading": await next.hold()
+                                             default: break
+                                             }
+                                             return try await server.handle(request)
+                                         }))
+        defer { state.stopPlayback() }
+        let first = Task { await state.playOffered("s01", bookID: "b_off1") }
+        try #require(await eventually { await text.held == 1 && state.player.item == Self.chapter("s01") })
+        let goingOn = Task { await state.continueReading(after: Self.chapter("s01")) }
+        try #require(await eventually { await next.held == 1 })
+        await text.open()
+        await first.value
+        #expect(state.nowPlaying?.kind == .chapter(sectionID: "s02") && state.nowPlaying?.isLoading == true)
+        await next.open()
+        await goingOn.value
+        #expect(state.player.item == Self.chapter("s02") && state.nowPlaying?.isLoading == false)
+    }
+
     /// The Studio goes while a chapter that isn't rendered is on its way: Drama 3 is there, so the finished one stays.
     @Test func theStudioGoneBetweenTwoChaptersLeavesTheFinishedOne() async throws {
         let server = try await Self.studio(["s01"])
@@ -1224,7 +1307,9 @@ struct NowPlayingTests {
     func anotherVoiceWaitsForPlay(_ stopped: String) async throws {
         let server = StubServer()
         let pieces = "/studio/books/b_off1/sections/s01/live"
-        await server.on("POST " + pieces, json: Self.soundingPiece)
+        // A long second sentence: the voice is still in it when another test has kept the main thread from looking for seconds.
+        let piece = Self.sounding(secondUntil: LongSilence.half)
+        await server.on("POST " + pieces, json: piece)
         if stopped == "a piece refused" { await server.on("POST " + pieces, status: 503, json: #"{"error": {"message": "Server busy."}}"#) }
         let state = Self.state(remoteClient(server))
         defer { state.stopPlayback() }
@@ -1234,11 +1319,16 @@ struct NowPlayingTests {
         await state.playLive(try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01")), from: place)
         if stopped == "a piece refused" {
             try #require(state.live?.failure == "Server busy.")
-            await server.on("POST " + pieces, json: Self.soundingPiece)
+            await server.on("POST " + pieces, json: piece)
         } else {
             try #require(await eventually { state.liveRequests.isEmpty && state.player.isPlaying && Self.sentence(state) == place })
             if stopped == "paused" { await state.playOrPause() } else {   // as when the headphones go
-                state.player.player.pause()
+                // Just started, AVPlayer goes back to its rate for a moment: it has stopped once it says so itself.
+                try #require(await eventually {
+                    if state.player.player.rate != 0 { state.player.player.pause() }
+                    try? await Task.sleep(for: .milliseconds(200))
+                    return state.player.player.rate == 0 && state.player.player.timeControlStatus == .paused
+                })
                 state.player.tick(state.player.playbackTime(), rate: 0)
             }
         }

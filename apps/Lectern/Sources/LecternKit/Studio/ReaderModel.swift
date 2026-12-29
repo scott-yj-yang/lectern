@@ -11,14 +11,6 @@ public enum ReaderViewMode: String, CaseIterable, Identifiable, Codable, Sendabl
     public var id: String { rawValue }
 }
 
-public enum ReaderTheme: String, CaseIterable, Identifiable, Codable, Sendable {
-    case light = "Light", sepia = "Sepia", dark = "Dark"
-    public var id: String { rawValue }
-
-    /// The theme that matches the app's appearance (until you pick one).
-    public static func matching(dark: Bool) -> ReaderTheme { dark ? .dark : .light }
-}
-
 /// The sizes A− / A+ step through (points of the body text).
 public enum ReaderTextSize {
     public static let steps: [Double] = [13, 14, 15, 16, 17, 18, 20, 22, 24, 27, 30]
@@ -44,18 +36,44 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
     /// The voice chapters that aren't rendered are read live with (nil: the book's own, which the
     /// service picks: its last render or take, else the Studio default).
     public var liveVoice: String?
-    /// Scroll or Pages (the Text view; the Original view scrolls).
-    public var layout: ReaderLayout
+    /// nil: the usual serif (`ReaderFont.standard`), and the book's own fonts in the Original view.
+    public var font: ReaderFont?
+    public var chineseFont: ChineseFont
+    public var spacing: ReaderSpacing
+    public var width: ReaderWidth
+    public var highlight: HighlightStyle
+    public var tint: HighlightTint
+    /// Scrolling or pages (the Text view; the Original view scrolls).
+    public var advance: AdvanceMode
+    public var columns: ReaderColumns
 
     public init(sectionID: String? = nil, view: ReaderViewMode = .text, theme: ReaderTheme? = nil,
-                textSize: Double = ReaderTextSize.standard, liveVoice: String? = nil, layout: ReaderLayout = .scroll) {
+                textSize: Double = ReaderTextSize.standard, liveVoice: String? = nil,
+                font: ReaderFont? = nil,
+                chineseFont: ChineseFont = .automatic,
+                spacing: ReaderSpacing = .normal,
+                width: ReaderWidth = .normal,
+                highlight: HighlightStyle = .marker,
+                tint: HighlightTint = .yellow,
+                advance: AdvanceMode = .scrollWithVoice,
+                columns: ReaderColumns = .two) {
         self.sectionID = sectionID
         self.view = view
         self.theme = theme
         self.textSize = textSize
         self.liveVoice = liveVoice
-        self.layout = layout
+        self.font = font
+        self.chineseFont = chineseFont
+        self.spacing = spacing
+        self.width = width
+        self.highlight = highlight
+        self.tint = tint
+        self.advance = advance
+        self.columns = columns
     }
+
+    /// What places stored before the choice of `advance` have.
+    private enum OldKeys: String, CodingKey { case layout }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -64,8 +82,33 @@ public struct ReaderPlace: Codable, Equatable, Sendable {
         theme = (try? c.decodeIfPresent(ReaderTheme.self, forKey: .theme)) ?? nil
         textSize = ReaderTextSize.clamped(((try? c.decodeIfPresent(Double.self, forKey: .textSize)) ?? nil) ?? ReaderTextSize.standard)
         liveVoice = (try? c.decodeIfPresent(String.self, forKey: .liveVoice)) ?? nil
-        layout = ((try? c.decodeIfPresent(ReaderLayout.self, forKey: .layout)) ?? nil) ?? .scroll
+        font = (try? c.decodeIfPresent(ReaderFont.self, forKey: .font)) ?? nil
+        chineseFont = ((try? c.decodeIfPresent(ChineseFont.self, forKey: .chineseFont)) ?? nil) ?? .automatic
+        spacing = ((try? c.decodeIfPresent(ReaderSpacing.self, forKey: .spacing)) ?? nil) ?? .normal
+        width = ((try? c.decodeIfPresent(ReaderWidth.self, forKey: .width)) ?? nil) ?? .normal
+        highlight = ((try? c.decodeIfPresent(HighlightStyle.self, forKey: .highlight)) ?? nil) ?? .marker
+        tint = ((try? c.decodeIfPresent(HighlightTint.self, forKey: .tint)) ?? nil) ?? .yellow
+        let layout = (try? decoder.container(keyedBy: OldKeys.self).decodeIfPresent(ReaderLayout.self, forKey: .layout)) ?? nil
+        advance = ((try? c.decodeIfPresent(AdvanceMode.self, forKey: .advance)) ?? nil) ?? AdvanceMode(layout ?? .scroll)
+        columns = ((try? c.decodeIfPresent(ReaderColumns.self, forKey: .columns)) ?? nil) ?? .two
     }
+
+    /// How the page looks, without the chapter and the voice, which are one book's.
+    var look: ReaderPlace {
+        var look = self
+        (look.sectionID, look.liveVoice) = (nil, nil)
+        return look
+    }
+
+    /// The place of `other` in what the Aa menu shows of this one: its chapter, its voice, and Text or Original stay.
+    func dressing(_ other: ReaderPlace) -> ReaderPlace {
+        var place = self
+        (place.sectionID, place.liveVoice, place.view) = (other.sectionID, other.liveVoice, other.view)
+        return place
+    }
+
+    /// Nothing in the Aa menu is changed.
+    var hasUsualLook: Bool { self == ReaderPlace().dressing(self) }
 }
 
 /// The Read page's memory in UserDefaults: per book its place (one JSON value) and the paragraph
@@ -76,10 +119,16 @@ public final class ReaderMemory {
     public static let lookKey = "reader.look"
     public static let continueKey = "reader.continue"
     public static let rateKey = "reader.rate"
+    static let keepContentsKey = "reader.keepContents"
+    static let keepLibraryKey = "reader.keepLibrary"
+    static let fadeToolbarKey = "reader.fadeToolbar"
 
     /// nil: kept in memory only (previews, `--demo`, tests).
     private let defaults: UserDefaults?
     private var volatile: [String: Any] = [:]
+    /// The last place to the line, and the paragraph stored with it. Not stored itself: it changes with every scroll, and a
+    /// book opens at a paragraph's start.
+    private var spot: (bookID: String, spot: ReaderSpot, paragraphID: String)?
 
     public init(defaults: UserDefaults?) {
         self.defaults = defaults
@@ -101,15 +150,24 @@ public final class ReaderMemory {
             return place
         }
         guard let data = value(Self.lookKey) as? Data,
-              let look = try? JSONDecoder().decode(ReaderPlace.self, from: data) else { return ReaderPlace() }
-        return ReaderPlace(view: look.view, theme: look.theme, textSize: look.textSize, layout: look.layout)
+              let last = try? JSONDecoder().decode(ReaderPlace.self, from: data) else { return ReaderPlace() }
+        return last.look
     }
 
     public func save(_ place: ReaderPlace, bookID: String) {
         guard let data = try? JSONEncoder().encode(place) else { return }
         set(data, Self.placePrefix + bookID)
-        let look = ReaderPlace(view: place.view, theme: place.theme, textSize: place.textSize, layout: place.layout)
-        if let lookData = try? JSONEncoder().encode(look) { set(lookData, Self.lookKey) }
+        if let lookData = try? JSONEncoder().encode(place.look) { set(lookData, Self.lookKey) }
+    }
+
+    /// Every book you have opened looks like this one, and so will new ones. Each keeps its own place (`dressing`).
+    func useLook(_ look: ReaderPlace) {
+        let stored = defaults.map { Array($0.dictionaryRepresentation().keys) } ?? Array(volatile.keys)
+        for key in stored where key.hasPrefix(Self.placePrefix) {
+            let bookID = String(key.dropFirst(Self.placePrefix.count))
+            save(look.dressing(place(bookID: bookID)), bookID: bookID)
+        }
+        if let data = try? JSONEncoder().encode(look.look) { set(data, Self.lookKey) }   // the last one saved wrote its own Text or Original
     }
 
     /// The paragraph (`sNN.pNNN`) at the top of the page when you last read the book.
@@ -118,14 +176,51 @@ public final class ReaderMemory {
     }
 
     public func saveParagraph(_ paragraphID: String, bookID: String) {
+        // The page went to another paragraph since: the line isn't your place any more.
+        if let spot, spot.bookID == bookID, spot.paragraphID != paragraphID { self.spot = nil }
         guard paragraph(bookID: bookID) != paragraphID else { return }
         set(paragraphID, Self.paragraphPrefix + bookID)
+    }
+
+    /// Your place to the line, so Scroll and Pages open where the other one was. `reading`: the paragraph you are reading
+    /// there, when that isn't the one the line is in. Without it, the place you are at already changes nothing: Pages opened
+    /// there, and the paragraph you were reading stays.
+    public func saveSpot(_ spot: ReaderSpot, reading paragraphID: String? = nil, bookID: String) {
+        if paragraphID == nil, let now = self.spot, now.bookID == bookID, now.spot == spot { return }
+        let paragraphID = paragraphID ?? spot.paragraphID
+        self.spot = (bookID, spot, paragraphID)
+        saveParagraph(paragraphID, bookID: bookID)
+    }
+
+    /// Where to open this chapter: the line you were at, else the start of the remembered paragraph; nil: neither is in it.
+    public func opening(bookID: String, sectionID: String) -> ReaderSpot? {
+        func isHere(_ id: String?) -> Bool { ReaderNavigation.openingParagraph(remembered: id, sectionID: sectionID) != nil }
+        if let spot, spot.bookID == bookID, isHere(spot.spot.paragraphID) { return spot.spot }
+        return paragraph(bookID: bookID).flatMap { isHere($0) ? ReaderSpot(paragraphID: $0) : nil }
     }
 
     /// At a chapter's end, go on into the next one (on unless you turned it off).
     public var continuesToNextChapter: Bool {
         get { (value(Self.continueKey) as? Bool) ?? true }
         set { set(newValue, Self.continueKey) }
+    }
+
+    /// The contents stay beside the text (off: they come over it when asked for).
+    var keepsContentsOpen: Bool {
+        get { (value(Self.keepContentsKey) as? Bool) ?? false }
+        set { set(newValue, Self.keepContentsKey) }
+    }
+
+    /// The library's sidebar stays while you read.
+    var keepsLibraryOpen: Bool {
+        get { (value(Self.keepLibraryKey) as? Bool) ?? false }
+        set { set(newValue, Self.keepLibraryKey) }
+    }
+
+    /// The toolbar goes while something plays and the pointer rests.
+    var fadesToolbar: Bool {
+        get { (value(Self.fadeToolbarKey) as? Bool) ?? true }
+        set { set(newValue, Self.fadeToolbarKey) }
     }
 
     /// The playback speed, for every kind of audio (1 when the stored one isn't offered).
@@ -141,6 +236,7 @@ public final class ReaderMemory {
     public func forget(bookID: String) {
         set(nil, Self.placePrefix + bookID)
         set(nil, Self.paragraphPrefix + bookID)
+        if spot?.bookID == bookID { spot = nil }
     }
 }
 
@@ -188,6 +284,9 @@ public struct ReaderDocument: Equatable, Sendable {
     /// Played from its rendered file (times on it).
     var isRendered: Bool { audio != nil && !segments.isEmpty }
 
+    /// Whether the chapter is in Chinese, from how it opens: a book's language is often missing, and then says English.
+    var isChinese: Bool { segments.prefix(5).contains { $0.text.prefix(200).contains(where: \.isHan) } }
+
     /// The player item it plays as (nil: nothing to play).
     public var item: AudioPlayer.Item? {
         guard isPlayable else { return nil }
@@ -196,6 +295,18 @@ public struct ReaderDocument: Equatable, Sendable {
 
     /// What its paragraphs' drawings are kept for (a new render or new timings draw them again).
     public var id: String { "\(bookID)/\(sectionID)/\(isLive ? "live" : (audio?.jobId ?? "audio"))" }
+
+    /// What the page is built for: these words, whoever read them. Rendered while it was read live, or rendered again, the
+    /// page stays as it is, with its lines and your place in it.
+    var textID: String {
+        var words = Hasher()
+        for segment in segments {
+            words.combine(segment.paragraphId)
+            words.combine(segment.text)
+            words.combine(segment.kind ?? .text)
+        }
+        return "\(bookID)/\(sectionID)/\(words.finalize())"
+    }
 
     /// The spoken title's index (`sNN.title`, sent as a heading): the page shows it as the
     /// chapter heading.
@@ -264,7 +375,9 @@ public struct ReaderDocument: Equatable, Sendable {
         case .word(let w, _): offset = read.words[w].start
         }
         let sentence = TimingLookup.containing(offset: offset, in: segments[i].sentences)
-        if case .word = cursor.highlight, let word = TimingLookup.containing(offset: offset, in: segments[i].words) {
+        // The last word that starts before it needn't be the one there: this text may have no time for that.
+        if case .word = cursor.highlight, let word = TimingLookup.containing(offset: offset, in: segments[i].words),
+           segments[i].words[word].end > offset {
             return PlaybackCursor(segment: i, highlight: .word(word, sentence: sentence))
         }
         return PlaybackCursor(segment: i, highlight: sentence.map { .sentence($0) } ?? .paragraph)
@@ -356,24 +469,51 @@ public enum ReaderAdvance: Equatable, Sendable {
     }
 }
 
+/// How a chapter plays when you click in its text now.
+enum ChapterPlayback {
+    case rendered, live, notDownloaded
+
+    /// `stored`: offline, the chapters that play (`AppState.playableOffline`), whatever the book says is rendered; nil online.
+    init(_ section: BookSection, stored: Set<String>?) {
+        if let stored {
+            self = stored.contains(section.id) ? .rendered : .notDownloaded
+        } else {
+            self = section.rendered != nil ? .rendered : .live
+        }
+    }
+}
+
 /// One row of the chapter list.
 public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
     public var id: String
     public var title: String
     /// It has a rendered file to play.
     public var isRendered: Bool
+    /// Offline, and there is nothing of it to play.
+    var isMissing: Bool
     /// "41:15" for a rendered chapter, "Rendering 22%" / "Queued" / "Paused" while one is under way.
     public var detail: String?
     /// Not included in the audiobook (front matter, a table, one you switched off).
     public var isExcluded: Bool
+    /// The tooltip: the title, and what a click in the chapter's text does.
+    public var help: String
 
-    public init(_ section: BookSection) {
+    /// `stored`: as `ChapterPlayback`'s.
+    public init(_ section: BookSection, stored: Set<String>? = nil) {
         id = section.id
         title = section.displayTitle
-        isRendered = section.rendered != nil
+        let playback = ChapterPlayback(section, stored: stored)
+        (isRendered, isMissing) = (playback == .rendered, playback == .notDownloaded)
+        switch playback {
+        case .rendered: help = "\(title) · rendered: click a sentence to listen"
+        case .live: help = "\(title) · not rendered: click a sentence to hear it read live"
+        case .notDownloaded: help = "\(title) · isn't downloaded"
+        }
         isExcluded = !section.include
         let state = ChapterState(section)
-        if let rendered = section.rendered, !state.isInProgress {
+        if isMissing {
+            detail = nil   // its length is no use now
+        } else if let rendered = section.rendered, !state.isInProgress {
             detail = rendered.durationS > 0 ? Format.clock(rendered.durationS) : nil
         } else if case .queued = state {
             detail = "Queued"   // the contents are narrow: no queue position
@@ -384,7 +524,9 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
         }
     }
 
-    public static func rows(for book: Book) -> [ReaderChapterRow] { book.sections.map(ReaderChapterRow.init) }
+    public static func rows(for book: Book, stored: Set<String>? = nil) -> [ReaderChapterRow] {
+        book.sections.map { ReaderChapterRow($0, stored: stored) }
+    }
 }
 
 /// Whether the page follows the voice. Scrolling yourself stops it ("Back to playing" then

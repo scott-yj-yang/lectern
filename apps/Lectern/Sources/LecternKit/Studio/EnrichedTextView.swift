@@ -50,6 +50,7 @@ struct EnrichedTextView: View {
         self.play = play
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var heights: [Int: CGFloat] = [:]
     @State private var viewport: CGFloat = 0
     /// One click map per paragraph, kept here so timeline ticks allocate nothing.
@@ -82,7 +83,7 @@ struct EnrichedTextView: View {
                     .onChange(of: cursor.map(TextFollow.Key.init)) { old, new in
                         guard let new, let cursor, text.segments.indices.contains(new.segment) else { return }
                         TextFollow.scroll(to: cursor, in: text.segments[new.segment], height: heights[new.segment] ?? 0,
-                                          viewport: viewport, newParagraph: new.segment != old?.segment, proxy: proxy)
+                                          viewport: viewport, newParagraph: new.segment != old?.segment, animated: !reduceMotion, proxy: proxy)
                     }
                 }
             }
@@ -123,27 +124,30 @@ enum TextFollow {
         var duration: Double
     }
 
-    /// A point a fraction down a tall paragraph lands the same fraction down the window; a
-    /// paragraph that fits is centered when it starts playing.
+    /// A point a fraction down a tall paragraph lands the same fraction down the window, but not at its very edges (the
+    /// fraction is right to the line only); a paragraph that fits is centered when it starts playing.
     static func move(for cursor: PlaybackCursor, in segment: TakeSegment, height: CGFloat, viewport: CGFloat,
                      newParagraph: Bool) -> Move? {
-        let tall = viewport > 0 && height > viewport * 0.8
-        guard tall else { return newParagraph ? Move(anchor: .center, duration: 0.3) : nil }
+        guard isTall(height, viewport: viewport) else { return newParagraph ? Move(anchor: .center, duration: 0.3) : nil }
         let offset: Int
         switch cursor.highlight {
         case .word(let w, _) where segment.words.indices.contains(w): offset = segment.words[w].start
         case .sentence(let s) where segment.sentences.indices.contains(s): offset = segment.sentences[s].start
         default: offset = 0
         }
-        let fraction = min(0.9, max(0.08, Double(offset) / Double(max(1, segment.text.unicodeScalars.count))))
-        return Move(anchor: UnitPoint(x: 0, y: fraction), duration: 0.35)
+        let fraction = Double(offset) / Double(max(1, segment.text.unicodeScalars.count)), inWindow = min(0.9, max(0.12, fraction))
+        // The anchor is one point of both, so for two that differ: the one the window's top gets to the right place with.
+        let anchor = height > viewport ? (fraction * height - inWindow * viewport) / (height - viewport) : inWindow
+        return Move(anchor: UnitPoint(x: 0, y: anchor), duration: 0.35)
     }
+
+    static func isTall(_ height: CGFloat, viewport: CGFloat) -> Bool { viewport > 0 && height > viewport * 0.8 }
 
     @MainActor
     static func scroll(to cursor: PlaybackCursor, in segment: TakeSegment, height: CGFloat, viewport: CGFloat,
-                       newParagraph: Bool, proxy: ScrollViewProxy) {
+                       newParagraph: Bool, animated: Bool = true, proxy: ScrollViewProxy) {
         guard let move = move(for: cursor, in: segment, height: height, viewport: viewport, newParagraph: newParagraph) else { return }
-        withAnimation(.easeInOut(duration: move.duration)) { proxy.scrollTo(cursor.segment, anchor: move.anchor) }
+        withAnimation(animated ? .easeInOut(duration: move.duration) : nil) { proxy.scrollTo(cursor.segment, anchor: move.anchor) }
     }
 }
 
@@ -155,6 +159,8 @@ struct TimedTextStyle: Equatable {
     var lineSpacing: CGFloat = CueText.lineSpacing
     /// nil: the light or dark palette, from the color scheme.
     var palette: HighlightPalette?
+    /// How what is being read shows.
+    var highlight: HighlightStyle = .marker
     var granularity: TextTarget.Granularity = .word
     /// A margin this wide left of the text, where a ▶ shows beside the hovered sentence (0: none).
     var gutter: CGFloat = 0
@@ -179,10 +185,14 @@ struct TimedParagraph: View, Equatable {
     var mode: TextMode
     var style: TimedTextStyle
     var highlight: TextHighlight
+    /// The voice reads the text now, here or in another paragraph.
+    var playing = false
     var recorder: TextHitRecorder
     var click: Click = .play
     /// The sentences of this paragraph in the selection (passage picker; nil: none).
     var selected: ClosedRange<Int>? = nil
+    /// The mouse; a test has its own.
+    var pointer = PointerRest.mouse
     var tap: (TextTarget?) -> Void
 
     @State private var hovered: TextTarget?
@@ -191,29 +201,29 @@ struct TimedParagraph: View, Equatable {
     nonisolated static func == (a: TimedParagraph, b: TimedParagraph) -> Bool {
         a.sourceID == b.sourceID && a.index == b.index && a.mode == b.mode && a.highlight == b.highlight
             && a.recorder === b.recorder && a.click == b.click && a.selected == b.selected && a.style == b.style
-            && a.segment == b.segment
+            && a.playing == b.playing && a.segment == b.segment
     }
 
     var body: some View {
         let text = StaticCueText(sourceID: sourceID, index: index, segment: segment, mode: mode, fonts: style.fonts,
                                  lineSpacing: style.lineSpacing)
             .equatable()
-            .textRenderer(CueTextRenderer(highlight: highlight, hovered: click != .none ? hovered : nil, selected: selected,
+            .textRenderer(CueTextRenderer(highlight: highlight, style: style.highlight, playing: playing,
+                                          hovered: click != .none ? hovered : nil, selected: selected,
                                           palette: style.palette ?? .for(scheme), recorder: recorder))
             .padding(.leading, style.gutter)
             .overlay(alignment: .topLeading) { playMarker }
         if click != .none {
             text
                 .contentShape(Rectangle())
-                .onTapGesture { point in tap(target(at: point)) }
-                .onContinuousHover { phase in
-                    let target: TextTarget?
-                    switch phase {
-                    case .active(let point): target = self.target(at: point)
-                    case .ended: target = nil
+                .onTapGesture { point in
+                    tap(target(at: point))
+                    if click == .play {   // the voice goes on from here, and the sentence would stay lit behind it
+                        pointer.letGo()
+                        hovered = nil
                     }
-                    if target != hovered { hovered = target }
                 }
+                .pointing(pointer, at: $hovered, playing: playing, isKept: isOnMarker, find: target(at:))
                 .help(help)
                 .accessibilityAction { tap(nil) }
                 .accessibilityHint(click == .select ? "Selects this sentence" : style.accessibilityHint)
@@ -232,6 +242,12 @@ struct TimedParagraph: View, Equatable {
             return map.target(at: CGPoint(x: 0, y: p.y), lineGap: style.lineSpacing, granularity: style.granularity)
         }
         return map.target(at: p, lineGap: style.lineSpacing, granularity: style.granularity)
+    }
+
+    /// Whether a point is on the ▶ of the sentence pointed at.
+    private func isOnMarker(_ point: CGPoint, of target: TextTarget) -> Bool {
+        guard click == .play, point.x < style.gutter, case .sentence(let s) = target, let first = recorder.map.firstBox(ofSentence: s) else { return false }
+        return abs(point.y - first.rect.midY) <= 14
     }
 
     /// The ▶ in the margin beside the hovered sentence's first line (where its click map puts it).
@@ -306,14 +322,15 @@ struct SpanMark: TextAttribute {}
 struct TimingMark: TextAttribute {
     var word: Int?
     var sentence: Int?
-    /// How far the word's box reaches past this piece (the renderer can't see its text).
-    var wordPadding: CGFloat
+    /// How far the word's box reaches past this piece, left and right (the renderer can't see its text).
+    var paddingBefore: CGFloat
+    var paddingAfter: CGFloat
 }
 
 /// Reading-highlight colors: a yellow marker for the spoken word (dark ink on it in both
 /// appearances), a faint wash of the same yellow on its sentence; selected sentences in a calm
-/// blue, like selected text. Shared instances, so an unchanged paragraph's renderer compares equal
-/// and isn't redrawn (equal by name).
+/// blue, like selected text. The Read page has one for each theme and tint. Compared by name, so
+/// two with other colours need other names, or a paragraph isn't drawn again.
 struct HighlightPalette: Equatable, Sendable {
     let name: String
     let isDark: Bool
@@ -326,6 +343,10 @@ struct HighlightPalette: Equatable, Sendable {
     let marker: Color
     /// Selected sentences (passage picker).
     let selection: Color
+    /// Frames, underlines and coloured text.
+    let tint: Color
+    /// The text outside a spotlight: this much of its ink.
+    let dimmed: Double
 
     init(_ scheme: ColorScheme) {
         let dark = scheme == .dark
@@ -335,7 +356,7 @@ struct HighlightPalette: Equatable, Sendable {
 
     init(name: String, isDark: Bool, word: Color, wordInk: Color = .black, sentence: Color,
          paragraph: Color = Color.primary.opacity(0.07), hover: Color = Color.primary.opacity(0.1), marker: Color = Tint.blue,
-         selection: Color? = nil) {
+         selection: Color? = nil, tint: Color = .primary, dimmed: Double = 1) {
         self.name = name
         self.isDark = isDark
         self.word = word
@@ -345,6 +366,8 @@ struct HighlightPalette: Equatable, Sendable {
         self.hover = hover
         self.marker = marker
         self.selection = selection ?? Tint.blue.opacity(isDark ? 0.34 : 0.2)
+        self.tint = tint
+        self.dimmed = dimmed
     }
 
     static let light = HighlightPalette(.light)
@@ -363,12 +386,14 @@ struct CueText: View {
 
     var body: some View {
         Self.text(attributed)
+            .spacedForHan(String(attributed.characters))
             .lineSpacing(spacing)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     static func text(_ attributed: AttributedString) -> Text {
         var pieces: [Text] = []
+        let characters = attributed.characters
         for run in attributed.runs {
             var piece = Text(AttributedString(attributed[run.range]))
             if let pill = run[CuePillKey.self], pill.style != .spanLabel {
@@ -377,8 +402,12 @@ struct CueText: View {
             if run[SpanCueKey.self] != nil { piece = piece.customAttribute(SpanMark()) }
             let word = run[WordIndexKey.self], sentence = run[SentenceIndexKey.self]
             if word != nil || sentence != nil {
-                let padding = HighlightShape.wordPadding(String(attributed[run.range].characters))
-                piece = piece.customAttribute(TimingMark(word: word, sentence: sentence, wordPadding: padding))
+                let text = String(characters[run.range]), (start, end) = (run.range.lowerBound, run.range.upperBound)
+                let before = start > characters.startIndex ? characters[characters.index(before: start)] : nil
+                let after = end < characters.endIndex ? characters[end] : nil
+                piece = piece.customAttribute(TimingMark(word: word, sentence: sentence,
+                                                         paddingBefore: HighlightShape.wordPadding(text, beside: before),
+                                                         paddingAfter: HighlightShape.wordPadding(text, beside: after)))
             }
             pieces.append(piece)
         }
@@ -404,6 +433,8 @@ struct CueText: View {
 
 struct CueTextRenderer: TextRenderer, Equatable {
     var highlight: TextHighlight = .none
+    var style: HighlightStyle = .marker
+    var playing = false
     var hovered: TextTarget?
     /// Selected sentences: one band per line, under everything else.
     var selected: ClosedRange<Int>?
@@ -411,29 +442,41 @@ struct CueTextRenderer: TextRenderer, Equatable {
     var recorder: TextHitRecorder?
 
     static func == (a: CueTextRenderer, b: CueTextRenderer) -> Bool {
-        a.highlight == b.highlight && a.hovered == b.hovered && a.selected == b.selected && a.palette == b.palette
-            && a.recorder === b.recorder
+        a.highlight == b.highlight && a.style == b.style && a.playing == b.playing && a.hovered == b.hovered
+            && a.selected == b.selected && a.palette == b.palette && a.recorder === b.recorder
     }
 
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
         var boxes: [TextHitMap.Box] = []
-        var spoken: [(rect: CGRect, padding: CGFloat)] = []
+        var shapes: [(shape: PieceLook.Shape, rect: CGRect, before: CGFloat, after: CGFloat)] = []
         var hover: [CGRect] = []
         // The selection, then the sentence (or paragraph) wash: one band per line each. The
         // selection's bands meet between lines, like selected text.
         let lineRects = layout.map { $0.typographicBounds.rect }
         for (n, line) in layout.enumerated() {
             var band: CGRect?
+            var bandEnd: CGFloat = 3   // how far the wash reaches past its last word: as a word's box where it ends at the word
             var hoverBand: CGRect?
             var selectionBand: CGRect?
+            var isInShape = false
             for run in line {
                 let rect = run.typographicBounds.rect
-                let mark = run[TimingMark.self]
+                let mark = run[TimingMark.self], look = look(of: mark)
                 boxes.append(TextHitMap.Box(rect: rect, word: mark?.word, sentence: mark?.sentence, line: n))
-                if washed(mark) { band = band.map { $0.union(rect) } ?? rect }
-                if let w = highlight.word, let mark, mark.word == w { spoken.append((rect, mark.wordPadding)) }
+                if look.wash {
+                    band = band.map { $0.union(rect) } ?? rect
+                    if style == .readSoFar, highlight.word != nil, let mark { bandEnd = mark.paddingAfter }
+                }
+                if let shape = look.shape {   // one around pieces that follow each other
+                    if isInShape, let last = shapes.popLast() {
+                        shapes.append((shape, last.rect.union(rect), last.before, mark?.paddingAfter ?? 0))
+                    } else {
+                        shapes.append((shape, rect, mark?.paddingBefore ?? 0, mark?.paddingAfter ?? 0))
+                    }
+                }
+                isInShape = look.shape != nil
                 if isHovered(mark) { hoverBand = hoverBand.map { $0.union(rect) } ?? rect }
-                if let s = mark?.sentence, selected?.contains(s) == true { selectionBand = selectionBand.map { $0.union(rect) } ?? rect }
+                if isSelected(mark) { selectionBand = selectionBand.map { $0.union(rect) } ?? rect }
             }
             if let selectionBand {
                 let top = n > 0 ? (lineRects[n - 1].maxY + lineRects[n].minY) / 2 : lineRects[n].minY - 3
@@ -442,8 +485,9 @@ struct CueTextRenderer: TextRenderer, Equatable {
                 ctx.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(palette.selection))
             }
             if let band {
-                ctx.fill(Path(roundedRect: band.insetBy(dx: -3, dy: -3), cornerRadius: 5),
-                         with: .color(highlight == .paragraph ? palette.paragraph : palette.sentence))
+                let rect = CGRect(x: band.minX - 3, y: band.minY - 3, width: band.width + 3 + bandEnd, height: band.height + 6)
+                ctx.fill(Path(roundedRect: rect, cornerRadius: 5),
+                         with: .color(highlight.sentence == nil ? palette.paragraph : palette.sentence))
             }
             if let hoverBand { hover.append(hoverBand) }
         }
@@ -464,40 +508,53 @@ struct CueTextRenderer: TextRenderer, Equatable {
                 }
             }
         }
-        // The word being spoken.
-        for (rect, padding) in spoken {
-            ctx.fill(Path(roundedRect: rect.insetBy(dx: -padding, dy: -1), cornerRadius: 4), with: .color(palette.word))
+        // What is being spoken.
+        for (shape, rect, before, after) in shapes {
+            ctx.fill(Path(HighlightShape.path(shape, around: rect, before: before, after: after)),
+                     with: .color(shape == .fill ? palette.word : palette.tint))
         }
-        // Glyphs on top; the spoken word in dark ink so it reads on the marker in dark mode too.
+        // Glyphs on top, in the ink the style gives them: dark on the marker, so it reads in dark mode too.
         for line in layout {
             for run in line {
-                if let w = highlight.word, run[TimingMark.self]?.word == w {
-                    var ink = ctx
+                let mark = run[TimingMark.self]
+                var ink = ctx
+                switch look(of: mark).ink {
+                case .normal: ctx.draw(run)
+                case .onMarker:
                     ink.addFilter(.colorMultiply(palette.wordInk))
                     ink.draw(run)
-                } else {
-                    ctx.draw(run)
+                case .tint:
+                    let rect = run.typographicBounds.rect
+                    ctx.drawLayer { layer in
+                        layer.draw(run)
+                        layer.blendMode = .sourceAtop   // on the letters only, which may reach out of their box
+                        layer.fill(Path(rect.insetBy(dx: -rect.height, dy: -rect.height)), with: .color(palette.tint))
+                    }
+                case .dimmed where isHovered(mark) || isSelected(mark): ctx.draw(run)   // what you point at is for reading too
+                case .dimmed:
+                    ink.opacity = palette.dimmed
+                    ink.draw(run)
                 }
             }
         }
     }
 
-    private func washed(_ mark: TimingMark?) -> Bool {
-        switch highlight {
-        case .paragraph: return true
-        case .sentence(let s): return mark?.sentence == s
-        case .word(_, let s?): return mark?.sentence == s
-        default: return false
-        }
+    private func look(of mark: TimingMark?) -> PieceLook {
+        style.look(word: mark?.word, sentence: mark?.sentence, inPlayingParagraph: highlight != .none, highlight: highlight, playing: playing)
     }
 
+    /// Not where the highlight itself is: the word on the marker, a sentence washed from end to end.
     private func isHovered(_ mark: TimingMark?) -> Bool {
         switch hovered {
-        case .word(let w)?: return mark?.word == w && highlight.word != w
-        case .sentence(let s)?: return mark?.sentence == s && highlight.sentence != s && selected?.contains(s) != true
+        case .word(let w)?: return mark?.word == w && look(of: mark).shape != .fill
+        case .sentence(let s)?:
+            guard let mark, mark.sentence == s, !isSelected(mark) else { return false }
+            return highlight.sentence != s || !look(of: TimingMark(sentence: s, paddingBefore: 0, paddingAfter: 0)).wash
         case nil: return false
         }
     }
+
+    private func isSelected(_ mark: TimingMark?) -> Bool { mark?.sentence.map { selected?.contains($0) == true } ?? false }
 }
 
 #Preview("Enriched text") {

@@ -373,6 +373,7 @@ import Testing
             }
         }
         state.serviceCommand = { _ in
+            _ = await eventually { open.withLock { $0 } == 0 }   // told to end before the command, they do so at their next turn
             openThen.withLock { $0 = open.withLock { $0 } }
             if let refusal { throw ServiceControlError(message: refusal) }
             return "restarted"
@@ -396,8 +397,64 @@ import Testing
     @Test func aRefusedCommandIsSaidAtOnce() async throws {
         let (state, server) = try await stopped(answering: nil)
         state.serviceCommand = { _ in throw ServiceControlError(message: "Bootstrap failed: 5") }
-        #expect(await state.runService(.restart) == "Bootstrap failed: 5" && state.alert == "Bootstrap failed: 5")
+        #expect(await state.runService(.restart) == "Bootstrap failed: 5")
         #expect(await server.requests.count == 1)
+        #expect(state.alert == nil)   // Start Service, in its place now, has it beside it
+    }
+
+    /// No place offers to start or restart a service that runs: what a menu's command came to is an alert.
+    @Test(arguments: [ServiceCommand.restart, .stop]) func aCommandRefusedWhileTheServiceRunsIsAnAlert(_ command: ServiceCommand) async throws {
+        let (state, server) = try await stopped(answering: 1)
+        for (path, json) in [("books", #"{"books":[]}"#), ("jobs", #"{"jobs":[]}"#)] { await server.on("GET /studio/\(path)", json: json) }
+        await state.refreshStatus()
+        state.serviceCommand = { _ in throw ServiceControlError(message: "Bootstrap failed: 5") }
+        #expect(await state.runService(command) == "Bootstrap failed: 5")
+        #expect(state.serviceUp && state.alert == "Bootstrap failed: 5")
+    }
+
+    /// The live updates start again after it. The service goes on as it was, answering with an error or from before the
+    /// Studio: the row keeps the reason and Open Log until it answers as it should.
+    @Test(arguments: [false, true]) func whyARestartWasRefusedStays(isOld: Bool) async throws {
+        let server = StubServer(), opened = Locked(0)
+        if isOld { try await server.on("GET /admin/status", fixture: "admin_status_legacy") }   // else /studio/status isn't there
+        else { await server.on("GET /studio/status", status: 500, json: "{}") }
+        let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
+        (state.status, state.serviceInstalled) = (PreviewData.status, true)   // it answered once
+        state.serviceStartTime = 0.01
+        state.serviceCommand = { _ in throw ServiceControlError(message: "Bootstrap failed: 5") }
+        let old = try StudioStatus(legacy: decodeFixture(LegacyAdminStatus.self, "admin_status_legacy"))
+        state.liveUpdates = { _ in
+            AsyncStream { updates in
+                opened.withLock { $0 += 1 }
+                for update in [.connection(.connecting), .connection(.live), isOld ? .event(.status(old)) : .problem("Internal server error"),
+                               .connection(.live)] as [StreamUpdate] { updates.yield(update) }
+            }
+        }
+        state.start()
+        defer { state.stop() }
+        let tree = tree(state, .connection)
+        press(await tree.find("Restart Service"))
+        #expect(await tree.find("Open Log") != nil && tree.says("Bootstrap failed: 5"))
+        #expect(await eventually { opened.value == 2 && state.actionNote == nil })
+        for _ in 0..<20 {
+            try await Task.sleep(for: .milliseconds(10))
+            #expect(tree.says("Bootstrap failed: 5") && tree.element("Open Log") != nil && tree.element("Restart Service") != nil)
+        }
+        state.handle(.event(.status(PreviewData.status)))
+        #expect(await eventually { !tree.says("Bootstrap failed: 5") && tree.element("Open Log") == nil })
+    }
+
+    /// It came up later than the app waited, but answers with an error or is from before the Studio: that it isn't answering
+    /// is no longer so.
+    @Test(arguments: [false, true]) func aServiceThatAnswersLateIsNotSaidToBeSilent(isOld: Bool) async throws {
+        let (state, _) = try await stopped(answering: nil)
+        state.serviceInstalled = true
+        let why = await state.runService(.start) ?? "nothing", tree = tree(state, .connection)
+        #expect(await says(tree, why) && tree.element("Open Log") != nil)
+        let old = try StudioStatus(legacy: decodeFixture(LegacyAdminStatus.self, "admin_status_legacy"))
+        state.handle(isOld ? .event(.status(old)) : .problem("Internal server error"))
+        #expect(await tree.find("Restart Service") != nil)
+        #expect(!tree.says(why) && tree.element("Open Log") == nil)
     }
 
     /// On this Mac a service that answers with an error can be restarted from both places.
@@ -519,6 +576,7 @@ import Testing
     func whatIsTypedInConnectionStaysUntilTheConnectionChanges(_ remote: Bool) async throws {
         let state = AppState(client: remote ? remoteClient(StubServer()) : localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
         (state.status, state.connection) = (PreviewData.status, .live)
+        state.serviceInstalled = true   // whatever this Mac has: where it isn't, the form is another Mac's until one connects
         state.settingsCategory = .connection
         let window = TypingWindow(SettingsWindow(previewing: state))
         #expect(await window.edit("http"))

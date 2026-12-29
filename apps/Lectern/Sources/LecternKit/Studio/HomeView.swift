@@ -45,7 +45,10 @@ package struct HomeView: View {
         } else if !state.serviceUp {
             HomeNotice(icon: state.isRemote ? "network.slash" : "power.circle", title: state.serviceDownTitle,
                        text: state.serviceDownDetail(here: "The Studio talks to the Lectern service on this Mac; your books, takes and renders are kept there.")) {
-                ServiceDownButton().buttonStyle(PrimaryActionStyle())
+                VStack(spacing: 10) {
+                    ServiceDownButton().buttonStyle(PrimaryActionStyle())
+                    ServiceFailureLine().frame(maxWidth: 420)
+                }
             }
         } else if state.status?.isLegacy == true {
             HomeNotice(icon: "arrow.triangle.2.circlepath", title: "The Studio needs Lectern 0.2",
@@ -82,6 +85,15 @@ private struct ServiceStrip: View {
     @Environment(AppState.self) private var state
 
     var body: some View {
+        // Without books the page under it has the same button, and says there why it didn't work.
+        let saysWhy = !state.connection.isReachable && !state.books.isEmpty
+        VStack(alignment: .leading, spacing: 8) {
+            pills(offersLog: saysWhy)
+            if saysWhy { ServiceFailureLine() }
+        }
+    }
+
+    private func pills(offersLog: Bool) -> some View {
         HStack(spacing: 8) {
             if let s = state.status, state.serviceUp {
                 pill(dot: s.models.loaded.isEmpty ? .gray : Tint.green, icon: "waveform",
@@ -103,7 +115,7 @@ private struct ServiceStrip: View {
                      state.connection.isReachable ? "Service starting…" : state.serviceDownTitle,
                      help: state.isRemote ? "The Studio talks to the Lectern service on the Studio over Tailscale"
                                           : "The Studio talks to the Lectern service on this Mac")
-                if !state.connection.isReachable { ServiceDownButton().buttonStyle(SecondaryActionStyle()) }
+                if !state.connection.isReachable { ServiceDownButton(offersLog: offersLog).buttonStyle(SecondaryActionStyle()) }
             }
             Spacer(minLength: 0)
         }

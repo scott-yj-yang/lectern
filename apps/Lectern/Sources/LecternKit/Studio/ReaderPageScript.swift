@@ -8,6 +8,8 @@ import Foundation
 /// whole element stands for the paragraph. It highlights the sentence being read, keeps it in
 /// view while the page follows the voice, shows a ▶ beside the hovered sentence and posts clicks,
 /// your own scrolling and the paragraph at the top back to the app (`reader` message handler).
+/// What the pointer is on shows as long as you point, as in the app's text (`PointerRest`). Another size or width of the
+/// text leaves the page at its place, and another colour doesn't move it at all.
 enum ReaderPageScript {
     static let worldName = "lectern-reader"
     static let handlerName = "reader"
@@ -99,11 +101,15 @@ enum ReaderPageScript {
         return spans;
       }
 
+      // px from the window's top. What ends above EDGE isn't on top any more; over what starts under NEAR there is more than a gap.
+      const EDGE = 8, NEAR = 48;
       const paras = new Map();
       const marker = document.createElement("div");
       marker.id = "lectern-play";
       marker.setAttribute("aria-hidden", "true");
-      let playable = false, following = true, now = [], hover = [], hoverKey = null, markerHit = null;
+      const REST = 2000;   // ms, as PointerRest's
+      let playable = false, following = true, still = false, playing = false, now = [], hover = [], hoverKey = null, markerHit = null;
+      let pointer = null, isLetGo = false, isOnMarker = false, restTimer = null, frames = [];
 
       const byPid = (pid) => document.querySelector('[data-pid="' + CSS.escape(pid) + '"]');
 
@@ -126,21 +132,162 @@ enum ReaderPageScript {
         return p.spans[s];
       }
 
-      function keepInView(list) {
+      function keepInView(list, glides) {
         const top = list[0].getBoundingClientRect().top, bottom = list[list.length - 1].getBoundingClientRect().bottom;
         const h = window.innerHeight;
-        if (top < h * 0.12 || bottom > h * 0.82) window.scrollTo({ top: Math.max(0, window.scrollY + top - h * 0.3), behavior: "smooth" });
+        if (top < h * 0.12 || bottom > h * 0.82) go(window.scrollY + top - h * 0.3, glides);
       }
 
-      function highlight(pid, s, follow) {
-        following = follow;
+      // The scroll bar sends no events of its own, so while the page follows the voice every scroll is looked at: one that
+      // neither the script asked for nor another layout made is yours, whatever you did it with. `own`: where the page is
+      // by itself. `glide`: where it is still going, and how near it has come.
+      let own = 0, glide = null, laidOut = null;
+      // px a glide may end off its goal: WebKit cuts places to whole numbers, of the page's px and of the screen's, which are
+      // larger than those in small text.
+      const OFF = 4;
+
+      const layoutNow = () => {
+        const r = (document.body || document.documentElement).getBoundingClientRect();
+        return [r.width, r.height, window.innerWidth, window.innerHeight].join();
+      };
+
+      function go(top, glides) {
+        const to = Math.max(0, Math.min(top, document.documentElement.scrollHeight - window.innerHeight));
+        if (document.hidden) glides = false;   // it would stop on the way
+        window.scrollTo({ top: to, behavior: glides ? "smooth" : "instant" });
+        if (glides) glide = { to, left: Math.abs(to - window.scrollY) };
+        else stands();
+      }
+
+      // Where the page is now is where it belongs: another layout may have moved it, as a shorter page can't stay where it was.
+      function settle() {
+        own = window.scrollY;
+        laidOut = layoutNow();
+      }
+
+      function stands() {
+        glide = null;
+        settle();
+      }
+
+      function isOwnScroll() {
+        if (layoutNow() !== laidOut) { settle(); return true; }
+        const y = window.scrollY;
+        if (!glide) return Math.abs(y - own) < OFF;
+        const to = glide.to, left = Math.abs(to - y);
+        if (left < OFF) { stands(); own = to; return true; }
+        if (left > glide.left + 1) return false;   // away from there, or past it
+        glide.left = left;
+        return true;
+      }
+
+      // Another size or width of the text moves every line. Before it, `holdPlace` remembers the one on top; after it,
+      // `returnToPlace` goes back there, or to the voice while the page follows it. Until you scroll, the place stays the
+      // one it was before the first of several changes.
+      let place = null;
+
+      function holdPlace() {
+        if (place && Math.abs(window.scrollY - place.y) < 1) return;
+        const el = window.scrollY > 0 ? placeElement() : null, r = el && el.getBoundingClientRect();
+        place = r && { el, above: r.height ? Math.max(0, -r.top) / r.height : 0, under: Math.max(0, r.top) };
+      }
+
+      function returnToPlace() {
+        if (following && now.length) {
+          place = null;
+          keepInView(now, false);
+        } else if (place && place.el.isConnected) {
+          const r = place.el.getBoundingClientRect();
+          go(window.scrollY + r.top + r.height * place.above - place.under, false);
+          place.y = window.scrollY;
+        }
+        if (!glide) stands();
+      }
+
+      // What the place is measured by: the paragraph on top, or what is over it when that isn't read, like a row of a table
+      // or a code listing, which can be many windows long.
+      function placeElement() {
+        const el = topElement();
+        return el && el.getBoundingClientRect().top < NEAR ? el : unread(document.body) || el;
+      }
+
+      // The innermost element at the window's top, in a stretch of the page without paragraphs that were read.
+      function unread(root) {
+        for (const e of root.children) {
+          if (e === marker || e.localName === "lectern-frame") continue;
+          const r = e.getBoundingClientRect();
+          if (r.height > 0 && (r.bottom <= EDGE || r.top >= NEAR)) continue;
+          const inner = unread(e);   // also of one without a height of its own: what floats in it has one
+          if (inner) return inner;
+          if (r.height > 0 && !e.querySelector("[data-pid]")) return e;
+        }
+        return null;
+      }
+
+      // The lines of some elements' text: the pieces of a line in one, whatever markup they are in.
+      function lines(list) {
+        const lines = [];
+        for (const r of list.flatMap((e) => [...e.getClientRects()])) {
+          if (r.width < 0.5) continue;   // the space a line ends with
+          const last = lines[lines.length - 1], h = r.bottom - r.top;
+          if (last) {
+            const both = Math.min(last.bottom, r.bottom) - Math.max(last.top, r.top), [low, high] = [h, last.bottom - last.top].sort((a, b) => a - b);
+            // A raised figure is on the line; a first letter two lines high isn't.
+            if (both > low / 2 && high <= low * 2) {
+              last.left = Math.min(last.left, r.left); last.right = Math.max(last.right, r.right);
+              last.top = Math.min(last.top, r.top); last.bottom = Math.max(last.bottom, r.bottom);
+              continue;
+            }
+          }
+          lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+        }
+        return lines;
+      }
+
+      // A frame around each line of the sentence read, which only the Box style shows. Over the page and not in the
+      // text: a frame of the pieces' own would go around each word in italics.
+      function drawFrames() {
+        if (!document.body) return;
+        for (const e of frames) document.body.removeChild(e);
+        const origin = document.body.getBoundingClientRect();
+        frames = lines(now).map((line) => {
+          const e = document.createElement("lectern-frame");
+          e.setAttribute("aria-hidden", "true");
+          e.style.left = (line.left - origin.left - 2) + "px";
+          e.style.top = (line.top - origin.top - 1.5) + "px";
+          e.style.width = (line.right - line.left + 4) + "px";
+          e.style.height = (line.bottom - line.top + 3) + "px";
+          document.body.appendChild(e);
+          return e;
+        });
+      }
+
+      // spotlight: the page's style dims the rest of it, as long as the sentence read is on it. reads: the voice reads now.
+      // stays: Reduce Motion is on, so the page goes to the voice at once. again: you went back to the voice. Without it a page
+      // you have scrolled stays where it is: the app hasn't heard of that yet.
+      function highlight(pid, s, follow, spotlight, reads, stays, again) {
+        const before = now, goes = again || (reads && !playing);
+        if (again) stands();
+        following = follow && (following || !!again);
+        still = !!stays;
+        playing = !!reads;
         for (const e of now) e.classList.remove("lectern-now");
         now = pid ? pieces(pid, s) : [];
         for (const e of now) e.classList.add("lectern-now");
-        if (follow && now.length) keepInView(now);
+        document.body.classList.toggle("lectern-spotlight", !!spotlight && now.length > 0);
+        drawFrames();
+        awaitRest();
+        const isSame = now.length === before.length && now.every((e, i) => e === before[i]);
+        if (following && now.length && (goes || !isSame)) keepInView(now, !still);   // another highlight moves nothing
       }
 
       function setStyle(css) {
+        const lines = () => {
+          const el = topElement() || document.body, r = el.getBoundingClientRect();
+          return [layoutNow(), r.top, r.height].join();
+        };
+        const before = lines();
+        holdPlace();
         let style = document.getElementById("lectern-style");
         if (!style) {
           style = document.createElement("style");
@@ -148,18 +295,23 @@ enum ReaderPageScript {
           (document.head || document.documentElement).appendChild(style);
         }
         style.textContent = css;
+        if (lines() !== before) returnToPlace();   // another colour moves nothing
+        drawFrames();
       }
 
       function scrollToParagraph(pid) {
         const el = byPid(pid);
-        if (el) el.scrollIntoView({ block: "start" });
+        if (el) el.scrollIntoView({ block: "start", behavior: "instant" });
+        stands();
+      }
+
+      function topElement() {
+        return [...document.querySelectorAll("[data-pid]")].find((el) => el.getBoundingClientRect().bottom > EDGE) || null;
       }
 
       function topParagraph() {
-        for (const el of document.querySelectorAll("[data-pid]")) {
-          if (el.getBoundingClientRect().bottom > 8) return el.getAttribute("data-pid");
-        }
-        return null;
+        const el = topElement();
+        return el && el.getAttribute("data-pid");
       }
 
       // What a pointer is on: a sentence of a paragraph Lectern read (s null: a whole element).
@@ -190,7 +342,33 @@ enum ReaderPageScript {
         marker.style.display = "block";
       }
 
-      document.addEventListener("mouseover", (e) => {
+      // What the pointer is on is let go by a click that starts the voice, and when the pointer has rested while the voice
+      // reads: a sentence left lit would look like the one that is read. The next movement brings it back. On the ▶, which is
+      // there to be clicked, it may rest.
+      function letGo() {
+        isLetGo = true;
+        setHover(null);
+      }
+
+      function awaitRest() {
+        if (!playing || !hover.length || isOnMarker) { clearTimeout(restTimer); restTimer = null; return; }
+        if (restTimer === null) restTimer = setTimeout(() => { restTimer = null; letGo(); }, REST);
+      }
+
+      function pointed(e) {
+        const place = e.screenX + "," + e.screenY;   // the page also says so when it scrolls under the pointer
+        if (place !== pointer) {
+          pointer = place;
+          isLetGo = false;
+          clearTimeout(restTimer);
+          restTimer = null;
+        }
+        isOnMarker = e.target === marker;
+        if (!isLetGo) point(e);
+        awaitRest();
+      }
+
+      function point(e) {
         if (e.target === marker) return;
         const hit = sentenceAt(e.target);
         if (hit) { setHover(hit); return; }
@@ -199,22 +377,35 @@ enum ReaderPageScript {
           if (e.clientX < r.left && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4) return;
         }
         setHover(null);
-      });
-      document.documentElement.addEventListener("mouseleave", () => setHover(null));
+      }
+      for (const type of ["mouseover", "mousemove"]) document.addEventListener(type, pointed);
+      document.documentElement.addEventListener("mouseleave", () => { isOnMarker = false; setHover(null); awaitRest(); });
       document.addEventListener("click", (e) => {
         const hit = e.target === marker ? markerHit : sentenceAt(e.target);
         if (!hit || String(window.getSelection() || "").length) return;
         e.preventDefault();
         post({ type: "play", pid: hit.pid, s: hit.s });
+        letGo();
       }, true);
+      // The lines move with the page's width and zoom, and when something above them gets another size, like a late picture.
+      // Late news of a size the page has already says nothing of where it is: you may have scrolled since.
+      const relaid = () => {
+        if (layoutNow() !== laidOut) settle();
+        drawFrames();
+      };
+      addEventListener("resize", relaid);
+      document.addEventListener("load", relaid, true);
+      if (document.body) new ResizeObserver(relaid).observe(document.body);
 
       const scrolled = () => { if (following) { following = false; post({ type: "scrolled" }); } };
       addEventListener("wheel", scrolled, { passive: true });
       addEventListener("keydown", (e) => {
         if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) scrolled();
       });
+      document.addEventListener("visibilitychange", () => { if (glide) go(glide.to, false); });
       let topTimer = null;
       addEventListener("scroll", () => {
+        if (following && !isOwnScroll()) scrolled();
         if (topTimer) return;
         topTimer = setTimeout(() => {
           topTimer = null;
@@ -224,7 +415,7 @@ enum ReaderPageScript {
       }, { passive: true });
 
       const textOf = (el) => readText(el).map((r) => r.ch).join("");
-      window.lectern = { setup, highlight, setStyle, scrollToParagraph, topParagraph, textOf };
+      window.lectern = { setup, highlight, setStyle, holdPlace, returnToPlace, scrollToParagraph, topParagraph, textOf };
     })();
     """#
 }

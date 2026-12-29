@@ -79,14 +79,15 @@ extension AppState {
     }
 
     /// Back from offline (the Studio answers again, or Work Offline is off): downloads go on, and every reading the store
-    /// stood in for (all of them but a chapter still streaming from the Studio) is read from the Studio again, so online
-    /// the Studio's render plays, never a stale copy (spec Part 3).
+    /// stood in for is read from the Studio again, so online the Studio's render plays, never a stale copy (spec Part 3).
+    /// Not that of a chapter still streaming from it, unless its page has shown something else meanwhile, or the Studio has
+    /// rendered it again.
     func leftOffline() {
         offlineShown = false
         Task { await flushPending() }   // what was changed offline goes first
         downloads?.resume()
         let streamed = streamingReadingKey
-        for key in readings.keys where key != streamed {
+        for (key, reading) in readings where key != streamed || staleRender != nil || !isWhatPlays(reading) {
             guard let (bookID, sectionID) = Self.readingParts(key) else { continue }
             Task { await readAgainFromStudio(bookID: bookID, sectionID: sectionID) }
         }
@@ -98,18 +99,24 @@ extension AppState {
         return Self.readingKey(bookID, sectionID)
     }
 
+    /// The reading of the render in the player.
+    private func isWhatPlays(_ reading: SectionReading) -> Bool {
+        guard let loaded = readerRender?.audio else { return false }
+        return reading.audio?.isSameRender(as: loaded) == true
+    }
+
     /// Online again: the chapter's reading from the Studio. A chapter playing from its stored copy that the Studio has
     /// rendered again since goes on in the Studio's render from the same sentence, playing or paused as it was (its
-    /// stored timings belong to the stored copy only).
+    /// stored timings belong to the stored copy only). So does one whose reload got no answer, but paused it waits for Play;
+    /// any other stream finds out for itself.
     private func readAgainFromStudio(bookID: String, sectionID: String) async {
-        let key = Self.readingKey(bookID, sectionID)
         let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
-        let loaded = player.item == item && readerRender?.item == item ? readerRender?.audio : nil
-        let played = loaded == nil ? nil : readings[key].map { ReaderDocument(bookID: bookID, reading: $0) }
         await loadReading(bookID: bookID, sectionID: sectionID)
-        guard let loaded, let played, !isOffline, player.item == item, staleRender == nil,   // the page's own read saw it first
-              let now = readings[key]?.audio, !now.isSameRender(as: loaded) else { return }
-        await reloadChangedChapter(bookID: bookID, sectionID: sectionID, at: player.currentTime, from: played)
+        guard !isOffline, player.item == item, let loaded = readerRender, loaded.item == item else { return }
+        if staleRender != nil { return reloadToPlay() }
+        if case .stream? = player.source { return }
+        guard let now = reading(bookID: bookID, sectionID: sectionID)?.audio, !now.isSameRender(as: loaded.audio) else { return }
+        await reloadChangedChapter(bookID: bookID, sectionID: sectionID, at: player.currentTime, from: loaded.document)
     }
 
     /// The render queue, importing, deleting and downloading talk to the Studio: not offline.

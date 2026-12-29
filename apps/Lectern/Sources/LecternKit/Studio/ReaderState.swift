@@ -51,7 +51,7 @@ extension AppState {
     }
 
     /// Opens a chapter on the Read page (and remembers it). Leaving the chapter being read stops
-    /// following the voice ("Back to Playing" brings you back).
+    /// following the voice ("Back to playing" brings you back).
     public func openReaderSection(_ sectionID: String, bookID: String) async {
         if let (playingBook, playingSection) = readerPlayingItem()?.chapter, playingBook == bookID,
            playingSection != sectionID {
@@ -189,7 +189,7 @@ extension AppState {
         return range.count(in: document.segments.map(\.sentences.count))
     }
 
-    /// Tune This Passage: the Read page's selected sentences become the book's passage (matched
+    /// Tune this passage: the Read page's selected sentences become the book's passage (matched
     /// to the section's paragraphs by id; the spoken title isn't one), and Tune opens on it.
     public func tuneReaderSelection(bookID: String) async {
         guard let selected = readerSelection, selected.bookID == bookID, let range = selected.selection.range,
@@ -416,7 +416,7 @@ extension AppState {
     }
 
     /// Goes on into the next chapter with text: its rendered file, else read live. The page goes
-    /// with it when it showed the chapter that ended (and follows the voice again); with going on
+    /// with it when you read the chapter that ended there (and follows the voice again); with going on
     /// turned off (or nothing next) playback stops and the page offers the next chapter. Until the next one is here the
     /// one that ended stays loaded: Play drops what is coming, and then starts it again.
     public func continueReading(after item: AudioPlayer.Item) async {
@@ -426,9 +426,30 @@ extension AppState {
         readerEnded = Self.readingKey(bookID, sectionID)
         let next = chapterToGoOnTo(after: sectionID, in: book)
         guard let next, case .next(_, let movePage) = ReaderAdvance.decide(continues: readerContinues, next: next,
-                                                                           pageShowsEnded: readerSection(of: book)?.id == sectionID)
+                                                                           pageShowsEnded: readPageGoesOn(from: sectionID, in: book))
         else { return }
+        supersedePlayback()   // a request of its own: the end of the one that played this chapter isn't its end
         await playFromStart(next, bookID: bookID, movePage: movePage, marksReading: playingMarksReading, request: playbackRequest)
+    }
+
+    /// From now on your place goes with the voice in this chapter, or (played from a list) no longer.
+    func readsAlong(_ on: Bool, bookID: String, sectionID: String) {
+        let key = Self.readingKey(bookID, sectionID)
+        if on != (readAlongChapter == key) { readAlongChapter = on ? key : nil }
+    }
+
+    /// The Read page is at this chapter, and your place there goes with the voice: into the next chapter, too.
+    func readPageGoesOn(from sectionID: String, in book: Book) -> Bool {
+        readAlongChapter == Self.readingKey(book.id, sectionID) && readerSection(of: book)?.id == sectionID
+    }
+
+    /// A chapter played from a list that the Read page shows by now, going along with the voice: from here on you read it
+    /// (`readsAlong`). nil once that is known.
+    var chapterToReadAlong: String? {
+        guard studioIsOpen, showsReadPage, readerFollow.isFollowing, let (bookID, sectionID) = readerPlayingItem()?.chapter,
+              let book = selectedBook, book.id == bookID, readerSection(of: book)?.id == sectionID,
+              readAlongChapter != Self.readingKey(bookID, sectionID) else { return nil }
+        return sectionID
     }
 
     /// The chapter a chapter's end, the next button and the "Next: …" hints go on to (offline: stored ones only).
@@ -450,10 +471,10 @@ extension AppState {
         return chapterToOffer(after: section.id, in: book)
     }
 
-    /// Whether "Back to Playing" shows over the page of `section`: the voice reads another chapter of the book, or
+    /// Whether "Back to playing" shows over the page of `section`: the voice reads another chapter of the book, or
     /// somewhere you scrolled away from.
     func offersBackToPlaying(over section: BookSection, in book: Book) -> Bool {
-        guard player.isPlaying, let (bookID, sectionID) = readerPlayingItem()?.chapter else { return false }
+        guard player.isPlaying, canReturnToPlaying, let (bookID, sectionID) = readerPlayingItem()?.chapter else { return false }
         return !readerFollow.isFollowing || (bookID == book.id && sectionID != section.id)
     }
 
@@ -472,6 +493,7 @@ extension AppState {
         awaitPlayback(section.rendered == nil ? .live(bookID: bookID, sectionID: sectionID)
                           : .chapter(bookID: bookID, sectionID: sectionID),
                       title: section.shortTitle, bookID: bookID, marksReading: marksReading, request: request)
+        readsAlong(movePage, bookID: bookID, sectionID: sectionID)
         if movePage {
             changeReaderPlace(bookID: bookID) { $0.sectionID = sectionID }
             readerFollow.follow()
@@ -502,6 +524,64 @@ extension AppState {
     public func setReaderContinues(_ on: Bool) {
         readerContinues = on
         readerMemory.continuesToNextChapter = on
+    }
+
+    // MARK: Round the page
+
+    /// The Read page shows a book.
+    var showsReadPage: Bool { page == .book && tab == .read && selectedBook != nil }
+
+    /// Shows or hides the contents (the toolbar's first button, ⌘T).
+    func toggleReaderContents() { readerShowsContents.toggle() }
+
+    /// The contents go when they were only over the text: a chapter was chosen, or something else asked for.
+    func closeReaderDrawer() {
+        if readerShowsContents, !readerKeepsContents { readerShowsContents = false }
+    }
+
+    /// Contents beside the text, from now on; off: closed, until they are asked for.
+    func setReaderKeepsContents(_ on: Bool) {
+        readerKeepsContents = on
+        readerShowsContents = on
+        readerMemory.keepsContentsOpen = on
+    }
+
+    func setReaderKeepsLibrary(_ on: Bool) {
+        readerKeepsLibrary = on
+        readerMemory.keepsLibraryOpen = on
+    }
+
+    public func setReaderFadesToolbar(_ on: Bool) {
+        readerFadesToolbar = on
+        readerMemory.fadesToolbar = on
+    }
+
+    // MARK: The look
+
+    /// Larger (1) or smaller (-1) text on the Read page (⌘+, ⌘−).
+    func canChangeReaderSize(_ step: Int) -> Bool {
+        guard showsReadPage, let id = selectedBookID else { return false }
+        let size = readerPlace(bookID: id).textSize
+        return step > 0 ? ReaderTextSize.canGrow(size) : ReaderTextSize.canShrink(size)
+    }
+
+    func changeReaderSize(_ step: Int) {
+        guard canChangeReaderSize(step), let id = selectedBookID else { return }
+        changeReaderPlace(bookID: id) {
+            $0.textSize = step > 0 ? ReaderTextSize.larger(than: $0.textSize) : ReaderTextSize.smaller(than: $0.textSize)
+        }
+    }
+
+    /// *Use for all books*: every book looks like this one from now on.
+    func useReaderLookForAllBooks(of bookID: String) {
+        let look = readerPlace(bookID: bookID)
+        readerMemory.useLook(look)
+        readerPlaces = readerPlaces.mapValues { look.dressing($0) }
+    }
+
+    /// *Back to the usual look*, for this book and new ones.
+    func useUsualReaderLook(bookID: String) {
+        changeReaderPlace(bookID: bookID) { $0 = ReaderPlace().dressing($0) }
     }
 
     // MARK: Chapters by keyboard

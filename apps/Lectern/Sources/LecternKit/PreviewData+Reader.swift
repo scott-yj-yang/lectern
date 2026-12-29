@@ -97,7 +97,8 @@ extension PreviewData {
 
     /// `GET /studio/books/{id}/pages/{sid}` in the demo: an HTML page with `data-pid` on the
     /// title heading and every paragraph, hard-wrapped and styled like the Gutenberg EPUB (a page
-    /// number in the margin too, which the reader skips like ingest does). nil: no such page.
+    /// number in the margin too, which the reader skips like ingest does), with italics and a link in the sentence the
+    /// pictures read. nil: no such page.
     public static func originalPage(bookID: String, sectionID: String) -> Data? {
         guard bookID == PreviewData.bookID, let chapter = readerChapters[sectionID],
               let section = book.sections.first(where: { $0.id == sectionID }) else { return nil }
@@ -117,6 +118,10 @@ extension PreviewData {
                 body += "<h3 data-pid=\"\(p.id)\">\(escaped(p.text))</h3>\n"
             case .text:
                 var text = wrapped(p.text)
+                if p.id == "s05.p001" {
+                    text = text.replacingOccurrences(of: "evaporation", with: "<a href=\"#note\">evaporation</a>")
+                        .replacingOccurrences(of: "actually", with: "<i>actually</i>")
+                }
                 if i == 2, let space = text.firstIndex(of: "\n") {   // a page number, as Gutenberg marks them
                     text.insert(contentsOf: "<span class=\"pagenum\"><a id=\"Page_45\">[45]</a></span>", at: space)
                 }

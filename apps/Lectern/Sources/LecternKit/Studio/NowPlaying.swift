@@ -145,11 +145,23 @@ extension AppState {
     /// A click to play a take or a chapter: it replaces what was asked for before, and live reading stops now (its
     /// requests are cancelled, and the player lets go of its pieces). Returns the request, to check after each wait.
     func newPlaybackRequest() -> Int {
+        keepPlaceOfVoice()
         supersedePlayback()
         sampleToFollow = nil
         stopLive()
         if player.item?.isLive == true { player.stop() }
         return playbackRequest
+    }
+
+    /// The chapter is about to leave the player, stops, or the app quits. Listened to from another page, or with the window
+    /// closed, it went on without the Read page, which would have remembered where it is: back there, you go on from that
+    /// paragraph. Not when you had left the voice for a place of your own, nor when you only listened (`readAlongChapter`).
+    package func keepPlaceOfVoice() {
+        guard let (bookID, sectionID) = readerPlayingItem()?.chapter, readerFollow.isFollowing,
+              !(studioIsOpen && showsReadPage && selectedBookID == bookID),
+              let book = book(id: bookID), readPageGoesOn(from: sectionID, in: book),
+              let document = readerDocument(bookID: bookID, sectionID: sectionID), let cursor = readerCursor(for: document) else { return }
+        rememberReaderParagraph(document.segments[cursor.segment].paragraphId, bookID: bookID)
     }
 
     /// `request` has to wait for the service: what plays pauses, and the player shows what is coming.
@@ -171,6 +183,7 @@ extension AppState {
         if !item.isLive { stopLive() }
         readerItem = item
         readerMarksReading = marksReading
+        if marksReading, let (bookID, sectionID) = item.chapter { readsAlong(true, bookID: bookID, sectionID: sectionID) }
         readerEnded = nil
     }
 
@@ -296,8 +309,8 @@ extension AppState {
             guard let next = ReaderNavigation.nextToPlay(after: sectionID, in: book, rendered: only) else { return }
             target = next
         }
-        let movePage = readerSection(of: book)?.id == sectionID   // the page goes along when it showed the chapter left
-        let marksReading = playingMarksReading                   // read before the request drops what is pending
+        let movePage = readPageGoesOn(from: sectionID, in: book)
+        let marksReading = playingMarksReading   // read before the request drops what is pending
         await playFromStart(target, bookID: bookID, movePage: movePage, marksReading: marksReading, request: newPlaybackRequest())
     }
 
@@ -350,6 +363,7 @@ extension AppState {
 
     /// Stops and leaves nothing to show: what is loading, live reading and the player.
     public func stopPlayback() {
+        keepPlaceOfVoice()
         supersedePlayback()
         unloadPlayer()
     }

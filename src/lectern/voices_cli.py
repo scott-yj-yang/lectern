@@ -106,7 +106,7 @@ def studio_busy(service: Service) -> bool:
     """A Studio job is running or would run: making voices then would wait behind it, meet a render's LLM phase
     (invariant 2), or make the same Drama 3 seeds as a job that makes voices. One paused by hand doesn't count: the
     numbers of its described voices are reserved (`CandidateStore.reserve_qwen`). A held queue's renders don't either:
-    only the one that was running says "held", so the queue's own `held` flag decides for the rest."""
+    only those that had begun say "held", so the queue's own `held` flag decides for the rest."""
     held = bool(service.get_json("/studio/queue").get("held"))
     for job in service.get_json("/studio/jobs").get("jobs", []):
         status = job.get("status")

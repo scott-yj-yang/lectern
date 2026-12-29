@@ -13,7 +13,7 @@ private extension AppState {
 
 /// A chapter streams and the Studio has rendered it again: until the new reading is here the old audio sounds on, and what
 /// you press in that time counts.
-@Suite("Reloading a changed chapter")
+@Suite("Reloading a changed chapter", .sounding)
 @MainActor
 struct ReloadTests {
     private nonisolated static let route = "/studio/books/b_1/chapters/s01/audio", readingPath = "/studio/books/b_1/sections/s01/reading"
@@ -325,24 +325,57 @@ struct ReloadTests {
         #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
     }
 
+    /// The Studio is back after that: the chapter's page has its new reading by itself, also when it was opened again
+    /// meanwhile and had nothing to show. Playing, the chapter goes on in the new render; paused, once it is played.
+    @Test(arguments: [(false, false), (false, true), (true, false), (true, true)])
+    func unansweredItsPageComesBackWithTheStudio(paused: Bool, openedMeanwhile: Bool) async throws {
+        let gate = RequestGate()
+        let state = try await reloading(gate, paused: paused)
+        defer { state.stopPlayback() }
+        state.player.seek(to: 120)
+        await server.failAll(URLError(.cannotConnectToHost))
+        await gate.open()
+        try #require(await eventually { state.staleRender?.isReloading != true && state.isOffline })
+        if openedMeanwhile {
+            await state.openReaderSection("s02", bookID: "b_1")
+            await state.openReaderSection("s01", bookID: "b_1")
+            #expect(state.readings["b_1/s01"]?.isPlayable == false && state.readingProblems["b_1/s01"] == AppState.notDownloaded)
+        }
+        #expect(state.player.item == Self.item && state.player.isPlaying == !paused)
+        await server.recover()
+        state.handle(.connection(.live))
+        #expect(await eventually(within: 20) { state.readings["b_1/s01"]?.audio?.jobId == "j_2" })
+        #expect(state.readingProblems["b_1/s01"] == nil && state.alert == nil)
+        if paused {
+            #expect(state.readerRender?.audio.jobId == "j_1" && !state.player.isPlaying && state.player.currentTime == 120)
+            await state.togglePlayback()
+        }
+        #expect(await reloaded(state))
+        #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
+    }
+
     /// Moved while paused to where nothing of the old stream has come: it says nothing until it is played, and then stays
     /// there. (AVPlayer says that it plays.)
     @Test func unansweredWithNothingToPlayThereItSaysSoOncePlayed() async throws {
+        // In the middle of the noise (14 s): its first four seconds come (`late`), and its last three with the silence after it.
+        let place = 8.0
         let (check, gate, late, noise) = (RequestGate(), RequestGate(), RequestGate(), await Task.detached { noiseThenSilence }.value)
         let state = try await streaming(check, gate, audio: noise, late: late)
         defer { state.stopPlayback() }
         state.player.pause()
-        state.player.seek(to: 12)
+        state.player.seek(to: place)
         await check.open()
         try #require(await eventually { await gate.held == 1 })
         await server.failAll(URLError(.cannotConnectToHost))
         await gate.open()
         try #require(await eventually { state.staleRender?.isReloading == false })
         try await Task.sleep(for: .seconds(2.5))   // longer than the old stream is watched for
+        let loaded = state.player.player.currentItem?.loadedTimeRanges.map(\.timeRangeValue) ?? []
+        try #require(!loaded.contains { $0.duration.seconds > 0 && $0.end.seconds > place }, "Something has come: \(loaded)")
         #expect(state.player.item == Self.item && !state.player.isPlaying && state.alert == nil)
         await state.togglePlayback()
         #expect(await eventually { state.alert == AppState.notDownloaded })
-        #expect(state.player.item == Self.item && !state.player.isPlaying && state.player.currentTime == 12)
+        #expect(state.player.item == Self.item && !state.player.isPlaying && state.player.currentTime == place, "at \(state.player.currentTime)")
         await late.open()
     }
 
@@ -384,11 +417,11 @@ struct ReloadTests {
 
     /// Its stream cut off by the change before the new reading is here: nobody paused it, so it plays on.
     @Test func cutOffMeanwhileItPlaysOn() async throws {
-        let (server, gate, longer) = (StubServer(), RequestGate(), try m4a(seconds: 3, amplitude: 0))
+        let (server, gate) = (StubServer(), RequestGate())
         await server.on("GET \(Self.route)", ranged: try m4a(seconds: 2, amplitude: 0), contentType: "audio/mp4")
         await server.on("GET \(Self.readingPath)", json: try PlaybackRoutingTests.json(Self.new))
         await server.onRequest { server, _ in
-            if server.calls("GET \(Self.route)") == 2 { server.replaceRanged("GET \(Self.route)", bytes: longer) }
+            if server.calls("GET \(Self.route)") == 2 { server.replaceRanged("GET \(Self.route)", bytes: LongSilence.audio) }
         }
         let state = AppState(client: gatedClient(server, holding: Self.readingPath, gate: gate), readerMemory: ReaderMemory(defaults: nil))
         defer { state.stopPlayback() }

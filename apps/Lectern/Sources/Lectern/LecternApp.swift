@@ -143,6 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) { state.keepPlaceOfVoice() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// Opening the app while it already runs (it starts at login, menu bar only) shows the Studio.

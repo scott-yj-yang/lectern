@@ -82,6 +82,10 @@ public final class AppState {
     /// Why the service's status couldn't be read though it answers (a refused key, a 502). Unlike `alert` it is about nothing
     /// else, and stays until a status comes; the last `status` stays too.
     public private(set) var connectionProblem: String?
+    /// Why Start Service or Restart Service didn't bring the service up, said beside those buttons wherever they are. It
+    /// stays until the service answers as it should, or one of them is pressed again; that it isn't answering, until it
+    /// answers at all.
+    package var serviceFailure: String?
 
     // Library
     public var books: [Book] = []
@@ -270,15 +274,19 @@ public final class AppState {
     public internal(set) var readerPlaces: [String: ReaderPlace] = [:]
     /// The Read page follows the voice (scrolling yourself stops it).
     public var readerFollow = ReaderFollow()
-    /// Sentences selected on the Read page's text (Tune This Passage makes them the passage).
+    /// Sentences selected on the Read page's text (Tune this passage makes them the passage).
     public var readerSelection: ReaderSelection?
     @ObservationIgnored public let readerMemory: ReaderMemory
     /// The chapter the Read page played last: at its end playback goes on to the next one.
     var readerItem: AudioPlayer.Item?
     /// Whether it, and what it goes on to, marks the book Reading (`playingMarksReading`).
     @ObservationIgnored var readerMarksReading = true
+    /// The chapter (`readingKey`) in which your place goes with the voice: it was started on the Read page, or that page has
+    /// gone along with the voice in it since. One you only listen to, from a list, leaves your place alone.
+    var readAlongChapter: String?
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
-    /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking.
+    /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking, and the
+    /// highlight there is found through `document`, whose times are the audio's.
     @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio, document: ReaderDocument)? { didSet { staleRender = nil } }
     /// The chapter loaded, once the Studio was seen to have another render of it: a stream then has no more than its buffer,
     /// and a file is the old one. Its reload is on its way, or comes when it is to play again (`reloadToPlay`): it was
@@ -289,8 +297,12 @@ public final class AppState {
     /// The chapter ("book/section") that played to its end, until another one starts or it plays again: Play starts it
     /// again, and "Next: …" shows over its page unless the next one is coming (`nextOffered`).
     public internal(set) var readerEnded: String?
-    /// The Read page shows the book's contents beside the text (its toolbar's first button).
-    public var readerShowsContents = true
+    /// The Read page shows the book's contents (its toolbar's first button, ⌘T): over the text, or beside it when they are kept.
+    public var readerShowsContents = false
+    /// The rest of the reader's ⋯ menu, saved in `readerMemory`.
+    public internal(set) var readerKeepsContents = false
+    public internal(set) var readerKeepsLibrary = false
+    public internal(set) var readerFadesToolbar = true
     /// Pages: the chapter ("book/section") to open at its last page (you turned back into it).
     @ObservationIgnored var readerOpensAtEnd: String?
     /// Chapters already asked to be aligned this session (asked once).
@@ -379,7 +391,7 @@ public final class AppState {
     /// The window just opened on Home: switch to Rendering if the jobs that arrive show a render.
     @ObservationIgnored private var awaitingLanding = false
     /// The Studio window is open.
-    @ObservationIgnored private var studioIsOpen = false
+    private(set) var studioIsOpen = false
     /// The window about to open shows what is playing, not its landing page.
     @ObservationIgnored private var opensAtPlaying = false
     @ObservationIgnored private var queueRefreshTask: Task<Void, Never>?
@@ -411,8 +423,13 @@ public final class AppState {
         libraryView = view
         libraryQuery = LibraryQuery(sort: view.sort)
         readerContinues = self.readerMemory.continuesToNextChapter
+        readerKeepsContents = self.readerMemory.keepsContentsOpen
+        readerShowsContents = readerKeepsContents
+        readerKeepsLibrary = self.readerMemory.keepsLibraryOpen
+        readerFadesToolbar = self.readerMemory.fadesToolbar
         player.rate = self.readerMemory.rate
         player.onRateChange = { [weak self] rate in self?.readerMemory.rate = rate }
+        player.onPause = { [weak self] in self?.keepPlaceOfVoice() }
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }
         player.onPieceEnded = { [weak self] item, piece in self?.livePieceEnded(item, piece: piece) }
         player.onFailed = { [weak self] item, error in self?.playbackFailed(item, error: error) }
@@ -421,7 +438,10 @@ public final class AppState {
 
     // MARK: - Live updates
 
-    public func start() {
+    public func start() { start(saysConnecting: true) }
+
+    /// `saysConnecting` false: the service was asked just now, and what it said stands until these updates know better.
+    private func start(saysConnecting: Bool) {
         guard !isPreview, streamTask == nil else { return }
         gpu.start()
         downloads?.resume()   // the first read of the offline store
@@ -430,6 +450,7 @@ public final class AppState {
             for await update in stream {
                 // Cancelled by `stop()`: an update already handed over belongs to the service left behind.
                 guard let self, !Task.isCancelled else { return }
+                if !saysConnecting, case .connection(.connecting) = update { continue }
                 self.handle(update)
             }
         }
@@ -470,6 +491,7 @@ public final class AppState {
         palette = nil
         alert = nil
         connectionProblem = nil
+        serviceFailure = nil
 
         books = []
         covers = [:]
@@ -619,12 +641,14 @@ public final class AppState {
             if !connection.isReachable { handle(.connection(.polling)) }  // it answered
             if alert != message { alert = message }
             connectionProblem = message
+            clearServiceFailure()
         case .event(.status(let s)):
             if case .unreachable = connection { handle(.connection(.polling)) }   // it answered
             if !isOffline { downloads?.retryStalled() }   // the stream may stay up while one download request failed
             if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { forgetStudioData() }  // restarted
             status = s
             connectionProblem = nil
+            clearServiceFailure()
             statusGPU.update(s.gpuPercent)
             if let job = s.job { merge(job) }
             retryTakes()
@@ -809,6 +833,14 @@ public final class AppState {
     public var selectedBook: Book? { books.first { $0.id == selectedBookID } }
 
     public var serviceUp: Bool { connection.isReachable && status?.service.up == true }
+
+    /// The service answers as it should. One from before the Studio, or that refuses its status, needs a restart.
+    private var isServing: Bool { status?.service.up == true && connectionProblem == nil && status?.isLegacy == false }
+
+    /// The service answered, be it with an error or as one from before the Studio.
+    private func clearServiceFailure() {
+        if isServing || serviceFailure == ConnectionCopy.stillNotAnswering { serviceFailure = nil }
+    }
 
     /// The job the panel shows: the service's active job, else the newest unfinished one.
     public var currentJob: JobSummary? {
@@ -1789,6 +1821,7 @@ public final class AppState {
         let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
+        readsAlong(false, bookID: bookID, sectionID: sectionID)
         let shown = book(id: bookID)?.sections.first { $0.id == sectionID }?.shortTitle ?? title
         awaitPlayback(item, title: shown, bookID: bookID, marksReading: false, request: request)
         await loadReading(bookID: bookID, sectionID: sectionID, quiet: true)   // the file plays without it
@@ -2096,31 +2129,38 @@ public final class AppState {
 
     /// Runs the command, and waits for the service to answer: 16 s at most after a start, 46 s after a restart. The old
     /// service ends once nothing is open any more, or after 30 s. So the live updates, which have no end of their own, stop
-    /// for a restart; audio on its way to Zotero may still take its time. Returns why it doesn't run, for the place that
-    /// asked; what the command itself said is the app's alert too.
+    /// for a restart; audio on its way to Zotero may still take its time. Returns why it doesn't run, or what the command said.
+    /// Why it didn't come up is `serviceFailure` too; a command refused while it runs is an alert, as no place offers to start
+    /// it then.
     @discardableResult
     public func runService(_ command: ServiceCommand) async -> String? {
         actionNote = command.progressNote
         defer { actionNote = nil }
+        serviceFailure = nil
         let generation = connectionGeneration, pausesUpdates = command == .restart && streamTask != nil
         if pausesUpdates { stop() }
-        defer { if pausesUpdates, generation == connectionGeneration { start() } }
-        var failure: String?
+        defer { if pausesUpdates, generation == connectionGeneration { start(saysConnecting: false) } }
+        var refusal: (any Error)?
         do {
             _ = try await serviceCommand(command)
             alert = nil
         } catch {
-            report(error)
-            failure = message(error)
+            refusal = error
         }
-        let isAwaited = command != .stop && failure == nil
+        let isAwaited = command != .stop && refusal == nil
+        var answers = false
         for _ in 0..<(isAwaited ? (command == .start ? 8 : 23) : 1) {
             try? await Task.sleep(for: .seconds(command == .stop ? 0.5 : serviceStartTime))
             guard generation == connectionGeneration else { return nil }
             await refreshStatus()
-            if serviceUp || connectionProblem != nil { return failure }   // it answers, be it with a refusal
+            answers = serviceUp || connectionProblem != nil   // be it with a refusal
+            if answers { break }
         }
-        return isAwaited ? "The service still isn't answering. Its log may say why." : failure
+        guard generation == connectionGeneration else { return nil }
+        let why = refusal.map(message) ?? (isAwaited && !answers ? ConnectionCopy.stillNotAnswering : nil)
+        if let refusal, command == .stop || serviceUp { report(refusal) }
+        if command != .stop, !isServing { serviceFailure = why }
+        return why
     }
 
     @discardableResult
