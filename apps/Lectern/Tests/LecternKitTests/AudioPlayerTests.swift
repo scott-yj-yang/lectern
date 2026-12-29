@@ -163,6 +163,9 @@ struct AudioPlayerTests {
         let player = try await playing(ends)
         defer { player.stop() }
         let last = player.duration - 0.5
+        // So slowly that AVPlayer doesn't come to the end by itself as well before it has moved, which takes seconds on a busy
+        // Mac: `didEnd()` here is the end's news, and a second one would count (`anEndThatComesAgainIsTheEnd`).
+        player.rate = 0.01
         for _ in 0..<8 {
             player.pause()
             player.seek(to: last)
@@ -172,6 +175,7 @@ struct AudioPlayerTests {
             player.didEnd()
             #expect(ends.count == 0 && player.isPlaying)
         }
+        player.rate = 1
         #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < LongSilence.half })
     }
 
@@ -191,7 +195,7 @@ struct AudioPlayerTests {
         try #require(await eventually { player.player.rate == 2 })
         player.seek(to: player.duration - 1.2)
         isBusyUntilItRanOut()
-        #expect(await eventually(within: 3) { ends.count > 0 })
+        #expect(await eventually { ends.count > 0 })   // on a slow Mac AVPlayer itself says it many seconds later
         #expect(ends.count == 1 && !player.isPlaying)
     }
 

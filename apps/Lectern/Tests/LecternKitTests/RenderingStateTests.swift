@@ -191,7 +191,7 @@ struct RenderingStateTests {
             await server.on("GET /studio/books/\(id)", json: try jsonText(offlineBook(id: id, rendered: [:])))
         }
         await server.on("POST /studio/books/b2/renders", status: 502, json: "")
-        let state = AppState(client: remoteClient(server), gpuSource: FixedGPUSource(values: []))
+        let state = AppState(client: remoteClient(server), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
         (state.status, state.connection) = (PreviewData.status, .live)
         let done = await state.queueRenders(ids.map { RenderRequest(bookID: $0, sections: ["s01"], settings: .defaults(), fromTake: nil) })
         #expect(done.queued == ["b1"] && done.isCutShort)

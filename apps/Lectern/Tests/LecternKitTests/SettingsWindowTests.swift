@@ -575,6 +575,7 @@ import Testing
     func whatIsTypedInConnectionStaysUntilTheConnectionChanges(_ remote: Bool) async throws {
         let state = AppState(client: remote ? remoteClient(StubServer()) : localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
         (state.status, state.connection) = (PreviewData.status, .live)
+        state.serviceInstalled = true   // whatever this Mac has: where it isn't, the form is another Mac's until one connects
         state.settingsCategory = .connection
         let window = TypingWindow(SettingsWindow(previewing: state))
         #expect(await window.edit("http"))

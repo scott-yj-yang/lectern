@@ -248,6 +248,7 @@ import Testing
     @Test func aFormThatIsResetIsTheConnectionInUse() {
         withTestDefaults { defaults in
             let state = AppState(client: localClient(StubServer()), readerMemory: ReaderMemory(defaults: nil), remoteKeyStore: remoteKeyStore())
+            state.serviceInstalled = true   // whatever this Mac has: where it isn't, the form is another Mac's until one connects
             let draft = ConnectionDraft(state: state, defaults: defaults, hasSavedKey: false)
             draft.localAddress = "nowhere"
             #expect(draft.missing == ConnectionApply.localAddressMissing && !draft.canConnect)
