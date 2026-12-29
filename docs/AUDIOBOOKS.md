@@ -174,9 +174,9 @@ chapter's `.m4a` from there. The sentence being read is highlighted — and the 
 is timed (Chinese character by character) — and the page follows the voice; scroll away and it stops
 following until you click *Back to playing*. It remembers, per book, the chapter and paragraph you
 were at, Text or Original, and everything in the Aa menu. Listen on from another page, or with the
-window closed, and it is the paragraph where the voice stopped. A chapter you play from a list (Chapters,
-Render, Home) leaves your place alone, and so do the chapters it goes on to, until the Read page shows the
-chapter that plays and follows the voice: from then on your place goes with it.
+window closed, and it is the paragraph where the voice stopped. A chapter you play from a list (a book's
+Render page, Rendering, the menu bar panel) leaves your place alone, and so do the chapters it goes on to,
+until the Read page shows the chapter that plays and follows the voice: from then on your place goes with it.
 
 The lines keep their place when a render of the chapter you are reading finishes, and when its words have been timed. If the
 service is stopped or refuses requests, the page says so, with *Start Service* or *Restart Service* (from another Mac *Retry* or

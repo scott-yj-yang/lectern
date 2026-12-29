@@ -25,12 +25,13 @@ words or characters correctly.
   read in Chinese inside Chinese text (see *Voices for Chinese books* in `docs/AUDIOBOOKS.md`).
 - **Still open:**
   - a measured narration pace for Han characters (estimates still use 155 a minute);
-  - whether Drama 3's Mandarin is good enough (not measured);
-  - whether the voice's language matters. *Hypothesis:* Chinese read in a voice made from Mandarin speech sounds less
-    accented than in one made from English speech. *Experiment that would test it:* the same Chinese passages with the same
-    settings and seeds, in several voices of each language with similar pitch; the owner rates the accent without knowing
-    which voice is which, and Whisper's character errors are compared. Two voices differ in more than their language, so
-    one pair can't settle it;
+  - whether Drama 3's Mandarin is good enough for the ear. The words are right: 72 of 72 takes in 12 voices
+    (`results/MANDARIN_VOICES.md`, 29 December 2026);
+  - whether the voice's language matters. The words, the pace and the pitch don't tell the two kinds apart (same file).
+    *Hypothesis:* Chinese read in a voice made from Mandarin speech sounds less accented than in one made from English
+    speech. *Experiment that would test it:* the owner rates the accent without knowing which voice is which, on the page
+    that `bench/mandarin_voices.py` wrote (`voices/candidates/mandarin-check/index.html`: 4 English and 8 Mandarin voices,
+    the same texts and seeds). Two voices differ in more than their language, so one pair can't settle it;
   - Japanese and Korean;
   - setting the book's language for PDFs.
 
