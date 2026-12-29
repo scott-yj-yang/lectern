@@ -26,6 +26,7 @@ from lectern.studio.voices import SAMPLES, book_language, default_voice_for
 
 from .test_api_studio import P1, _import, _wait_job, api  # noqa: F401 (fixture)
 
+pytestmark = pytest.mark.usefixtures("pitch_once")
 ENGLISH, MANDARIN = vm.passage("english"), vm.passage("chinese")
 DESCRIPTION = "A bright, quick voice in its twenties"
 HAN = "落日映在水面。山间微风吹过松林，小船慢慢靠岸。"
@@ -758,6 +759,7 @@ def test_the_voice_openreader_falls_back_to_cant_be_removed(lib, settings):
 def test_another_mac_can_listen_but_not_change_the_library(lib, settings):
     _keep(lib, "d3000")
     remote = {"headers": remote_headers()}
+    _until(lambda: all(v["f0_hz"] for v in _all(lib)["voices"]))      # measured in the background: from here on the same
     assert _all(lib, **remote) == _all(lib)
     assert lib.get("/studio/voices/drama3-2008/sample?language=english", **remote).status_code == 200
     assert lib.post("/studio/voices/drama3-2008/sample", json={"language": "chinese"}, **remote).status_code == 200
