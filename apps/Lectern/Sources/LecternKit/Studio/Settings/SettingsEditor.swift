@@ -33,6 +33,8 @@ public enum PrefChange: Equatable, Sendable, Encodable {
         }
     }
 
+    var isDefaultVoice: Bool { [.defaultVoice, .defaultVoiceChinese].contains(key) }
+
     /// What is wrong with the value: a blank folder or model name, which the service would save.
     public var problem: String? {
         switch self {
@@ -258,14 +260,11 @@ extension AppState {
         }
         let known = savedChanges.count
         do {
-            takePrefs(try await fromService { try await $0.patchPrefs(change) }, knowing: known)
-            savedChanges.append(change)
+            takeSaved(change, try await fromService { try await $0.patchPrefs(change) }, knowing: known)
         } catch {
             return rowMessage(error)
         }
-        if [.defaultVoice, .defaultVoiceChinese].contains(change.key) {
-            Task { await loadVoiceLibrary() }   // the Voices page says whose default each voice is
-        }
+        if change.isDefaultVoice { Task { await loadVoiceLibrary() } }
         if [.discoverAppleBooks, .appleBooksDir].contains(change.key) {
             Task {
                 await refreshLibrary()   // on or off at once; the books found by the scan it started a moment later
@@ -281,6 +280,13 @@ extension AppState {
         guard !isPreview, !isOffline, prefs != nil else { return }
         let known = savedChanges.count
         if let answer = try? await fromService({ try await $0.prefs() }) { takePrefs(answer, knowing: known) }
+    }
+
+    /// The answer to a save. The Voices page says at once whose default each voice is now: reading its list again may fail.
+    func takeSaved(_ change: PrefChange, _ answer: StudioPrefs, knowing known: Int) {
+        takePrefs(answer, knowing: known)
+        savedChanges.append(change)
+        if change.isDefaultVoice, let prefs { voiceLibrary?.follow(prefs) }
     }
 
     /// The service's settings, asked for when the first `known` changes were saved: one saved since may be missing from

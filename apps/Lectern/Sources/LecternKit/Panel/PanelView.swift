@@ -230,6 +230,7 @@ struct ServiceDownCard: View {
                     }
                 }
                 .padding(.top, 10)
+                ServiceFailureLine().padding(.top, 8)
             } else {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: state.isRemote ? "network.slash" : "power.circle")
@@ -246,13 +247,14 @@ struct ServiceDownCard: View {
                     }
                 }
                 HStack(spacing: 7) {
-                    ServiceDownButton().buttonStyle(PanelButtonStyle(prominent: true))
+                    ServiceDownButton(offersLog: false).buttonStyle(PanelButtonStyle(prominent: true))
                     if !state.serviceCommands.isEmpty {
                         Button("Open Log") { ServiceControl.openLog() }
                             .buttonStyle(PanelButtonStyle())
                     }
                 }
                 .padding(.top, 10)
+                ServiceFailureLine().padding(.top, 8)
             }
         }
     }

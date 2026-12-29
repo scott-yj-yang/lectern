@@ -20,6 +20,8 @@ package struct VoicesPage: View {
                     Divider()
                     list(library, new, query: hasFilter ? state.voicesPage.query : "")   // no field to clear it with
                 }
+            } else if case .unreachable = state.connection {
+                ServiceDownPage()
             } else if let problem = state.voiceLibraryProblem {
                 unavailable(problem)
             } else {

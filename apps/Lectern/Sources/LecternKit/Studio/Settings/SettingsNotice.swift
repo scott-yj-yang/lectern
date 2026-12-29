@@ -43,8 +43,6 @@ struct SettingsNoticeView: View {
     var notice: SettingsNotice
 
     @Environment(AppState.self) private var state
-    /// Why the service didn't start.
-    @State private var failure: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -53,7 +51,7 @@ struct SettingsNoticeView: View {
                 Text(notice.text).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             }
             if let help = notice.help { button(help).buttonStyle(SecondaryActionStyle()) }
-            if let failure { SettingsError(failure) }
+            if notice.help == .startService || notice.help == .restartService { ServiceFailureLine() }
         }
     }
 
@@ -61,30 +59,9 @@ struct SettingsNoticeView: View {
         switch help {
         case .openConnection: Button("Open Connection") { state.settingsCategory = .connection }
         case .openDownloads: Button("Open Downloads") { state.settingsCategory = .downloads }
-        case .startService: ServiceButton(command: .start, failure: $failure)
-        case .restartService: ServiceButton(command: .restart, failure: $failure)
+        case .startService: ServiceButton(command: .start)
+        case .restartService: ServiceButton(command: .restart)
         case .readAgain: Button("Try again") { Task { await state.loadStudioData() } }
         }
-    }
-}
-
-/// Starts or restarts this Mac's service. When that didn't work, the log is one press away.
-struct ServiceButton: View {
-    var command: ServiceCommand
-    /// Why it isn't running after that, to be said beside the button.
-    @Binding var failure: String?
-
-    @Environment(AppState.self) private var state
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Button(state.actionNote ?? command.title) {
-                failure = nil
-                Task { failure = await state.runService(command) }
-            }
-            .disabled(state.actionNote != nil)
-            if failure != nil { Button("Open Log") { ServiceControl.openLog() } }
-        }
-        .fixedSize()   // what stands beside them wraps
     }
 }

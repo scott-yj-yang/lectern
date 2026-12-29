@@ -21,8 +21,8 @@ import Testing
             let now = kept.withLock { text($0) }, english = kept.withLock { $0["default_voice"] as? String ?? "" }
             let chosen = kept.withLock { $0["default_voice_chinese"] as? String ?? "" }, chinese = chosen.isEmpty ? english : chosen
             let voices = [(narrator, "english"), (linden, "chinese"), (fern, "chinese")].map { id, language in
-                ["id": id, "name": id, "language": language,
-                 "default_for": [(english, "english"), (chinese, "chinese")].filter { $0.0 == id }.map(\.1)] as [String: Any]
+                let of = [(english, "english"), (chinese, "chinese")].filter { $0.0 == id }.map(\.1)
+                return ["id": id, "name": id, "language": language, "default_for": of, "used_by": of.isEmpty ? [] : ["default"]] as [String: Any]
             }
             for path in [patch, settings] { s.on(path, json: now) }
             s.on(list, json: text(["voices": voices, "defaults": ["english": english, "chinese": chinese]]))
@@ -63,6 +63,78 @@ import Testing
         await state.setDefaultVoice(try VoiceLibraryTests.voice(state, Self.fern), language: language)
         #expect(editor.shown?.defaultVoice == (language == .english ? Self.fern : Self.narrator))
         #expect(editor.shown?.defaultVoiceChinese == (language == .chinese ? Self.fern : ""))
+    }
+
+    /// The page's list is read again after the save, and that may fail. The answer to the save tells whose default each voice
+    /// is now, and the old one can be chosen again.
+    @Test(arguments: [true, false]) func aDefaultIsShownThoughTheListCantBeReadAgain(onThePage: Bool) async throws {
+        let server = try await Self.studio(), isBroken = Locked(false)
+        let state = try await Self.state(APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: tempDir().appending(path: "api.token")) {
+            isBroken.value && $0.url?.path == "/studio/voices" ? try Self.refusal($0) : try await server.handle($0)
+        })
+        let editor = SettingsEditor(state: state)
+        isBroken.withLock { $0 = true }
+        for id in [Self.fern, Self.narrator] {
+            if onThePage { await state.setDefaultVoice(try VoiceLibraryTests.voice(state, id), language: .chinese) } else {
+                editor.change(.defaultVoiceChinese(id))
+                await editor.flush()
+            }
+            #expect(editor.shown?.defaultVoiceChinese == id)
+            #expect(defaults(state, Self.fern) == (id == Self.fern ? [.chinese] : []))
+            #expect(defaults(state, Self.narrator) == (id == Self.fern ? [.english] : [.english, .chinese]))
+            #expect(state.voiceLibrary?.defaults == .init(english: Self.narrator, chinese: id))
+            #expect(VoiceText.reasonsToStay(try Self.made(state, id)) == ["It is the default for \(id == Self.fern ? "Mandarin" : "English and Mandarin")"])
+            #expect(VoiceText.reasonsToStay(try Self.made(state, Self.fern)).isEmpty == (id != Self.fern))
+        }
+        #expect(await server.calls(Self.patch) == 2)
+    }
+
+    /// The Studio's rule for a default voice that is gone (`default_voice_for`).
+    @Test func aDefaultThatIsGoneHasTheDefaultVoiceInItsPlace() throws {
+        var library = VoiceLibrary(voices: [Self.narrator, Self.fern].map { StudioVoice(id: $0, name: $0, language: .english, band: .lower) },
+                                   defaults: .init(english: Self.narrator, chinese: Self.narrator))
+        var prefs = PreviewData.prefs
+        (prefs.defaultVoice, prefs.defaultVoiceChinese) = (Self.fern, "gone")
+        library.follow(prefs)
+        #expect(library.defaults == .init(english: Self.fern, chinese: Self.fern))
+        prefs.defaultVoice = "gone too"
+        library.follow(prefs)
+        #expect(library.defaults == .init(english: Self.fern, chinese: Self.fern))
+        #expect(library.voices.map(\.defaultFor) == [[], [.english, .chinese]])
+    }
+
+    /// The voice as one made here, which only its being a default keeps.
+    private static func made(_ state: AppState, _ id: String) throws -> StudioVoice {
+        var voice = try VoiceLibraryTests.voice(state, id)
+        voice.removable = true
+        return voice
+    }
+
+    private nonisolated static func refusal(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        let url = try #require(request.url)
+        return (Data(), try #require(HTTPURLResponse(url: url, statusCode: 500, httpVersion: nil, headerFields: nil)))
+    }
+
+    /// A list asked for before the choice and answered after it knows only the old default.
+    @Test func aListOnItsWayDoesNotUndoTheChoice() async throws {
+        let server = try await Self.studio(), gates = [RequestGate(), RequestGate()], reads = Locked(-1)
+        let state = try await Self.state(APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: tempDir().appending(path: "api.token")) { request in
+            let answer = try await server.handle(request)
+            guard request.url?.path == "/studio/voices" else { return answer }
+            let read = reads.withLock { $0 += 1; return $0 }
+            if read > 0 { await gates[read - 1].hold() }
+            return read > 1 ? try Self.refusal(request) : answer
+        })
+        let read = Task { await state.loadVoiceLibrary() }
+        #expect(await eventually { await gates[0].held == 1 })
+        let choice = Task { await state.setDefaultVoice(try VoiceLibraryTests.voice(state, Self.fern), language: .chinese) }
+        #expect(await eventually { await gates[1].held == 1 })
+        await gates[0].open()
+        await read.value
+        #expect(defaults(state, Self.fern) == [.chinese])
+        await gates[1].open()
+        try await choice.value
+        #expect(defaults(state, Self.fern) == [.chinese] && state.prefs?.defaultVoiceChinese == Self.fern)
     }
 
     /// Settings read just before the choice, and answered after it, don't bring the old default back.

@@ -4,7 +4,7 @@ import Testing
 @testable import LecternKit
 
 /// The player with real (silent) audio: its end, and the end while the scrubber's thumb is held.
-@Suite("Audio player")
+@Suite("Audio player", .sounding)
 @MainActor
 struct AudioPlayerTests {
     @MainActor private final class Ends { var count = 0 }
@@ -18,6 +18,24 @@ struct AudioPlayerTests {
         player.load(file: file, item: .take("t_1"), title: "")
         try #require(await eventually { player.duration > 0 && player.currentTime > 0.05 })
         return player
+    }
+
+    /// Whether it plays on from there. Told to play and sent elsewhere in one moment, AVPlayer sometimes says that it plays while
+    /// it stands still for good (seen on a busy Mac); paused and played again it goes. So it is told again, but only where it
+    /// says that it plays: audio that the player didn't start stays silent.
+    private func playsOn(_ player: AudioPlayer, from place: Double) async -> Bool {
+        var (stands, clock) = (ContinuousClock.now, -1.0)
+        return await eventually {
+            let now = player.player.currentTime().seconds
+            if player.player.timeControlStatus != .playing || now != clock {
+                (stands, clock) = (.now, now)
+            } else if .now - stands > .seconds(5) {
+                player.player.pause()
+                player.player.playImmediately(atRate: player.rate)
+                stands = .now
+            }
+            return player.isPlaying && player.currentTime > place + 0.1 && player.currentTime < LongSilence.half
+        }
     }
 
     @Test func atItsEndTheAudioIsOverOnceAndPlayStartsItAgain() async throws {
@@ -153,7 +171,63 @@ struct AudioPlayerTests {
         player.player.pause()     // as AVPlayer does at the end
         player.didEnd()
         #expect(ends.count == 0)
-        #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < LongSilence.half })
+        #expect(await playsOn(player, from: 1))
+    }
+
+    /// The same in its last moment, while AVPlayer's clock may still stand there: it goes to the new place once AVPlayer has got
+    /// there. The next chapter must not start. Moved there twice: AVPlayer says at once that the first of them is over.
+    @Test(arguments: [1, 2]) func movedBackInItsLastMomentTheAudioPlaysOn(times: Int) async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        let last = player.duration - 0.5
+        // Slowly while the news is given: `didEnd()` here is the end's news, and a second one, by AVPlayer itself before it has
+        // moved (which takes seconds on a busy Mac), would count (`anEndThatComesAgainIsTheEnd`).
+        player.rate = 0.01
+        for _ in 0..<8 {
+            player.pause()
+            player.seek(to: last)
+            try #require(await eventually { player.player.currentTime().seconds == last })
+            player.play()
+            for _ in 0..<times { player.seek(to: 1) }
+            player.didEnd()
+            #expect(ends.count == 0 && player.isPlaying)
+        }
+        player.rate = 1
+        #expect(await playsOn(player, from: 1))
+    }
+
+    /// The app is busy from a jump into the chapter's last moments until its audio has run out: the news that AVPlayer got there
+    /// and the news of the end, which comes only once, wait for it together. The book must go on.
+    /// It keeps the main thread for one to two seconds, and every other test that needs it waits as long; five more each time
+    /// AVPlayer stands still where it was sent (`playsOn`). Then no end comes, and it is sent there again.
+    @Test func anEndThatCameWhileTheAppWasBusyIsTheEnd() async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        func ranOutWhileBusy() -> Bool {
+            let giveUp = Date.now + 5
+            while player.player.currentTime().seconds < player.duration - 0.01 {
+                if Date.now > giveUp { return false }
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+            return true
+        }
+        player.rate = 2
+        try #require(await eventually { player.player.rate == 2 })
+        let last = player.duration - 1.2
+        player.seek(to: last)
+        var ranOut = ranOutWhileBusy()
+        for _ in 0..<5 where !ranOut {
+            player.pause()
+            player.seek(to: last)
+            player.play()
+            ranOut = ranOutWhileBusy()
+        }
+        try #require(ranOut)
+        #expect(await eventually { ends.count > 0 })
+        #expect(ends.count == 1 && !player.isPlaying)
     }
 
     /// A file cut short ends before its length says: the first such end may be an old one, the next at that place is the end.
@@ -180,6 +254,7 @@ struct AudioPlayerTests {
     func aStopWhereItStartedIsAStop(_ start: String) async throws {
         let player = try await playing(Ends())
         defer { player.stop() }
+        let before = ContinuousClock.now
         if start == "Play" {
             player.pause()
             player.play()
@@ -189,6 +264,8 @@ struct AudioPlayerTests {
             player.release(at: 100)
         }
         player.player.pause()
+        #expect(player.playedAt > before)
+        player.playedAt = .now    // "just after Play" lasts a second, and a busy Mac may take longer to get here
         #expect(player.goesOn)
         #expect(await eventually(within: 3) { !player.goesOn })
     }

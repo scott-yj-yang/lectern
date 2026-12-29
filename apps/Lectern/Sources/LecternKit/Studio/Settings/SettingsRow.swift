@@ -75,7 +75,7 @@ struct SettingsRow<Content: View>: View {
                 content
             }
             .frame(minHeight: SettingsMetrics.row)
-            if let error { SettingsError(error) }
+            if let error { SettingsError(error).padding(.bottom, 10) }
         }
     }
 }
@@ -90,7 +90,7 @@ struct SettingsSwitch: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SwitchRow(title: title, info: info, isOn: $isOn).frame(minHeight: SettingsMetrics.row)
-            if let error { SettingsError(error) }
+            if let error { SettingsError(error).padding(.bottom, 10) }
         }
     }
 }
@@ -121,7 +121,6 @@ struct SettingsError: View {
         }
         .font(.system(size: 12))
         .foregroundStyle(Self.red)
-        .padding(.bottom, 10)
         // The focus is in the control above, which doesn't say it.
         .onChange(of: text, initial: true) { AccessibilityNotification.Announcement("Error: \(text)").post() }
     }

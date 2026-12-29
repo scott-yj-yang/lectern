@@ -65,15 +65,15 @@ struct VoiceLibraryTests {
     private static let list = "GET /studio/voices"
     private nonisolated static let sample = "/studio/voices/drama3-2008/sample"
 
-    /// A second of silence as the service stores a sample: WAV.
+    /// Silence as the service stores a sample: WAV. Five minutes of it: a busy run may look at the player seconds after it began.
     static let wav: Data = {
         let url = tempDir().appending(path: "silence.wav")
-        let file = try! AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 24_000,
+        let file = try! AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 8_000,
                                                                AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16])
-        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 24_000)!
-        buffer.frameLength = 24_000
-        buffer.floatChannelData![0].update(repeating: 0, count: 24_000)
-        try! file.write(from: buffer)
+        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 8_000)!
+        buffer.frameLength = 8_000
+        buffer.floatChannelData![0].update(repeating: 0, count: 8_000)
+        for _ in 0..<300 { try! file.write(from: buffer) }
         file.close()
         return try! Data(contentsOf: url)
     }()

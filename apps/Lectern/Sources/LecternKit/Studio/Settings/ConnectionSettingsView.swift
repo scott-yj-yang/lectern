@@ -37,8 +37,6 @@ struct ConnectionSettingsView: View {
     @Bindable var draft: ConnectionDraft
 
     @Environment(AppState.self) private var state
-    /// Why it doesn't answer after Start Service or Restart Service.
-    @State private var serviceFailure: String?
     @FocusState private var focus: Field?
 
     var body: some View {
@@ -74,16 +72,13 @@ struct ConnectionSettingsView: View {
             let help = form.mode == .thisMac ? state.settingsNotice?.help : nil
             let command: ServiceCommand? = help == .startService ? .start : help == .restartService ? .restart : nil
             SettingsRow(title: "Status", info: offersInstall ? "To run the service on this Mac, run “lectern install” in Terminal." : nil,
-                        error: command == nil ? nil : serviceFailure) {
+                        error: command == nil ? nil : state.serviceFailure) {
                 ConnectionStatus(line: state.connectionLine)
                 if let command {
-                    ServiceButton(command: command, failure: $serviceFailure)
-                        .buttonStyle(SecondaryActionStyle())
+                    ServiceButton(command: command).buttonStyle(SecondaryActionStyle())
                 }
             }
         }
-        .onChange(of: state.connectionGeneration) { serviceFailure = nil }
-        .onChange(of: state.serviceUp) { serviceFailure = nil }
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             if let error = draft.error {
                 SettingsError(error)
