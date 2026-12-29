@@ -473,6 +473,27 @@ struct ReaderOriginalTests {
         #expect(await eventually { page.scrolledAway == 1 })
     }
 
+    /// At another text size a glide ends up to 4 px off its goal, for WebKit cuts places to whole numbers. Having been at the
+    /// goal on the way there doesn't make its last step yours.
+    @Test func theLastStepOfAGlideIsNotYourScrolling() async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)]], onScreen: true, ReaderLook(theme: .white))
+        try await page.run("""
+            const scroll = window.scrollTo;
+            window.scrollTo = (to) => { window.goal = to.top; };
+            window.step = async (off) => {
+              scroll.call(window, { top: goal + off, behavior: "instant" });
+              await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            };
+            """)
+        page.change { ($0.highlight, $0.following) = (.init(pid: "p100", sentence: 0), true) }
+        #expect(await eventually { (try? await page.number("return window.goal || 0")) ?? 0 > 2000 })
+        for off in [40, 0, -2] { try await page.run("await step(\(off))") }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(page.scrolledAway == 0)
+        try await page.run("await step(-6)")
+        #expect(await eventually { page.scrolledAway == 1 })
+    }
+
     /// Another colour moves nothing, not even before the page has heard that you scrolled. Nor does the voice's next sentence
     /// before the app has.
     @Test func anotherColourNeverMovesThePage() async throws {
@@ -485,6 +506,31 @@ struct ReaderOriginalTests {
         #expect(await eventually { page.scrolledAway == 1 })
         try await page.run("lectern.highlight('p103', 0, true, true, true, true, false)")
         #expect(try await page.number("return scrollY") == there)
+    }
+
+    /// Nor does another highlight while the page still follows: a narrower window left the sentence below, and the page goes
+    /// there with the voice's next one, not with the Aa menu.
+    @Test func anotherHighlightNeverMovesAPageThatFollows() async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)], "p103": [Self.text(103)]], onScreen: true, ReaderLook(theme: .white))
+        page.change { ($0.highlight, $0.following, $0.still, $0.playing) = (.init(pid: "p100", sentence: 0), true, true, true) }
+        page.window.setContentSize(NSSize(width: 420, height: 500))
+        page.host.layoutSubtreeIfNeeded()
+        let place = "return document.querySelector('.lectern-now').getBoundingClientRect().top / innerHeight"
+        #expect(await eventually { (try? await page.number(place)) ?? 0 > 1 })
+        let there = try await page.number("return scrollY")
+        page.change { ($0.css, $0.spotlight) = (Page.css(ReaderLook(theme: .white, highlight: .spotlight)), true) }
+        #expect(try await page.run("return document.body.classList.contains('lectern-spotlight')") as? Bool == true)
+        #expect(try await page.number("return scrollY") == there && page.scrolledAway == 0)
+        page.change { $0.highlight = .init(pid: "p103", sentence: 0) }
+        #expect(try await page.number(place) < 0.8)
+    }
+
+    /// The page hears of its size late, just as you scroll: it had that size already, so the scroll is still yours.
+    @Test func lateNewsOfTheSizeDoesNotHideYourScroll() async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)]], onScreen: true, ReaderLook(theme: .white))
+        page.change { ($0.highlight, $0.following, $0.still) = (.init(pid: "p100", sentence: 0), true, true) }
+        try await page.run("scrollBy(0, 2000); dispatchEvent(new Event('resize'));")
+        #expect(await eventually { page.scrolledAway == 1 })
     }
 
     /// While the page follows the voice, the sentence read is what stays in the window.
@@ -515,8 +561,11 @@ struct ReaderOriginalTests {
         let document = try #require(state.readerDocument(bookID: bookID, sectionID: "s05"))
         state.changeReaderPlace(bookID: bookID) { $0.view = .original }
         await change(state, document)
-        let tree = AccessibilityTree(ReaderView(book: PreviewData.book).environment(state).environment(\._accessibilityReduceMotion, true)
-            .frame(height: 556), width: 1000, height: 556)
+        let window = CoverableWindow.make(width: 1000, height: 556)
+        window.shows = true   // in a hidden one WebKit hardly says that the page has scrolled
+        window.contentView = NSHostingView(rootView: ReaderView(book: PreviewData.book).environment(state)
+            .environment(\._accessibilityReduceMotion, true).frame(width: 1000, height: 556))
+        let tree = try AccessibilityTree(of: window)
         var web: BookWebView?
         #expect(await eventually { web = tree.views.lazy.compactMap { $0 as? BookWebView }.first; return web?.isLoadingPage == false })
         return (state, tree, try #require(web))

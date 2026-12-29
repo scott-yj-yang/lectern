@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The chapter as running text in the reader's layout: its heading, a note under it, the
+/// The chapter as running text in the reader's layout: its heading, a note under it (with the space over it), the
 /// paragraphs, a footer. The Read page (which plays from a sentence and follows the voice) and the
 /// passage picker show a chapter with it, so they look the same.
 ///
@@ -61,11 +61,14 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
         let style = look.textStyle   // one for all paragraphs: its fonts are looked up each time
         let playing = playing && cursor != nil, titlePlays = titleIndex != nil && cursor?.segment == titleIndex
         LazyVStack(alignment: .leading, spacing: look.paragraphSpacing) {
-            ReaderChapterHeader(section: section, look: look, playable: titlePlayable,
-                                playing: titlePlays, voice: look.heading(isRead: titlePlays, playing: playing), isReadAloud: playing,
-                                play: playTitle)
-                .id(titleIndex ?? -1)
-            notes
+            // One piece of the stack with a note or without: a piece less over the window, and it loses its place.
+            VStack(spacing: 0) {
+                ReaderChapterHeader(section: section, look: look, playable: titlePlayable,
+                                    playing: titlePlays, voice: look.heading(isRead: titlePlays, playing: playing), isReadAloud: playing,
+                                    play: playTitle)
+                notes
+            }
+            .id(titleIndex ?? -1)
             ForEach(bodyIndices, id: \.self) { i in
                 let segment = segments[i]
                 TimedParagraph(sourceID: sourceID, index: i, segment: segment, mode: .plain, style: style,

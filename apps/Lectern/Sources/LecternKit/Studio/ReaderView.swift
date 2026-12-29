@@ -59,7 +59,7 @@ package struct ReaderView: View {
             guard let section else { return }
             await state.loadReader(bookID: book.id, sectionID: section.id)
         }
-        .onChange(of: state.connection.isReachable) { _, answers in   // again: a chapter that couldn't be had
+        .onChange(of: state.serviceAnswers) { _, answers in   // again: a chapter that couldn't be had
             if answers, let section, document == nil { Task { await state.loadReader(bookID: book.id, sectionID: section.id) } }
         }
         .onChange(of: book.id) { state.closeReaderDrawer() }
@@ -80,7 +80,7 @@ package struct ReaderView: View {
 
     @ViewBuilder
     private func content(section: BookSection, document: ReaderDocument?, place: ReaderPlace, look: ReaderLook) -> some View {
-        if document == nil, case .unreachable = state.connection, !state.isOffline {
+        if document == nil, state.serviceIsAway {
             ServiceDownPage()   // the sidebar, which says so on the other pages, is away
         } else if place.view == .original && ReaderLook.hasOriginalPages(book) {
             ReaderOriginalView(book: book, section: section, document: document, look: look)

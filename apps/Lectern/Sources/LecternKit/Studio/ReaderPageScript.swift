@@ -142,6 +142,9 @@ enum ReaderPageScript {
       // neither the script asked for nor another layout made is yours, whatever you did it with. `own`: where the page is
       // by itself. `glide`: where it is still going, and how near it has come.
       let own = 0, glide = null, laidOut = null;
+      // px a glide may end off its goal: WebKit cuts places to whole numbers, of the page's px and of the screen's, which are
+      // larger than those in small text.
+      const OFF = 4;
 
       const layoutNow = () => {
         const r = (document.body || document.documentElement).getBoundingClientRect();
@@ -170,9 +173,9 @@ enum ReaderPageScript {
       function isOwnScroll() {
         if (layoutNow() !== laidOut) { settle(); return true; }
         const y = window.scrollY;
-        if (!glide) return Math.abs(y - own) < 1;
-        const left = Math.abs(glide.to - y);
-        if (left < 1) { stands(); return true; }
+        if (!glide) return Math.abs(y - own) < OFF;
+        const to = glide.to, left = Math.abs(to - y);
+        if (left < OFF) { stands(); own = to; return true; }
         if (left > glide.left + 1) return false;   // away from there, or past it
         glide.left = left;
         return true;
@@ -385,7 +388,11 @@ enum ReaderPageScript {
         letGo();
       }, true);
       // The lines move with the page's width and zoom, and when something above them gets another size, like a late picture.
-      const relaid = () => { settle(); drawFrames(); };
+      // Late news of a size the page has already says nothing of where it is: you may have scrolled since.
+      const relaid = () => {
+        if (layoutNow() !== laidOut) settle();
+        drawFrames();
+      };
       addEventListener("resize", relaid);
       document.addEventListener("load", relaid, true);
       if (document.body) new ResizeObserver(relaid).observe(document.body);

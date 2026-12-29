@@ -4,7 +4,8 @@ import SwiftUI
 /// The Read page in each theme and font (`read-theme-*`, `read-font-*`), a Chinese chapter in two faces
 /// (`read-chinese-*`) and with loose lines (`read-loose`), pages one or two to a window (`read-columns-*`), and each highlight style (`read-highlight-*`), in
 /// small windows while the voice reads; the contents (`read-contents*`), the smallest window (`read-minimum*`), a chapter that
-/// can't be had as the service is stopped (`read-stopped*`) and the Aa menu (`read-aa*`).
+/// can't be had as the service is stopped (`read-stopped*`) or refuses (`read-refused*`), a page of the book's own that can't
+/// (`read-original-missing`) and the Aa menu (`read-aa*`).
 extension Snapshot {
     static func readerShots(to dir: URL) async {
         let english = PreviewData.appState(tab: .read)
@@ -46,10 +47,20 @@ extension Snapshot {
             state.readerShowsContents = true
             await readerShot(state, name, size: smallest, to: dir) { $0.theme = theme }
         }
-        for (name, theme) in [("read-stopped", ReaderTheme.white), ("read-stopped-night", .night)] {
-            let state = PreviewData.appState(status: nil, connection: .unreachable("down"), tab: .read), book = PreviewData.book
-            state.changeReaderPlace(bookID: book.id) { ($0.theme, $0.sectionID) = (theme, "s11") }
-            host(VStack(spacing: 0) { ReaderView(book: book); PlaybackBar() }.environment(state), size: smallest, to: dir.appendingPathComponent("\(name).png"))
+        func missing(_ state: AppState, _ theme: ReaderTheme, _ view: ReaderViewMode = .text) -> some View {
+            state.changeReaderPlace(bookID: PreviewData.bookID) { ($0.theme, $0.sectionID, $0.view) = (theme, "s11", view) }
+            return VStack(spacing: 0) { ReaderView(book: PreviewData.book); PlaybackBar() }.environment(state)
+        }
+        for (suffix, theme) in [("", ReaderTheme.white), ("-night", .night)] {
+            let stopped = PreviewData.appState(status: nil, connection: .unreachable("down"), tab: .read)
+            host(missing(stopped, theme), size: smallest, to: dir.appendingPathComponent("read-stopped\(suffix).png"))
+            let refused = PreviewData.appState(status: nil, connection: .live, tab: .read)
+            refused.handle(.problem(APIClientError.unauthorized.localizedDescription))
+            host(missing(refused, theme), size: smallest, to: dir.appendingPathComponent("read-refused\(suffix).png"))
+        }
+        let original = dir.appendingPathComponent("read-original-missing.png")
+        if draws(original) {
+            await write(hosted(missing(PreviewData.appState(tab: .read), .sepia, .original), size: smallest).window, within: 6, to: original)
         }
         // Left alone while the voice reads.
         await readerShot(PreviewData.appState(tab: .read), "read-faded", size: smallest, fades: true, to: dir) { $0.theme = .paper }

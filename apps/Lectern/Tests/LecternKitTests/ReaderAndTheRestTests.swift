@@ -56,6 +56,8 @@ struct ReaderAndTheRestTests {
     /// Your place stays yours: scrolled away from the voice, on another chapter, or on the Read page, which keeps it itself.
     @Test(arguments: ["scrolled away", "another chapter", "on Read"]) func aSampleLeavesAPlaceOfYourOwn(_ how: String) async throws {
         let state = PreviewData.appState(tab: .read)
+        state.studioOpened()
+        await state.open(bookID: Self.bookID, tab: .read)
         await state.openReaderSection("s05", bookID: Self.bookID)
         let document = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05"))
         await state.playReader(document, at: document.segments[6].startS + 1)
@@ -66,6 +68,49 @@ struct ReaderAndTheRestTests {
         if how != "on Read" { state.goVoices() }
         try await Self.end(state, .sample)
         #expect(state.readerMemory.paragraph(bookID: Self.bookID) == place)
+    }
+
+    /// A render you only listen to for a moment, from a list, is no reading: the line you were at in that chapter stays.
+    @Test(arguments: ["✕", "Pause", "another chapter", "a take", "a sample"]) func aChapterPlayedFromAListLeavesYourPlace(_ how: String) async throws {
+        let state = PreviewData.appState(tab: .read)
+        state.studioOpened()
+        await state.open(bookID: Self.bookID, tab: .read)
+        await state.openReaderSection("s05", bookID: Self.bookID)
+        let line = ReaderSpot(paragraphID: "s05.p004", fraction: 0.4)
+        state.readerMemory.saveSpot(line, bookID: Self.bookID)
+        state.tab = .chapters
+        await state.toggleChapter(bookID: Self.bookID, sectionID: "s05", title: "Snow-Storms")
+        #expect(state.player.item == .chapter(bookID: Self.bookID, sectionID: "s05") && state.player.isPlaying)
+        state.player.seek(to: 4)
+        switch how {
+        case "Pause": await state.toggleChapter(bookID: Self.bookID, sectionID: "s05", title: "Snow-Storms")
+        case "another chapter": await state.toggleChapter(bookID: Self.bookID, sectionID: "s03", title: "The Approach to the Valley")
+        case "a take": try await Self.end(state, .take)
+        case "a sample": try await Self.end(state, .sample)
+        default: try await Self.end(state, .stop)
+        }
+        #expect(state.readerMemory.opening(bookID: Self.bookID, sectionID: "s05") == line)
+        #expect(state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p004")
+    }
+
+    /// The Read page can't keep your place when it isn't there: another page shows, or the window was closed on it and you
+    /// listen from the menu bar.
+    @Test(arguments: [false, true], ["a sample", "Pause", "quit"]) func thePlaceIsKeptWithoutTheReadPage(isClosed: Bool, _ how: String) async throws {
+        let state = PreviewData.appState(tab: .read)
+        state.studioOpened()
+        await state.open(bookID: Self.bookID, tab: .read)
+        await state.openReaderSection("s05", bookID: Self.bookID)
+        let document = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05"))
+        await state.playReader(document, at: 0)
+        state.rememberReaderParagraph("s05.p001", bookID: Self.bookID)
+        if isClosed { state.studioClosed() } else { state.goLibrary() }
+        state.player.seek(to: document.segments[6].startS + 1)
+        switch how {
+        case "Pause": await state.playOrPause()
+        case "quit": state.keepPlaceOfVoice()   // what the app does then
+        default: try await Self.end(state, .sample)
+        }
+        #expect(state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p006")
     }
 
     /// Read live, too.
@@ -79,35 +124,119 @@ struct ReaderAndTheRestTests {
         #expect(state.live == nil && state.readerMemory.paragraph(bookID: Self.bookID) == "s09.p002")
     }
 
-    // MARK: A stopped service
+    // MARK: A stopped service, or one that refuses
 
-    /// The library with the service's status is away while you read, so the page says why the chapter doesn't come, and once
-    /// the service answers it is there.
-    @Test(arguments: ReaderViewMode.allCases) func aChapterThatCannotBeReadSaysTheServiceIsStopped(_ view: ReaderViewMode) async throws {
-        let server = StubServer(), book = offlineBook(id: "b_1", rendered: ["s01": "j_1"])
+    private static let readingPath = "GET /studio/books/b_1/sections/s01/reading", pagePath = "GET /studio/books/b_1/pages/s01"
+    private static let refusal = "The service rejected the API key (~/Library/Application Support/lectern/api.token)."
+
+    /// The Read page of a book whose service is a stub, at a chapter that isn't loaded yet.
+    private static func readPage(_ view: ReaderViewMode, _ server: StubServer) -> (state: AppState, tree: () -> AccessibilityTree) {
+        let book = offlineBook(id: "b_1", rendered: ["s01": "j_1"])
         let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
         state.serviceInstalled = true
         state.books = [book]
         (state.selectedBookID, state.page, state.tab) = ("b_1", .book, .read)
         state.changeReaderPlace(bookID: "b_1") { $0.view = view }
-        await server.failAll(URLError(.cannotConnectToHost))
-        let tree = AccessibilityTree(ReaderView(book: book).environment(state), height: 600)
-        #expect(await tree.find("Start Service") != nil)
-        #expect(tree.says("Service not running") && tree.element("Contents") != nil)
+        return (state, { AccessibilityTree(ReaderView(book: book).environment(state), height: 600) })
+    }
+
+    private static func answers(_ server: StubServer) async throws {
         await server.recover()
-        await server.on("GET /studio/books/b_1/sections/s01/reading", json: try PlaybackRoutingTests.json(PlaybackRoutingTests.reading(jobID: "j_1", starts: [0, 10, 20])))
+        await server.on(readingPath, json: try PlaybackRoutingTests.json(PlaybackRoutingTests.reading(jobID: "j_1", starts: [0, 10, 20])))
+        await server.on(pagePath, bytes: Data(#"<html><body><p data-pid="s01.p001">One.</p></body></html>"#.utf8), contentType: "text/html")
+    }
+
+    private static func web(_ tree: AccessibilityTree) -> BookWebView? { tree.views.lazy.compactMap { $0 as? BookWebView }.first }
+
+    /// The library with the service's status is away while you read, so the page says why the chapter doesn't come, and once
+    /// the service answers it is there.
+    @Test(arguments: ReaderViewMode.allCases, [false, true])
+    func aChapterThatCannotBeReadSaysWhy(_ view: ReaderViewMode, isRefused: Bool) async throws {
+        let server = StubServer(), (state, open) = Self.readPage(view, server)
+        if isRefused {
+            for path in [Self.readingPath, "GET /studio/books/b_1/sections/s01", Self.pagePath] { await server.on(path, status: 401, json: "{}") }
+            state.handle(.connection(.live))
+            state.handle(.problem(Self.refusal))   // so its status is
+        } else {
+            await server.failAll(URLError(.cannotConnectToHost))
+        }
+        let tree = open(), button = isRefused ? "Restart Service" : "Start Service"
+        #expect(await tree.find(button) != nil)
+        #expect(tree.says(isRefused ? Self.refusal : "Service not running") && tree.element("Contents") != nil)
+        for control in tree.controls where [button, "Open Log"].contains(control.label) { #expect(control.size.height >= 28) }
+        try await Self.answers(server)
         state.handle(.connection(.live))
         state.handle(.event(.status(PreviewData.idleStatus)))
         func isThere() -> Bool {
             guard state.readerDocument(bookID: "b_1", sectionID: "s01") != nil else { return false }
-            return view == .text ? tree.says("One. Two. Six.") : tree.views.contains { $0 is BookWebView }
+            return view == .text ? tree.says("One. Two. Six.") : Self.web(tree) != nil
         }
         #expect(await eventually { isThere() })
-        #expect(tree.element("Start Service") == nil)
+        #expect(tree.element(button) == nil)
         // A chapter that is here stays, whatever the service does.
-        state.handle(.connection(.unreachable("down")))
+        state.handle(isRefused ? .problem(Self.refusal) : .connection(.unreachable("down")))
         try await Task.sleep(for: .milliseconds(100))
-        #expect(isThere() && tree.element("Start Service") == nil)
+        #expect(isThere() && tree.element(button) == nil)
+    }
+
+    /// The chapter's text is there, but the book's own page can't be had: Original says why in its place, not in a banner, and
+    /// asks for it again once the service answers.
+    @Test(arguments: [false, true]) func theBooksOwnPageComesWithTheService(isRefused: Bool) async throws {
+        let server = StubServer(), (state, open) = Self.readPage(.text, server)
+        try await Self.answers(server)
+        state.handle(.connection(.live))
+        let tree = open()
+        #expect(await eventually { tree.says("One. Two. Six.") })
+        if isRefused { await server.on(Self.pagePath, status: 401, json: "{}") } else { await server.failAll(URLError(.cannotConnectToHost)) }
+        state.changeReaderPlace(bookID: "b_1") { $0.view = .original }
+        if isRefused {
+            #expect(await tree.find("Try again") != nil && tree.says(Self.refusal))
+            state.handle(.problem(Self.refusal))   // the app hears of it, too
+        }
+        #expect(await tree.find(isRefused ? "Restart Service" : "Start Service") != nil)
+        #expect(state.connection.isReachable == isRefused && (state.alert ?? Self.refusal) == Self.refusal)
+        #expect(await server.calls(Self.pagePath) == 1)
+        try await Self.answers(server)
+        state.handle(.event(.status(PreviewData.idleStatus)))
+        #expect(await eventually { Self.web(tree)?.isLoadingPage == false })
+        #expect(await server.calls(Self.pagePath) == 2 && tree.element("Start Service", "Restart Service", "Try again") == nil)
+        // It stays, whatever the service does.
+        let web = Self.web(tree)
+        state.handle(.connection(.unreachable("down")))
+        state.handle(.event(.status(PreviewData.idleStatus)))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await server.calls(Self.pagePath) == 2)
+        #expect(web != nil && Self.web(tree) === web)
+    }
+
+    /// The service is fine, only this page fails: you can ask again.
+    @Test func aPageThatFailedIsAskedForAgain() async throws {
+        let server = StubServer(), (state, open) = Self.readPage(.original, server)
+        try await Self.answers(server)
+        await server.on(Self.pagePath, status: 500, json: #"{"error":{"message":"The book's file can't be read."}}"#)
+        state.handle(.connection(.live))
+        let tree = open()
+        #expect(await tree.find("Try again") != nil)
+        #expect(tree.says("The original page couldn't be loaded"))
+        #expect(await eventually { tree.says("The book's file can't be read. You can read the chapter in Text meanwhile.") })
+        try await Self.answers(server)
+        try press(tree.element("Try again"))
+        #expect(await eventually { Self.web(tree)?.isLoadingPage == false })
+    }
+
+    /// The Studio goes while you read a downloaded book on another Mac: the page comes from what is stored.
+    @Test func theBooksOwnPageComesFromTheStore() async throws {
+        let server = StubServer(), (state, _) = try offlineAppState(server)
+        state.books = [offlineBook(rendered: ["s01": "j_1", "s02": "j_1"])]
+        (state.selectedBookID, state.page, state.tab) = ("b_off1", .book, .read)
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: try PlaybackRoutingTests.json(offlineReading("s01", jobID: "j_1")))
+        state.handle(.connection(.live))
+        let tree = AccessibilityTree(ReaderView(book: try #require(state.selectedBook)).environment(state), height: 600)
+        #expect(await eventually { tree.says("Hello there.") })
+        await server.failAll(URLError(.cannotConnectToHost))   // nobody has noticed yet
+        state.changeReaderPlace(bookID: "b_off1") { $0.view = .original }
+        #expect(await eventually { state.isOffline && Self.web(tree)?.isLoadingPage == false })
+        #expect(await server.calls("GET /studio/books/b_off1/pages/s01") == 1)   // online it asked the Studio
     }
 
     // MARK: The player's voice list

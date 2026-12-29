@@ -42,7 +42,7 @@ public final class AudioPlayer {
     /// Where the loaded take or chapter plays from (nil for live pieces, previews and when stopped).
     public private(set) var source: AudioSource?
     public private(set) var title = ""
-    public private(set) var isPlaying = false
+    public private(set) var isPlaying = false { didSet { if oldValue, !isPlaying { onPause?() } } }
     /// Play was asked for last, not a pause, and the audio hasn't come to its end. What AVPlayer says of itself comes late
     /// (`tick`), and audio that fails stops without a pause.
     @ObservationIgnored private(set) var isMeantToPlay = false
@@ -74,6 +74,8 @@ public final class AudioPlayer {
     /// The speed was changed (it is remembered).
     @ObservationIgnored public var onRateChange: (@MainActor (Float) -> Void)?
 
+    /// Called when the audio stops, whoever stopped it and whether it can go on, while it is still loaded.
+    @ObservationIgnored var onPause: (@MainActor () -> Void)?
     /// Called when an item plays to its end (the Read page goes on to the next chapter).
     @ObservationIgnored public var onFinish: (@MainActor (Item) -> Void)?
     /// Live: called when a piece has played to its end (or couldn't be played), with its index.

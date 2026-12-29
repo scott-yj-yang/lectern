@@ -12,11 +12,39 @@ struct ReaderOriginalView: View {
     var section: BookSection
     var document: ReaderDocument?
     var look: ReaderLook
+    /// Why the book's page couldn't be had ("": nobody said it in words). It says so in its place, until it is asked for
+    /// again: once the service answers, or, offline, from what is stored.
+    @State private var problem: String?
+    /// Each is a web page of its own: one that failed asks for nothing any more.
+    @State private var attempt = 0
 
     var body: some View {
+        Group {
+            if problem == nil { page.id(attempt) } else if state.serviceIsAway { ServiceDownPage() } else { missing }
+        }
+        .onChange(of: state.serviceAnswers) { _, answers in if answers, problem != nil { askAgain() } }
+        .onChange(of: state.isOffline) { if problem != nil { askAgain() } }
+    }
+
+    private func askAgain() {
+        problem = nil
+        attempt += 1
+    }
+
+    private var missing: some View {
+        ContentUnavailableView {
+            Label("The original page couldn't be loaded", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text([problem ?? "", document == nil ? "" : "You can read the chapter in Text meanwhile."].filter { !$0.isEmpty }.joined(separator: " "))
+        } actions: {
+            Button("Try again") { askAgain() }.buttonStyle(PrimaryActionStyle())
+        }
+    }
+
+    private var page: some View {
         let css = ReaderPageStyle.css(look, isChinese: document?.isChinese ?? false)
         let playing = document.map(state.isReadAloud) ?? false
-        TimelineView(.animation(minimumInterval: 1.0 / 10, paused: !playing)) { _ in
+        return TimelineView(.animation(minimumInterval: 1.0 / 10, paused: !playing)) { _ in
             let cursor = document.flatMap { state.readerCursor(for: $0) }
             BookPageView(
                 bookID: book.id, sectionID: section.id, sync: ReaderPageSync(document: document),
@@ -39,8 +67,12 @@ struct ReaderOriginalView: View {
             state.readerFollow.userScrolled()
         case .top(let pid):
             state.rememberReaderParagraph(pid, bookID: book.id)
-        case .failed(let message):
-            state.alert = message
+        case .failed(let error):
+            if case APIClientError.unreachable? = error as? APIClientError {
+                state.report(error)   // so the whole app knows
+                if state.isOffline { return askAgain() }   // what is stored
+            }
+            problem = state.isOffline ? AppState.notDownloaded : (error as? LocalizedError)?.errorDescription ?? ""
         }
     }
 }
@@ -123,7 +155,7 @@ struct BookPageView: NSViewRepresentable {
         case play(pid: String, sentence: Int?)
         case scrolled
         case top(pid: String)
-        case failed(String)
+        case failed(any Error)
     }
 
     var bookID: String
@@ -218,7 +250,7 @@ struct BookPageView: NSViewRepresentable {
             Task {
                 // Nothing but the page's own scheme may load (images, fonts, stylesheets included).
                 guard let rules = await OfflineRules.shared.list() else {
-                    view.onEvent(.failed("The original page can't be shown: its offline rules didn't compile."))
+                    view.onEvent(.failed(NoRules()))
                     return
                 }
                 let controller = web.configuration.userContentController
@@ -295,7 +327,7 @@ struct BookPageView: NSViewRepresentable {
 
         private func failed(_ error: any Error) {
             if (error as NSError).code == NSURLErrorCancelled { return }
-            view.onEvent(.failed("The original page couldn't be loaded (\(error.localizedDescription))."))
+            view.onEvent(.failed(scheme.pageFailure ?? error))
         }
 
         // MARK: Messages from the page's script
@@ -318,6 +350,11 @@ struct BookPageView: NSViewRepresentable {
     }
 }
 
+/// The page isn't shown without the rules that keep it from the network.
+private struct NoRules: LocalizedError {
+    var errorDescription: String? { "Its offline rules didn't compile." }
+}
+
 /// Serves `lectern-book://` requests from the service: the book's pages and EPUB resources only
 /// (`BookPageScheme.apiPath`); everything else fails.
 @MainActor
@@ -325,6 +362,8 @@ final class BookSchemeHandler: NSObject, WKURLSchemeHandler {
     var bookID: String
     var fetch: @Sendable (String) async throws -> (Data, String?)
     private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// Why the page itself, not one of its pictures, couldn't be had. WebKit hands on no more than an error's number.
+    private(set) var pageFailure: (any Error)?
 
     init(bookID: String, fetch: @escaping @Sendable (String) async throws -> (Data, String?)) {
         self.bookID = bookID
@@ -350,6 +389,7 @@ final class BookSchemeHandler: NSObject, WKURLSchemeHandler {
                 urlSchemeTask.didReceive(data)
                 urlSchemeTask.didFinish()
             case .failure(let error):
+                if url == urlSchemeTask.request.mainDocumentURL { pageFailure = error }
                 urlSchemeTask.didFailWithError(error)
             }
         }

@@ -388,7 +388,7 @@ public final class AppState {
     /// The window just opened on Home: switch to Rendering if the jobs that arrive show a render.
     @ObservationIgnored private var awaitingLanding = false
     /// The Studio window is open.
-    @ObservationIgnored private var studioIsOpen = false
+    @ObservationIgnored private(set) var studioIsOpen = false
     /// The window about to open shows what is playing, not its landing page.
     @ObservationIgnored private var opensAtPlaying = false
     @ObservationIgnored private var queueRefreshTask: Task<Void, Never>?
@@ -426,6 +426,7 @@ public final class AppState {
         readerFadesToolbar = self.readerMemory.fadesToolbar
         player.rate = self.readerMemory.rate
         player.onRateChange = { [weak self] rate in self?.readerMemory.rate = rate }
+        player.onPause = { [weak self] in self?.keepPlaceOfVoice() }
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }
         player.onPieceEnded = { [weak self] item, piece in self?.livePieceEnded(item, piece: piece) }
         player.onFailed = { [weak self] item, error in self?.playbackFailed(item, error: error) }

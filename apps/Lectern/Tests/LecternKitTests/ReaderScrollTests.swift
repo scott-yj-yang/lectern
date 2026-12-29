@@ -137,6 +137,9 @@ final class ScrollPage {
         await before(Start(state: state, document: document))
         let page = ReaderView(book: PreviewData.book).environment(state).frame(height: 520)
         tree = AccessibilityTree(page.environment(\._accessibilityReduceMotion, still), width: 760, height: 520)
+        // This makes SwiftUI build every paragraph, whose heights are a guess until then. Asked for later, in a busy app, it would
+        // take the page away from the place it had opened at.
+        _ = tree.leaves
     }
 
     @MainActor struct Start {

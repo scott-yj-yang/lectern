@@ -153,11 +153,13 @@ extension AppState {
         return playbackRequest
     }
 
-    /// The chapter is about to leave the player. Listened to from another page, it went on without the Read page, which would
-    /// have remembered where it is: back there, you go on from that paragraph. Not when you had left the voice for a place
-    /// of your own.
-    private func keepPlaceOfVoice() {
-        guard let (bookID, sectionID) = readerPlayingItem()?.chapter, readerFollow.isFollowing, !(showsReadPage && selectedBookID == bookID),
+    /// The chapter is about to leave the player, stops, or the app quits. Listened to from another page, or with the window
+    /// closed, it went on without the Read page, which would have remembered where it is: back there, you go on from that
+    /// paragraph. Not when you had left the voice for a place of your own, nor when you never read it: started from a list, it
+    /// began at the chapter's start, wherever you were.
+    package func keepPlaceOfVoice() {
+        guard readerMarksReading, let (bookID, sectionID) = readerPlayingItem()?.chapter, readerFollow.isFollowing,
+              !(studioIsOpen && showsReadPage && selectedBookID == bookID),
               let book = book(id: bookID), readerSection(of: book)?.id == sectionID,
               let document = readerDocument(bookID: bookID, sectionID: sectionID), let cursor = readerCursor(for: document) else { return }
         rememberReaderParagraph(document.segments[cursor.segment].paragraphId, bookID: bookID)
