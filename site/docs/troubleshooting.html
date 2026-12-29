@@ -75,7 +75,7 @@
           <tr><td>OpenReader: “Cannot reach …”</td><td>The service is down, or Tailscale is off on the device you’re reading on.</td><td><code>lectern status</code>; on the other device, <code>curl https://&lt;mac&gt;.&lt;tailnet&gt;.ts.net/health</code></td></tr>
           <tr><td>OpenReader: “the server rejected the API key (401)”</td><td>The token is missing or was rotated.</td><td><code>lectern token --show</code> and paste it into OpenReader’s API key.</td></tr>
           <tr><td>403 “This tailnet identity is not allowed”</td><td>The request came through Tailscale from a login not in <code>config/local.toml</code>.</td><td>Add the login to <code>allowed_tailscale_logins</code>, then <code>lectern restart</code>.</td></tr>
-          <tr><td>“Unknown voice ‘x’. Available voices: […]”</td><td>A typo in OpenReader’s Voices field, or that voice’s model isn’t installed.</td><td>Use an id from the list, or leave Voices empty.</td></tr>
+          <tr><td>“Unknown voice ‘x’. Available voices: […]”</td><td>A typo in OpenReader’s Voices field, a voice you removed on the Voices page, or one whose model isn’t installed.</td><td>Use an id from the list, or leave Voices empty.</td></tr>
           <tr><td>The first sentence after a break takes 15–30 s</td><td>Drama 3 was released after the idle timeout and is loading.</td><td>Press <em>Load now</em> in the menu bar before reading, or lengthen the timeout: <code>lectern idle 2h</code>.</td></tr>
           <tr><td><em>Test connection</em> times out</td><td>Drama 3 wasn’t in memory; the test allows only 15 s.</td><td>Press <em>Load now</em> (or <code>lectern load drama3-bf16</code>) and test again.</td></tr>
           <tr><td>Playback pauses between sentences above about 1.7×</td><td>Drama 3 BF16 generates at a real-time factor of about 0.58.</td><td>Use <code>drama3-narrator-int8</code> (about 1.9–2×), or listen a little slower.</td></tr>
@@ -102,7 +102,7 @@
           <tr><td>“This EPUB is DRM-protected”</td><td>Only DRM-free books can be read.</td></tr>
           <tr><td>Punctuation shows as “â€™” or “wasnât”</td><td>The book was imported before Lectern read undeclared chapter files as UTF-8. Run <code>lectern studio reingest BOOK</code>: it reads the book again from its stored copy and keeps your chapter choices. A book with rendered chapters is left as it is; import it again as a new copy instead.</td></tr>
           <tr><td>“Some of this book’s files are still in iCloud”</td><td>The Apple Books copy isn’t fully on this Mac. Open the book in Books once so it downloads, then import it again.</td></tr>
-          <tr><td>A paragraph sounds wrong</td><td>Chapters with paragraphs that failed the speech check twice show under <em>needs attention</em> on the Render page; the ⓘ lists them. Listen, and render the chapter again if needed (or <code>lectern studio render BOOK --sections sNN</code>).</td></tr>
+          <tr><td>A paragraph sounds wrong</td><td>Chapters with paragraphs that failed the speech check twice show under <em>Need attention</em> on the Render page; the ⓘ lists them. Listen, and render the chapter again if needed (or <code>lectern studio render BOOK --sections sNN</code>).</td></tr>
           <tr><td>A chapter says “File missing”</td><td>Its <code>.m4a</code> was deleted or moved out of the book’s folder. Put it back, or render the chapter again.</td></tr>
         </tbody>
       </table>

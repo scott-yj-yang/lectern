@@ -53,7 +53,7 @@
 
   <main id="main" class="doc">
 <h1>Privacy and how it works</h1>
-    <p class="lead">Lectern is one service on one Mac. It reads to you from Zotero and renders audiobooks on the same GPU. After the one-time model downloads, nothing leaves the Mac except audio sent back to your own devices over your tailnet.</p>
+    <p class="lead">Lectern is one service on one Mac. It reads to you from Zotero and renders audiobooks on the same GPU. After the one-time model downloads, nothing leaves the Mac except what your own devices ask it for over your tailnet.</p>
 
     <nav class="toc" aria-label="On this page">
       <p>On this page</p>
@@ -80,8 +80,8 @@
     <ul>
       <li>The service listens on <code>127.0.0.1:8000</code> only, so it isn’t reachable on your local network.</li>
       <li>Your other devices reach it through Tailscale Serve: your tailnet only, no Funnel, nothing on the internet, no router ports.</li>
-      <li>Every request needs the bearer token. Requests that come through Tailscale must also come from a login in your allowlist; Tailscale adds that identity itself and strips any copy a client sends, so it can’t be faked from the tailnet.</li>
-      <li>The Studio’s API answers this Mac only: requests carrying a Tailscale identity are refused.</li>
+      <li>Every request needs a key. Requests that come through Tailscale must also come from a login in your allowlist; Tailscale adds that identity itself and strips any copy a client sends, so it can’t be faked from the tailnet.</li>
+      <li>The Studio answers this Mac, and <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/AUDIOBOOKS.md#using-the-studio-from-another-mac">your other Macs</a> with a second key, the remote key; Zotero’s key doesn’t open it from there. The Studio’s folders and its list of voices can only be changed on the Studio itself.</li>
     </ul>
     <p><a href="install.html#other-devices">Set up access from your other devices</a></p>
 
@@ -90,7 +90,7 @@
       <div class="diagram__scroll">
         <svg viewBox="0 0 760 300" role="img" aria-labelledby="diagram-title diagram-desc">
           <title id="diagram-title">How Lectern is put together</title>
-          <desc id="diagram-desc">Zotero with OpenReader sends speech requests on the interactive lane straight to the GPU runtime. The menu bar app and Audiobook Studio talk to the Studio API on this Mac only; its job manager sends book work on the batch lane, which waits for Zotero. The GPU runtime runs Drama 3. The job manager also uses LM Studio for cues and Whisper plus a forced aligner for checks, and writes audiobooks to the Audiobooks folder.</desc>
+          <desc id="diagram-desc">Zotero with OpenReader sends speech requests on the interactive lane straight to the GPU runtime. The menu bar app and Audiobook Studio talk to the Studio API, on this Mac or from your other Macs with the remote key; its job manager sends book work on the batch lane, which waits for Zotero. The GPU runtime runs Drama 3. The job manager also uses LM Studio for cues and Whisper plus a forced aligner for checks, and writes audiobooks to the Audiobooks folder.</desc>
           <defs>
             <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M0 0 10 5 0 10z" class="d-arrowhead"/>
@@ -132,7 +132,7 @@
           <text class="d-small d-left" x="236" y="80">interactive lane: always first</text>
 
           <path class="d-line" d="M182 218H238" marker-end="url(#arrow)"/>
-          <text class="d-small" x="210" y="270" text-anchor="middle">/studio/*: this Mac only</text>
+          <text class="d-small" x="210" y="270" text-anchor="middle">/studio/*: your Macs only</text>
           <path class="d-line" d="M360 218H396" marker-end="url(#arrow)"/>
           <path class="d-line" d="M463 190V120" marker-end="url(#arrow)"/>
           <text class="d-small" x="455" y="160" text-anchor="end">batch lane:</text>
@@ -148,8 +148,8 @@
     <h2 id="gpu">Sharing the GPU</h2>
     <p>A single worker runs every model call, from two lanes:</p>
     <ul>
-      <li><strong>Interactive</strong>: OpenReader’s speech requests and the menu bar’s controls. They always run first.</li>
-      <li><strong>Batch</strong>: all Audiobook Studio work, with takes before renders before calibration. A batch job starts only when no Zotero request has arrived or finished for 60 seconds, so book work pauses while you read.</li>
+      <li><strong>Interactive</strong>: OpenReader’s speech requests, chapters the Read page reads live, voice samples and the menu bar’s controls. They always run first.</li>
+      <li><strong>Batch</strong>: the rest of the Audiobook Studio’s work, with takes and new voices before renders before calibration. A batch job starts only when no Zotero request has arrived or finished for 60 seconds, so book work pauses while you read.</li>
     </ul>
     <p>While narrating a book, the worker checks before every generated audio frame (about 46 ms of audio) whether Zotero is waiting. If it is, the paragraph is abandoned and redone after the hold-off. A render evicts Drama 3 for the language model only after 5 minutes without Zotero.</p>
     <p class="source">Tested by reading 25 sentences during a render: no stalls or errors, and request times within 0.15 s of reading alone: <a href="https://github.com/scott-yj-yang/lectern/blob/master/results/PRIORITY.md">results/PRIORITY.md</a></p>
@@ -172,6 +172,7 @@
           <tr><th scope="row">Fish Audio Drama 3, 8-bit experts</th><td><code>drama3-narrator-int8</code></td><td>Built on your Mac from <code>fishaudio/drama-3</code> @ <code>78e5ab7</code> with mlx-audio’s converter. 42 GB.</td></tr>
           <tr><th scope="row">Whisper large-v3-turbo</th><td>Checking every narrated paragraph</td><td><code>mlx-community/whisper-large-v3-turbo-asr-fp16</code> @ <code>624c19c</code></td></tr>
           <tr><th scope="row">Qwen3-ForcedAligner 0.6B, 8-bit</th><td>Word timings (Apache-2.0)</td><td><code>mlx-community/Qwen3-ForcedAligner-0.6B-8bit</code> @ <code>0e1a68e</code></td></tr>
+          <tr><th scope="row">Qwen3-TTS 1.7B VoiceDesign</th><td>Making a voice from your description (Apache-2.0)</td><td><code>mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16</code> @ <code>7d3824a</code></td></tr>
           <tr><th scope="row">Qwen3.8 27B</th><td>Placing cues in audiobooks</td><td><code>qwen3.8-27b-mlx</code> in LM Studio</td></tr>
         </tbody>
       </table>
@@ -182,7 +183,7 @@
     <ul>
       <li>It grants a free licence for research and non-commercial purposes, and personal use is non-commercial. Reading papers for your own research on your own hardware fits.</li>
       <li>Offering the model to other people as a service isn’t covered, which is one reason for the token and the tailnet allowlist.</li>
-      <li>No imitating an identifiable person without consent, which is why the voices are synthetic: the narrator was designed with Qwen3-TTS VoiceDesign reading an original passage, and the other voices by Drama 3 itself. No using outputs to train other speech models, and no stripping watermarks.</li>
+      <li>No imitating an identifiable person without consent, which is why the voices are synthetic: the narrator was designed with Qwen3-TTS VoiceDesign reading an original passage, and the others that come with Lectern by Drama 3 itself. No using outputs to train other speech models, and no stripping watermarks.</li>
       <li>Using it for an organisation’s internal operations could count as commercial use. This is not legal advice.</li>
     </ul>
     <p>The weights are downloaded at install time and aren’t part of the repository. Details and the full review: <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/MODELS.md">docs/MODELS.md</a>.</p>

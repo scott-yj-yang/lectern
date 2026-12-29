@@ -43,7 +43,7 @@
 
       <div class="hero__grid">
         <div class="readalong">
-          <p class="readalong__text" data-readalong>Lectern reads papers to you in Zotero as you go, and turns your DRM-free books into audiobooks. It uses the same voice for both, runs on your Mac’s GPU and sends nothing to the cloud. When you start reading a paper, the audiobook steps aside until you stop.</p>
+          <p class="readalong__text" data-readalong>Lectern reads papers to you in Zotero as you go, and turns your DRM-free books into audiobooks. It uses the same voices for both, runs on your Mac’s GPU and sends nothing to the cloud. When you start reading a paper, the audiobook steps aside until you stop.</p>
           <div class="player" data-player role="group" aria-label="Read-along demo" hidden>
             <button class="player__toggle" type="button" aria-label="Play the read-along">
               <svg class="i-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.2v11.6L13.6 8z" fill="currentColor"/></svg>
@@ -53,7 +53,7 @@
             <span class="player__track" aria-hidden="true"><span class="player__fill"></span></span>
             <span class="player__time player__time--left" data-left></span>
           </div>
-          <p class="readalong__note">A silent sketch of the Read page: in the app the narrator leads, the highlight follows, and clicking a word plays from there.</p>
+          <p class="readalong__note">A silent sketch of the Read page: in the app the narrator leads, the highlight follows, and clicking a sentence plays from there.</p>
         </div>
 
         <div class="hero__side">
@@ -66,8 +66,8 @@
       </div>
 
       <figure class="plate plate--wide">
-        <img src="images/home.png" width="1696" height="1167" alt="The Audiobook Studio’s Home page: the book being rendered with its progress, the library of books, recent activity and takes, and status pills showing Drama 3 loaded and Zotero idle.">
-        <figcaption>The Audiobook Studio’s Home: the book in progress, your library, recent takes, and what the GPU is doing. All screenshots use demo data.</figcaption>
+        <img src="images/home.png" width="1696" height="1167" alt="The Audiobook Studio’s Home page: the book being rendered with its progress, the library of books, recent takes and renders, and status pills showing Drama 3 loaded, the language model not loaded and Zotero idle.">
+        <figcaption>The Audiobook Studio’s Home: the book in progress, your library, recent takes, and whether Drama 3 and Zotero are busy. All screenshots use demo data.</figcaption>
       </figure>
     </div>
   </section>
@@ -220,8 +220,8 @@
       </div>
 
       <figure class="plate plate--wide">
-        <img src="images/tune.png" width="1696" height="1167" loading="lazy" alt="The Tune page: a passage with gray pause chips and an underlined emphasis, the spoken word highlighted in yellow, badges saying the words are identical to the book and the speech check found 4% word errors, and the style inspector with voice, expressiveness slider and direction.">
-        <figcaption>Tune: the passage with its cues, the spoken word highlighted, and your voice, level and direction on the right. This demo take predates the timing-only rule, so it still shows tone lines (purple) and a laugh (orange); new takes get pauses and slower phrases only.</figcaption>
+        <img src="images/tune.png" width="1696" height="1167" loading="lazy" alt="The Tune page: a passage with gray pause chips and an underlined emphasis, the spoken word highlighted in yellow, badges saying the words are identical to the book and the speech check found 4% word errors, the voice, the three expressiveness levels and the direction beside it, and the player below with takes A and B.">
+        <figcaption>Tune: the passage with its cues, the spoken word highlighted, your voice, level and direction on the right, and the player. This demo take predates the timing-only rule, so it still shows tone lines (purple) and a laugh (orange); new takes get pauses and slower phrases only.</figcaption>
       </figure>
 
       <h3 class="subhead">Careful with the book</h3>
@@ -243,6 +243,12 @@
           <dd>The <code>.m4b</code> is rebuilt after every chapter, so you can start a long book while the rest renders. Chapters are loudness-matched to −18 LUFS.</dd>
         </div>
       </dl>
+
+      <h3 class="subhead">A voice you like</h3>
+      <div class="prose">
+        <p>The Voices page plays a sample of every voice in English or Mandarin, or two of them in turn saying the same words. Make new ones from English or Mandarin speech: let Drama 3 surprise you, or describe the voice you want. The ones you keep can read at once, in Zotero too.</p>
+        <p><a href="docs/studio.html#voices">Choose or make a voice</a></p>
+      </div>
     </div>
   </section>
 
@@ -251,15 +257,16 @@
       <div class="split split--even">
         <div>
           <h2 id="read-title">Read along as it plays</h2>
-          <p class="lead">Open a rendered chapter on the Read page and click any sentence. The audiobook plays from there, the sentence and the spoken word are highlighted, and the page follows the voice.</p>
+          <p class="lead">Open a rendered chapter on the Read page and click any sentence. The audiobook plays from there, the sentence and the spoken word are highlighted (in Chinese, one character at a time), and the page follows the voice. A chapter that isn’t rendered yet is read to you live.</p>
         </div>
         <div class="prose split__aside">
-          <p>Read the text Lectern extracted, which is exactly what the narrator reads, or the EPUB’s original pages. Choose light, sepia or dark and the size you like; Lectern remembers your place in each book. Select a few sentences and <em>Tune This Passage</em> takes them straight to Tune.</p>
+          <p>Read the text Lectern extracted, which is exactly what the narrator reads, or the EPUB’s original pages. The Aa menu sets the theme, font and size, whether the text scrolls or turns pages, and how the words being read are marked. Lectern remembers all of it for each book, and your place.</p>
+          <p>One player stays under every page of the Studio, so the voice reads on while you look at something else.</p>
           <p class="source">Word timings come from a small forced aligner on your Mac. On three takes, all 22 aligned sentence boundaries fell within 120 ms of a silence: <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/AUDIOBOOKS.md#pauses-and-word-timings">docs/AUDIOBOOKS.md</a></p>
         </div>
       </div>
       <figure class="plate plate--wide">
-        <img src="images/read.png" width="1696" height="1167" loading="lazy" alt="The Read page: the book’s contents with rendered chapters marked by a waveform, the chapter text in a serif column with the current sentence tinted and the current word highlighted, and a player bar at the bottom.">
+        <img src="images/read.png" width="1696" height="1167" loading="lazy" alt="The Read page: one column of text with the current sentence tinted and the current word highlighted, a slim toolbar above it, and the player below.">
         <figcaption>The Read page, following the narrator through a chapter.</figcaption>
       </figure>
     </div>
@@ -268,16 +275,16 @@
   <section class="chapter" id="queue" aria-labelledby="queue-title">
     <div class="wrap">
       <h2 id="queue-title">Queue your books and check in from the menu bar</h2>
-      <p class="lead">Renders run one after another. Drag to reorder, pause one book or the whole queue, and see when everything will be done. Renders survive restarts and pick up at the paragraph where they stopped.</p>
+      <p class="lead">Renders run one after another. Drag to reorder, pause one book or the whole queue, and see how each book will be read and when it will be done. Renders survive restarts and pick up at the paragraph where they stopped.</p>
       <div class="split split--panel">
         <figure class="plate">
-          <img src="images/rendering.png" width="1696" height="1649" loading="lazy" alt="The Rendering page: the book being narrated with chapters done and in progress, audio narrated, speed, time left and finish time; GPU and memory charts; the queue of books with start and finish times; and the history of past renders.">
-          <figcaption>The Rendering page: the render running now, the GPU and memory, what’s up next, and what finished.</figcaption>
+          <img src="images/rendering.png" width="1696" height="1649" loading="lazy" alt="The Rendering page: the book being narrated with its voice and style, chapters done and in progress, audio narrated, speed, time left and finish time; GPU and memory; and the queue, each book with its voice, style, start and finish times.">
+          <figcaption>The Rendering page: the render running now, the GPU and memory, and what’s up next, with the voice and style of each book.</figcaption>
         </figure>
         <figure class="plate plate--narrow">
           <picture>
             <source srcset="images/panel-dark.png" media="(prefers-color-scheme: dark)">
-            <img src="images/panel.png" width="516" height="742" loading="lazy" alt="The menu bar panel: Zotero idle and always first, the audiobook rendering with its phase, progress and time left, and memory use with Drama 3 loaded.">
+            <img src="images/panel.png" width="516" height="742" loading="lazy" alt="The menu bar panel: Zotero idle and always first, the audiobook rendering with its phase, progress, time left and what comes after it, and memory use with Drama 3 loaded.">
           </picture>
           <figcaption>The menu bar panel: Zotero, the render, and memory at a glance. Pause the render or play the last finished chapter from here.</figcaption>
         </figure>

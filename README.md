@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/home.png" width="860" alt="The Audiobook Studio's Home: the book in progress, the library, activity and what the GPU is doing">
+  <img src="docs/images/home.png" width="860" alt="The Audiobook Studio's Home: the book in progress, the library, recent activity, and whether Drama 3, the LLM and Zotero are busy">
 </p>
 
 Lectern is a local text-to-speech service plus a native macOS app. It runs **Fish Audio Drama 3**
@@ -27,7 +27,7 @@ with [MLX](https://github.com/ml-explore/mlx) on the Apple GPU and does two jobs
   and symbols are normalized so they're spoken correctly.
 - **Make audiobooks.** The **Audiobook Studio** turns DRM-free EPUBs (and PDFs with a text layer)
   into one `.m4a` per chapter plus a single `.m4b` with chapter markers and cover. An on-device LLM
-  adds delivery cues (pauses, emphasis, tone), you tune the style on a sample, then render the book.
+  adds delivery cues (pauses and pace), you tune the style on a sample, then render the book.
 
 Zotero always comes first: reading a paper interrupts book work within a fraction of a second, and
 book work waits until you've stopped reading.
@@ -58,7 +58,7 @@ inserting cues as verified edits (the book's words never change), and Drama 3 re
 Choose the passage in the chapter itself — search the whole book, then drag across the sentences you
 want, from one sentence to a few paragraphs — and the take reads exactly those.
 
-<p align="center"><img src="docs/images/tune.png" width="860" alt="Tune: the enriched passage with cue chips, the spoken word highlighted, and the style inspector"></p>
+<p align="center"><img src="docs/images/tune.png" width="860" alt="Tune: the enriched passage with cue chips and the spoken word highlighted, the style beside it, and the player below"></p>
 
 <table>
 <tr>
@@ -78,8 +78,8 @@ memory pressure; pause the render, play the last finished chapter, or open the S
 </td>
 </tr>
 <tr>
-<td align="center"><img src="docs/images/takes.png" width="300" alt="The takes library"></td>
-<td align="center"><img src="docs/images/panel.png" width="300" alt="The menu bar panel"></td>
+<td align="center"><img src="docs/images/takes.png" width="300" alt="The takes library: takes grouped by chapter and passage, two of them marked A and B"></td>
+<td align="center"><img src="docs/images/panel.png" width="300" alt="The menu bar panel: Zotero, the render with its progress and what comes after it, and memory"></td>
 </tr>
 </table>
 
@@ -101,10 +101,10 @@ finishes first). Every book in the queue shows the voice, style and settings it 
 **History** keeps what finished, failed or was cancelled, with its report. Renders survive restarts
 and step aside for Zotero.
 
-<p align="center"><img src="docs/images/rendering.png" width="860" alt="The Rendering page: the render running now with its chapters, speed and finish time; GPU and memory; the queue with start and finish times; history"></p>
+<p align="center"><img src="docs/images/rendering.png" width="860" alt="The Rendering page: the render running now with its voice, style, chapters, speed and finish time; GPU and memory; and the queue, each book with its voice, style, start and finish times"></p>
 
 **Manage the library.** Your books as covers, like the Books app: the Studio's books on one shelf, with
-badges for *In queue #2*, *Rendering 41%*, *Needs attention*, *Done*… and your reading status, and below them a
+badges for their place in the queue, how far a render is, *Attention*, *Done*… and your reading status, and below them a
 collapsible shelf of your Apple Books. Drop an EPUB or PDF anywhere in the Studio
 window to add it; the row under the sidebar imports, shows what the service is doing and opens Settings.
 Pick a collection in the sidebar (*To Read*, *Reading*, *In the Queue*,
@@ -117,24 +117,32 @@ and your own tags.
 
 <p align="center"><img src="docs/images/library.png" width="860" alt="The Library as a cover grid: the Studio's books with their render and reading badges, and below them a shelf of books listed from Apple Books"></p>
 
-**Read along.** Read the book in the app — the extracted text in a calm serif column, or the
+**Read along.** Read the book in the app — the extracted text in one calm column, or the
 EPUB's original pages — and click any sentence of a rendered chapter to hear the audiobook from
 there, with the sentence and word highlighted and the page following the voice. A chapter that
 isn't rendered yet plays too: Drama 3 reads it live, like OpenReader in Zotero (no LLM, no job;
-renders pause while you listen). At a chapter's end it goes on into the next one. Scroll, or turn
-**Pages** like in Books — two side by side on a wide window, turned with the arrow keys, a swipe or
-a click in the margin, and turned for you as the voice reads. Select a few sentences and *Tune
-This Passage* takes them straight to Tune. One player stays under every page, with chapter and
-15-second buttons, speed and a position bar; the Mac's media keys and Control Centre work it too.
+renders pause while you listen). At a chapter's end it goes on into the next one. Select a few
+sentences and *Tune this passage* takes them straight to Tune. One player stays under every page, with
+chapter and 15-second buttons, speed and a position bar; the Mac's media keys and Control Centre work
+it too.
 
-<p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the contents with rendered chapters marked, the chapter text with the sentence and word being read highlighted, and the chapter's player"></p>
+**Read your way.** The **Aa** menu sets the page, book by book or for all of them: six themes from White
+to Black, nine fonts and four Chinese ones, size, line spacing and width. The text scrolls with the voice
+or a screen at a time, or turns pages like in Books — one, or two side by side on a wide window, with the
+arrow keys, a swipe or a click in the margin, and for you as the voice reads. Eight highlight styles in six
+colours show what is being read, in Chinese character by character: a marker, a box, an underline, the
+sentence so far, a spotlight that dims the rest… The library steps aside while you read, the contents come
+over the page when you ask for them, and the toolbar fades while the voice reads.
+
+<p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the chapter text with the sentence and word being read highlighted, and the player under it"></p>
 
 <p align="center"><img src="docs/images/read-pages.png" width="860" alt="The Read page in Pages: the chapter as two pages side by side, the sentence and word being read highlighted, page numbers under the pages"></p>
 
 **Hear every voice, and make your own.** The **Voices** page plays a sample of each voice in English or
-Mandarin, or two voices in turn saying the same words. Make new ones: let Drama 3 surprise you, or
-describe the voice you want. Listen, keep the ones you like under a name you choose, and they can
-read at once, in Zotero too. Chinese books can have a default voice of their own.
+Mandarin, or two voices in turn saying the same words. Make new ones, from English or Mandarin speech:
+let Drama 3 surprise you, or describe the voice you want. Listen, keep the ones you like under a name
+you choose, and they can read at once, in Zotero too. Chinese books can have a default voice of their
+own.
 
 **Use the Studio from another Mac.** Install the same app on a MacBook, choose *Settings › Connection ›
 Another Mac*, enter the Studio's Tailscale address and paste the remote key: browse, read along, tune
@@ -224,7 +232,8 @@ roll back: [docs/UPGRADING.md](docs/UPGRADING.md).
 
 The **menu bar item** (the waveform, top right) starts at login. Opening *Lectern* yourself
 (Spotlight, Launchpad, `~/Applications`) shows the Audiobook Studio; the service keeps running
-whether the app is open or not.
+whether the app is open or not. **Settings** (⌘,) are grouped by what they change: voice and quality,
+the library, performance, the connection to another Mac.
 
 ```text
 lectern status                       service, loaded models, memory, cache
