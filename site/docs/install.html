@@ -107,6 +107,7 @@ cd lectern</code></pre>
         <h3>Check everything</h3>
 <pre data-copy><code>lectern doctor</code></pre>
         <p>It checks dependencies, the GPU, weights, memory, disk, the service, the API (including a request shaped like OpenReader’s) and Tailscale. Add <code>--synth</code> to also synthesize a test sentence.</p>
+        <p>One problem is expected: <code>qwen3-voicedesign: missing</code>. That is an <a href="#optional">optional model</a> the installer leaves out, and everything but <em>Describe a voice</em> works without it.</p>
       </li>
     </ol>
     <p>Nothing is loaded at start-up: the first sentence loads Drama 3, which takes about 15–20 seconds. Next, <a href="zotero.html">connect Zotero</a> or open the <a href="studio.html">Audiobook Studio</a>.</p>
@@ -114,12 +115,14 @@ cd lectern</code></pre>
     <h2 id="lm-studio">LM Studio for audiobooks</h2>
     <p>The Studio uses a language model in LM Studio to place pauses and pacing cues. Install LM Studio, download <code>qwen3.8-27b-mlx</code>, and turn on its local server (port 1234). The Studio loads and unloads only its own instance, named <code>atts-enricher</code>, so your own LM Studio chats are left alone, and it never keeps the language model and Drama 3 in memory together.</p>
     <h3 id="optional">Word timings and described voices (optional)</h3>
-    <p>The installer leaves out two models. Qwen3-ForcedAligner 0.6B (8-bit, 1.3 GB, Apache-2.0) gives word-by-word highlighting in Tune and Read. Qwen3-TTS VoiceDesign (Apache-2.0) makes a new voice from your description on the Voices page. These commands fetch them at the revisions Lectern pins:</p>
+    <p>The installer leaves out two models. Qwen3-ForcedAligner 0.6B (8-bit, 1.3 GB, Apache-2.0) gives word-by-word highlighting in Tune and Read. Qwen3-TTS VoiceDesign (Apache-2.0) makes a new voice from your description on the Voices page. In the <code>lectern</code> folder, these commands fetch them at the revisions Lectern pins, then restart the service:</p>
 <pre data-copy><code>uv run hf download mlx-community/Qwen3-ForcedAligner-0.6B-8bit \
   --revision 0e1a68e91d815300c7c9754b2a7639378b23db15
 uv run hf download mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16 \
-  --revision 7d3824abff87e49756bb0f83fb5411de75d160c4</code></pre>
-    <p>Without the first, takes are still made and highlight by sentence. Without the second, <em>Describe a voice</em> is off and <em>Surprise me</em> still makes new voices.</p>
+  --revision 7d3824abff87e49756bb0f83fb5411de75d160c4
+lectern restart</code></pre>
+    <p>The second model needs the restart: a running service remembers that it was missing, and <em>Describe a voice</em> stays off until then.</p>
+    <p>Without the first, takes are still made and highlight by sentence. Without the second, <em>Describe a voice</em> is off, <em>Surprise me</em> still makes new voices, and <code>lectern doctor</code> keeps reporting <code>qwen3-voicedesign: missing</code>.</p>
 
     <h2 id="other-devices">Use it from your other devices</h2>
     <p>Lectern listens on <code>127.0.0.1</code> only, so nothing on your network can reach it. To listen from a laptop or another Mac, publish it to your own tailnet with Tailscale Serve: HTTPS, tailnet only, no Funnel, no router ports.</p>

@@ -3,7 +3,7 @@
 <p align="center">
   <b>Private, on-device narration for the Mac.</b><br>
   Papers read aloud as you go in Zotero, and books turned into chapter-split audiobooks —<br>
-  by the same voice, on your own GPU, with nothing sent to the cloud.
+  by the same voices, on your own GPU, with nothing sent to the cloud.
 </p>
 
 <p align="center">
@@ -87,8 +87,8 @@ memory pressure; pause the render, play the last finished chapter, or open the S
 attention* or *Choose chapters*, each with how many and how long. Every chapter shows its state —
 rendered, rendering, queued, paused, *2 to check*, *failed*, *file missing* — and the ⓘ next to one
 that needs attention says which paragraphs failed and why. *How it will sound* shows the book's own
-style and plays the take it comes from; *Change…* picks another take or your own settings. The lines
-above the button say when it will be ready and which rendered chapters it replaces.
+style and, when that comes from a take, plays the take; *Change…* picks another take or your own settings.
+The lines above the button say when it will be ready and which rendered chapters it replaces.
 
 <p align="center"><img src="docs/images/render.png" width="860" alt="Render: What to render (still to do, need attention, choose), each chapter's state, how it will sound, and when it will be ready"></p>
 
@@ -126,13 +126,14 @@ sentences and *Tune this passage* takes them straight to Tune. One player stays 
 chapter and 15-second buttons, speed and a position bar; the Mac's media keys and Control Centre work
 it too.
 
-**Read your way.** The **Aa** menu sets the page, book by book or for all of them: six themes from White
-to Black, nine fonts and four Chinese ones, size, line spacing and width. The text scrolls with the voice
-or a screen at a time, or turns pages like in Books — one, or two side by side on a wide window, with the
-arrow keys, a swipe or a click in the margin, and for you as the voice reads. Eight highlight styles in six
-colours show what is being read, in Chinese character by character: a marker, a box, an underline, the
-sentence so far, a spotlight that dims the rest… The library steps aside while you read, the contents come
-over the page when you ask for them, and the toolbar fades while the voice reads.
+**Read your way.** The **Aa** menu sets the page, book by book or for all of them: six themes from White to
+Black, nine fonts (and four Chinese ones in a book with Chinese text), size, line spacing and width. The
+text scrolls with the voice or a screen at a time, or turns pages like in Books — one, or two side by side
+on a wide window, with the arrow keys, a swipe or a click in the margin, and for you as the voice reads.
+Seven highlight styles in six colours show what is being read, in Chinese character by character: a marker,
+a box, an underline, the sentence so far, a spotlight that dims the rest… You can also turn it off. The
+library steps aside while you read, the contents come over the page when you ask for them, and the toolbar
+fades while the voice reads.
 
 <p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the chapter text with the sentence and word being read highlighted, and the player under it"></p>
 
@@ -140,13 +141,15 @@ over the page when you ask for them, and the toolbar fades while the voice reads
 
 **Hear every voice, and make your own.** The **Voices** page plays a sample of each voice in English or
 Mandarin, or two voices in turn saying the same words. Make new ones, from English or Mandarin speech:
-let Drama 3 surprise you, or describe the voice you want. Listen, keep the ones you like under a name
-you choose, and they can read at once, in Zotero too. Chinese books can have a default voice of their
-own.
+let Drama 3 surprise you, or describe the voice you want (that needs
+[one more model](https://scottyang.org/lectern/docs/install.html#optional)). Listen, keep the ones you like
+under a name you choose, and they can read at once, in Zotero too. Chinese books can have a default voice
+of their own.
 
 **Use the Studio from another Mac.** Install the same app on a MacBook, choose *Settings › Connection ›
 Another Mac*, enter the Studio's Tailscale address and paste the remote key: browse, read along, tune
-and render there; the books, voices and GPU stay on the Studio. See
+and render there; the books, voices and GPU stay on the Studio. You can hear and choose its voices from
+there too, but new ones are made and kept on the Studio itself. See
 [docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#using-the-studio-from-another-mac).
 
 Under the hood: cue calibration measured on this Mac (which cues Drama 3 actually honors), a
@@ -207,6 +210,10 @@ lectern menubar             # build and install the menu bar app (~/Applications
 lectern menubar --client    # on a second Mac that uses the Studio's service: only the app, no service
 lectern doctor              # check dependencies, GPU, weights, memory, API, Tailscale
 ```
+
+The installer leaves out the model that makes a voice from your description, so `lectern doctor` reports
+`qwen3-voicedesign: missing` as a problem. Everything else works without it;
+[add it](https://scottyang.org/lectern/docs/install.html#optional) if you want to describe voices.
 
 Then [docs/TAILSCALE.md](docs/TAILSCALE.md) for other devices. Rollback: [docs/UNINSTALL.md](docs/UNINSTALL.md).
 
@@ -277,7 +284,8 @@ These come with Lectern:
 All of them are synthetic: the narrator was made from a written description, the others by Drama 3 itself.
 Make more, in English or Mandarin, on the Studio's **Voices** page
 ([docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#voices)) or with `lectern voices`
-([voices/README.md](voices/README.md)); what you keep stays on this Mac.
+([voices/README.md](voices/README.md)); what you keep stays on this Mac. Making one from a description needs
+[one more model](https://scottyang.org/lectern/docs/install.html#optional).
 
 Listen: [results/samples/](results/samples/) ·
 measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MODELS.md](docs/MODELS.md).

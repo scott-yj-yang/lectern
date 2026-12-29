@@ -80,7 +80,7 @@
     <ul>
       <li>The service listens on <code>127.0.0.1:8000</code> only, so it isn’t reachable on your local network.</li>
       <li>Your other devices reach it through Tailscale Serve: your tailnet only, no Funnel, nothing on the internet, no router ports.</li>
-      <li>Every request needs a key. Requests that come through Tailscale must also come from a login in your allowlist; Tailscale adds that identity itself and strips any copy a client sends, so it can’t be faked from the tailnet.</li>
+      <li>Requests need a key, and those that come through Tailscale must also come from a login in your allowlist; Tailscale adds that identity itself and strips any copy a client sends, so it can’t be faked from the tailnet. The one exception is <code>/health</code>, which answers without a key and says only whether the service is working and which models are loaded.</li>
       <li>The Studio answers this Mac, and <a href="https://github.com/scott-yj-yang/lectern/blob/master/docs/AUDIOBOOKS.md#using-the-studio-from-another-mac">your other Macs</a> with a second key, the remote key; Zotero’s key doesn’t open it from there. The Studio’s folders and its list of voices can only be changed on the Studio itself.</li>
     </ul>
     <p><a href="install.html#other-devices">Set up access from your other devices</a></p>
