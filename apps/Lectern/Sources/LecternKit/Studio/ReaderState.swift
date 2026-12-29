@@ -51,7 +51,7 @@ extension AppState {
     }
 
     /// Opens a chapter on the Read page (and remembers it). Leaving the chapter being read stops
-    /// following the voice ("Back to Playing" brings you back).
+    /// following the voice ("Back to playing" brings you back).
     public func openReaderSection(_ sectionID: String, bookID: String) async {
         if let (playingBook, playingSection) = readerPlayingItem()?.chapter, playingBook == bookID,
            playingSection != sectionID {
@@ -401,7 +401,7 @@ extension AppState {
         return chapterToOffer(after: section.id, in: book)
     }
 
-    /// Whether "Back to Playing" shows over the page of `section`: the voice reads another chapter of the book, or
+    /// Whether "Back to playing" shows over the page of `section`: the voice reads another chapter of the book, or
     /// somewhere you scrolled away from.
     func offersBackToPlaying(over section: BookSection, in book: Book) -> Bool {
         guard player.isPlaying, canReturnToPlaying, let (bookID, sectionID) = readerPlayingItem()?.chapter else { return false }

@@ -25,20 +25,20 @@ public struct StudioCommands: Commands {
             }
             Divider()
             // The Read page's chapters (not ⌘← / ⌘→: text fields use those).
-            Button("Previous Chapter") { Task { await state.goToReaderChapter(-1) } }
+            Button("Previous chapter") { Task { await state.goToReaderChapter(-1) } }
                 .keyboardShortcut("[", modifiers: .command)
                 .disabled(!state.canGoToReaderChapter(-1))
-            Button("Next Chapter") { Task { await state.goToReaderChapter(1) } }
+            Button("Next chapter") { Task { await state.goToReaderChapter(1) } }
                 .keyboardShortcut("]", modifiers: .command)
                 .disabled(!state.canGoToReaderChapter(1))
             Section("Reading") {
                 Button("Contents") { state.toggleReaderContents() }
                     .keyboardShortcut("t", modifiers: .command)
                     .disabled(!state.showsReadPage)
-                Button("Bigger") { state.changeReaderSize(1) }
+                Button("Larger text") { state.changeReaderSize(1) }
                     .keyboardShortcut("+", modifiers: .command)
                     .disabled(!state.canChangeReaderSize(1))
-                Button("Smaller") { state.changeReaderSize(-1) }
+                Button("Smaller text") { state.changeReaderSize(-1) }
                     .keyboardShortcut("-", modifiers: .command)
                     .disabled(!state.canChangeReaderSize(-1))
             }

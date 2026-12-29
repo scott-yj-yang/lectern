@@ -47,7 +47,7 @@ struct AdvanceModeTests {
     @Test func aScreenMovesOnceTheVoiceLeavesIt() {
         func offset(_ top: CGFloat, height: CGFloat = 24, at y: CGFloat = 1000) -> CGFloat? {
             ScreenAdvance.offset(spoken: CGRect(x: 40, y: top, width: 600, height: height), visible: CGRect(x: 0, y: y, width: 700, height: 500),
-                                 contentHeight: 5000)
+                                 contentHeight: 5000, line: 24)
         }
         for top in [1003, 1200, 1473] as [CGFloat] { #expect(offset(top) == nil) }   // in view, with its highlight to the last point
         #expect(offset(1474) == 1450)        // cut off at the foot
@@ -59,12 +59,16 @@ struct AdvanceModeTests {
         // The last screen: as far as the text goes, and then it stays.
         #expect(offset(4900) == 4500)
         #expect(offset(4990, height: 60, at: 4500) == nil)
+        // Larger text: the whole line before stays in view.
+        #expect(ScreenAdvance.margin(line: 20) == 24 && ScreenAdvance.margin(line: 49) == 49)
+        #expect(ScreenAdvance.offset(spoken: CGRect(x: 0, y: 2000, width: 600, height: 36), visible: CGRect(x: 0, y: 1000, width: 700, height: 500),
+                                     contentHeight: 5000, line: 49) == 1951)
         // A line taller than the window: its start, and it stays there.
         #expect(offset(2000, height: 600) == 1976)
         #expect(offset(2000, height: 600, at: 1976) == nil)
         // Text shorter than the window has nowhere to go.
         #expect(ScreenAdvance.offset(spoken: CGRect(x: 0, y: 480, width: 10, height: 24), visible: CGRect(x: 0, y: 0, width: 700, height: 500),
-                                     contentHeight: 400) == nil)
+                                     contentHeight: 400, line: 24) == nil)
     }
 
     @Test func aPageOnItsWayIsJudgedByWhereItGoes() {
@@ -86,13 +90,15 @@ struct AdvanceModeTests {
             await start.reads(Word(segment: 1, word: 0))
         }
         #expect(try await page.opens { try page.shows(Word(segment: 1, word: 0)) })
+        let margin = ScreenAdvance.margin(line: page.lineHeight)
+        #expect(margin > 24)
         for _ in 0..<2 {
             let last = try page.lastWord(in: 1)
             page.voice(at: last)
             #expect(try await page.staysPut(), "at the last word in the window")
             let next = Word(segment: 1, word: last.word + 1)
             page.voice(at: next)
-            #expect(try await page.settles { try abs((page.line(of: next)?.minY ?? 0) - ScreenAdvance.margin) < 1 }, "on top")
+            #expect(try await page.settles { try abs((page.line(of: next)?.minY ?? 0) - margin) < 1 }, "on top")
             page.voice(at: Word(segment: 1, word: next.word + 30))
             #expect(try await page.staysPut())
         }
@@ -112,16 +118,17 @@ struct AdvanceModeTests {
             #expect(try abs(page.height() - (page.line(of: last)?.maxY ?? 0) - room) < 0.6)
             page.voice(at: Word(segment: 1, word: moves ? last.word : last.word - 1))   // another word of the line each time
             if moves {
-                #expect(try await page.settles { try abs((page.line(of: last)?.minY ?? 0) - ScreenAdvance.margin) < 1 }, "\(room) points under it")
+                #expect(try await page.settles { try abs((page.line(of: last)?.minY ?? 0) - ScreenAdvance.margin(line: page.lineHeight)) < 1 }, "\(room) points under it")
             } else {
                 #expect(try await page.staysPut(), "\(room) points under it")
             }
         }
     }
 
-    @Test func aPageYouScrolledStaysUntilYouGoBackToTheVoice() async throws {
+    @Test(arguments: [AdvanceMode.scrollWithVoice, .scrollByScreen])
+    func aPageYouScrolledStaysUntilYouGoBackToTheVoice(_ advance: AdvanceMode) async throws {
         let page = try await ScrollPage(still: true) { start in
-            start.state.changeReaderPlace(bookID: PreviewData.bookID) { $0.advance = .scrollByScreen }
+            start.state.changeReaderPlace(bookID: PreviewData.bookID) { $0.advance = advance }
             await start.reads(Word(segment: 1, word: 0))
         }
         #expect(try await page.opens { try page.shows(Word(segment: 1, word: 0)) })
@@ -130,7 +137,7 @@ struct AdvanceModeTests {
         page.voice(at: far)
         #expect(try await page.staysPut())
         #expect(try !page.shows(far))
-        page.state.readerFollow.follow()   // Back to Playing
+        page.state.readerFollow.follow()   // Back to playing
         #expect(try await page.settles { try page.shows(far) })
     }
 
@@ -163,6 +170,34 @@ struct AdvanceModeTests {
             await start.reads(word)
         }
         #expect(try await page.settles { try page.shows(word) })
+    }
+
+    /// The voice is where you are once the page has opened at it: stopped there, Play goes on from here, not from where you were
+    /// the last time.
+    @Test(arguments: [AdvanceMode.scrollWithVoice, .scrollByScreen, .pagesAtOnce])
+    func aPageOpenedAtTheVoiceRemembersIt(_ advance: AdvanceMode) async throws {
+        let page = try await ScrollPage(still: true) { start in
+            start.state.changeReaderPlace(bookID: PreviewData.bookID) { $0.advance = advance }
+            start.state.rememberReaderParagraph("s05.p001", bookID: PreviewData.bookID)
+            await start.reads(Word(segment: 6, word: 200))
+        }
+        let isThere = try await page.settles { page.state.readerMemory.paragraph(bookID: PreviewData.bookID) == "s05.p006" }
+        #expect(isThere, "\(page.state.readerMemory.paragraph(bookID: PreviewData.bookID) ?? "nothing")")
+    }
+
+    /// Another size moves every line, and the page is still at the word read.
+    @Test(arguments: [AdvanceMode.scrollWithVoice, .scrollByScreen])
+    func anotherSizeKeepsTheVoiceInTheWindow(_ advance: AdvanceMode) async throws {
+        let word = Word(segment: 6, word: 200)
+        let page = try await ScrollPage(still: true) { start in
+            start.state.changeReaderPlace(bookID: PreviewData.bookID) { $0.advance = advance }
+            await start.reads(word)
+        }
+        #expect(try await page.settles { try page.shows(word) })
+        for size in [30.0, 13] {
+            page.change { $0.textSize = size }
+            #expect(try await page.settles { try page.shows(word) }, "at \(size) pt")
+        }
     }
 
     /// While the app is too busy to lay the page out, it moves for no scroll: the page asks again.
@@ -301,6 +336,14 @@ struct AdvanceModeTests {
         #expect(PageFocus.mayTake(from: text, event: nil))
     }
 
+    /// Behind the text there is nothing to see: Tab goes past it, for what has the keyboard shows it.
+    @Test func tabGoesPastTheTextsKeys() {
+        let window = CoverableWindow.make(), keys = ScrollKeysView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        window.shows = true
+        window.contentView = keys
+        #expect(keys.acceptsFirstResponder && !keys.canBecomeKeyView)
+    }
+
     private final class Listener: NSResponder {
         var keys: [UInt16] = []
         override func keyDown(with event: NSEvent) { keys.append(event.keyCode) }
@@ -352,6 +395,32 @@ struct AdvanceModeTests {
         try pages.press(123)
         try pages.press(124)
         #expect(pages.words.first == second)
+    }
+
+    /// Held, a key turns page after page: a slide would begin anew with each.
+    @Test func aKeyHeldDownTurnsAtOnce() throws {
+        let pages = TestSpreads()
+        pages.show(word: 0, slides: true)
+        try pages.press(124)
+        #expect(pages.push() != nil)
+        let before = try #require(pages.words.first)
+        try pages.press(124, held: true)
+        #expect(try #require(pages.words.first) > before && pages.push() == nil)
+    }
+
+    /// Another window size while the voice reads: its page, not the one that was turned to last.
+    @Test func anotherWindowSizeKeepsTheVoicesPage() throws {
+        let pages = TestSpreads()
+        pages.show(word: 0)
+        let word = try #require(pages.words.last)
+        pages.show(word: word)
+        pages.resize(width: 660, height: 200)
+        #expect(pages.words.contains(word), "\(pages.words.first ?? -1) to \(pages.words.last ?? -1), not \(word)")
+        pages.show(word: word, following: false)
+        try pages.press(123)
+        let first = try #require(pages.words.first)
+        pages.resize(width: 660, height: 240)
+        #expect(pages.words.contains(first))   // turned by hand: that page
     }
 
     @Test func pagesOnlySlideWhenTurned() throws {
@@ -409,13 +478,16 @@ struct AdvanceModeTests {
 }
 
 extension NSEvent {
-    @MainActor static func key(_ code: UInt16, _ modifiers: ModifierFlags = [], in window: NSWindow? = nil) -> NSEvent? {
+    @MainActor static func key(_ code: UInt16, _ modifiers: ModifierFlags = [], held: Bool = false, in window: NSWindow? = nil) -> NSEvent? {
         keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 1, windowNumber: window?.windowNumber ?? 0,
-                 context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: code)
+                 context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: held, keyCode: code)
     }
 }
 
 extension ScrollPage {
+    /// From one line to the next.
+    var lineHeight: CGFloat { ReaderLook(state.readerPlace(bookID: PreviewData.bookID), appScheme: .light).lineHeight }
+
     func window() throws -> NSWindow { try #require(tree.views.first?.window) }
 
     /// Whether the pages show a word: with some before it or after it, for a page may break there.
@@ -481,7 +553,9 @@ private final class TestSpreads {
         return canvas.layer?.animation(forKey: kCATransition) as? CATransition
     }
 
-    func press(_ code: UInt16) throws { canvas.keyDown(with: try #require(.key(code))) }
+    func press(_ code: UInt16, held: Bool = false) throws { canvas.keyDown(with: try #require(.key(code, held: held))) }
+
+    func resize(width: CGFloat, height: CGFloat) { canvas.setFrameSize(NSSize(width: width, height: height)) }
 
     func click(x: CGFloat) throws {
         // In no window, a point of the window is the view's from its lower left corner.

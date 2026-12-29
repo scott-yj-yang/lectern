@@ -13,6 +13,8 @@ final class PointerRest {
     private let place: () -> CGPoint
     private var last: (place: CGPoint, since: ContinuousClock.Instant)?
     private var isLetGo = false
+    /// It is on something that is there to be clicked, so it isn't let go however long it rests.
+    var isHeld = false
 
     /// `limit`: how long it rests until what it is on is let go. `place`: where it is on the screen.
     init(limit: Duration = .seconds(2), place: @escaping () -> CGPoint = { NSEvent.mouseLocation }) {
@@ -38,7 +40,7 @@ final class PointerRest {
     func rested() async -> Bool {
         while !Task.isCancelled {
             guard let last else { return false }
-            let left = limit - last.since.duration(to: .now)
+            let left = isHeld ? limit : limit - last.since.duration(to: .now)
             if left <= .zero { return true }
             try? await Task.sleep(for: left)
         }
@@ -48,13 +50,17 @@ final class PointerRest {
 
 extension View {
     /// Keeps `target` at what the pointer is on (`find`, for a point of this view), nil while nothing of it shows: the pointer
-    /// is elsewhere, or was let go. `playing`: the voice reads now, so a pointer that rests is let go.
+    /// is elsewhere, or was let go. `playing`: the voice reads now, so a pointer that rests is let go, but not where `isKept`:
+    /// on a button that belongs to the target.
     func pointing<Target: Equatable>(_ pointer: PointerRest, at target: Binding<Target?>, playing: Bool,
+                                     isKept: @escaping (CGPoint, Target) -> Bool = { _, _ in false },
                                      find: @escaping (CGPoint) -> Target?) -> some View {
         onContinuousHover { phase in
-            let found: Target? = switch phase {
-            case .active(let point): pointer.isPointing() ? find(point) : nil
-            case .ended: nil
+            var found: Target?
+            pointer.isHeld = false
+            if case .active(let point) = phase, pointer.isPointing() {
+                found = find(point)
+                pointer.isHeld = found.map { isKept(point, $0) } ?? false
             }
             if found != target.wrappedValue { target.wrappedValue = found }
         }

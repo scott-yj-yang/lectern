@@ -2,7 +2,7 @@ import LecternKit
 import SwiftUI
 
 /// The Read page in each theme and font (`read-theme-*`, `read-font-*`), a Chinese chapter in two faces
-/// (`read-chinese-*`), pages one or two to a window (`read-columns-*`), and each highlight style (`read-highlight-*`), in
+/// (`read-chinese-*`) and with loose lines (`read-loose`), pages one or two to a window (`read-columns-*`), and each highlight style (`read-highlight-*`), in
 /// small windows while the voice reads; the contents (`read-contents*`), the smallest window (`read-minimum*`) and the Aa menu
 /// (`read-aa*`).
 extension Snapshot {
@@ -21,6 +21,7 @@ extension Snapshot {
             await readerShot(chinese, "read-chinese-\(font.rawValue)-pages", to: dir) { $0.layout = .pages }
             chinese.changeReaderPlace(bookID: PreviewData.chineseBook.id) { $0.layout = .scroll }
         }
+        await readerShot(chinese, "read-loose", to: dir) { $0.spacing = .loose }
         let pages = PreviewData.appState(tab: .read), wide = CGSize(width: 1000, height: 600)
         for columns in ReaderColumns.allCases {
             await readerShot(pages, "read-columns-\(columns.rawValue)", size: wide, to: dir) {

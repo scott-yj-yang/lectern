@@ -107,7 +107,7 @@ enum ReaderPageScript {
       marker.setAttribute("aria-hidden", "true");
       const REST = 2000;   // ms, as PointerRest's
       let playable = false, following = true, still = false, playing = false, now = [], hover = [], hoverKey = null, markerHit = null;
-      let pointer = null, isLetGo = false, restTimer = null, frames = [];
+      let pointer = null, isLetGo = false, isOnMarker = false, restTimer = null, frames = [];
 
       const byPid = (pid) => document.querySelector('[data-pid="' + CSS.escape(pid) + '"]');
 
@@ -269,14 +269,15 @@ enum ReaderPageScript {
       }
 
       // What the pointer is on is let go by a click that starts the voice, and when the pointer has rested while the voice
-      // reads: a sentence left lit would look like the one that is read. The next movement brings it back.
+      // reads: a sentence left lit would look like the one that is read. The next movement brings it back. On the ▶, which is
+      // there to be clicked, it may rest.
       function letGo() {
         isLetGo = true;
         setHover(null);
       }
 
       function awaitRest() {
-        if (!playing || !hover.length) { clearTimeout(restTimer); restTimer = null; return; }
+        if (!playing || !hover.length || isOnMarker) { clearTimeout(restTimer); restTimer = null; return; }
         if (restTimer === null) restTimer = setTimeout(() => { restTimer = null; letGo(); }, REST);
       }
 
@@ -288,6 +289,7 @@ enum ReaderPageScript {
           clearTimeout(restTimer);
           restTimer = null;
         }
+        isOnMarker = e.target === marker;
         if (!isLetGo) point(e);
         awaitRest();
       }
@@ -303,7 +305,7 @@ enum ReaderPageScript {
         setHover(null);
       }
       for (const type of ["mouseover", "mousemove"]) document.addEventListener(type, pointed);
-      document.documentElement.addEventListener("mouseleave", () => { setHover(null); awaitRest(); });
+      document.documentElement.addEventListener("mouseleave", () => { isOnMarker = false; setHover(null); awaitRest(); });
       document.addEventListener("click", (e) => {
         const hit = e.target === marker ? markerHit : sentenceAt(e.target);
         if (!hit || String(window.getSelection() || "").length) return;

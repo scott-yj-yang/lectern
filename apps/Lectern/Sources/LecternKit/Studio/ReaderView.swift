@@ -110,7 +110,7 @@ package struct ReaderView: View {
     @ViewBuilder private func backToPlaying(section: BookSection, look: ReaderLook, inset: CGFloat) -> some View {
         if state.offersBackToPlaying(over: section, in: book) {
             Button { Task { await state.returnToPlaying() } } label: {
-                Label("Back to Playing", systemImage: "speaker.wave.2.fill")
+                Label("Back to playing", systemImage: "speaker.wave.2.fill")
                     .font(.system(size: 12, weight: .medium))
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .background(Capsule().fill(look.chrome).shadow(color: .black.opacity(0.18), radius: 6, y: 2))

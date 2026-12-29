@@ -163,7 +163,7 @@ struct ReaderTests {
 
     // MARK: Following the voice
 
-    /// Whether "Back to Playing" shows over a chapter's page.
+    /// Whether "Back to playing" shows over a chapter's page.
     private static func offersBack(_ state: AppState, over sectionID: String, bookID: String = PreviewData.bookID) throws -> Bool {
         let book = try #require(state.book(id: bookID))
         return state.offersBackToPlaying(over: try #require(book.sections.first { $0.id == sectionID }), in: book)
@@ -198,13 +198,13 @@ struct ReaderTests {
         #expect(try !Self.offersBack(state, over: "s05"))   // the voice's own page
 
         let tree = AccessibilityTree(ReaderView(book: try #require(state.book(id: bookID))).environment(state), height: 600)
-        #expect(await tree.find("Back to Playing") != nil)
+        #expect(await tree.find("Back to playing") != nil)
         state.player.pause()
         #expect(try !Self.offersBack(state, over: "s03"))
         state.player.play()
         await state.returnToPlaying()
         #expect(state.readerPlace(bookID: bookID).sectionID == "s05")
-        #expect(await eventually { tree.element("Back to Playing") == nil })
+        #expect(await eventually { tree.element("Back to playing") == nil })
     }
 
     /// Its book is no longer listed: there is nowhere to go, and nothing offers it.
@@ -289,6 +289,11 @@ struct ReaderTests {
         #expect(help("s09", stored: nil) == "7 · The Big Trees · not rendered: click a sentence to hear it read live")
         #expect(help("s05", stored: nil) == "3 · Snow-Storms · rendered: click a sentence to listen")
         #expect(help("s05", stored: stored) == help("s05", stored: nil))
+        // Nothing in the row says otherwise: no waveform, no length.
+        for id in ["s04", "s05"] {
+            let row = ReaderChapterRow.rows(for: book, stored: stored).first { $0.id == id }
+            #expect(row?.isRendered == (id == "s05") && (row?.detail != nil) == (id == "s05"), "\(id)")
+        }
         #expect(help("s09", stored: stored) == "7 · The Big Trees · isn't downloaded")
         #expect(help("s04", stored: stored)?.hasSuffix(" · isn't downloaded") == true)
         #expect(try next("s09", stored: nil) == "Not rendered · read live · plays next")
@@ -309,6 +314,7 @@ struct ReaderTests {
         let page = AccessibilityTree(ReaderView(book: book).environment(state), width: 1100, height: 700)
         let row = try #require(await page.first { $0.hasPrefix("7 · The Big Trees") })
         #expect(AccessibilityTree.help(row) == "7 · The Big Trees · isn't downloaded")
+        #expect(AccessibilityTree.label(row).hasSuffix(", isn't downloaded"))
         let section = try #require(book.sections.first { $0.id == "s08" })
         let next = AccessibilityTree(ReaderNextChapter(book: book, section: section, look: ReaderLook(theme: .white, size: 17)).environment(state))
         #expect(await next.first { $0.contains("Isn't downloaded") } != nil)

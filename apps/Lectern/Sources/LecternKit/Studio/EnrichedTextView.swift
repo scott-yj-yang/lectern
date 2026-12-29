@@ -50,6 +50,7 @@ struct EnrichedTextView: View {
         self.play = play
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var heights: [Int: CGFloat] = [:]
     @State private var viewport: CGFloat = 0
     /// One click map per paragraph, kept here so timeline ticks allocate nothing.
@@ -82,7 +83,7 @@ struct EnrichedTextView: View {
                     .onChange(of: cursor.map(TextFollow.Key.init)) { old, new in
                         guard let new, let cursor, text.segments.indices.contains(new.segment) else { return }
                         TextFollow.scroll(to: cursor, in: text.segments[new.segment], height: heights[new.segment] ?? 0,
-                                          viewport: viewport, newParagraph: new.segment != old?.segment, proxy: proxy)
+                                          viewport: viewport, newParagraph: new.segment != old?.segment, animated: !reduceMotion, proxy: proxy)
                     }
                 }
             }
@@ -222,7 +223,7 @@ struct TimedParagraph: View, Equatable {
                         hovered = nil
                     }
                 }
-                .pointing(pointer, at: $hovered, playing: playing, find: target(at:))
+                .pointing(pointer, at: $hovered, playing: playing, isKept: isOnMarker, find: target(at:))
                 .help(help)
                 .accessibilityAction { tap(nil) }
                 .accessibilityHint(click == .select ? "Selects this sentence" : style.accessibilityHint)
@@ -241,6 +242,12 @@ struct TimedParagraph: View, Equatable {
             return map.target(at: CGPoint(x: 0, y: p.y), lineGap: style.lineSpacing, granularity: style.granularity)
         }
         return map.target(at: p, lineGap: style.lineSpacing, granularity: style.granularity)
+    }
+
+    /// Whether a point is on the ▶ of the sentence pointed at.
+    private func isOnMarker(_ point: CGPoint, of target: TextTarget) -> Bool {
+        guard click == .play, point.x < style.gutter, case .sentence(let s) = target, let first = recorder.map.firstBox(ofSentence: s) else { return false }
+        return abs(point.y - first.rect.midY) <= 14
     }
 
     /// The ▶ in the margin beside the hovered sentence's first line (where its click map puts it).

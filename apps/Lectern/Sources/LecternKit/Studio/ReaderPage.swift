@@ -172,7 +172,8 @@ enum ReaderPageStyle {
             \(refont)
             .lectern-hover { background-color: \(hover) !important; border-radius: 3px;
                            -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-            \(highlight(look))
+            lectern-frame { position: absolute; pointer-events: none; }
+            \(highlight(look, hover: hover))
             .lectern-playable .lectern-s, .lectern-playable .lectern-p { cursor: pointer; }
             #lectern-play { position: absolute; display: none; width: 20px; height: 20px; border-radius: 10px;
                             background: \(marker) !important; cursor: pointer; z-index: 2147483647; }
@@ -182,7 +183,7 @@ enum ReaderPageStyle {
     }
 
     /// The sentence being read, in the look's style. A line isn't a border, and the frames lie over the page: neither moves a word.
-    private static func highlight(_ look: ReaderLook) -> String {
+    private static func highlight(_ look: ReaderLook, hover: String) -> String {
         let read = look.highlight.look(word: nil, sentence: 0, inPlayingParagraph: true, highlight: .sentence(0), playing: false)
         let line = String(format: "#%06x", look.tint.line(on: look.theme))
         let wash = read.wash ? "background-color: \(look.tint.shades(on: look.theme).original.css) !important;" : ""
@@ -192,7 +193,7 @@ enum ReaderPageStyle {
             .lectern-now { \(wash) \(shape) border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
             """
         if read.shape == .outline {   // the script puts one around each line
-            css += "\nlectern-frame { position: absolute; pointer-events: none; z-index: 2147483646; border-radius: 4px; box-shadow: inset 0 0 0 1.5px \(line); }"
+            css += "\nlectern-frame { z-index: 2147483646; border-radius: 4px; box-shadow: inset 0 0 0 1.5px \(line); }"
         }
         if read.ink == .tint { css += "\n.lectern-now, .lectern-now * { color: \(line) !important; }" }
         let ink = String(format: "#%06x", look.colors.ink)
@@ -203,14 +204,15 @@ enum ReaderPageStyle {
         }
         guard look.highlight == .spotlight else { return css }
         // While it plays: the rest dimmed, the sentence (and the one you point at) in full ink. The ink is made for the
-        // page, so White's boxes, which are the book's, have the page's colour meanwhile, as on the other themes.
+        // page, so White's boxes, which are the book's, have the page's colour meanwhile, as on the other themes: also those
+        // drawn as a picture, or whose colour the book insists on (an id in `:not` counts for more than its classes).
         let dimmed = Shade(hex: look.colors.ink, opacity: look.colors.dimmed).css
         return css + """
 
-            :where(body.lectern-spotlight) * { background-color: transparent !important; }
+            body.lectern-spotlight *:not(.lectern-hover, #lectern-play) { background-color: transparent !important; background-image: none !important; }
+            body.lectern-spotlight .lectern-hover { background-color: \(hover) !important; }
             body.lectern-spotlight, body.lectern-spotlight *:not(.lectern-now, .lectern-now *, .lectern-hover, .lectern-hover *) { color: \(dimmed) !important; }
             body.lectern-spotlight .lectern-now, body.lectern-spotlight .lectern-hover { color: \(ink) !important; }
-            body.lectern-spotlight .lectern-now:not(.lectern-hover) { background-color: transparent !important; }
             """
     }
 

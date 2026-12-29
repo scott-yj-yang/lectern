@@ -31,7 +31,8 @@ struct ReaderToolbar: View {
 
     var body: some View {
         let playable = PlaybackBarModel.offersPage(document, nowPlaying: state.nowPlaying, isOffline: state.isOffline) ? document : nil
-        let selected = showsOriginal ? nil : document.flatMap { state.readerSelectedSentences(in: $0) }
+        // Only where the selection shows.
+        let selected = showsOriginal || place.layout == .pages ? nil : document.flatMap { state.readerSelectedSentences(in: $0) }
         let shows = ReaderChrome.showsToolbar(
             playing: state.player.isPlaying, idle: pointer.isIdle, pointerInside: isPointerInside, popoverOpen: isAppearanceOpen || isMenuOpen,
             drawerOpen: state.readerShowsContents && !state.readerKeepsContents, focusInside: hasFocus, reduceMotion: reduceMotion,
@@ -73,14 +74,15 @@ struct ReaderToolbar: View {
             .accessibilityValue(state.readerShowsContents ? "Shown" : "Hidden")
     }
 
-    /// The chapter, and what applies to it now. A button keeps its words: the count goes first, then the title. Where even
-    /// that has no room, a click on a sentence and the text's own menu still do both.
+    /// The chapter, and what applies to it now. A button keeps its words: the count goes first, then the title, then *Play this
+    /// chapter*. Where even *Tune this passage* has no room, a click on a sentence and the text's own menu still do both.
     private func middle(playable: ReaderDocument?, selected: Int?) -> some View {
         ViewThatFits(in: .horizontal) {
             if playable != nil || selected != nil {
                 HStack(spacing: 10) { chapter(); actions(playable, selected, counts: true) }
                 HStack(spacing: 10) { chapter(); actions(playable, selected, counts: false) }
                 HStack(spacing: 10) { chapter(showsTitle: false); actions(playable, selected, counts: false) }
+                if playable != nil, selected != nil { HStack(spacing: 10) { chapter(showsTitle: false); actions(nil, selected, counts: false) } }
             }
             chapter(leastTitle: 0)
         }
@@ -88,7 +90,7 @@ struct ReaderToolbar: View {
 
     private func chapter(showsTitle: Bool = true, leastTitle: CGFloat = 110) -> some View {
         HStack(spacing: 0) {
-            arrow("Previous section", "chevron.left", "⌘[", -1)
+            arrow("Previous chapter", "chevron.left", "⌘[", -1)
             if showsTitle {
                 Text(section?.shortTitle ?? "")
                     .font(.system(size: 12.5))
@@ -97,7 +99,7 @@ struct ReaderToolbar: View {
                     .help(section?.displayTitle ?? "")
                     .frame(minWidth: leastTitle, idealWidth: leastTitle, maxWidth: 260)   // › stays where it is, whatever the title
             }
-            arrow("Next section", "chevron.right", "⌘]", 1)
+            arrow("Next chapter", "chevron.right", "⌘]", 1)
         }
     }
 

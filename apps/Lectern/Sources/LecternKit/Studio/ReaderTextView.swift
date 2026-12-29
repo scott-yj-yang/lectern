@@ -77,7 +77,7 @@ struct ReaderTextView: View {
                         }
                     }
                     .onChange(of: state.readerFollow.isFollowing) { _, following in
-                        if following { goToVoice(proxy: proxy) }   // "Back to Playing"
+                        if following { goToVoice(proxy: proxy) }   // "Back to playing"
                     }
                 }
             }
@@ -114,7 +114,7 @@ struct ReaderTextView: View {
         Button("Tune this passage") { Task { await state.tuneReaderSelection(bookID: book.id) } }
             .disabled(selection?.range == nil)
         if selection?.range != nil {
-            Button("Clear Selection") { state.clearReaderSelection() }
+            Button("Clear selection") { state.clearReaderSelection() }
         } else {
             Text("Drag across sentences (or ⇧-click) to select a passage")
         }
@@ -154,7 +154,7 @@ struct ReaderTextView: View {
         }
         let visible = CGRect(x: spoken.minX, y: course.top(from: layout.top) + Self.margin, width: spoken.width, height: viewport)
         guard let offset = ScreenAdvance.offset(spoken: spoken.offsetBy(dx: 0, dy: Self.margin), visible: visible,
-                                                contentHeight: contentHeight) else {
+                                                contentHeight: contentHeight, line: look.lineHeight) else {
             return isDrawn(cursor.segment)
         }
         scroll(toTop: offset - Self.margin, duration: animated ? 0.35 : 0, proxy: proxy)
@@ -196,16 +196,11 @@ struct ReaderTextView: View {
         }
     }
 
-    private var lineHeight: CGFloat {
-        let font = look.nsFont(look.body, bold: false)
-        return font.ascender - font.descender + look.lineSpacing
-    }
-
     /// A key: you scroll yourself, so the page stops following the voice.
     private func scroll(_ step: ScrollStep, held: Bool, proxy: ScrollViewProxy) {
         guard viewport > 0 else { return }
         let now = course.top(from: layout.top)
-        let top = max(-Self.margin, min(now + step.distance(line: lineHeight, viewport: viewport), end))
+        let top = max(-Self.margin, min(now + step.distance(line: look.lineHeight, viewport: viewport), end))
         guard abs(top - now) >= 1 else { return }   // at the text's start or end
         scrolled = true
         state.readerFollow.userScrolled()
@@ -252,6 +247,10 @@ struct ReaderTextView: View {
         layout.settled = look.layoutKey
         layout.rest = scrolled ? nil : layout.top
         layout.findLine(in: look)
+        // At the voice it is a new place: stopped there, Play goes on from here.
+        if !scrolled, state.readerFollow.isFollowing, let cursor = state.readerCursor(for: document), let line = layout.line {
+            layout.moved?(line, cursor.segment)
+        }
     }
 
     /// The voice when this chapter plays and the page follows it, else the line you were reading. Whether the page was there
@@ -278,7 +277,7 @@ struct ReaderTextView: View {
     /// Whether the line being read is in the window; the first one where only its sentence or paragraph is known.
     private func shows(_ cursor: PlaybackCursor) -> Bool {
         guard isDrawn(cursor.segment), let spoken = spoken(cursor) else { return false }
-        return spoken.minY > layout.top - 1 && spoken.minY + min(spoken.height, lineHeight) < layout.top + viewport + 1
+        return spoken.minY > layout.top - 1 && spoken.minY + min(spoken.height, look.lineHeight) < layout.top + viewport + 1
     }
 
     /// Where the page opens when it doesn't follow the voice; nil: at the chapter's start.

@@ -70,6 +70,8 @@ final class ScrollKeysView: NSView {
     private var clicks: Any?
 
     override var acceptsFirstResponder: Bool { true }
+    /// Tab goes past it: it can't show that it has the keys, and the page has them without.
+    override var canBecomeKeyView: Bool { false }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

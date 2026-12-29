@@ -122,7 +122,7 @@ public struct PageTurner: Equatable, Sendable {
 /// Turning the page for the voice.
 public enum PageFollow {
     /// The page to show so what is read is in view (nil: it is, or you turned pages yourself and
-    /// the page stays until *Back to Playing*).
+    /// the page stays until *Back to playing*).
     public static func page(toShow spokenPage: Int?, turner: PageTurner, following: Bool) -> Int? {
         guard following, let spokenPage, !turner.shows(page: spokenPage) else { return nil }
         return spokenPage

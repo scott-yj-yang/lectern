@@ -171,6 +171,9 @@ public enum ReaderSpacing: String, CaseIterable, Identifiable, Codable, Sendable
         case .loose: 0.62
         }
     }
+
+    /// The room between paragraphs, of the text's size: clearly more than between lines.
+    var paragraphFactor: Double { self == .loose ? 1.05 : 0.8 }
 }
 
 /// How wide a column of text gets (in Pages, each page's).

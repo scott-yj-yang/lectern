@@ -292,7 +292,7 @@ struct ReaderChromeTests {
     /// They say what they are, not what their symbols look like, and their whole 28 points react.
     @Test func theToolbarsControlsAreNamedAndLargeEnough() async throws {
         let (_, page) = try await page()
-        for name in ["Contents", "Previous section", "Next section", "Text", "Original", "Appearance", "Reading options"] {
+        for name in ["Contents", "Previous chapter", "Next chapter", "Text", "Original", "Appearance", "Reading options"] {
             let size = AccessibilityTree.frame(try #require(await page.find(name), "\(name)")).size
             #expect(size.width >= 28 && size.height >= 28, "\(name): \(size)")
         }
@@ -365,6 +365,32 @@ struct ReaderChromeTests {
         #expect(page.says("3 sentences"))
         press(button)
         #expect(await eventually { state.tab == .tune })
+    }
+
+    /// In Pages a selection can't be seen or changed, so nothing is offered for it; back in Scroll it is there again.
+    @Test func aSelectionIsOnlyOfferedWhereItShows() async throws {
+        let (state, page) = try await page { state in
+            let document = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05"))
+            state.changeReaderSelection(document) { $0.drag(from: SentenceRef(segment: 3, sentence: 1), to: SentenceRef(segment: 3, sentence: 3)) }
+        }
+        #expect(await page.find("Tune this passage") != nil)
+        state.changeReaderPlace(bookID: Self.bookID) { $0.layout = .pages }
+        #expect(await eventually(within: 5) { page.element("Tune this passage") == nil })
+        state.changeReaderPlace(bookID: Self.bookID) { $0.layout = .scroll }
+        #expect(await page.find("Tune this passage") != nil)
+    }
+
+    /// Both apply, and there is room for one: Tune stays, for a click on a sentence plays as well.
+    @Test func whereOnlyOneButtonFitsItIsTune() async throws {
+        let (_, page) = try await page(width: 700) { state in
+            state.setReaderKeepsContents(true)
+            state.books[try #require(state.books.firstIndex { $0.id == Self.bookID })].source = "pdf"
+            try await play("s03", on: state)
+            let document = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05"))
+            state.changeReaderSelection(document) { $0.drag(from: SentenceRef(segment: 3, sentence: 1), to: SentenceRef(segment: 3, sentence: 3)) }
+        }
+        #expect(await page.find("Tune this passage") != nil)
+        #expect(page.element("Play this chapter") == nil && page.element("Next chapter") != nil)
     }
 
     @Test func theContentsLieOverThePageAndCloseOnAChoice() async throws {
@@ -585,10 +611,15 @@ struct ReaderChromeTests {
         try await chooses("One") { $0.columns = .one }
         try await chooses("Read so far") { $0.highlight = .readSoFar }
         try await chooses("Purple") { $0.tint = .purple }
+        try await chooses("Off") { $0.highlight = .off }
+        #expect(await eventually { menu.element("Green").map(AccessibilityTree.isEnabled) == false })   // there is nothing to colour
         for name in ReaderTheme.allCases.map(\.rawValue) + AdvanceMode.allCases.map(\.title) + HighlightStyle.allCases.map(\.title)
             + HighlightTint.allCases.map(\.title) + ["Font", "Preview"] {
             #expect(menu.element(name) != nil, "\(name)")
         }
+
+        // The theme goes with the Mac's until one is picked, and the menu says so meanwhile.
+        #expect(!menu.says("your Mac's light or dark"))
 
         press(try #require(menu.element("Use for all books")))
         #expect(await menu.find("Used for all books") != nil)
@@ -596,6 +627,7 @@ struct ReaderChromeTests {
         press(try #require(menu.element("Back to the usual look")))
         #expect(state.readerPlace(bookID: Self.bookID).hasUsualLook)
         #expect(await menu.find("Use for all books") != nil)   // another look since
+        #expect(await eventually { menu.says("your Mac's light or dark") })
     }
 
     /// Two pages in a window that is no wider are narrower than any width asks for: the choice says so instead of doing nothing.
@@ -653,6 +685,10 @@ struct ReaderChromeTests {
         #expect(!book.hasChinese(nil))
         book.title = "The Road to 桂林"
         #expect(book.hasChinese(nil))
+        // It has the font to choose, and the English sample.
+        let english = state.readerDocument(bookID: Self.bookID, sectionID: "s05")
+        #expect(!ReaderAppearancePopover.showsChinese(book, english) && !ReaderAppearancePopover.showsChinese(book, nil))
+        #expect(ReaderAppearancePopover.showsChinese(PreviewData.chineseBook, nil))
     }
 
     @Test func theFontsAreListedInTheirOwnFace() {
@@ -662,12 +698,15 @@ struct ReaderChromeTests {
         #expect(ReaderAppearancePopover.chineseFonts.map(\.value) == ChineseFont.installed)
     }
 
-    /// In a short window the menu is as tall as there is room, and scrolls.
+    /// In a short window the menu is as tall as there is room, and scrolls under the preview, which shows what you choose.
     @Test func theMenuScrollsInAShortWindow() async throws {
         let (state, _) = try await page()
         let menu = try menu(state, height: 420)
-        let scroll = try #require(menu.views.lazy.compactMap { $0 as? NSScrollView }.first)
-        #expect(scroll.frame.height <= 420 && scroll.frame.height > 400)
-        #expect((scroll.documentView?.frame.height ?? 0) > 700)
+        let scroll = try #require(menu.views.lazy.compactMap { $0 as? NSScrollView }.first), text = try #require(scroll.documentView)
+        let preview = AccessibilityTree.frame(try #require(menu.element("Preview")))
+        #expect(scroll.frame.height + preview.height < 420 && scroll.frame.height > 240, "\(scroll.frame), \(preview)")
+        #expect(text.frame.height > 600)
+        text.scroll(NSPoint(x: 0, y: text.isFlipped ? text.frame.maxY : 0))
+        #expect(await eventually { menu.count > 0 && AccessibilityTree.frame(menu.element("Preview") ?? NSObject()) == preview })
     }
 }

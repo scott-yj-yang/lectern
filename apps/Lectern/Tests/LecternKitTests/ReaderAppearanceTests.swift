@@ -140,6 +140,11 @@ struct ReaderAppearanceTests {
 
     @Test func spacingAndWidth() {
         #expect(ReaderSpacing.allCases.map { ReaderLook(theme: .white, size: 20, spacing: $0).lineSpacing } == [6, 8, 12])
+        // Between two paragraphs there is clearly more room than between two lines.
+        for spacing in ReaderSpacing.allCases {
+            let look = ReaderLook(theme: .white, spacing: spacing)
+            #expect(look.paragraphSpacing >= look.lineSpacing * 1.6, "\(spacing)")
+        }
         #expect(ReaderWidth.allCases.map { ReaderLook(theme: .white, width: $0).measure } == [560, 680, 840])
         // Pages stop at the column's width too.
         let wide = PageGeometry(viewport: CGSize(width: 2400, height: 900), textSize: 17, measure: ReaderWidth.wide.points)
@@ -168,6 +173,21 @@ struct ReaderAppearanceTests {
     }
 
     // MARK: Pages
+
+    /// A heading isn't the last line of a page: it goes on to the next, where its text is.
+    @Test func aHeadingStaysWithItsText() async throws {
+        for before in 1...12 {
+            let pages = TestPages(paragraphs: before + 4, heading: before)
+            pages.show(ReaderLook(theme: .white, size: 17))
+            for _ in 0..<8 {
+                let lines = pages.text.split(separator: "\n").map(String.init)
+                #expect(lines.last?.hasPrefix("Heading") != true, "after \(before) paragraphs")
+                if lines.contains(where: { $0.hasPrefix("Heading") }) { break }
+                pages.turn()
+            }
+            #expect(pages.text.contains("Heading"), "after \(before) paragraphs")
+        }
+    }
 
     /// Another colour is drawn on the pages as they are; another font, size, spacing or width lays them out again.
     @Test func aThemeRepaintsThePagesWithoutLayingThemOut() async throws {
@@ -209,13 +229,16 @@ private final class TestPages {
     private let canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: 420, height: 400))
     private var count = 0
 
-    init(paragraphs: Int = 3) {
+    /// `heading`: the paragraph that is one.
+    init(paragraphs: Int = 3, heading: Int? = nil) {
         segments = (0..<paragraphs).map { i in
-            let text = "Paragraph \(i) is long enough to take more than one line of a page this narrow."
-            return TakeSegment(paragraphId: "p\(i)", startS: Double(i), endS: Double(i + 1), text: text, cues: [],
+            let text = i == heading ? "Heading" : "Paragraph \(i) is long enough to take more than one line of a page this narrow."
+            return TakeSegment(paragraphId: "p\(i)", startS: Double(i), endS: Double(i + 1), text: text, cues: [], kind: i == heading ? .subheading : .text,
                                sentences: [TextTiming(start: 0, end: text.count, t0: Double(i), t1: Double(i + 1))])
         }
     }
+
+    func turn() { if let next = NSEvent.key(124) { canvas.keyDown(with: next) } }
 
     func show(_ look: ReaderLook, cursor: PlaybackCursor? = nil) {
         canvas.update(PagedTextRepresentable(

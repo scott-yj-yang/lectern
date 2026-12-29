@@ -24,7 +24,7 @@ enum HighlightShape {
         case .fill:
             return rounded(box(fillReach), 4)
         case .outline:
-            return rounded(box(1).insetBy(dx: 0.75, dy: 0.75), 3.25)
+            return rounded(box(2).insetBy(dx: 0.75, dy: 0.75), 3.25)   // over and under the letters, not on them
                 .copy(strokingWithWidth: 1.5, lineCap: .butt, lineJoin: .miter, miterLimit: 10)
         case .underline:
             return CGPath(rect: CGRect(x: type.minX, y: type.maxY + 0.5, width: type.width, height: 2), transform: nil)
@@ -41,10 +41,11 @@ extension Character {
         }
     }
 
-    /// Set with no room around it: a Chinese character, or the kana and punctuation as wide as one.
+    /// Set with no room around it: a Chinese character, or the kana and punctuation as wide as one. A dash, a quotation mark or
+    /// "…" is only ever beside a word in Chinese: in other text it is timed with the word.
     var isSetSolid: Bool {
         switch unicodeScalars.first?.value ?? 0 {
-        case 0x3001...0x30FF, 0xFF01...0xFF60: true
+        case 0x2014, 0x2018...0x201D, 0x2026, 0x3001...0x30FF, 0xFF01...0xFF60: true
         default: isHan
         }
     }

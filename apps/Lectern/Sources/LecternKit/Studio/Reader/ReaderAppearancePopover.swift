@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The Aa menu: how the page looks and goes on, for this book and for new ones, or for all. Everything applies at once; the
-/// two lines on top show it, a word being read in them (in Original, a sentence).
+/// two lines on top show it, a word being read in them (in Original, a sentence), and stay while the rest scrolls.
 package struct ReaderAppearancePopover: View {
     private static let width: CGFloat = 340
     private static let margin: CGFloat = 16
@@ -30,10 +30,21 @@ package struct ReaderAppearancePopover: View {
     package var body: some View {
         let place = state.readerPlace(bookID: book.id), look = ReaderLook(place, appScheme: appScheme)
         let isOriginal = place.view == .original && ReaderLook.hasOriginalPages(book), hasChinese = book.hasChinese(document)
+        VStack(spacing: 0) {
+            preview(look, isChinese: Self.showsChinese(book, document), isOriginal: isOriginal)
+                .padding([.horizontal, .top], Self.margin)
+            choices(place, look, hasChinese: hasChinese, isOriginal: isOriginal)
+        }
+        .foregroundStyle(Color.primary, Color.secondary)   // the app's: a popover takes the ink of the toolbar it hangs from
+        .frame(width: Self.width)
+        .frame(maxHeight: maxHeight)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func choices(_ place: ReaderPlace, _ look: ReaderLook, hasChinese: Bool, isOriginal: Bool) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                preview(look, isChinese: hasChinese, isOriginal: isOriginal)
-                themes(look)
+                themes(place, look)
                 VStack(spacing: 6) {
                     fonts(hasChinese: hasChinese)
                     size(place)
@@ -52,13 +63,15 @@ package struct ReaderAppearancePopover: View {
                 forAll(place)
             }
             .font(.system(size: 13))
-            .foregroundStyle(Color.primary, Color.secondary)   // the app's: a popover takes the ink of the toolbar it hangs from
             .padding(Self.margin)
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(width: Self.width)
-        .frame(maxHeight: maxHeight)
-        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The sample is in the chapter's language: an English book that quotes some Chinese has a Chinese font to choose, and is
+    /// in English all the same.
+    static func showsChinese(_ book: Book, _ document: ReaderDocument?) -> Bool {
+        document?.isChinese ?? book.language.lowercased().hasPrefix("zh")
     }
 
     // MARK: Parts
@@ -80,8 +93,8 @@ package struct ReaderAppearancePopover: View {
             .accessibilityLabel("Preview")
     }
 
-    private func themes(_ look: ReaderLook) -> some View {
-        section("Theme", value: look.theme.rawValue) {
+    private func themes(_ place: ReaderPlace, _ look: ReaderLook) -> some View {
+        section("Theme", value: look.theme.rawValue, detail: place.theme == nil ? "Follows your Mac's light or dark" : nil) {
             HStack(spacing: 6) {
                 ForEach(ReaderTheme.allCases) { theme in
                     let colors = theme.colors
@@ -165,7 +178,8 @@ package struct ReaderAppearancePopover: View {
             }
             row("Columns") { bar("Columns", \.columns, [(.one, "One"), (.two, "Two")]) }
                 .disabled(isOriginal || place.layout != .pages)
-                .help("Pages side by side, where the window is wide enough for two")
+                .help(!isOriginal && place.layout != .pages ? "Choose Pages that slide or Pages that change at once to set the columns"
+                      : "Pages side by side, where the window is wide enough for two")
         }
     }
 
@@ -190,6 +204,8 @@ package struct ReaderAppearancePopover: View {
                     }
                 }
             }
+            .disabled(place.highlight == .off)
+            .help(place.highlight == .spotlight ? "Spotlight has its colour only while paused" : "The highlight's colour")
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Highlight colour")
         }
@@ -213,16 +229,22 @@ package struct ReaderAppearancePopover: View {
             Spacer(minLength: 0)
             Button("Back to the usual look") { state.useUsualReaderLook(bookID: book.id) }
                 .disabled(place.hasUsualLook)
-                .help("Undo everything chosen here for this book")
+                .help("Undo everything chosen here, for this book and for new ones")
         }
         .buttonStyle(SecondaryActionStyle(padding: 9))
     }
 
     // MARK: Pieces
 
-    private func section(_ title: String, value: String = "", @ViewBuilder content: () -> some View) -> some View {
+    /// `detail`: beside the title, so that nothing moves when it goes.
+    private func section(_ title: String, value: String = "", detail: String? = nil, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.system(size: 12, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if let detail { Text(detail).font(.system(size: 11.5)) }
+            }
+            .foregroundStyle(.secondary)
             content()
         }
         .accessibilityElement(children: .contain)

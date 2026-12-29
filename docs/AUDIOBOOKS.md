@@ -159,12 +159,12 @@ on it never fades.
 In a rendered chapter, click a sentence (a ▶ shows beside the one under the pointer) to play the
 chapter's `.m4a` from there. The sentence being read is highlighted — and the word, once the chapter
 is timed (Chinese character by character) — and the page follows the voice; scroll away and it stops
-following until you click *Back to Playing*. It remembers, per book, the chapter and paragraph you
+following until you click *Back to playing*. It remembers, per book, the chapter and paragraph you
 were at, Text or Original, and everything in the Aa menu.
 
 ### Reading your way: the Aa menu
 
-What you choose applies at once; the lines at the top of the menu show it. A book you open for the first
+What you choose applies at once; the lines at the top of the menu show it, also while you scroll the rest. A book you open for the first
 time starts with the look you chose last.
 
 | Choice | What there is |
@@ -189,7 +189,7 @@ Text. Another size or width keeps your place, or the sentence being read, in bot
 
 * *Scroll with the voice* — one long column that moves along sentence by sentence.
 * *Scroll a screen at a time* — the text keeps still until the voice leaves the window, then moves once,
-  so that the line being read is near the top.
+  so that the line being read is near the top, with the line before still in view.
 * *Pages that slide* and *Pages that change at once* — pages the size of the window, like Books.
   With *Columns* on Two they stand two side by side when the window is wide enough (each at least about
   21 characters' width of the text size, so larger text shows one page sooner).
@@ -200,8 +200,8 @@ click in the margin left or right of the pages; past the last page comes the nex
 first the previous chapter's end. The page numbers are under the pages, and on the last spread a *Next*
 link. While the voice reads, the page turns with the word being read, also in the middle of a sentence
 (where words aren't timed, with the sentence); turn pages yourself and it stays where you are until *Back
-to Playing*. Selecting sentences for *Tune this passage* is done while scrolling, not in pages. With
-Reduce Motion on, nothing slides or glides, in Original neither: the page changes at once.
+to playing*. Selecting sentences for *Tune this passage* is done while scrolling, not in pages. With
+Reduce Motion on, nothing slides or glides, in Text or in Original: the page changes at once.
 
 **Highlight.** Yellow, green, blue, pink, orange or purple, in one of these styles. None of them changes
 the text or moves a word.
@@ -224,7 +224,7 @@ in Original, the style marks the whole sentence, or the paragraph when only that
 audio, or read live when it isn't rendered (sections left out of the audiobook, like front matter
 and tables, are passed over). The page goes along: it opens the new chapter and follows the voice,
 even if you had scrolled within the chapter that ended (if you were reading another chapter it stays
-there; *Back to Playing* takes you to the voice). While the next chapter loads, the player shows it
+there; *Back to playing* takes you to the voice). While the next chapter loads, the player shows it
 as loading: **▶** then stops there, and pressed again it plays the chapter that ended from its
 start. Near a chapter's end the player shows *Next: …*; the end of every chapter has a *Next*
 button; **⌘]** / **⌘[** open the next / previous chapter.
@@ -283,7 +283,7 @@ downloaded). While something else plays, the Read page's toolbar has **Play this
 
 A chapter started from a chapter list (Render, Rendering, the menu bar panel) goes on into the next
 one as on the Read page, and leaves the book's reading status as it is. The Read page stays at the
-chapter it showed; *Back to Playing* there takes you to the voice. The panel in the menu bar
+chapter it showed; *Back to playing* there takes you to the voice. The panel in the menu bar
 has a row for what is playing or loading, with play / pause and next chapter; its title opens the
 Studio there.
 
@@ -299,7 +299,7 @@ Studio there.
 | Go to What's Playing | ⌘L |
 | Stop | ⌘. |
 
-(*Go* › Previous / Next Chapter, ⌘[ / ⌘], turn the Read page; they don't play.)
+(*Go* › Previous / Next chapter, ⌘[ / ⌘], turn the Read page; they don't play.)
 
 **Space** plays and pauses in the Studio window. It keeps its own meaning while you type in a text
 field, in the Pages reader (next page), in the Render page's chapter list (ticks a chapter), on a

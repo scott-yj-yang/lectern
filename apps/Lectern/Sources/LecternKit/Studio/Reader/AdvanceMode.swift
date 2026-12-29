@@ -66,16 +66,16 @@ public struct ReaderSpot: Equatable, Sendable {
 
 /// Scroll a screen at a time: when the page moves for the voice, and where to.
 enum ScreenAdvance {
-    /// How far under the window's top the voice goes on.
-    static let margin: CGFloat = 24
+    /// How far under the window's top the voice goes on: the line before stays in view, whole. `line`: from one to the next.
+    static func margin(line: CGFloat) -> CGFloat { max(24, line) }
     /// How far the highlight reaches over and under the text: a wash 3 points, an underline 2.5. It is in view too.
     static let reach: CGFloat = 3
 
     /// The content offset to go to; nil: what is read is in view, or as far up as it gets. `spoken` (the text, without its
     /// highlight) and `visible` are in the content's coordinates.
-    static func offset(spoken: CGRect, visible: CGRect, contentHeight: CGFloat) -> CGFloat? {
+    static func offset(spoken: CGRect, visible: CGRect, contentHeight: CGFloat, line: CGFloat) -> CGFloat? {
         guard spoken.minY - reach < visible.minY || spoken.maxY + reach > visible.maxY else { return nil }
-        let offset = max(0, min(spoken.minY - margin, contentHeight - visible.height))
+        let offset = max(0, min(spoken.minY - margin(line: line), contentHeight - visible.height))
         return abs(offset - visible.minY) < 1 ? nil : offset
     }
 }

@@ -269,10 +269,8 @@ struct ReaderChapterHeader: View {
                 .spacedForHan(section.title)
                 .font(look.titleFont)
                 .foregroundStyle(isDimmed ? dimmed : voice.ink == .tint ? palette.tint : look.ink)
+                .underline(voice.shape == .underline, color: palette.tint)   // each of its lines
                 .multilineTextAlignment(.center)
-                .overlay(alignment: .bottom) {
-                    if voice.shape == .underline { Rectangle().fill(palette.tint).frame(height: 2).offset(y: 2) }
-                }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

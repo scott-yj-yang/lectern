@@ -6,7 +6,7 @@ import SwiftUI
 /// and Space, a sideways swipe, or a click in a margin turn pages; past the last page comes the next
 /// chapter, before the first the previous one's end. A click on a sentence plays from it. While the
 /// voice reads, the sentence is highlighted and the page turns when the voice moves off the spread,
-/// unless you turned pages yourself (*Back to Playing* then brings you back). A turn changes the page
+/// unless you turned pages yourself (*Back to playing* then brings you back). A turn changes the page
 /// at once or pushes it sideways, as the reader chose.
 ///
 /// TextKit lays the pages out (one layout manager, one text container per page), so a page breaks
@@ -339,6 +339,9 @@ final class PagedTextCanvas: NSView {
         inked = []
         if let wash = voice.wash { ink(wash, .normal) }   // a label read as the heading: its own ink is too faint there
         if let part = voice.inked { ink(part.range, part.look) }
+        if voice.ink == .dimmed, isHeadingRead, let label = map.parts.first(where: { $0.part == .label })?.range, label != voice.inked?.range {
+            ink(label, Self.color(content.look.colors.secondary))   // it belongs to the title
+        }
         if voice.ink == .dimmed, let hover { ink(hover, .normal) }   // what you point at is for reading too
         awaitRest()
         needsDisplay = true
@@ -377,9 +380,16 @@ final class PagedTextCanvas: NSView {
 
     private func ink(_ range: NSRange, _ ink: PieceLook.Ink) {
         guard let look = content?.look else { return }
-        layoutManager.addTemporaryAttribute(.foregroundColor, value: Self.color(ink, look), forCharacterRange: range)
+        self.ink(range, Self.color(ink, look))
+    }
+
+    private func ink(_ range: NSRange, _ color: NSColor) {
+        layoutManager.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: range)
         inked.append(range)
     }
+
+    /// The voice reads the heading.
+    private var isHeadingRead: Bool { cursor.map { $0.segment == map?.titleIndex } ?? false }
 
     /// Lays the text out in pages for the current size, with your place still in view.
     private func relayout() {
@@ -394,10 +404,12 @@ final class PagedTextCanvas: NSView {
                 container.lineFragmentPadding = 0
                 layoutManager.addTextContainer(container)
                 containers.append(container)
+                while let height = heightBeforeLastHeading(of: container) { container.size.height = height }
                 let range = layoutManager.glyphRange(for: container)
                 if NSMaxRange(range) >= layoutManager.numberOfGlyphs || range.length == 0 && containers.count > 1 { break }
             }
         }
+        if opened, following, let spoken = spokenCharacter() { place = spoken }
         turner.relayout(pageCount: containers.count, columns: geometry.columns, keeping: place.flatMap(page(ofCharacter:)) ?? turner.first)
         if !opened, !containers.isEmpty {
             opened = true
@@ -405,6 +417,18 @@ final class PagedTextCanvas: NSView {
         }
         needsDisplay = true
         report()
+    }
+
+    /// How tall a page is without the heading it ends with, which goes to the next page, where its text is; nil: it ends with
+    /// text, or is nothing but that heading.
+    private func heightBeforeLastHeading(of container: NSTextContainer) -> CGFloat? {
+        let glyphs = layoutManager.glyphRange(for: container)
+        guard let map, let content, glyphs.length > 0, NSMaxRange(glyphs) < layoutManager.numberOfGlyphs else { return nil }
+        let last = layoutManager.characterIndexForGlyph(at: NSMaxRange(glyphs) - 1)
+        guard case (.paragraph(let i), let line)? = map.parts.last(where: { $0.range.location <= last }), content.segments[i].kind ?? .text != .text else { return nil }
+        let first = layoutManager.glyphIndexForCharacter(at: line.location)
+        guard first > glyphs.location else { return nil }
+        return layoutManager.lineFragmentRect(forGlyphAt: first, effectiveRange: nil).minY + 0.5
     }
 
     /// Where a chapter opens: at the voice while it is followed, else the paragraph you were at
@@ -457,10 +481,11 @@ final class PagedTextCanvas: NSView {
 
     // MARK: Turning
 
-    private func turn(_ step: Int) {
+    /// `held`: a key repeats, and one slide after the other would only begin.
+    private func turn(_ step: Int, held: Bool = false) {
         switch turner.turn(step) {
         case .turned:
-            if slides { slide(forward: step > 0) }
+            if slides, !held { slide(forward: step > 0) }
             events?.turned()
             turned(to: firstShownCharacter())
         case .pastEnd:
@@ -505,9 +530,9 @@ final class PagedTextCanvas: NSView {
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
-        case 123, 126, 116: turn(-1)                              // ←, ↑, Page Up
-        case 124, 125, 121: turn(1)                               // →, ↓, Page Down
-        case 49: turn(event.modifierFlags.contains(.shift) ? -1 : 1)   // Space, ⇧Space
+        case 123, 126, 116: turn(-1, held: event.isARepeat)       // ←, ↑, Page Up
+        case 124, 125, 121: turn(1, held: event.isARepeat)        // →, ↓, Page Down
+        case 49: turn(event.modifierFlags.contains(.shift) ? -1 : 1, held: event.isARepeat)   // Space, ⇧Space
         default: super.keyDown(with: event)
         }
     }
@@ -640,7 +665,7 @@ final class PagedTextCanvas: NSView {
             if let shape = voice.shape {
                 let padding = padding(shape.range)
                 fill(shape.range, as: shape.look, color: shape.look == .fill ? palette.word : palette.tint, in: container, at: rect.origin,
-                     glyphs: glyphs, before: padding.before, after: padding.after)
+                     glyphs: glyphs, before: padding.before, after: padding.after, isOne: isHeadingRead && shape.look == .outline)
             }
             layoutManager.drawGlyphs(forGlyphRange: glyphs, at: rect.origin)
         }
@@ -655,12 +680,12 @@ final class PagedTextCanvas: NSView {
 
     /// A shape behind a character range, line by line, on one page: as tall as the type (not
     /// the line's spacing) and as wide as the words on the line plus `before` and `after`, like the
-    /// Scroll view's.
+    /// Scroll view's. `isOne`: one shape around all the lines, as around a title.
     private func fill(_ range: NSRange, as shape: PieceLook.Shape = .fill, color: Color, in container: NSTextContainer, at origin: CGPoint,
-                      glyphs pageGlyphs: NSRange, before: CGFloat = 3, after: CGFloat = 3) {
+                      glyphs pageGlyphs: NSRange, before: CGFloat = 3, after: CGFloat = 3, isOne: Bool = false) {
         let glyphs = NSIntersectionRange(layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), pageGlyphs)
         guard glyphs.length > 0 else { return }
-        NSColor(color).setFill()
+        var lines: [CGRect] = []
         layoutManager.enumerateLineFragments(forGlyphRange: glyphs) { [self] fragment, _, _, lineGlyphs, _ in
             var line = NSIntersectionRange(lineGlyphs, glyphs)
             // Not the space or line break a line ends with.
@@ -672,8 +697,12 @@ final class PagedTextCanvas: NSView {
             let index = layoutManager.characterIndexForGlyph(at: line.location)
             let font = storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont ?? NSFont.systemFont(ofSize: 17)
             let baseline = fragment.minY + layoutManager.location(forGlyphAt: line.location).y
-            let rect = CGRect(x: box.minX, y: baseline - font.ascender, width: box.width, height: font.ascender - font.descender)
-            NSBezierPath(cgPath: HighlightShape.path(shape, around: rect.offsetBy(dx: origin.x, dy: origin.y), before: before, after: after,
+            lines.append(CGRect(x: box.minX, y: baseline - font.ascender, width: box.width, height: font.ascender - font.descender))
+        }
+        if isOne, let first = lines.first { lines = [lines.dropFirst().reduce(first) { $0.union($1) }] }
+        NSColor(color).setFill()
+        for line in lines {
+            NSBezierPath(cgPath: HighlightShape.path(shape, around: line.offsetBy(dx: origin.x, dy: origin.y), before: before, after: after,
                                                      fillReach: 2.5)).fill()
         }
     }

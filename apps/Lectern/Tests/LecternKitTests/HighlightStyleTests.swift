@@ -134,6 +134,46 @@ struct HighlightStyleTests {
         #expect(Self.contrastOfText(in: label, on: ground) >= 4.5)
     }
 
+    /// The label belongs to the heading: a spotlight on the title doesn't dim it, as in Scroll.
+    @Test func aSpotlightOnTheTitleOfPagesLeavesItsLabel() throws {
+        func label(_ cursor: PlaybackCursor?) throws -> [Float] {
+            let picture = try Self.picture(Self.canvas(ReaderLook(theme: .white, size: 24, highlight: .spotlight), Self.segments, cursor: cursor,
+                                                       titleIndex: 0, title: "Fruit", label: "Chapter 3"))
+            return Array(picture.values.prefix(picture.values.count * 65 / 340))
+        }
+        let quiet = try label(nil), other = PlaybackCursor(segments: Self.segments, time: 9.5)
+        #expect(try label(Self.cursor()) == quiet)
+        #expect(try label(other) != quiet)
+    }
+
+    /// The runs of rows with a long line of the tint in them.
+    private static func lines(_ picture: Picture, of tint: Color, atLeast points: Int) -> Int {
+        let ink = over((1, 1, 1), tint), scale = max(1, picture.width / 400)
+        var count = 0, wasLine = false
+        for row in picture.rows {
+            var longest = 0, run = 0
+            for c in row {
+                run = abs(c.r - ink.r) + abs(c.g - ink.g) + abs(c.b - ink.b) < 0.12 ? run + 1 : 0
+                longest = max(longest, run)
+            }
+            if longest >= points * scale, !wasLine { count += 1 }
+            wasLine = longest >= points * scale
+        }
+        return count
+    }
+
+    /// A title of several lines is underlined line by line in Scroll, and has one frame around all of it in Pages.
+    @Test func aTitleOfSeveralLinesIsMarkedAsOne() throws {
+        let title = "Of all the Snow-Storms that Ever Came over the Valley"
+        let section = BookSection(id: "s", index: 3, label: "", title: title, kind: .chapter, include: true, words: 9, estAudioS: 3)
+        let underline = ReaderLook(theme: .white, highlight: .underline, tint: .blue), box = ReaderLook(theme: .white, highlight: .box, tint: .blue)
+        let header = ReaderChapterHeader(section: section, look: underline, playable: true, playing: true, voice: underline.heading(isRead: true, playing: true)) {}
+        let scroll = try Picture(#require(ImageRenderer(content: header.frame(width: 400).background(underline.background)).cgImage))
+        #expect(Self.lines(scroll, of: underline.palette.tint, atLeast: 60) >= 2)
+        let pages = try Self.picture(Self.canvas(box, Self.segments, cursor: Self.cursor(), titleIndex: 0, title: title))
+        #expect(Self.lines(pages, of: box.palette.tint, atLeast: 100) == 2)
+    }
+
     /// The most contrast a picture has with what is behind its text.
     private static func contrastOfText(in rows: [[RGB]], on ground: RGB) -> Double {
         Set(rows.joined().map(hex)).map { contrast($0, over: hex(ground)) }.max() ?? 0
@@ -478,6 +518,14 @@ struct HighlightStyleTests {
         }
         let rested = await end.value
         #expect(rested.map { end in moves.last { $0 < end }!.duration(to: end) >= .milliseconds(60) } == true)
+        // On the ▶ in the margin, which is there to be clicked, it may rest.
+        rest.isHeld = true
+        var isDone = false
+        let held = Task { defer { isDone = true }; return await rest.rested() }
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(!isDone)
+        rest.isHeld = false
+        #expect(await held.value)
         let cancelled = Task { await PointerRest(limit: .seconds(60)).rested() }
         cancelled.cancel()
         #expect(await !cancelled.value)

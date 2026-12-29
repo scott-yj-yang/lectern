@@ -109,7 +109,12 @@ struct ReaderLook: Equatable {
     /// How wide the text gets (points).
     var measure: CGFloat { width.points }
     var lineSpacing: CGFloat { (body * spacing.factor).rounded() }
-    var paragraphSpacing: CGFloat { (body * 0.8).rounded() }
+    /// From one line to the next.
+    var lineHeight: CGFloat {
+        let font = nsFont(body, bold: false)
+        return font.ascender - font.descender + lineSpacing
+    }
+    var paragraphSpacing: CGFloat { (body * spacing.paragraphFactor).rounded() }
 
     var textStyle: TimedTextStyle {
         TimedTextStyle(fonts: fonts, lineSpacing: lineSpacing, palette: palette, highlight: highlight, granularity: .sentence, gutter: Self.gutter,

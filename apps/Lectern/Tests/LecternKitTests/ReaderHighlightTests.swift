@@ -108,6 +108,8 @@ struct ReaderHighlightTests {
         let word = PlaybackCursor(segment: 0, highlight: .word(2, sentence: 1))
         #expect(document([0, 9], words: [0, 9]).cursor(word, of: read)?.highlight == .word(1, sentence: 1))
         #expect(document([0, 9]).cursor(word, of: read)?.highlight == .sentence(1))
+        // This text has no time for the word: its sentence, not the last timed word before it, which is in another one.
+        #expect(document([0, 9], words: [0, 4]).cursor(word, of: read)?.highlight == .sentence(1))
         #expect(document([]).cursor(word, of: read)?.highlight == .paragraph)
         #expect(document([0, 9], words: [0, 4, 9]).cursor(PlaybackCursor(segment: 0, highlight: .sentence(1)), of: read)?.highlight == .sentence(1))
         #expect(read.cursor(PlaybackCursor(segment: 0, highlight: .paragraph), of: read)?.highlight == .paragraph)

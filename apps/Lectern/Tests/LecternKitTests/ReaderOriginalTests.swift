@@ -170,6 +170,8 @@ struct ReaderOriginalTests {
         #expect(try await frames().count == 1)
         try await page.read("p1", 1, ReaderLook(theme: .white, highlight: .marker))
         #expect(try await frames().isEmpty)
+        // The ones another style doesn't show take no room at the page's end.
+        #expect(try await page.run("return getComputedStyle(document.querySelector('lectern-frame')).position") as? String == "absolute")
         try await page.run("lectern.highlight(null, null, false, false, false)")
         #expect(try await page.number("return document.querySelectorAll('lectern-frame').length") == 0)
     }
@@ -232,7 +234,12 @@ struct ReaderOriginalTests {
             }
             // What you point at still has its band.
             try await page.run("pointer(sentence('p2', 0)[0])")
-            #expect(try await page.run("return getComputedStyle(sentence('p2', 0)[0]).backgroundColor") as? String != "rgba(0, 0, 0, 0)")
+            let band = "return getComputedStyle(sentence('p2', 0)[0]).backgroundColor"
+            #expect(try await page.run(band) as? String != "rgba(0, 0, 0, 0)")
+            // The one that is read has the same, not the tint it has when paused.
+            let other = try await page.run(band) as? String
+            try await page.run("pointer(sentence('\(pid)', \(s))[0])")
+            #expect(try await page.run("return getComputedStyle(sentence('\(pid)', \(s))[0]).backgroundColor") as? String == other)
             try await page.run("pointer(document.body)")
         }
         // Paused, White has the book's box again.
@@ -240,6 +247,17 @@ struct ReaderOriginalTests {
         let ground = try await page.run("return getComputedStyle(document.querySelector('.tip')).backgroundColor") as? String
         #expect(ground == (theme == .white ? "rgb(34, 48, 60)" : "rgba(0, 0, 0, 0)"))
         #expect(try await page.contrast("sentence('p2', 0)[0]", page: theme.colors.page) >= 4.5)
+    }
+
+    /// Also where the book insists on the box's colour, or draws it as a picture.
+    @Test func aSpotlightTakesAnyDarkGroundAway() async throws {
+        let look = ReaderLook(theme: .white, highlight: .spotlight)
+        let page = try await Page(Self.boxed, style: "#tip { background: linear-gradient(#22303c, #22303c); color: #fff; } div.tip p { background: #22303c !important; }",
+                                  paragraphs: ["p1": ["The first one.", "The second one."], "p2": ["A tip in a dark box.", "Read it."]], look)
+        try await page.run("document.querySelector('.tip').id = 'tip'")
+        try await page.read("p1", 0, look, playing: true)
+        #expect(try await page.contrast("sentence('p2', 0)[0]", page: 0xFFFFFF) >= 4.5)
+        #expect(try await page.run("return getComputedStyle(document.querySelector('.tip')).backgroundImage") as? String == "none")
     }
 
     /// The sentence under a pointer that isn't moved doesn't stay lit beside the one that is read.
@@ -274,6 +292,13 @@ struct ReaderOriginalTests {
         #expect(try await page.number("return hovered()") == 0)
         try await page.run("pointer(sentence('p1', 0)[0])")
         #expect(try await page.number("return hovered()") == 1)
+
+        // On the ▶ beside it, which is there to be clicked, the pointer may rest.
+        try await page.run("window.due = null; pointer(document.getElementById('lectern-play'))")
+        #expect(try await page.run("return window.due") is NSNull?)
+        #expect(try await page.number("return hovered()") == 1)
+        try await page.run("pointer(sentence('p1', 0)[0])")
+        #expect(try await page.number("return window.due.ms") == 2000)
 
         // Paused, it stays; and the voice may start with the pointer already there.
         try await page.read("p1", 1, look)

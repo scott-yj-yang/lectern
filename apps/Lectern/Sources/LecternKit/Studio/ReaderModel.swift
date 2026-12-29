@@ -183,8 +183,10 @@ public final class ReaderMemory {
     }
 
     /// Your place to the line, so Scroll and Pages open where the other one was. `reading`: the paragraph you are reading
-    /// there, when that isn't the one the line is in.
+    /// there, when that isn't the one the line is in. Without it, the place you are at already changes nothing: Pages opened
+    /// there, and the paragraph you were reading stays.
     public func saveSpot(_ spot: ReaderSpot, reading paragraphID: String? = nil, bookID: String) {
+        if paragraphID == nil, let now = self.spot, now.bookID == bookID, now.spot == spot { return }
         let paragraphID = paragraphID ?? spot.paragraphID
         self.spot = (bookID, spot, paragraphID)
         saveParagraph(paragraphID, bookID: bookID)
@@ -361,7 +363,9 @@ public struct ReaderDocument: Equatable, Sendable {
         case .word(let w, _): offset = read.words[w].start
         }
         let sentence = TimingLookup.containing(offset: offset, in: segments[i].sentences)
-        if case .word = cursor.highlight, let word = TimingLookup.containing(offset: offset, in: segments[i].words) {
+        // The last word that starts before it needn't be the one there: this text may have no time for that.
+        if case .word = cursor.highlight, let word = TimingLookup.containing(offset: offset, in: segments[i].words),
+           segments[i].words[word].end > offset {
             return PlaybackCursor(segment: i, highlight: .word(word, sentence: sentence))
         }
         return PlaybackCursor(segment: i, highlight: sentence.map { .sentence($0) } ?? .paragraph)
@@ -473,6 +477,8 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
     public var title: String
     /// It has a rendered file to play.
     public var isRendered: Bool
+    /// Offline, and there is nothing of it to play.
+    var isMissing: Bool
     /// "41:15" for a rendered chapter, "Rendering 22%" / "Queued" / "Paused" while one is under way.
     public var detail: String?
     /// Not included in the audiobook (front matter, a table, one you switched off).
@@ -484,15 +490,18 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
     public init(_ section: BookSection, stored: Set<String>? = nil) {
         id = section.id
         title = section.displayTitle
-        isRendered = section.rendered != nil
-        switch ChapterPlayback(section, stored: stored) {
+        let playback = ChapterPlayback(section, stored: stored)
+        (isRendered, isMissing) = (playback == .rendered, playback == .notDownloaded)
+        switch playback {
         case .rendered: help = "\(title) · rendered: click a sentence to listen"
         case .live: help = "\(title) · not rendered: click a sentence to hear it read live"
         case .notDownloaded: help = "\(title) · isn't downloaded"
         }
         isExcluded = !section.include
         let state = ChapterState(section)
-        if let rendered = section.rendered, !state.isInProgress {
+        if isMissing {
+            detail = nil   // its length is no use now
+        } else if let rendered = section.rendered, !state.isInProgress {
             detail = rendered.durationS > 0 ? Format.clock(rendered.durationS) : nil
         } else if case .queued = state {
             detail = "Queued"   // the contents are narrow: no queue position

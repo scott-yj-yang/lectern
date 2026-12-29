@@ -93,6 +93,8 @@ struct ReaderScrollTests {
         memory.saveParagraph("s05.p002", bookID: "a")
         #expect(memory.opening(bookID: "a", sectionID: "s05") == line)
         #expect(memory.opening(bookID: "a", sectionID: "s07") == nil && memory.opening(bookID: "b", sectionID: "s05") == nil)
+        memory.saveSpot(line, bookID: "a")                                      // Pages opened there and turned nothing
+        #expect(memory.paragraph(bookID: "a") == "s05.p002")
         memory.saveParagraph("s05.p004", bookID: "a")                           // say in the Original view
         #expect(memory.opening(bookID: "a", sectionID: "s05") == ReaderSpot(paragraphID: "s05.p004"))
         memory.saveSpot(line, bookID: "a")
