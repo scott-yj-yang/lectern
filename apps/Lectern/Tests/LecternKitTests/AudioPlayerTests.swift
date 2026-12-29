@@ -177,6 +177,7 @@ struct AudioPlayerTests {
 
     /// The app is busy from a jump into the chapter's last moments until its audio has run out: the news that AVPlayer got there
     /// and the news of the end, which comes only once, wait for it together. The book must go on.
+    /// It keeps the main thread for one to two seconds, and every other test that needs it waits as long.
     @Test func anEndThatCameWhileTheAppWasBusyIsTheEnd() async throws {
         let ends = Ends()
         let player = try await playing(ends)

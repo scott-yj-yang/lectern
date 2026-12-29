@@ -939,11 +939,16 @@ struct NowPlayingTests {
     // MARK: Between two chapters
 
     /// A piece read live that sounds for ten minutes (the fixture's can't be played, so it ends as it comes).
-    private static let soundingPiece = #"""
+    private static let soundingPiece = sounding(secondUntil: 6)
+
+    /// Its first and third sentence take three seconds, its second lasts from the third second until `end`.
+    private static func sounding(secondUntil end: Double) -> String {
+        #"""
         {"paragraph_id": "s01.p001", "format": "m4a", "voice": "drama3-narrator", "duration_s": \#(LongSilence.seconds),
-         "sentences": [{"start": 0, "end": 4, "t0": 0, "t1": 3}, {"start": 5, "end": 9, "t0": 3, "t1": 6},
-                       {"start": 10, "end": 16, "t0": 6, "t1": 9}], "audio": "\#(LongSilence.audio.base64EncodedString())"}
+         "sentences": [{"start": 0, "end": 4, "t0": 0, "t1": 3}, {"start": 5, "end": 9, "t0": 3, "t1": \#(end)},
+                       {"start": 10, "end": 16, "t0": \#(end), "t1": \#(end + 3)}], "audio": "\#(LongSilence.audio.base64EncodedString())"}
         """#
+    }
 
     /// Paragraphs of three sentences.
     private static func text(_ sid: String, paragraphs: Int = 3) -> SectionText {
@@ -1224,7 +1229,9 @@ struct NowPlayingTests {
     func anotherVoiceWaitsForPlay(_ stopped: String) async throws {
         let server = StubServer()
         let pieces = "/studio/books/b_off1/sections/s01/live"
-        await server.on("POST " + pieces, json: Self.soundingPiece)
+        // A long second sentence: the voice is still in it when another test has kept the main thread from looking for seconds.
+        let piece = Self.sounding(secondUntil: LongSilence.half)
+        await server.on("POST " + pieces, json: piece)
         if stopped == "a piece refused" { await server.on("POST " + pieces, status: 503, json: #"{"error": {"message": "Server busy."}}"#) }
         let state = Self.state(remoteClient(server))
         defer { state.stopPlayback() }
@@ -1234,7 +1241,7 @@ struct NowPlayingTests {
         await state.playLive(try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01")), from: place)
         if stopped == "a piece refused" {
             try #require(state.live?.failure == "Server busy.")
-            await server.on("POST " + pieces, json: Self.soundingPiece)
+            await server.on("POST " + pieces, json: piece)
         } else {
             try #require(await eventually { state.liveRequests.isEmpty && state.player.isPlaying && Self.sentence(state) == place })
             if stopped == "paused" { await state.playOrPause() } else {   // as when the headphones go
