@@ -16,6 +16,7 @@ from lectern import voicemaking as vm
 from lectern import voices_cli as vc
 from lectern.config import PROJECT_ROOT
 
+pytestmark = pytest.mark.usefixtures("pitch_once")
 PASSAGE = ("In this chapter, we examine how neural circuits transform sensory signals into coordinated movement. "
            "We begin with a simple question: what information does the brain need in order to act?")
 WORDS = len(PASSAGE.split())
