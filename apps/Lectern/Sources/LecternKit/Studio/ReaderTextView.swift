@@ -182,17 +182,19 @@ struct ReaderTextView: View {
         func go() {
             withAnimation(duration > 0 ? .easeInOut(duration: duration) : nil) { proxy.scrollTo(move.segment, anchor: move.anchor) }
         }
-        course.start(to: top, duration: duration)
+        course.start(to: top, from: layout.top, duration: duration)
         go()
         // Now and then SwiftUI drops a scroll, or finishes the one before over it (seen in windows that are laid out rarely):
         // ask again.
         let begun = course
         Task {
-            for _ in 0..<3 {
+            for attempt in 0..<4 {
                 try? await Task.sleep(for: .seconds(duration + 0.15))
-                guard course == begun, !layout.isDone(move, viewport: viewport) else { return }
-                go()
+                guard course == begun else { return }
+                if layout.isDone(move, viewport: viewport) { break }
+                if attempt < 3 { go() }
             }
+            course.stop()
         }
     }
 

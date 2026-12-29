@@ -54,9 +54,10 @@ public struct PageGeometry: Equatable, Sendable {
         }
     }
 
-    /// Whether the reader's choice of a width changes the pages. Not where the window leaves each less than the narrowest.
-    static func widthMatters(in viewport: CGSize, textSize: Double, columns: ReaderColumns) -> Bool {
-        Set(ReaderWidth.allCases.map { PageGeometry(viewport: viewport, textSize: textSize, measure: $0.points, columns: columns).pageSize.width }).count > 1
+    /// How many pages fill the window, each less wide than the narrowest choice, so that no width changes them; nil: it does.
+    static func pagesFilling(_ viewport: CGSize, textSize: Double, columns: ReaderColumns) -> Int? {
+        let pages = ReaderWidth.allCases.map { PageGeometry(viewport: viewport, textSize: textSize, measure: $0.points, columns: columns) }
+        return Set(pages.map(\.pageSize.width)).count > 1 ? nil : pages.first?.columns
     }
 }
 

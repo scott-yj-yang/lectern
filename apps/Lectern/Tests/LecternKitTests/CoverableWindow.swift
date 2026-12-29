@@ -18,6 +18,7 @@ final class CoverableWindow: NSWindow {
         set { below = newValue }
     }
     override var isVisible: Bool { shows }
+    override var occlusionState: NSWindow.OcclusionState { shows ? .visible : super.occlusionState }
 
     private let test = Test.current?.name
     private let mayType = Typing.isMyTurn
@@ -62,6 +63,7 @@ final class CoverableWindow: NSWindow {
 final class PopoverWindow: NSPanel {
     var shows = false
     override var isVisible: Bool { shows }
+    override var occlusionState: NSWindow.OcclusionState { shows ? .visible : super.occlusionState }
     override var canBecomeKey: Bool { true }
 
     convenience init() {

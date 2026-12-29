@@ -274,7 +274,9 @@ struct HighlightStyleTests {
                                                  bytesPerRow: image.width * 4, space: sRGB,
                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
             context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-            values = vDSP.integerToFloatingPoint(bytes, floatingPointType: Float.self)
+            var values = [Float](repeating: 0, count: bytes.count)
+            vDSP_vfltu8(bytes, 1, &values, 1, vDSP_Length(bytes.count))   // `vDSP.integerToFloatingPoint` takes ten times as long
+            self.values = values
         }
 
         var rows: [[RGB]] {

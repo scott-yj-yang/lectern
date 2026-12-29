@@ -152,10 +152,19 @@ package struct ReaderAppearancePopover: View {
     }
 
     private func width(_ place: ReaderPlace, isOriginal: Bool) -> some View {
-        let isFilled = !isOriginal && place.layout == .pages && !PageGeometry.widthMatters(in: pageSize, textSize: place.textSize, columns: place.columns)
+        let filling = isOriginal || place.layout != .pages ? nil : PageGeometry.pagesFilling(pageSize, textSize: place.textSize, columns: place.columns)
         return row("Width") { bar("Width", \.width, ReaderWidth.allCases.map { ($0, $0.title) }) }
-            .disabled(isFilled)
-            .help(isFilled ? "Two pages fill this window. Choose one column to set the width" : "How wide the text gets, where the window has the room")
+            .disabled(filling != nil)
+            .help(Self.widthHelp(filling: filling))
+    }
+
+    /// `filling`: how many pages leave the width nothing to change (`PageGeometry.pagesFilling`).
+    static func widthHelp(filling pages: Int?) -> String {
+        switch pages {
+        case nil: "How wide the text gets, where the window has the room"
+        case 1: "The page fills this window. Make the window wider to set the width"
+        default: "Two pages fill this window. Choose one column to set the width"
+        }
     }
 
     private func advance(_ place: ReaderPlace, isOriginal: Bool) -> some View {

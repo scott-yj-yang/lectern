@@ -85,14 +85,17 @@ enum ScreenAdvance {
 struct ScrollCourse: Equatable {
     private var destination: CGFloat = 0
     private var ends = Date.distantPast
+    /// Where the page was as it began.
+    private var origin: CGFloat?
 
-    /// The page's top knows of a scroll a moment late, so it counts a little longer than it takes.
-    mutating func start(to destination: CGFloat, duration: Double, at now: Date = .now) {
-        (self.destination, ends) = (destination, now + duration + 0.1)
+    /// The page's top knows of a scroll a moment late, in a busy app much later, so it counts a little longer than it takes,
+    /// and for as long as the page says that it is where it was.
+    mutating func start(to destination: CGFloat, from origin: CGFloat, duration: Double, at now: Date = .now) {
+        (self.destination, self.origin, ends) = (destination, origin, now + duration + 0.1)
     }
 
-    /// The reader scrolls: the page goes no further by itself.
-    mutating func stop() { ends = .distantPast }
+    /// The page is there, or goes no further by itself: the reader scrolls.
+    mutating func stop() { (origin, ends) = (nil, .distantPast) }
 
-    func top(from current: CGFloat, at now: Date = .now) -> CGFloat { now < ends ? destination : current }
+    func top(from current: CGFloat, at now: Date = .now) -> CGFloat { now < ends || current == origin ? destination : current }
 }

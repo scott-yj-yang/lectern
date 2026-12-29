@@ -75,11 +75,12 @@ struct AdvanceModeTests {
         var course = ScrollCourse()
         let now = Date(timeIntervalSinceReferenceDate: 0)
         #expect(course.top(from: 40, at: now) == 40)
-        course.start(to: 500, duration: 0.35, at: now)
+        course.start(to: 500, from: 40, duration: 0.35, at: now)
         #expect(course.top(from: 60, at: now + 0.2) == 500)
         #expect(course.top(from: 480, at: now + 1) == 480)   // done: where the page is
+        #expect(course.top(from: 40, at: now + 1) == 500)    // it hasn't heard of it yet
         course.stop()
-        #expect(course.top(from: 60, at: now + 0.2) == 60)
+        #expect(course.top(from: 60, at: now + 0.2) == 60 && course.top(from: 40, at: now + 1) == 40)
     }
 
     // MARK: Scrolling a screen at a time
@@ -289,6 +290,25 @@ struct AdvanceModeTests {
         #expect(try await page.staysPut())
     }
 
+    /// The app is busy between two keys, so the page doesn't know yet where the first one took it: the second goes on from
+    /// there all the same, and the ones back undo them.
+    @Test func aKeyGoesOnFromTheOneBeforeInABusyApp() async throws {
+        let page = try await ScrollPage(still: true)
+        #expect(try await page.opens { try page.window().firstResponder is ScrollKeysView })
+        let window = try page.window(), start = try page.offset(), step = try page.height() - 2 * page.lineHeight
+        func press(_ code: UInt16) throws {
+            for _ in 0..<2 {
+                window.sendEvent(try #require(.key(code, [.function, .numericPad], in: window)))
+                usleep(250_000)
+            }
+        }
+        var by: CGFloat = 0
+        try press(121)
+        #expect(try await page.settles { by = try page.offset() - start; return abs(by - 2 * step) < 2 }, "\(by) points, not \(2 * step)")
+        try press(116)
+        #expect(try await page.settles { by = try page.offset() - start; return abs(by) < 2 }, "\(by) points away")
+    }
+
     /// A key while the page is still going to its place: it stays where the key took it.
     @Test func aKeyIsNotTakenBackByThePageThatOpens() async throws {
         let page = try await ScrollPage(still: true) { start in
@@ -436,6 +456,14 @@ struct AdvanceModeTests {
         #expect(pages.words.contains(last + 1) && pages.push() == nil)
     }
 
+    /// Turned before the page was ever drawn: it slides all the same.
+    @Test func theFirstTurnSlidesToo() async throws {
+        let page = try await ScrollPage { start in start.state.changeReaderPlace(bookID: PreviewData.bookID) { $0.advance = .pagesSlide } }
+        let canvas = try #require(page.canvas), before = page.pages
+        canvas.keyDown(with: try #require(.key(124)))
+        #expect(page.pages != before && canvas.layer?.animation(forKey: kCATransition) != nil)
+    }
+
     /// The pages that slide out don't go over the contents beside them, and Reduce Motion stops them.
     @Test func thePagesSlideInsideTheirFrame() async throws {
         for still in [false, true] {
@@ -531,7 +559,6 @@ private final class TestSpreads {
         segment = TakeSegment(paragraphId: "p", startS: 0, endS: Double(count), text: text, cues: [], words: words,
                               sentences: [TextTiming(start: 0, end: text.count, t0: 0, t1: Double(count))])
         canvas = PagedTextCanvas(frame: NSRect(x: 0, y: 0, width: width, height: 400))
-        canvas.wantsLayer = true
     }
 
     /// The voice at a word (nil: at the sentence, which is all that is timed).

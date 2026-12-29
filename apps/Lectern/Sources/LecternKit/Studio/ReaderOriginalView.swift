@@ -246,14 +246,15 @@ struct BookPageView: NSViewRepresentable {
                 }
             }
             if sent.highlight != view.highlight || sent.following != view.following || sent.spotlight != view.spotlight || sent.playing != view.playing {
-                let jump = sent.following == false && view.following   // "Back to playing"
+                let again = sent.following == false && view.following   // "Back to playing"
                 sent.highlight = view.highlight
                 sent.following = view.following
                 sent.spotlight = view.spotlight
                 sent.playing = view.playing
                 let args: [String: Any] = ["pid": view.highlight?.pid ?? NSNull(), "s": view.highlight?.sentence.map { $0 as Any } ?? NSNull(),
-                                           "follow": view.following || jump, "spotlight": view.spotlight, "playing": view.playing, "still": view.still]
-                calls.append(("lectern.highlight(pid, s, follow, spotlight, playing, still)", args))
+                                           "follow": view.following, "spotlight": view.spotlight, "playing": view.playing, "still": view.still,
+                                           "again": again]
+                calls.append(("lectern.highlight(pid, s, follow, spotlight, playing, still, again)", args))
             }
             for (body, args) in calls { run(body, args) }
         }

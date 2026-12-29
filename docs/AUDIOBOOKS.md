@@ -190,7 +190,7 @@ time starts with the look you chose last.
 | **Chinese font** | in a book with Chinese text: Songti, Kaiti, PingFang, Hiragino Sans, or *Automatic*, the one macOS sets beside the font above |
 | **Size** | 13 to 30 pt, also with ⌘+ and ⌘− |
 | **Line spacing** | Tight, Normal, Loose |
-| **Width** | Narrow, Normal, Wide: how wide the column of text gets, or each page. Greyed out while two pages fill the window and none of them changes anything |
+| **Width** | Narrow, Normal, Wide: how wide the column of text gets, or each page. Greyed out while one or two pages fill the window and none of them changes anything |
 | **Advance** | how the page goes on: four ways, below |
 | **Highlight** | how what is being read is marked: eight styles in six colours, below |
 

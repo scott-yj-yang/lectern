@@ -129,15 +129,14 @@ final class ScrollPage {
     private let bookID = PreviewData.bookID
     private var segments: [TakeSegment] { document.segments }
 
-    /// `still`: with Reduce Motion, as a window nobody sees doesn't animate. `before`: what happens before the page opens.
+    /// `still`: with Reduce Motion, as a window nobody sees doesn't animate; else without, whatever this Mac has. `before`: what happens before the page opens.
     init(still: Bool = false, before: (ScrollPage.Start) async -> Void = { _ in }) async throws {
         state.changeReaderPlace(bookID: bookID) { $0.theme = .white; $0.textSize = 17 }
         await state.loadReader(bookID: bookID, sectionID: "s05")
         document = try #require(state.readerDocument(bookID: bookID, sectionID: "s05"))
         await before(Start(state: state, document: document))
         let page = ReaderView(book: PreviewData.book).environment(state).frame(height: 520)
-        tree = still ? AccessibilityTree(page.environment(\._accessibilityReduceMotion, true), width: 760, height: 520)
-                     : AccessibilityTree(page, width: 760, height: 520)
+        tree = AccessibilityTree(page.environment(\._accessibilityReduceMotion, still), width: 760, height: 520)
     }
 
     @MainActor struct Start {
@@ -179,7 +178,7 @@ final class ScrollPage {
 
     /// Whether this is so once the page had time to lay the text out and go to its place.
     func settles(_ condition: () throws -> Bool) async throws -> Bool {
-        _ = tree.count
+        _ = tree.leaves
         try await Task.sleep(for: .milliseconds(400))
         return try await polls(condition)
     }
@@ -247,11 +246,22 @@ final class ScrollPage {
         return try #require(lines.filter { $0.rect.midY > -frame.minY }.map(\.line).min() ?? lines.map(\.line).max())
     }
 
+    /// What each element on the page says, asked once: for its label SwiftUI lays a paragraph's text out again, which takes
+    /// a long one 50 ms, and many times that on a slow Mac, while every other test waits.
+    private var labels: [NSObject: String] = [:]
+
+    private func label(_ element: NSObject) -> String {
+        if let known = labels[element] { return known }
+        let label = AccessibilityTree.label(element)
+        labels[element] = label
+        return label
+    }
+
     /// Where a paragraph is, from the window's top down; nil: it isn't built.
     private func frame(_ segment: Int) throws -> CGRect? {
-        let text = segments[segment].text.prefix(40)
-        guard let element = tree.element(where: { $0.hasPrefix(text) }) else { return nil }
-        let column = try column(), frame = AccessibilityTree.frame(element)
+        let text = segments[segment].text.prefix(40), column = try column()
+        guard let element = tree.leaves.first(where: { label($0).hasPrefix(text) }) else { return nil }
+        let frame = AccessibilityTree.frame(element)
         let top = try #require(column.window).convertToScreen(column.convert(column.bounds, to: nil)).maxY
         return CGRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
     }

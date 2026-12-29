@@ -42,14 +42,13 @@ final class AccessibilityTree {
 
     /// The first element with one of these labels (a menu's is its title).
     func element(_ labels: String...) -> NSObject? {
-        host.layoutSubtreeIfNeeded()
-        return all(under: host).first { labels.contains(Self.label($0)) }
+        element { labels.contains($0) }
     }
 
     /// The first element whose label is like this.
     func element(where matches: (String) -> Bool) -> NSObject? {
         host.layoutSubtreeIfNeeded()
-        return all(under: host).first { matches(Self.label($0)) }
+        return first(under: host) { matches(Self.label($0)) }
     }
 
     /// Every AppKit view in it.
@@ -63,8 +62,7 @@ final class AccessibilityTree {
     func find(_ labels: String...) async -> NSObject? {
         var found: NSObject?
         _ = await eventually { [self] in
-            host.layoutSubtreeIfNeeded()
-            found = all(under: host).first { labels.contains(Self.label($0)) }
+            found = element { labels.contains($0) }
             return found != nil
         }
         return found
@@ -74,8 +72,7 @@ final class AccessibilityTree {
     func first(where matches: (String) -> Bool) async -> NSObject? {
         var found: NSObject?
         _ = await eventually { [self] in
-            host.layoutSubtreeIfNeeded()
-            found = all(under: host).first { matches(Self.label($0)) }
+            found = element(where: matches)
             return found != nil
         }
         return found
@@ -86,7 +83,7 @@ final class AccessibilityTree {
         var found: NSObject?
         _ = await eventually { [self] in
             host.layoutSubtreeIfNeeded()
-            found = all(under: host).first { Self.value($0) == text }
+            found = first(under: host) { Self.value($0) == text }
             return found != nil
         }
         return found
@@ -163,10 +160,10 @@ final class AccessibilityTree {
         image.size = area.size
         host.cacheDisplay(in: area, to: image)
         var (colors, counts): ([UInt32], [UInt32: Int]) = ([], [:])
-        var pixel = [Int](repeating: 0, count: 4)
+        let bytes = try #require(image.bitmapData)
         for y in 0..<high {
             for x in 0..<wide {
-                image.getPixel(&pixel, atX: x, y: y)
+                let pixel = bytes + y * image.bytesPerRow + x * 4
                 let color = UInt32(pixel[0]) << 16 | UInt32(pixel[1]) << 8 | UInt32(pixel[2])
                 colors.append(color)
                 counts[color, default: 0] += 1
@@ -189,10 +186,32 @@ final class AccessibilityTree {
         return (value as? NSAttributedString)?.string ?? value as? String
     }
 
+    /// The first of `all` that is like this, looking no further than that: a page of text after it would take long.
+    private func first(under element: NSObject, where matches: (NSObject) -> Bool) -> NSObject? {
+        for child in Self.children(of: element) {
+            if matches(child) { return child }
+            if let found = first(under: child, where: matches) { return found }
+        }
+        return nil
+    }
+
     private func all(under element: NSObject) -> [NSObject] {
+        Self.children(of: element).flatMap { [$0] + all(under: $0) }
+    }
+
+    /// The buttons and texts, not asked what is in them: that takes a paragraph as long as its label.
+    var leaves: [NSObject] {
+        let roles = [NSAccessibility.Role.button, .staticText].map(\.rawValue)
+        func leaves(_ element: NSObject) -> [NSObject] {
+            Self.children(of: element).flatMap { roles.contains(Self.text($0, "accessibilityRole") ?? "") ? [$0] : leaves($0) }
+        }
+        host.layoutSubtreeIfNeeded()
+        return leaves(host)
+    }
+
+    private static func children(of element: NSObject) -> [NSObject] {
         let selector = NSSelectorFromString("accessibilityChildren")
-        guard element.responds(to: selector),
-              let children = element.perform(selector)?.takeUnretainedValue() as? [NSObject] else { return [] }
-        return children.flatMap { [$0] + all(under: $0) }
+        guard element.responds(to: selector) else { return [] }
+        return element.perform(selector)?.takeUnretainedValue() as? [NSObject] ?? []
     }
 }

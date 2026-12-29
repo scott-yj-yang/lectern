@@ -225,6 +225,7 @@ final class PagedTextCanvas: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        wantsLayer = true   // what slides: AppKit makes one by itself only when it first draws the page
         storage.addLayoutManager(layoutManager)
         layoutManager.allowsNonContiguousLayout = false
         layoutManager.usesFontLeading = true

@@ -366,6 +366,26 @@ extension OfflineModeTests {
         #expect(s.selectedBookID == "b_2")
     }
 
+    /// The page of the chapter that streams, opened again while the Studio was gone for a moment, showed what is stored: an
+    /// older render, or nothing to play. Back online it shows what plays, and the stream goes on.
+    @Test(arguments: ["s01", "s02"]) func aBriefDropGivesThePageItsReadingBack(_ section: String) async throws {
+        let route = "/studio/books/b_off1/chapters/\(section)/audio", key = "b_off1/\(section)"
+        let server = StubServer()
+        await server.on("GET \(route)", ranged: try m4a(seconds: 2, amplitude: 0), contentType: "audio/mp4")
+        await server.on("GET /studio/books/b_off1/sections/\(section)/reading", json: try readingJSON(section, "j_2"))
+        let (s, _) = try offlineAppState(server)
+        s.connection = .live
+        s.readings[key] = offlineReading(section, jobID: "j_2")
+        await s.playReader(ReaderDocument(bookID: "b_off1", reading: offlineReading(section, jobID: "j_2")), at: 0, autoplay: false)
+        s.handle(.connection(.unreachable("blip")))
+        #expect(s.readings[key]?.audio?.jobId == "j_2")
+        await s.openReaderSection(section, bookID: "b_off1")
+        #expect(s.readings[key]?.audio?.jobId == (section == "s01" ? "j_1" : nil))
+        s.handle(.connection(.polling))
+        #expect(await eventually(within: 20) { s.readings[key]?.audio?.jobId == "j_2" && s.readingProblems[key] == nil })
+        #expect(s.player.source == .stream(path: route) && s.readerRender?.audio.jobId == "j_2" && !s.player.isPlaying)
+    }
+
     /// I2: a stream that did lose the Studio fails; offline its chapter then plays the stored copy.
     @Test func aStreamThatLostTheStudioGivesWayToTheStoredCopy() async throws {
         let route = "/studio/books/b_off1/chapters/s01/audio"

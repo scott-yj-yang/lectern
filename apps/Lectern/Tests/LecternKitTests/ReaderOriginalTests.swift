@@ -16,9 +16,15 @@ struct ReaderOriginalTests {
         let host: NSHostingView<BookPageView>
         let web: BookWebView
         private(set) var played: [String] = []
+        /// How often the page said that you scrolled away from the voice. It stops following then, as the Read page does.
+        private(set) var scrolledAway = 0
 
-        /// `paragraphs`: the sentences Lectern read, by the paragraph's id. `start`: the one it opens at.
-        init(_ body: String, style: String = "", paragraphs: KeyValuePairs<String, [String]>, start: String? = nil, _ look: ReaderLook) async throws {
+        /// `paragraphs`: the sentences Lectern read, by the paragraph's id. `start`: the one it opens at. `onScreen`: in
+        /// a window that says so, for WebKit animates nothing in a hidden one, and with a scroll bar that is always there.
+        init(_ body: String, style: String = "", paragraphs: KeyValuePairs<String, [String]>, start: String? = nil, onScreen: Bool = false,
+             _ look: ReaderLook) async throws {
+            window.shows = onScreen
+            let style = onScreen ? style + "::-webkit-scrollbar { width: 20px; } ::-webkit-scrollbar-thumb { background: grey; }" : style
             var sync = ReaderPageSync(document: nil)
             sync.playable = true
             sync.paragraphs = paragraphs.map { pid, sentences in
@@ -30,16 +36,23 @@ struct ReaderOriginalTests {
                 })
             }
             let html = Data("<html><head><style>\(style)</style></head><body>\(body)</body></html>".utf8)
-            var play: (String) -> Void = { _ in }
+            var play: (String) -> Void = { _ in }, scrolled = {}
             let view = BookPageView(bookID: "b", sectionID: "s", sync: sync, highlight: nil, following: false, css: Self.css(look), zoom: 1,
                                     background: .white, startParagraph: start, fetch: { _ in (html, "text/html") },
-                                    onEvent: { if case .play(let pid, let s) = $0 { play("\(pid) \(s ?? -1)") } })
+                                    onEvent: {
+                                        if case .play(let pid, let s) = $0 { play("\(pid) \(s ?? -1)") }
+                                        if case .scrolled = $0 { scrolled() }
+                                    })
             host = NSHostingView(rootView: view)
             window.contentView = host
             host.layoutSubtreeIfNeeded()
             func find(_ view: NSView) -> BookWebView? { view as? BookWebView ?? view.subviews.lazy.compactMap(find).first }
             web = try #require(find(host))
             play = { [unowned self] in played.append($0) }
+            scrolled = { [unowned self] in
+                scrolledAway += 1
+                host.rootView.following = false
+            }
             #expect(await eventually { !self.web.isLoadingPage })
             try await run("""
                 window.clearTimeout = () => { window.due = null; };
@@ -61,6 +74,18 @@ struct ReaderOriginalTests {
         func change(_ change: (inout BookPageView) -> Void) {
             change(&host.rootView)
             host.layoutSubtreeIfNeeded()
+        }
+
+        /// A click in the scroll bar near its end.
+        func pressScrollBar() async throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let place = web.convert(NSPoint(x: web.bounds.maxX - 6, y: web.isFlipped ? web.bounds.maxY - 30 : 30), to: nil)
+                let event = try #require(NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1,
+                                                            pressure: type == .leftMouseDown ? 1 : 0))
+                if type == .leftMouseDown { web.mouseDown(with: event) } else { web.mouseUp(with: event) }
+                try await Task.sleep(for: .milliseconds(100))
+            }
         }
 
         /// The paragraph on top.
@@ -339,6 +364,129 @@ struct ReaderOriginalTests {
         #expect(abs(after - before) < 0.05, "\(before), then \(after)")
     }
 
+    /// A paragraph can have no height of its own, like one whose text floats: it is a place like the others.
+    @Test func aParagraphWithoutAHeightIsAPlaceToo() async throws {
+        let body = Self.long.replacingOccurrences(of: "<p data-pid=\"p101\">", with: "<div data-pid=\"flat\"></div><p data-pid=\"p101\">")
+        let page = try await Page(body, style: "[data-pid=flat] { height: 0; margin: 60px 0; }", paragraphs: [:], start: "flat", ReaderLook(theme: .white))
+        try await page.run("scrollBy(0, -20)")
+        #expect(try await page.top() == "flat")
+        for size in [24.0, 13, 17] {
+            page.change { $0.zoom = size / 17 }
+            #expect(try await page.top() == "flat", "at \(size) pt")
+        }
+        page.change { $0.css = Page.css(ReaderLook(theme: .white, width: .narrow)) }
+        #expect(try await page.top() == "flat")
+    }
+
+    /// Tables and code listings aren't read, so no paragraph says where you are in them.
+    @Test(arguments: ["tr", "pre"]) func aLongTableOrListingKeepsItsPlace(_ kind: String) async throws {
+        let rows = (1...150).map { "<tr><td>Row \($0)</td><td>\(Self.text($0))</td><td>\($0 % 3 == 0 ? Self.text($0) : "short")</td></tr>" }.joined()
+        let code = (1...600).map { "line \($0)" }.joined(separator: "\n")
+        let paragraphs = (1...40).map { "<p data-pid=\"p\($0)\">\(Self.text($0))</p>" }
+        let page = try await Page((paragraphs[..<20] + ["<div><table>\(rows)</table></div><pre>\(code)</pre>"] + paragraphs[20...]).joined(),
+                                  paragraphs: [:], ReaderLook(theme: .white))
+        /// The row, or the line of code, at the window's top.
+        let onTop = kind == "tr" ? "return [...document.querySelectorAll('tr')].findIndex((e) => e.getBoundingClientRect().bottom > 8);"
+            : "const r = document.querySelector('pre').getBoundingClientRect(); return -r.top / r.height * 600;"
+        try await page.run(kind == "tr" ? "document.querySelectorAll('tr')[100].scrollIntoView(); scrollBy(0, 4);"
+            : "const r = document.querySelector('pre').getBoundingClientRect(); scrollBy(0, r.top + r.height * 0.6);")
+        let start = try await page.number(onTop)
+        #expect(abs(start - (kind == "tr" ? 100 : 360)) <= 1, "\(start)")
+        for size in [18.0, 24, 30, 13, 17] {
+            page.change { $0.zoom = size / 17 }
+            let now = try await page.number(onTop)
+            #expect(abs(now - start) < 1, "at \(size) pt: \(now)")
+        }
+        for width in [ReaderWidth.narrow, .wide, .normal] {
+            page.change { $0.css = Page.css(ReaderLook(theme: .white, width: width)) }
+            let now = try await page.number(onTop)
+            #expect(abs(now - start) < 1, "\(width): \(now)")
+        }
+    }
+
+    /// The scroll bar moves the page without a word to its script. That is scrolling away like any other, and then the page
+    /// stays, whatever you change. What the page does by itself isn't.
+    @Test(arguments: [false, true]) func movedWithTheScrollBarThePageStays(still: Bool) async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)], "p103": [Self.text(103)]], onScreen: true, ReaderLook(theme: .white))
+        let place = "return document.querySelector('.lectern-now').getBoundingClientRect().top / innerHeight"
+        func comes() async throws {
+            var share = 0.0
+            for _ in 0..<200 {
+                share = try await page.number(place)
+                if share > 0, share < 0.8 { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(share > 0 && share < 0.8, "\(share)")
+        }
+        page.change { ($0.highlight, $0.following, $0.still, $0.playing) = (.init(pid: "p100", sentence: 0), true, still, true) }
+        try await comes()
+        page.change { $0.highlight = .init(pid: "p103", sentence: 0) }
+        try await comes()
+        page.change { $0.zoom = 24.0 / 17 }
+        page.change { $0.css = Page.css(ReaderLook(theme: .white, width: .narrow)) }
+        page.window.setContentSize(NSSize(width: 600, height: 420))
+        page.host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(page.scrolledAway == 0)
+
+        page.change { $0.highlight = .init(pid: "p100", sentence: 0) }
+        try await comes()
+        try await Task.sleep(for: .milliseconds(600))
+        try await page.pressScrollBar()
+        #expect(await eventually { page.scrolledAway == 1 })
+        var there = -1.0
+        while true {   // it glides
+            let now = try await page.number("return scrollY")
+            if now == there { break }
+            there = now
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        for look in [ReaderLook(theme: .night), ReaderLook(theme: .night, highlight: .spotlight), ReaderLook(theme: .sepia, tint: .green)] {
+            page.change { ($0.css, $0.spotlight) = (Page.css(ReaderLook(theme: look.theme, width: .narrow, highlight: look.highlight, tint: look.tint)), look.highlight == .spotlight) }
+            #expect(try await page.number("return scrollY") == there, "\(look.theme), \(look.highlight)")
+        }
+        page.change { $0.following = true }   // Back to playing
+        try await comes()
+        #expect(page.scrolledAway == 1)
+    }
+
+    /// However long a slow Mac takes over it, the glide is the page's own, on its way and there. Back again isn't.
+    @Test func aSlowGlideIsNotYourScrolling() async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)]], onScreen: true, ReaderLook(theme: .white))
+        try await page.run("""
+            const scroll = window.scrollTo, now = Date.now;
+            window.scrollTo = (to) => { window.goal = to.top; };
+            window.step = async (share, later) => {   // how far it has come, so many ms after it began
+              Date.now = () => now() + later;
+              scroll.call(window, { top: goal * share, behavior: "instant" });
+              await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            };
+            """)
+        page.change { ($0.highlight, $0.following) = (.init(pid: "p100", sentence: 0), true) }
+        #expect(await eventually { (try? await page.number("return window.goal || 0")) ?? 0 > 2000 })
+        for (share, later) in [(0.2, 5000), (0.7, 60_000), (1, 61_000)] {
+            try await page.run("await step(\(share), \(later))")
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(page.scrolledAway == 0)
+        try await page.run("await step(0.9, 62_000)")
+        #expect(await eventually { page.scrolledAway == 1 })
+    }
+
+    /// Another colour moves nothing, not even before the page has heard that you scrolled. Nor does the voice's next sentence
+    /// before the app has.
+    @Test func anotherColourNeverMovesThePage() async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)], "p103": [Self.text(103)]], ReaderLook(theme: .white))
+        page.change { ($0.highlight, $0.following, $0.still, $0.playing) = (.init(pid: "p100", sentence: 0), true, true, true) }
+        try await page.run("scrollBy(0, 2000)")
+        let there = try await page.number("return scrollY")
+        page.change { ($0.css, $0.spotlight) = (Page.css(ReaderLook(theme: .night, highlight: .spotlight)), true) }
+        #expect(try await page.number("return scrollY") == there)
+        #expect(await eventually { page.scrolledAway == 1 })
+        try await page.run("lectern.highlight('p103', 0, true, true, true, true, false)")
+        #expect(try await page.number("return scrollY") == there)
+    }
+
     /// While the page follows the voice, the sentence read is what stays in the window.
     @Test func anotherSizeKeepsTheVoiceInTheWindow() async throws {
         let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)]],
@@ -351,13 +499,13 @@ struct ReaderOriginalTests {
         }
     }
 
-    /// The page glides after the voice, and goes there at once under Reduce Motion.
-    @Test(arguments: [false, true]) func thePageGlidesOnlyWhereMotionIsWelcome(still: Bool) async throws {
-        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)]],
-                                  ReaderLook(theme: .white))
+    /// The page glides after the voice, and goes there at once under Reduce Motion, or while nobody sees it: a hidden page
+    /// would stop on the way.
+    @Test(arguments: [(false, true), (true, true), (false, false)]) func thePageGlidesOnlyWhereMotionIsWelcome(still: Bool, onScreen: Bool) async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)]], onScreen: onScreen, ReaderLook(theme: .white))
         try await page.run("window.behaviors = []; const scroll = window.scrollTo; window.scrollTo = (to) => { behaviors.push(to.behavior); scroll.call(window, to); };")
         page.change { ($0.highlight, $0.following, $0.still) = (.init(pid: "p100", sentence: 0), true, still) }
-        #expect(try await page.run("return behaviors") as? [String] == [still ? "instant" : "smooth"])
+        #expect(try await page.run("return behaviors") as? [String] == [still || !onScreen ? "instant" : "smooth"])
     }
 
     /// The Read page of the demo's chapter 3 in Original, the chapter loaded in the player and paused.
@@ -407,6 +555,22 @@ struct ReaderOriginalTests {
             dimmed = try await ask(web, "return document.body.classList.contains('lectern-spotlight')") as? Bool
         }
         #expect(dimmed == false)
+    }
+
+    /// The app knows it too: *Back to playing* is offered, and the Aa menu leaves the page where you are.
+    @Test func theScrollBarTakesYouAwayFromTheVoice() async throws {
+        let (state, tree, web) = try await readPage { state, document in
+            await state.playReader(document, at: document.segments[3].startS + 0.1)
+        }
+        #expect(state.readerFollow.isFollowing)
+        _ = try await ask(web, "scrollTo(0, 0)")
+        #expect(await eventually { !state.readerFollow.isFollowing })
+        state.changeReaderPlace(bookID: PreviewData.bookID) { ($0.theme, $0.tint) = (.night, .green) }
+        #expect(await eventually {
+            _ = tree.views
+            return (try? await ask(web, "return document.getElementById('lectern-style').textContent.includes('color-scheme: dark')")) as? Bool == true
+        })
+        #expect(try await ask(web, "return scrollY") as? Double == 0)
     }
 
     /// The demo's page has italics and a link, and its sentences are still found in it.

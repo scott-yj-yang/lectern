@@ -631,13 +631,19 @@ struct ReaderChromeTests {
     }
 
     /// Two pages in a window that is no wider are narrower than any width asks for: the choice says so instead of doing nothing.
-    @Test(arguments: [(1240.0, ReaderColumns.two, AdvanceMode.pagesAtOnce, false), (1240, .one, .pagesAtOnce, true), (1240, .two, .scrollWithVoice, true),
-                      (1330, .two, .pagesAtOnce, true)])
-    func widthIsOfferedWhereItChangesSomething(_ window: CGFloat, _ columns: ReaderColumns, _ advance: AdvanceMode, _ applies: Bool) async throws {
+    /// So is one page in a narrow window, where one column is what there is already.
+    @Test(arguments: [(1240.0, ReaderColumns.two, AdvanceMode.pagesAtOnce, "Choose one column"), (1240, .one, .pagesAtOnce, nil),
+                      (1240, .two, .scrollWithVoice, nil), (1330, .two, .pagesAtOnce, nil),
+                      (640, .two, .pagesAtOnce, "Make the window wider"), (640, .one, .pagesSlide, "Make the window wider")]
+              as [(CGFloat, ReaderColumns, AdvanceMode, String?)])
+    func widthIsOfferedWhereItChangesSomething(_ window: CGFloat, _ columns: ReaderColumns, _ advance: AdvanceMode, _ advice: String?) async throws {
         let (state, _) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { ($0.columns, $0.advance) = (columns, advance) } }
         let menu = try menu(state, pageSize: CGSize(width: window, height: 556))
         let narrow = try #require(await menu.find("Narrow"))
-        #expect(AccessibilityTree.isEnabled(narrow) == applies)
+        #expect(AccessibilityTree.isEnabled(narrow) == (advice == nil))
+        guard advance.layout == .pages else { return }
+        let help = ReaderAppearancePopover.widthHelp(filling: PageGeometry.pagesFilling(CGSize(width: window, height: 556), textSize: 17, columns: columns))
+        #expect(help.contains(advice ?? "How wide the text gets"))
     }
 
     /// The book's own pages only scroll, with the book's own leading.
