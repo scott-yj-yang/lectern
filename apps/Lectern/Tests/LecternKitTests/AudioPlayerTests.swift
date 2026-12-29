@@ -156,6 +156,25 @@ struct AudioPlayerTests {
         #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < LongSilence.half })
     }
 
+    /// The same in its last moment, while AVPlayer's clock may still stand there: it goes to the new place once AVPlayer has got
+    /// there. The next chapter must not start.
+    @Test func movedBackInItsLastMomentTheAudioPlaysOn() async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        let last = player.duration - 0.5
+        for _ in 0..<8 {
+            player.pause()
+            player.seek(to: last)
+            try #require(await eventually { player.player.currentTime().seconds == last })
+            player.play()
+            player.seek(to: 1)
+            player.didEnd()
+            #expect(ends.count == 0 && player.isPlaying)
+        }
+        #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < LongSilence.half })
+    }
+
     /// A file cut short ends before its length says: the first such end may be an old one, the next at that place is the end.
     @Test func anEndThatComesAgainIsTheEnd() async throws {
         let ends = Ends()

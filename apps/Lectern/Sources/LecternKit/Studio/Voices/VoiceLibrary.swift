@@ -252,6 +252,21 @@ public struct VoiceLibrary: Decodable, Sendable, Equatable {
         canDesign = c.readable(Methods.self, forKey: .canDesign) ?? Methods()
     }
 
+    /// Says whose default each voice is by these settings, until the list is read again. As the Studio does (`default_voice_for`),
+    /// it has the default voice in place of a Mandarin one that is gone; when that is gone too, what the Studio said stays.
+    mutating func follow(_ prefs: StudioPrefs) {
+        let ids = voices.map(\.id), english = prefs.defaultVoice(for: .english), chinese = prefs.defaultVoice(for: .chinese)
+        if ids.contains(english) { defaults.english = english }
+        defaults.chinese = ids.contains(chinese) ? chinese : defaults.english
+        for i in voices.indices {
+            let id = voices[i].id, was = voices[i].defaultFor
+            voices[i].defaultFor = [(VoiceLanguage.english, defaults.english), (.chinese, defaults.chinese)].filter { $0.1 == id }.map(\.0)
+            guard voices[i].defaultFor.isEmpty != was.isEmpty else { continue }
+            voices[i].usedBy.removeAll { $0 == .default }
+            if was.isEmpty { voices[i].usedBy.append(.default) }
+        }
+    }
+
     /// A voice's name as the voice menus show it, or what a candidate is called; nil when neither is listed.
     public func name(of id: String) -> String? {
         guard voices.contains(where: { $0.id == id }) else { return candidates.first { $0.id == id }?.title }
@@ -337,14 +352,16 @@ extension AppState {
     public func loadVoiceLibrary() async {
         guard !isPreview, !isOffline else { return }
         voiceReads.asked += 1
-        let read = voiceReads.asked
+        let read = voiceReads.asked, known = savedChanges.count
         let answer: Result<VoiceLibrary, any Error>
         do { answer = .success(try await fromService { try await $0.voiceLibrary() }) } catch { answer = .failure(error) }
         if case .failure(is CancellationError) = answer { return }
         guard read > voiceReads.shown else { return }   // a later one has answered already
         voiceReads.shown = read
         switch answer {
-        case .success(let fresh):
+        case .success(var fresh):
+            // A default saved since it was asked for may be missing from it.
+            if savedChanges.dropFirst(known).contains(where: \.isDefaultVoice), let prefs { fresh.follow(prefs) }
             if fresh != voiceLibrary { voiceLibrary = fresh }
             voiceLibraryProblem = nil
             await followLibrary(fresh)
@@ -574,12 +591,10 @@ extension AppState {
     }
 
     /// The voice of books in this language that have none of their own: the same setting as in Settings › Voice and quality.
+    /// The answer to the save says so at once, there and in the list, which is read again after it.
     public func setDefaultVoice(_ voice: StudioVoice, language: VoiceLanguage) async {
         let change = language == .chinese ? PrefChange.defaultVoiceChinese(voice.id) : .defaultVoice(voice.id), known = savedChanges.count
-        await changeVoices(apply: {
-            takePrefs($0, knowing: known)
-            savedChanges.append(change)
-        }) { try await $0.patchPrefs(change) }
+        await changeVoices(apply: { takeSaved(change, $0, knowing: known) }) { try await $0.patchPrefs(change) }
     }
 
     /// Starts making new voices; they come in as candidates. False when the Studio refused (an alert says why).

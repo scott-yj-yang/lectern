@@ -198,6 +198,7 @@ class JobManager:
             if job.status in ("running", "waiting"):
                 if job.kind in RESUMABLE_KINDS:
                     job.status, job.pause_reason, job.message = "queued", None, None   # `message`: what it waited for
+                    self._settle(job)   # the queue may be paused
                     job.events.append({"at": time.time(), "text": "Resumed after a restart"})
                 else:
                     job.status, job.pause_reason, job.message = "paused", "user", "Interrupted by a restart"
@@ -301,13 +302,13 @@ class JobManager:
 
     def hold(self) -> None:
         """Pause the queue: the running render stops after its current paragraph; takes and new voices are still made. One
-        that stepped aside for another job is stopped already, and no longer waits for that."""
+        midway that waits for another job is stopped already, and no longer waits for that."""
         with self._cv:
             self._held = True
             self.store.write_json("queue.json", {"held": True})
-            stopped = [j for j in self._stepped_aside() if j.kind in QUEUE_KINDS]
+            waiting = [j for j in self._jobs.values() if j.kind in QUEUE_KINDS and j.id != self._active]
+            stopped = [j for j in waiting if self._settle(j)]
             for job in stopped:
-                self._settle(job)
                 self._write(job)
             self._cv.notify_all()
         self._publish(*stopped)
@@ -341,6 +342,8 @@ class JobManager:
             job.user_paused = False
             if job.status in ("paused", "failed"):   # a failed job resumes from its next undone step
                 job.status, job.pause_reason, job.message, job.finished_at = "queued", None, None, None
+                if job.id != self._active:
+                    self._settle(job)   # the queue may be paused
             self._write(job)
             self._cv.notify_all()
         self._publish(job)
@@ -422,16 +425,17 @@ class JobManager:
                 and not j.user_paused and not j.cancel_requested]
 
     def _settle(self, job: JobRecord) -> bool:
-        """A job the worker is not on stands as it was asked to: cancelled, paused by you, or stopped with the queue, with
-        no word of what it waited for. Whether that changed it. Under `_cv`; the caller writes and publishes."""
+        """A job the worker is not on stands as it was asked to: cancelled, paused by you, or, once it has begun, stopped with
+        the queue, with no word of what it waited for. Whether that changed it. Under `_cv`; the caller writes and publishes."""
         if job.status in TERMINAL:
             return False
+        waits = job.pause_reason == "take" or (job.status == "queued" and job.started_at)
         if job.cancel_requested:
             now = ("cancelled", None)
             job.finished_at = time.time()
         elif job.user_paused:
             now = ("paused", "user")
-        elif self._held and job.kind in QUEUE_KINDS and job.pause_reason == "take":
+        elif self._held and job.kind in QUEUE_KINDS and waits:
             now = ("queued", "held")
         else:
             return False

@@ -619,6 +619,9 @@ struct VoicesPageTests {
         // Stopped by Pause Queue it says where, as one you paused does.
         state.queue?.held = true
         #expect(await eventually { tree.says("Narrating \(place)") && tree.says("this render goes on when you resume the queue") })
+        render.pauseReason = .held   // as the service says it of one that had begun
+        state.jobs[render.id] = render
+        #expect(await eventually { tree.says("STOPPED") && !tree.says("NEXT UP") })
     }
 
     /// As the service tells of a render that hasn't begun: at its first phase from the start.

@@ -669,6 +669,51 @@ def test_pausing_the_queue_while_voices_are_made_stops_the_render_that_waits_for
         m.stop()
 
 
+def test_a_render_midway_is_stopped_each_time_the_queue_is_paused(tmp_path):
+    """Pause Queue, Resume Queue and Pause Queue again while voices are made. Without the reason the app takes it for one
+    that hasn't begun: "Next up", and others can be moved before it."""
+    gate = threading.Event()
+    m = manager(tmp_path, {"render": FakePipeline(n=20, delay=0.01), "voices": FakePipeline(n=1, block=gate, name="v")})
+
+    def says(job):
+        return job.status, job.pause_reason, job.message
+    try:
+        render, waiting = (m.submit("render", b, {"settings": {}}) for b in ("b_1", "b_2"))
+        assert wait_for(lambda: m.job(render.id).status == "running")
+        voices = m.submit("voices", None, {})
+        assert wait_for(lambda: m.job(voices.id).status == "running")
+        for _ in range(2):
+            live = m.subscribe()
+            m.hold()
+            assert says(m.job(render.id)) == ("queued", "held", None)
+            assert [e["pause_reason"] for e in list(live.queue) if e["id"] == render.id] == ["held"]
+            assert says(m.job(waiting.id)) == ("queued", None, None)            # it hasn't begun: nothing was stopped
+            m.release()
+            assert says(m.job(render.id)) == ("queued", None, None)
+        m.hold()
+        m.pause(render.id)
+        assert says(m.resume(render.id)) == ("queued", "held", None)            # yours to go on, the queue still paused
+        gate.set()
+        assert wait_for(lambda: m.job(voices.id).status == "done")
+        assert m.store.read_json(f"jobs/{render.id}/state.json")["pause_reason"] == "held"
+        m.release()
+        assert wait_for(lambda: all(m.job(j.id).status == "done" for j in (render, waiting)))
+    finally:
+        gate.set()
+        m.stop()
+
+
+@pytest.mark.parametrize("status, started, reason", [("running", 1.0, "held"), ("queued", 1.0, "held"), ("queued", None, None)])
+def test_a_paused_queue_still_says_so_after_a_restart(tmp_path, status, started, reason):
+    store = Store(tmp_path / "studio")
+    job = JobRecord(id="j_1", kind="render", book_id="b_1", payload={}, status=status, started_at=started)
+    store.write_json("jobs/j_1/state.json", job.to_state())
+    store.write_json("queue.json", {"held": True})
+    settings = type("S", (), {"studio": {}})()
+    job = JobManager(store, FakeRuntime(), settings, FakeLLM(), {}, keep_awake=False).job("j_1")
+    assert (job.status, job.pause_reason) == ("queued", reason)
+
+
 @pytest.mark.parametrize("moment", ["before", "after"])
 @pytest.mark.parametrize("action, state", [("pause", ("paused", "user", None)), ("cancel", ("cancelled", None, None)),
                                            ("hold", ("queued", "held", None))])

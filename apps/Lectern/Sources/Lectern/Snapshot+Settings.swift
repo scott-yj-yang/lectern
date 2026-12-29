@@ -36,6 +36,13 @@ extension Snapshot {
         host(PanelView().environment(without), to: dir.appendingPathComponent("panel-not-installed-\(suffix).png"))
         serviceDownShots("stopped", installed: true, suffix: suffix, to: dir)
         serviceDownShots("not-installed", installed: false, suffix: suffix, to: dir)
+        let didNotStart = serviceDownShots("start-failed", installed: true, failure: "The service still isn't answering. Its log may say why.",
+                                           suffix: suffix, to: dir)
+        shot("start-failed", didNotStart, .connection, focused: false)
+        host(PanelView().environment(didNotStart), to: dir.appendingPathComponent("panel-start-failed-\(suffix).png"))
+        didNotStart.books = PreviewData.books
+        host(HomeView(importAction: {}).environment(didNotStart), size: CGSize(width: 700, height: 548),
+             to: dir.appendingPathComponent("studio-home-books-start-failed-\(suffix).png"))
         let failing = PreviewData.appState()
         failing.handle(.problem("Internal server error"))
         shot("failing", failing, .connection, focused: false)
@@ -44,16 +51,19 @@ extension Snapshot {
         shot("key-refused", keyRefused, .connection, focused: false)
     }
 
-    /// Home, and the page where a book would be, while this Mac's service doesn't answer: before any book was read, and as
-    /// narrow as the smallest window has them.
-    private static func serviceDownShots(_ name: String, installed: Bool, suffix: String, to dir: URL) {
+    /// Home, the page where a book would be, and Voices, while this Mac's service doesn't answer: before any book was read, and
+    /// as narrow as the smallest window has them. `failure`: why Start Service didn't bring it up. Returns the app they show.
+    @discardableResult
+    private static func serviceDownShots(_ name: String, installed: Bool, failure: String? = nil, suffix: String, to dir: URL) -> AppState {
         let state = PreviewData.appState(status: nil, connection: .unreachable("down"))
-        state.serviceInstalled = installed
-        state.books = []
+        (state.serviceInstalled, state.serviceFailure) = (installed, failure)
+        (state.books, state.voiceLibrary) = ([], nil)
         let size = CGSize(width: 700, height: 548)
         host(HomeView(importAction: {}).environment(state), size: size, to: dir.appendingPathComponent("studio-home-\(name)-\(suffix).png"))
         host(ServiceDownPage().frame(maxWidth: .infinity, maxHeight: .infinity).environment(state), size: size,
              to: dir.appendingPathComponent("studio-no-book-\(name)-\(suffix).png"))
+        host(VoicesPage().environment(state), size: size, to: dir.appendingPathComponent("studio-voices-\(name)-\(suffix).png"))
+        return state
     }
 }
 

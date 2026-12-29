@@ -63,5 +63,6 @@ render started from a take (`name` null when the take is gone), else `null`.
   (others keep their relative order after them); returns the queue.
 * `POST /studio/queue/hold` / `POST /studio/queue/release` → pause / resume the whole queue: the
   running render stops after its current paragraph and waits (`status: "queued"`,
-  `pause_reason: "held"`); takes still run. Persists across restarts. Returns the queue.
+  `pause_reason: "held"`), as does one midway that waited for another job; takes still run.
+  Persists across restarts. Returns the queue.
 * Removing a job from the queue = `POST /studio/jobs/{id}/cancel` (exists).

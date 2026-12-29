@@ -840,8 +840,9 @@ row goes back to its old value and says why.
 
 When the service can't be reached or refuses requests, the first three show only why, and a button that helps (on this
 Mac *Start Service* or *Restart Service*, which wait until it answers); Connection and Downloads still work. The menu bar
-panel, Home and the Studio window have the same *Start Service*. On a Mac where the service was never installed none of
-them offers it: they lead to *Connection settings…*, to use another Mac's.
+panel, Home and the Studio window have the same *Start Service*. When the service doesn't come up, each of them says why
+beside that button, with *Open Log*, until it answers or you press the button again. On a Mac where the service was never
+installed none of them offers it: they lead to *Connection settings…*, to use another Mac's.
 
 ## Where things live
 

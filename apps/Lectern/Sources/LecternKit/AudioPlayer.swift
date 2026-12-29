@@ -486,9 +486,9 @@ public final class AudioPlayer {
 
     func didEnd() {
         guard isMeantToPlay else { return }   // paused in its last moment: the news comes after
-        let clock = player.currentTime().seconds
-        if clock < duration - 1, earlyEnd.map({ abs(clock - $0) < 0.1 }) != true {   // and when it was played again
-            earlyEnd = clock
+        let place = playbackTime()            // moved back in that moment: where to, AVPlayer's clock may not be there yet
+        if place < duration - 1, earlyEnd.map({ abs(place - $0) < 0.1 }) != true {   // and when it was played again
+            earlyEnd = place
             return playOn()
         }
         currentTime = duration

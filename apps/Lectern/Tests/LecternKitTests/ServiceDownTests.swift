@@ -9,15 +9,19 @@ import Testing
         let state = PreviewData.appState(status: nil, connection: .unreachable("down"), remote: remote)
         state.serviceInstalled = installed
         state.books = []
+        (state.voiceLibrary, state.voiceLibraryProblem) = (nil, ConnectionCopy.unreachable(remote: remote))
         return state
     }
 
-    /// The panel's card, Home, and a book's page without a book. Settings: `SettingsWindowTests`.
+    /// The panel's card, Home, a book's page without a book, and Voices without the voices. Settings: `SettingsWindowTests`.
     private func places(_ state: AppState) -> [(name: String, tree: AccessibilityTree)] {
         [("panel", AccessibilityTree(ServiceDownCard {}.environment(state), width: 348)),
          ("Home", AccessibilityTree(HomeView(importAction: {}).environment(state), height: 700)),
-         ("book", AccessibilityTree(ServiceDownPage().environment(state), height: 700))]
+         ("book", AccessibilityTree(ServiceDownPage().environment(state), height: 700)),
+         ("Voices", AccessibilityTree(VoicesPage().environment(state), height: 700))]
     }
+
+    private func press(_ element: NSObject?) { _ = element?.perform(NSSelectorFromString("accessibilityPerformPress")) }
 
     private func offersStart(_ tree: AccessibilityTree) -> Bool {
         tree.controls.contains { $0.label.localizedCaseInsensitiveContains("start") }   // Restart too
@@ -31,6 +35,39 @@ import Testing
         }
     }
 
+    /// It didn't come up: every place with the button says so, with the log once beside it, until the service answers or the
+    /// button is pressed again. Home has the button in two places before any book was read, and says it once.
+    @Test(arguments: [nil, "Bootstrap failed: 5"], [true, false])
+    func whyItDidNotStartIsSaidInEveryPlace(_ refusal: String?, noBooks: Bool) async {
+        let state = down(), why = refusal ?? "The service still isn't answering. Its log may say why."
+        if !noBooks { state.books = PreviewData.books }
+        state.serviceStartTime = 0.001
+        let isSlow = Locked(false)
+        state.serviceCommand = { _ in
+            while isSlow.value { try await Task.sleep(for: .milliseconds(5)) }
+            if let refusal { throw ServiceControlError(message: refusal) }
+            return "started"
+        }
+        state.settingsCategory = .voice
+        let settings = AccessibilityTree(SettingsWindow(previewing: state), width: 720, height: 700)
+        let places = places(state) + [("Settings", settings)]
+        for (name, tree) in places { #expect(!tree.says(why), "\(name)") }
+        press(await places[1].tree.find("Start Service"))
+        for (name, tree) in places {
+            #expect(await eventually { tree.says(why) && tree.element("Start Service") != nil }, "\(name)")
+            #expect(tree.controls.filter { $0.label == "Open Log" }.count == 1, "\(name)")
+        }
+        isSlow.withLock { $0 = true }
+        press(places[2].tree.element("Start Service"))
+        for (name, tree) in places {
+            #expect(await eventually { !tree.says(why) && tree.element("Starting service…") != nil }, "\(name)")
+        }
+        isSlow.withLock { $0 = false }
+        #expect(await eventually { places.allSatisfy { $0.tree.says(why) } })
+        state.handle(.event(.status(PreviewData.status)))
+        for (name, tree) in places { #expect(await eventually { !tree.says(why) }, "\(name)") }
+    }
+
     /// A MacBook that is to use the Studio's.
     @Test func whereItIsNotInstalledEveryPlaceLeadsToTheConnection() async {
         let state = down(installed: false)
@@ -41,7 +78,7 @@ import Testing
             #expect(tree.says("Lectern's service isn't installed on this Mac"), "\(name)")
             #expect(tree.says("Connect to the Mac that runs it"), "\(name)")
             AppActivation.staysBehind = true   // the tests don't take the screen
-            _ = button?.perform(NSSelectorFromString("accessibilityPerformPress"))
+            press(button)
             AppActivation.staysBehind = false
             #expect(state.settingsCategory == .connection, "\(name)")
         }
@@ -52,7 +89,7 @@ import Testing
         for (name, tree) in places(state) {
             #expect(await tree.find("Retry") != nil, "\(name)")
             #expect(tree.says("Can't reach the Studio") && !offersStart(tree), "\(name)")
-            #expect((tree.element("Work Offline") != nil) == (name == "book"), "\(name)")
+            #expect((tree.element("Work Offline") != nil) == ["book", "Voices"].contains(name), "\(name)")
         }
         state.settingsCategory = .downloads
         let settings = AccessibilityTree(SettingsWindow(previewing: state), width: 720, height: 700)
