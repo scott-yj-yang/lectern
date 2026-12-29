@@ -739,8 +739,8 @@ yet (`""`: the default voice). What a book is in is worked out from its text, no
   the Read page times it with that; a chapter packaged before keeps the timings of its old layout
   until it is repackaged. Reopen a chapter on the Read page after repackaging it.
 * **Word timings.** After each paragraph of a take is narrated, a small forced aligner
-  (Qwen3-ForcedAligner 0.6B 8-bit, 1.3 GB, Apache-2.0, pinned revision; the installer leaves it out)
-  times every word against the
+  (Qwen3-ForcedAligner 0.6B 8-bit, 1.3 GB, Apache-2.0, pinned revision; the installer leaves it out:
+  [how to add it](https://scottyang.org/lectern/docs/install.html#optional)) times every word against the
   audio — about 0.5 s per minute of speech. The Studio highlights the word being spoken and plays from
   any word you click. Validation: on three takes, all 22 aligned sentence boundaries fell within
   120 ms of a silence. If alignment fails, the take is still made and highlights by sentence.
