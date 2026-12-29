@@ -373,6 +373,7 @@ import Testing
             }
         }
         state.serviceCommand = { _ in
+            _ = await eventually { open.withLock { $0 } == 0 }   // told to end before the command, they do so at their next turn
             openThen.withLock { $0 = open.withLock { $0 } }
             if let refusal { throw ServiceControlError(message: refusal) }
             return "restarted"

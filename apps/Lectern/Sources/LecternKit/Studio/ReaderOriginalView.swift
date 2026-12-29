@@ -7,21 +7,50 @@ import WebKit
 /// Pages and resources come only from the service, through `BookPageScheme`.
 struct ReaderOriginalView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var book: Book
     var section: BookSection
     var document: ReaderDocument?
     var look: ReaderLook
+    /// Why the book's page couldn't be had ("": nobody said it in words). It says so in its place, until it is asked for
+    /// again: once the service answers, or, offline, from what is stored.
+    @State private var problem: String?
+    /// Each is a web page of its own: one that failed asks for nothing any more.
+    @State private var attempt = 0
 
     var body: some View {
-        let player = state.player
-        let text = document.map { TimedText(id: $0.id, segments: $0.segments, audio: $0.item) }
-        let playing = text.map { $0.isLoaded(in: player) && player.isPlaying } ?? false
-        TimelineView(.animation(minimumInterval: 1.0 / 10, paused: !playing)) { _ in
+        Group {
+            if problem == nil { page.id(attempt) } else if state.serviceIsAway { ServiceDownPage() } else { missing }
+        }
+        .onChange(of: state.serviceAnswers) { _, answers in if answers, problem != nil { askAgain() } }
+        .onChange(of: state.isOffline) { if problem != nil { askAgain() } }
+    }
+
+    private func askAgain() {
+        problem = nil
+        attempt += 1
+    }
+
+    private var missing: some View {
+        ContentUnavailableView {
+            Label("The original page couldn't be loaded", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text([problem ?? "", document == nil ? "" : "You can read the chapter in Text meanwhile."].filter { !$0.isEmpty }.joined(separator: " "))
+        } actions: {
+            Button("Try again") { askAgain() }.buttonStyle(PrimaryActionStyle())
+        }
+    }
+
+    private var page: some View {
+        let css = ReaderPageStyle.css(look, isChinese: document?.isChinese ?? false)
+        let playing = document.map(state.isReadAloud) ?? false
+        return TimelineView(.animation(minimumInterval: 1.0 / 10, paused: !playing)) { _ in
             let cursor = document.flatMap { state.readerCursor(for: $0) }
             BookPageView(
                 bookID: book.id, sectionID: section.id, sync: ReaderPageSync(document: document),
                 highlight: ReaderPageHighlight(cursor: cursor, document: document), following: state.readerFollow.isFollowing,
-                css: ReaderPageStyle.css(theme: look.theme), zoom: look.size / ReaderTextSize.standard,
+                spotlight: look.highlight == .spotlight && playing, playing: playing, still: reduceMotion,
+                css: css, zoom: look.size / ReaderTextSize.standard,
                 background: NSColor(look.background),
                 startParagraph: ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id),
                                                                   sectionID: section.id),
@@ -38,8 +67,12 @@ struct ReaderOriginalView: View {
             state.readerFollow.userScrolled()
         case .top(let pid):
             state.rememberReaderParagraph(pid, bookID: book.id)
-        case .failed(let message):
-            state.alert = message
+        case .failed(let error):
+            if case APIClientError.unreachable? = error as? APIClientError {
+                state.report(error)   // so the whole app knows
+                if state.isOffline { return askAgain() }   // what is stored
+            }
+            problem = state.isOffline ? AppState.notDownloaded : (error as? LocalizedError)?.errorDescription ?? ""
         }
     }
 }
@@ -109,6 +142,11 @@ public final class BookWebView: WKWebView {
     public fileprivate(set) var isLoadingPage = true
 
     public override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
+
+    /// Esc is the window's (it closes the contents over the page): the page has no use for it, and WebKit would keep it.
+    public override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { nextResponder?.keyDown(with: event) } else { super.keyDown(with: event) }
+    }
 }
 
 /// A `WKWebView` showing one book page.
@@ -117,7 +155,7 @@ struct BookPageView: NSViewRepresentable {
         case play(pid: String, sentence: Int?)
         case scrolled
         case top(pid: String)
-        case failed(String)
+        case failed(any Error)
     }
 
     var bookID: String
@@ -125,6 +163,12 @@ struct BookPageView: NSViewRepresentable {
     var sync: ReaderPageSync
     var highlight: ReaderPageHighlight?
     var following: Bool
+    /// Dims everything but the highlight.
+    var spotlight = false
+    /// The voice reads the page now.
+    var playing = false
+    /// Reduce Motion is on: the page goes to the voice at once.
+    var still = false
     var css: String
     var zoom: Double
     var background: NSColor
@@ -169,7 +213,8 @@ struct BookPageView: NSViewRepresentable {
         weak var web: BookWebView?
         private var page: URL?
         private var ready = false
-        private var sent: (sync: ReaderPageSync?, highlight: ReaderPageHighlight?, following: Bool?, css: String?) = (nil, nil, nil, nil)
+        private var sent: (sync: ReaderPageSync?, highlight: ReaderPageHighlight?, following: Bool?, spotlight: Bool?, playing: Bool?, css: String?)
+            = (nil, nil, nil, nil, nil, nil)
         private let world = WKContentWorld.world(name: ReaderPageScript.worldName)
 
         init(_ view: BookPageView) {
@@ -189,7 +234,11 @@ struct BookPageView: NSViewRepresentable {
                 return
             }
             guard ready else { return }
-            if abs(web.pageZoom - view.zoom) > 0.001 { web.pageZoom = view.zoom }
+            if abs(web.pageZoom - view.zoom) > 0.001 {   // the web process takes these three in their order
+                run("lectern.holdPlace()")
+                web.pageZoom = view.zoom
+                run("lectern.returnToPlace()")
+            }
             push()
         }
 
@@ -197,11 +246,11 @@ struct BookPageView: NSViewRepresentable {
             page = url
             ready = false
             web.isLoadingPage = true
-            sent = (nil, nil, nil, nil)
+            sent = (nil, nil, nil, nil, nil, nil)
             Task {
                 // Nothing but the page's own scheme may load (images, fonts, stylesheets included).
                 guard let rules = await OfflineRules.shared.list() else {
-                    view.onEvent(.failed("The original page can't be shown: its offline rules didn't compile."))
+                    view.onEvent(.failed(NoRules()))
                     return
                 }
                 let controller = web.configuration.userContentController
@@ -214,7 +263,6 @@ struct BookPageView: NSViewRepresentable {
 
         /// Sends what changed to the page's script.
         private func push() {
-            guard let web else { return }
             var calls: [(String, [String: Any])] = []
             if sent.css != view.css {
                 sent.css = view.css
@@ -224,21 +272,27 @@ struct BookPageView: NSViewRepresentable {
                 let first = sent.sync == nil
                 sent.sync = view.sync
                 calls.append(("lectern.setup(json)", ["json": view.sync.json]))
-                if first, view.highlight == nil, let start = view.startParagraph {
+                // Else it goes to the voice, with the highlight.
+                if first, view.highlight == nil || !view.following, let start = view.startParagraph {
                     calls.append(("lectern.scrollToParagraph(pid)", ["pid": start]))
                 }
             }
-            if sent.highlight != view.highlight || sent.following != view.following {
-                let jump = sent.following == false && view.following   // "Back to playing"
+            if sent.highlight != view.highlight || sent.following != view.following || sent.spotlight != view.spotlight || sent.playing != view.playing {
+                let again = sent.following == false && view.following   // "Back to playing"
                 sent.highlight = view.highlight
                 sent.following = view.following
+                sent.spotlight = view.spotlight
+                sent.playing = view.playing
                 let args: [String: Any] = ["pid": view.highlight?.pid ?? NSNull(), "s": view.highlight?.sentence.map { $0 as Any } ?? NSNull(),
-                                           "follow": view.following || jump]
-                calls.append(("lectern.highlight(pid, s, follow)", args))
+                                           "follow": view.following, "spotlight": view.spotlight, "playing": view.playing, "still": view.still,
+                                           "again": again]
+                calls.append(("lectern.highlight(pid, s, follow, spotlight, playing, still, again)", args))
             }
-            for (body, args) in calls {
-                web.callAsyncJavaScript(body, arguments: args, in: nil, in: world) { _ in }
-            }
+            for (body, args) in calls { run(body, args) }
+        }
+
+        private func run(_ body: String, _ arguments: [String: Any] = [:]) {
+            web?.callAsyncJavaScript(body, arguments: arguments, in: nil, in: world) { _ in }
         }
 
         // MARK: Navigation: only the page we load, and jumps inside it.
@@ -273,7 +327,7 @@ struct BookPageView: NSViewRepresentable {
 
         private func failed(_ error: any Error) {
             if (error as NSError).code == NSURLErrorCancelled { return }
-            view.onEvent(.failed("The original page couldn't be loaded (\(error.localizedDescription))."))
+            view.onEvent(.failed(scheme.pageFailure ?? error))
         }
 
         // MARK: Messages from the page's script
@@ -296,6 +350,11 @@ struct BookPageView: NSViewRepresentable {
     }
 }
 
+/// The page isn't shown without the rules that keep it from the network.
+private struct NoRules: LocalizedError {
+    var errorDescription: String? { "Its offline rules didn't compile." }
+}
+
 /// Serves `lectern-book://` requests from the service: the book's pages and EPUB resources only
 /// (`BookPageScheme.apiPath`); everything else fails.
 @MainActor
@@ -303,6 +362,8 @@ final class BookSchemeHandler: NSObject, WKURLSchemeHandler {
     var bookID: String
     var fetch: @Sendable (String) async throws -> (Data, String?)
     private var running: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// Why the page itself, not one of its pictures, couldn't be had. WebKit hands on no more than an error's number.
+    private(set) var pageFailure: (any Error)?
 
     init(bookID: String, fetch: @escaping @Sendable (String) async throws -> (Data, String?)) {
         self.bookID = bookID
@@ -328,6 +389,7 @@ final class BookSchemeHandler: NSObject, WKURLSchemeHandler {
                 urlSchemeTask.didReceive(data)
                 urlSchemeTask.didFinish()
             case .failure(let error):
+                if url == urlSchemeTask.request.mainDocumentURL { pageFailure = error }
                 urlSchemeTask.didFailWithError(error)
             }
         }

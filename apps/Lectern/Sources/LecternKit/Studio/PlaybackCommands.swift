@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The Playback menu: the player's controls by keyboard, from any page. (Go › Previous / Next Chapter turn the Read
+/// The Playback menu: the player's controls by keyboard, from any page. (Go › Previous / Next chapter turn the Read
 /// page; these play.)
 public struct PlaybackCommands: Commands {
     var state: AppState

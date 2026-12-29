@@ -140,25 +140,28 @@ public struct ReaderPageHighlight: Equatable, Sendable {
     }
 }
 
-/// The theme on the EPUB's page: its background and ink, a reading measure (page numbers in its
-/// margin), the highlight and hover colors and the ▶; the book's own fonts and layout otherwise stay.
-public enum ReaderPageStyle {
-    public static func css(theme: ReaderTheme) -> String {
-        let (page, ink, link, sentence, hover, marker): (String, String, String, String, String, String)
-        switch theme {
-        case .light: (page, ink, link, sentence, hover, marker) = ("#ffffff", "#1d1d1f", "#0a6bd6", "rgba(255,204,0,0.26)", "rgba(29,29,31,0.07)", "#0a84ff")
-        case .sepia: (page, ink, link, sentence, hover, marker) = ("#f8f1e3", "#4e3b28", "#8a5a1c", "rgba(226,169,59,0.3)", "rgba(78,59,40,0.09)", "#a86a1e")
-        case .dark: (page, ink, link, sentence, hover, marker) = ("#1c1c1e", "#d8d8da", "#6cb4ff", "rgba(255,204,0,0.2)", "rgba(255,255,255,0.09)", "#0a84ff")
-        }
-        // Light keeps the book's colors; sepia and dark give the text the theme's ink.
-        let recolor = theme == .light ? "" : """
+/// The look on the EPUB's page: its background and ink, a reading measure (page numbers in its margin), the font you
+/// picked, the highlight in its style, the hover colour and the ▶; the book's own fonts (until you pick one) and layout stay.
+enum ReaderPageStyle {
+    /// `isChinese`: the chapter is in Chinese, so a Chinese font alone is a choice for its text too.
+    static func css(_ look: ReaderLook, isChinese: Bool) -> String {
+        func hex(_ color: UInt32) -> String { String(format: "#%06x", color) }
+        let colors = look.colors, dark = look.theme.isDark
+        let (page, ink, link, marker) = (hex(colors.page), hex(colors.ink), hex(colors.link), hex(colors.accent))
+        let hover = dark ? "rgba(255,255,255,0.09)" : ink + "14"
+        // White keeps the book's colours; the others give the text the theme's ink.
+        let recolor = look.theme == .white ? "" : """
             body * { color: inherit !important; background-color: transparent !important; border-color: \(ink) !important; }
             a, a * { color: \(link) !important; }
             """
+        let fonts = fontFamilies(look, isChinese: isChinese)
+        let refont = fonts.isEmpty ? "" : """
+            body, body *:not(pre, pre *, code, code *, kbd, samp, tt, math, math *) { font-family: \(fonts.joined(separator: ", ")) !important; }
+            """
         return """
-            :root { color-scheme: \(theme == .dark ? "dark" : "light"); }
+            :root { color-scheme: \(dark ? "dark" : "light"); }
             html { background: \(page) !important; }
-            body { background: transparent !important; color: \(ink) !important; max-width: 680px !important;
+            body { background: transparent !important; color: \(ink) !important; max-width: \(Int(look.measure))px !important;
                    margin: 0 auto !important; padding: 36px 56px 140px !important; position: relative; }
             img, svg, video { max-width: 100% !important; height: auto; }
             /* Page numbers (Gutenberg's sit at "left: 92%", inside the narrower measure) go to the margin. */
@@ -166,15 +169,59 @@ public enum ReaderPageStyle {
                 position: absolute !important; left: auto !important; right: 6px !important; text-indent: 0 !important;
                 font-size: 11px !important; font-style: normal !important; opacity: 0.55; }
             \(recolor)
-            .lectern-now { background-color: \(sentence) !important; border-radius: 3px;
+            \(refont)
+            .lectern-hover { background-color: \(hover) !important; border-radius: 3px;
                            -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-            .lectern-hover:not(.lectern-now) { background-color: \(hover) !important; border-radius: 3px;
-                           -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+            lectern-frame { position: absolute; pointer-events: none; }
+            \(highlight(look, hover: hover))
             .lectern-playable .lectern-s, .lectern-playable .lectern-p { cursor: pointer; }
             #lectern-play { position: absolute; display: none; width: 20px; height: 20px; border-radius: 10px;
                             background: \(marker) !important; cursor: pointer; z-index: 2147483647; }
             #lectern-play::after { content: ""; position: absolute; left: 7.5px; top: 5.5px; border-left: 7px solid #fff;
                                    border-top: 4.5px solid transparent; border-bottom: 4.5px solid transparent; }
             """
+    }
+
+    /// The sentence being read, in the look's style. A line isn't a border, and the frames lie over the page: neither moves a word.
+    private static func highlight(_ look: ReaderLook, hover: String) -> String {
+        let read = look.highlight.look(word: nil, sentence: 0, inPlayingParagraph: true, highlight: .sentence(0), playing: false)
+        let line = String(format: "#%06x", look.tint.line(on: look.theme))
+        let wash = read.wash ? "background-color: \(look.tint.shades(on: look.theme).original.css) !important;" : ""
+        let shape = read.shape != .underline ? ""
+            : "text-decoration: underline 2px \(line) !important; text-underline-offset: 0.25em !important; text-decoration-skip-ink: none !important;"
+        var css = """
+            .lectern-now { \(wash) \(shape) border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+            """
+        if read.shape == .outline {   // the script puts one around each line
+            css += "\nlectern-frame { z-index: 2147483646; border-radius: 4px; box-shadow: inset 0 0 0 1.5px \(line); }"
+        }
+        if read.ink == .tint { css += "\n.lectern-now, .lectern-now * { color: \(line) !important; }" }
+        let ink = String(format: "#%06x", look.colors.ink)
+        if read.wash {
+            // A link's colour is made for the page and is too faint on the wash; there its line says what it is. In White it is the book's.
+            if look.theme != .white { css += "\n.lectern-now, .lectern-now * { color: \(ink) !important; }" }
+            css += "\n:any-link .lectern-now, .lectern-now :any-link { text-decoration: underline !important; }"
+        }
+        guard look.highlight == .spotlight else { return css }
+        // While it plays: the rest dimmed, the sentence (and the one you point at) in full ink. The ink is made for the
+        // page, so White's boxes, which are the book's, have the page's colour meanwhile, as on the other themes: also those
+        // drawn as a picture, or whose colour the book insists on (an id in `:not` counts for more than its classes).
+        let dimmed = Shade(hex: look.colors.ink, opacity: look.colors.dimmed).css
+        return css + """
+
+            body.lectern-spotlight *:not(.lectern-hover, #lectern-play) { background-color: transparent !important; background-image: none !important; }
+            body.lectern-spotlight .lectern-hover { background-color: \(hover) !important; }
+            body.lectern-spotlight, body.lectern-spotlight *:not(.lectern-now, .lectern-now *, .lectern-hover, .lectern-hover *) { color: \(dimmed) !important; }
+            body.lectern-spotlight .lectern-now, body.lectern-spotlight .lectern-hover { color: \(ink) !important; }
+            """
+    }
+
+    /// The picked fonts as CSS names, the Latin one first as in `ReaderLook.nsFont`; empty: the book's own.
+    private static func fontFamilies(_ look: ReaderLook, isChinese: Bool) -> [String] {
+        let chinese = look.chineseFont.family.map { "\"\($0)\"" }
+        guard look.font != nil || (isChinese && chinese != nil) else { return [] }
+        let latin = look.font ?? .standard
+        let name = latin.family.map { "\"\($0)\"" } ?? (latin == .newYork ? "ui-serif" : "system-ui")
+        return [name] + [chinese].compactMap { $0 }
     }
 }

@@ -19,13 +19,26 @@ struct PaginationTests {
         #expect(abs((wide.pageRects[0].minX - 0) - (990 - wide.pageRects[1].maxX)) < 1)   // centered
         let narrow = PageGeometry(viewport: CGSize(width: 700, height: 600), textSize: 17)
         #expect(narrow.columns == 1 && narrow.pageRects.count == 1)
-        #expect(narrow.pageRects[0].width <= ReaderPageLimits.measure)
+        #expect(narrow.pageRects[0].width <= ReaderWidth.normal.points)
         // Larger text needs wider pages: the same window shows one.
         #expect(PageGeometry(viewport: CGSize(width: 990, height: 600), textSize: 27).columns == 1)
         // Very wide: pages stop at the reading measure.
         let huge = PageGeometry(viewport: CGSize(width: 2400, height: 900), textSize: 17)
-        #expect(huge.columns == 2 && huge.pageRects[0].width == ReaderPageLimits.measure)
+        #expect(huge.columns == 2 && huge.pageRects[0].width == ReaderWidth.normal.points)
         #expect(huge.pageSize == huge.pageRects[0].size && huge.pageSize.height < 900)
+    }
+
+    /// The window as small as it gets, without the contents.
+    @Test(arguments: [(13.0, 2), (17, 2), (30, 1)])
+    func twoPagesOnlyWhereWantedAndWideEnough(size: Double, fits: Int) {
+        let window = CGSize(width: 1000, height: 600)
+        for (wanted, count) in [(ReaderColumns.two, fits), (.one, 1)] {
+            let g = PageGeometry(viewport: window, textSize: size, columns: wanted)
+            #expect(g.columns == count && g.pageRects.count == count)
+            #expect(g.pageRects.allSatisfy { $0.width >= PageGeometry.minPageWidth(textSize: size) && $0.width <= ReaderWidth.normal.points })
+            #expect(g.pageRects.allSatisfy { CGRect(origin: .zero, size: window).contains($0) })
+            #expect(abs(g.pageRects[0].minX - (1000 - g.pageRects[count - 1].maxX)) <= 1)   // in the middle
+        }
     }
 
     // MARK: Turning
@@ -71,6 +84,41 @@ struct PaginationTests {
         #expect(PageFollow.page(toShow: 1, turner: t, following: true) == 1)     // went back
         #expect(PageFollow.page(toShow: 4, turner: t, following: false) == nil)  // you turned pages yourself
         #expect(PageFollow.page(toShow: nil, turner: t, following: true) == nil)
+    }
+
+    @Test func thePageGoesByTheWordWhereWordsAreTimed() throws {
+        let map = PagedTextMap(segments: Self.segments, titleIndex: 0, label: "Chapter 3", title: "Snow-Storms")
+        let text = map.text as NSString
+        func at(_ time: Double, _ segments: [TakeSegment] = Self.segments) throws -> Int? {
+            PageFollow.character(of: try #require(PlaybackCursor(segments: segments, time: time)), in: map)
+        }
+        #expect(try at(4.1) == text.range(of: "Then").location)
+        #expect(try at(0.5) == text.range(of: "Snow-Storms").location)
+        #expect(try at(7.5) == text.range(of: "Avalanches").location)
+        var sentences = Self.segments
+        sentences[1].words = []
+        #expect(try at(4.1, sentences) == text.range(of: "🏔").location)
+        sentences[1].sentences = []
+        #expect(try at(4.1, sentences) == text.range(of: "“Go!”").location)
+    }
+
+    @Test func aPlaceIsFoundAgainInThePagedText() throws {
+        let map = PagedTextMap(segments: Self.segments, titleIndex: 0, label: "Chapter 3", title: "Snow-Storms")
+        let text = map.text as NSString
+        for word in ["“Go!”", "said", "Then", "Avalanches"] {
+            let location = text.range(of: word).location
+            let spot = try #require(map.spot(at: location))
+            #expect(map.character(at: spot) == location, "\(word)")
+        }
+        #expect(map.spot(at: text.range(of: "Then").location)?.paragraphID == "s05.p001")
+        #expect(map.spot(at: 2) == ReaderSpot(paragraphID: "s05.title"))   // the label over the title
+        #expect(map.character(at: ReaderSpot(paragraphID: "s05.p002", fraction: 1)) == text.length - 1)
+        #expect(map.character(at: ReaderSpot(paragraphID: "s06.p001")) == nil)
+        let start = try #require(map.character(at: ReaderSpot(paragraphID: "s05.p002")))
+        #expect(map.character(at: ReaderSpot(paragraphID: "s05.p002", fraction: 1, character: 3)) == start + 3)   // the line's own
+        // A heading that isn't read: what comes under it.
+        let unread = PagedTextMap(segments: Array(Self.segments.dropFirst()), titleIndex: nil, label: "", title: "Snow-Storms")
+        #expect(unread.spot(at: 3) == ReaderSpot(paragraphID: "s05.p001"))
     }
 
     @Test func clicksInTheMarginsTurnPages() {
@@ -138,7 +186,7 @@ struct PaginationTests {
     }
 
     @Test func pagesAreForTheTextViewTheOriginalScrolls() {
-        var place = ReaderPlace(sectionID: "s05", view: .text, layout: .pages)
+        var place = ReaderPlace(sectionID: "s05", view: .text, advance: .pagesAtOnce)
         #expect(place.showsPages(hasOriginalPages: true))
         place.view = .original
         #expect(!place.showsPages(hasOriginalPages: true))

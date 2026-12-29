@@ -125,11 +125,11 @@ struct ReaderTests {
 
     @Test func placeSurvivesInUserDefaults() {
         withTestDefaults { defaults in
-            ReaderMemory(defaults: defaults).save(ReaderPlace(sectionID: "s07", theme: .dark, textSize: 24), bookID: "a")
+            ReaderMemory(defaults: defaults).save(ReaderPlace(sectionID: "s07", theme: .night, textSize: 24), bookID: "a")
             ReaderMemory(defaults: defaults).saveParagraph("s07.p002", bookID: "a")
             let again = ReaderMemory(defaults: defaults)
             #expect(again.place(bookID: "a").sectionID == "s07")
-            #expect(again.place(bookID: "a").theme == .dark)
+            #expect(again.place(bookID: "a").theme == .night)
             #expect(again.paragraph(bookID: "a") == "s07.p002")
             // An older or odd value: defaults, a size kept in range.
             defaults.set(Data(#"{"sectionID": "s02", "textSize": 400, "view": "pages"}"#.utf8), forKey: ReaderMemory.placePrefix + "c")
@@ -163,7 +163,7 @@ struct ReaderTests {
 
     // MARK: Following the voice
 
-    /// Whether "Back to Playing" shows over a chapter's page.
+    /// Whether "Back to playing" shows over a chapter's page.
     private static func offersBack(_ state: AppState, over sectionID: String, bookID: String = PreviewData.bookID) throws -> Bool {
         let book = try #require(state.book(id: bookID))
         return state.offersBackToPlaying(over: try #require(book.sections.first { $0.id == sectionID }), in: book)
@@ -198,13 +198,25 @@ struct ReaderTests {
         #expect(try !Self.offersBack(state, over: "s05"))   // the voice's own page
 
         let tree = AccessibilityTree(ReaderView(book: try #require(state.book(id: bookID))).environment(state), height: 600)
-        #expect(await tree.find("Back to Playing") != nil)
+        #expect(await tree.find("Back to playing") != nil)
         state.player.pause()
         #expect(try !Self.offersBack(state, over: "s03"))
         state.player.play()
         await state.returnToPlaying()
         #expect(state.readerPlace(bookID: bookID).sectionID == "s05")
-        #expect(await eventually { tree.element("Back to Playing") == nil })
+        #expect(await eventually { tree.element("Back to playing") == nil })
+    }
+
+    /// Its book is no longer listed: there is nowhere to go, and nothing offers it.
+    @Test func aVoiceWithoutAPageDoesNotOfferTheWayBack() async throws {
+        let state = PreviewData.appState(tab: .read)
+        let other = try #require(state.books.first { $0.id != PreviewData.bookID && !$0.sections.isEmpty })
+        await state.playChapter(bookID: PreviewData.bookID, sectionID: "s05", title: "3")
+        state.readerFollow.userScrolled()
+        #expect(try Self.offersBack(state, over: other.sections[0].id, bookID: other.id))
+        state.books.removeAll { $0.id == PreviewData.bookID }
+        #expect(state.player.isPlaying && !state.canReturnToPlaying)
+        #expect(try !Self.offersBack(state, over: other.sections[0].id, bookID: other.id))
     }
 
     /// Another book's page offers it only once you scrolled away from the voice: the player's title leads there.
@@ -262,6 +274,51 @@ struct ReaderTests {
         let header = try #require(byID["s02"])
         #expect(header.isExcluded && header.detail == nil)
         #expect(rows.count == PreviewData.book.sections.count)
+    }
+
+    /// Offline only the stored chapters play: the contents and the "Next" button promise nothing of the others, rendered or
+    /// not (chapter 3 is stored; 2 is rendered, 7 isn't).
+    @Test func offlineAChapterThatIsntStoredSaysSo() throws {
+        let book = PreviewData.book, stored: Set = ["s05"]
+        func help(_ id: String, stored: Set<String>?) -> String? {
+            ReaderChapterRow.rows(for: book, stored: stored).first { $0.id == id }?.help
+        }
+        func next(_ id: String, stored: Set<String>?) throws -> String {
+            ReaderNextChapter.detail(try #require(book.sections.first { $0.id == id }), continues: true, stored: stored)
+        }
+        #expect(help("s09", stored: nil) == "7 · The Big Trees · not rendered: click a sentence to hear it read live")
+        #expect(help("s05", stored: nil) == "3 · Snow-Storms · rendered: click a sentence to listen")
+        #expect(help("s05", stored: stored) == help("s05", stored: nil))
+        // Nothing in the row says otherwise: no waveform, no length.
+        for id in ["s04", "s05"] {
+            let row = ReaderChapterRow.rows(for: book, stored: stored).first { $0.id == id }
+            #expect(row?.isRendered == (id == "s05") && (row?.detail != nil) == (id == "s05"), "\(id)")
+        }
+        #expect(help("s09", stored: stored) == "7 · The Big Trees · isn't downloaded")
+        #expect(help("s04", stored: stored)?.hasSuffix(" · isn't downloaded") == true)
+        #expect(try next("s09", stored: nil) == "Not rendered · read live · plays next")
+        #expect(try next("s05", stored: nil) == "Rendered · \(Format.clock(729)) · plays next")
+        #expect(try next("s02", stored: nil) == "Left out of the audiobook · read live")
+        #expect(try next("s05", stored: stored) == next("s05", stored: nil))
+        for id in ["s09", "s04", "s02"] { #expect(try next(id, stored: stored) == "Isn't downloaded") }
+        // Stored once, and no longer rendered on the Studio: it plays.
+        #expect(try next("s09", stored: ["s09"]) == "Rendered · plays next")
+    }
+
+    /// The page itself says it, not only its model.
+    @Test func offlineTheReadPageSaysWhatIsntDownloaded() async throws {
+        let state = PreviewData.appState(tab: .read), book = PreviewData.book
+        PreviewData.setOffline(true, on: state)
+        await state.openReaderSection("s05", bookID: book.id)
+        state.toggleReaderContents()
+        let page = AccessibilityTree(ReaderView(book: book).environment(state), width: 1100, height: 700)
+        let row = try #require(await page.first { $0.hasPrefix("7 · The Big Trees") })
+        #expect(AccessibilityTree.help(row) == "7 · The Big Trees · isn't downloaded")
+        #expect(AccessibilityTree.label(row).hasSuffix(", isn't downloaded"))
+        let section = try #require(book.sections.first { $0.id == "s08" })
+        let next = AccessibilityTree(ReaderNextChapter(book: book, section: section, look: ReaderLook(theme: .white, size: 17)).environment(state))
+        #expect(await next.first { $0.contains("Isn't downloaded") } != nil)
+        #expect(!next.says("read live"))
     }
 
     @Test func theNextChapterToGoOnToInBookOrder() {

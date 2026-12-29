@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import LecternKit
 
-/// Selecting sentences on the Read page and Tune This Passage; Tune showing a take that read part
+/// Selecting sentences on the Read page and Tune this passage; Tune showing a take that read part
 /// of a paragraph (passage picker round).
 @MainActor
 @Suite("Read page selection")

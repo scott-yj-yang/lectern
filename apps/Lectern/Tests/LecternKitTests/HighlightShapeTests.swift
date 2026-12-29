@@ -22,6 +22,25 @@ struct HighlightShapeTests {
         #expect(HighlightShape.wordPadding("かな") == 2.5)
     }
 
+    /// "用Python写": the letters touch the characters beside them.
+    @Test func aWordBesideChineseStaysOffIt() {
+        #expect(HighlightShape.wordPadding("Python", beside: "写") == 0.5)
+        #expect(HighlightShape.wordPadding("Python", beside: "，") == 0.5)
+        for mark in ["」", "“", "”", "‘", "…", "—"] as [Character] { #expect(HighlightShape.wordPadding("Python", beside: mark) == 0.5, "\(mark)") }
+        #expect(HighlightShape.wordPadding("Python", beside: " ") == 2.5)
+        #expect(HighlightShape.wordPadding("Python", beside: "\u{3000}") == 2.5)   // a space as wide as a character
+        #expect(HighlightShape.wordPadding("Python", beside: ".") == 2.5)
+    }
+
+    /// The frame's lines are off the letters, which fill the type from top to bottom in Chinese, and within what a scroll keeps in view.
+    @Test func aFrameDoesNotTouchTheLetters() {
+        let type = CGRect(x: 10, y: 10, width: 50, height: 20)
+        let frame = HighlightShape.path(.outline, around: type, before: 2.5, after: 2.5)
+        #expect(!frame.contains(CGPoint(x: 35, y: 9.8)) && frame.contains(CGPoint(x: 35, y: 8.5)))
+        #expect(!frame.contains(CGPoint(x: 35, y: 30.2)) && frame.contains(CGPoint(x: 35, y: 31.5)))
+        #expect(10 - frame.boundingBox.minY <= ScreenAdvance.reach)
+    }
+
     @Test func aViewKeepsItsOwnUsualBox() {
         #expect(HighlightShape.wordPadding("moon", usual: 3) == 3)
         #expect(HighlightShape.wordPadding("月", usual: 3) == 0.5)

@@ -274,15 +274,19 @@ public final class AppState {
     public internal(set) var readerPlaces: [String: ReaderPlace] = [:]
     /// The Read page follows the voice (scrolling yourself stops it).
     public var readerFollow = ReaderFollow()
-    /// Sentences selected on the Read page's text (Tune This Passage makes them the passage).
+    /// Sentences selected on the Read page's text (Tune this passage makes them the passage).
     public var readerSelection: ReaderSelection?
     @ObservationIgnored public let readerMemory: ReaderMemory
     /// The chapter the Read page played last: at its end playback goes on to the next one.
     var readerItem: AudioPlayer.Item?
     /// Whether it, and what it goes on to, marks the book Reading (`playingMarksReading`).
     @ObservationIgnored var readerMarksReading = true
+    /// The chapter (`readingKey`) in which your place goes with the voice: it was started on the Read page, or that page has
+    /// gone along with the voice in it since. One you only listen to, from a list, leaves your place alone.
+    var readAlongChapter: String?
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
-    /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking.
+    /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking, and the
+    /// highlight there is found through `document`, whose times are the audio's.
     @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio, document: ReaderDocument)? { didSet { staleRender = nil } }
     /// The chapter loaded, once the Studio was seen to have another render of it: a stream then has no more than its buffer,
     /// and a file is the old one. Its reload is on its way, or comes when it is to play again (`reloadToPlay`): it was
@@ -293,8 +297,12 @@ public final class AppState {
     /// The chapter ("book/section") that played to its end, until another one starts or it plays again: Play starts it
     /// again, and "Next: …" shows over its page unless the next one is coming (`nextOffered`).
     public internal(set) var readerEnded: String?
-    /// The Read page shows the book's contents beside the text (its toolbar's first button).
-    public var readerShowsContents = true
+    /// The Read page shows the book's contents (its toolbar's first button, ⌘T): over the text, or beside it when they are kept.
+    public var readerShowsContents = false
+    /// The rest of the reader's ⋯ menu, saved in `readerMemory`.
+    public internal(set) var readerKeepsContents = false
+    public internal(set) var readerKeepsLibrary = false
+    public internal(set) var readerFadesToolbar = true
     /// Pages: the chapter ("book/section") to open at its last page (you turned back into it).
     @ObservationIgnored var readerOpensAtEnd: String?
     /// Chapters already asked to be aligned this session (asked once).
@@ -383,7 +391,7 @@ public final class AppState {
     /// The window just opened on Home: switch to Rendering if the jobs that arrive show a render.
     @ObservationIgnored private var awaitingLanding = false
     /// The Studio window is open.
-    @ObservationIgnored private var studioIsOpen = false
+    private(set) var studioIsOpen = false
     /// The window about to open shows what is playing, not its landing page.
     @ObservationIgnored private var opensAtPlaying = false
     @ObservationIgnored private var queueRefreshTask: Task<Void, Never>?
@@ -415,8 +423,13 @@ public final class AppState {
         libraryView = view
         libraryQuery = LibraryQuery(sort: view.sort)
         readerContinues = self.readerMemory.continuesToNextChapter
+        readerKeepsContents = self.readerMemory.keepsContentsOpen
+        readerShowsContents = readerKeepsContents
+        readerKeepsLibrary = self.readerMemory.keepsLibraryOpen
+        readerFadesToolbar = self.readerMemory.fadesToolbar
         player.rate = self.readerMemory.rate
         player.onRateChange = { [weak self] rate in self?.readerMemory.rate = rate }
+        player.onPause = { [weak self] in self?.keepPlaceOfVoice() }
         player.onFinish = { [weak self] item in self?.playbackFinished(item) }
         player.onPieceEnded = { [weak self] item, piece in self?.livePieceEnded(item, piece: piece) }
         player.onFailed = { [weak self] item, error in self?.playbackFailed(item, error: error) }
@@ -1808,6 +1821,7 @@ public final class AppState {
         let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
+        readsAlong(false, bookID: bookID, sectionID: sectionID)
         let shown = book(id: bookID)?.sections.first { $0.id == sectionID }?.shortTitle ?? title
         awaitPlayback(item, title: shown, bookID: bookID, marksReading: false, request: request)
         await loadReading(bookID: bookID, sectionID: sectionID, quiet: true)   // the file plays without it

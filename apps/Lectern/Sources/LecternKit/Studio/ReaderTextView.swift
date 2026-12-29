@@ -4,10 +4,11 @@ import SwiftUI
 /// The Read page's Text view: the chapter as Lectern extracted it (the words the narrator read),
 /// in a calm reading column (`ChapterTextColumn`, shared with the passage picker). Built on Tune's
 /// timed text (`TimedParagraph`, `PlaybackCursor`, `TextFollow`): the sentence being read (and its
-/// word, when timed) is highlighted, a click on a sentence plays the chapter from it (a ▶ beside
-/// the hovered one), and the page follows the voice until you scroll yourself.
+/// word, when timed) is highlighted in the style you chose, a click on a sentence plays the chapter from it (a ▶ beside
+/// the hovered one), and the page follows the voice until you scroll yourself: sentence by sentence,
+/// or a screen at a time (`AdvanceMode`). ↑ ↓, Page Up and Page Down scroll it (`ScrollKeys`).
 ///
-/// Dragging across the text (or ⇧-clicking) selects whole sentences; Tune This Passage (toolbar,
+/// Dragging across the text (or ⇧-clicking) selects whole sentences; Tune this passage (toolbar,
 /// context menu) makes them the book's passage. In a chapter with nothing to play, a click selects
 /// its sentence.
 ///
@@ -15,6 +16,7 @@ import SwiftUI
 /// while playing, a 30 Hz timeline only finds the word and redraws the playing paragraph.
 struct ReaderTextView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var book: Book
     var section: BookSection
     var document: ReaderDocument
@@ -22,26 +24,37 @@ struct ReaderTextView: View {
 
     @State private var recorders = TextHitRecorders()
     /// Each laid-out paragraph's frame and height, for selecting by dragging and following the
-    /// voice through tall ones (not view state: measuring a paragraph doesn't redraw the page).
+    /// voice through tall ones, and the line on top (not view state: measuring a paragraph doesn't
+    /// redraw the page).
     @State private var layout = ChapterTextLayout()
-    @State private var viewport: CGFloat = 0
-    /// Set once the page is at the paragraph it opens at: until then what shows on top (the
-    /// heading, first) isn't where you were reading, and isn't remembered.
+    @State private var contentHeight: CGFloat = 0
+    @State private var course = ScrollCourse()
+    @State private var goingToVoice: Task<Void, Never>?
+    /// The page has been at its place: from then on, that is what shows on top.
     @State private var opened = false
+    /// You scrolled while the page was still going to its place: it stays where you are.
+    @State private var scrolled = false
+    /// How high the note under the heading is, or was.
+    @State private var noteRoom: CGFloat = 0
+    @State private var isHeadingInView = true
 
-    private var text: TimedText { TimedText(id: document.id, segments: document.segments, audio: document.item) }
+    /// The room over the chapter in the scrolled content.
+    private static let margin: CGFloat = 28
+
+    private var advance: AdvanceMode { state.readerPlace(bookID: book.id).advance }
+    private var viewport: CGFloat { layout.viewport }
+    /// How far down the window's top goes, in the chapter's space.
+    private var end: CGFloat { max(0, contentHeight - viewport) - Self.margin }
 
     var body: some View {
-        let player = state.player
-        let text = self.text
         let selection = state.readerSelection(for: document)
         ScrollViewReader { proxy in
             ScrollView {
-                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !(text.isLoaded(in: player) && player.isPlaying))) { _ in
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !state.isReadAloud(document))) { _ in
                     let cursor = state.readerCursor(for: document)
                     ChapterTextColumn(sourceID: document.id, section: section, segments: document.segments,
                                       titleIndex: document.titleIndex, look: look, cursor: cursor,
-                                      click: document.isPlayable ? .play : .select, selection: selection?.range,
+                                      playing: state.isReadAloud(document), click: document.isPlayable ? .play : .select, selection: selection?.range,
                                       recorders: recorders, layout: layout, titlePlayable: document.titleIndex != nil,
                                       tap: { i, target in click(segment: i, target: target) },
                                       drag: { from, to in state.changeReaderSelection(document) { $0.drag(from: from, to: to) } },
@@ -51,32 +64,39 @@ struct ReaderTextView: View {
                         footer
                     }
                     .padding(.trailing, ReaderLook.gutter)
-                    .frame(maxWidth: ReaderLook.measure + 2 * ReaderLook.gutter)
+                    .frame(maxWidth: look.measure + 2 * ReaderLook.gutter)
                     .padding(.horizontal, 28)
-                    .padding(.top, 28)
+                    .padding(.top, Self.margin)
                     .padding(.bottom, 80)
                     .frame(maxWidth: .infinity)
                     .contextMenu { selectionMenu(selection) }
-                    .onChange(of: cursor.map(TextFollow.Key.init)) { old, new in
-                        guard state.readerFollow.isFollowing, let new, let cursor else { return }
-                        follow(cursor, newParagraph: new.segment != old?.segment, proxy: proxy)
+                    .onChange(of: cursor) { old, new in
+                        guard state.readerFollow.isFollowing, let new else { return }
+                        // Paused, no next word comes to put the page right: `goToVoice` looks again.
+                        if advance == .scrollByScreen {
+                            if !moveScreen(to: new, proxy: proxy) { goToVoice(proxy: proxy) }
+                        } else if old.map(TextFollow.Key.init) != TextFollow.Key(new) {
+                            if !follow(new, newParagraph: new.segment != old?.segment, proxy: proxy) { goToVoice(proxy: proxy) }
+                        }
                     }
                     .onChange(of: state.readerFollow.isFollowing) { _, following in
-                        // "Back to playing".
-                        if following, let cursor { follow(cursor, newParagraph: true, proxy: proxy) }
+                        if following { goToVoice(proxy: proxy) }   // "Back to playing"
                     }
                 }
             }
             .scrollIndicators(.automatic)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in viewport = height }
+            .background { ScrollKeys { step, held in scroll(step, held: held, proxy: proxy) } }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in layout.viewport = height }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in contentHeight = height }
             .onScrollPhaseChange { _, phase in
-                if phase == .interacting { state.readerFollow.userScrolled() }
+                if phase == .interacting {
+                    course.stop()
+                    scrolled = true
+                    state.readerFollow.userScrolled()
+                }
             }
-            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.1) { ids in
-                guard opened, let top = ids.filter({ $0 >= 0 }).min(), document.segments.indices.contains(top) else { return }
-                state.rememberReaderParagraph(document.segments[top].paragraphId, bookID: book.id)
-            }
-            .task { await open(proxy: proxy) }
+            .onChange(of: document, initial: true) { _, document in rememberPlace(in: document) }   // its words can be timed later
+            .task(id: look.layoutKey) { await open(proxy: proxy) }   // another size or font moves every line
         }
     }
 
@@ -94,10 +114,10 @@ struct ReaderTextView: View {
     }
 
     @ViewBuilder private func selectionMenu(_ selection: SentenceSelection?) -> some View {
-        Button("Tune This Passage") { Task { await state.tuneReaderSelection(bookID: book.id) } }
+        Button("Tune this passage") { Task { await state.tuneReaderSelection(bookID: book.id) } }
             .disabled(selection?.range == nil)
         if selection?.range != nil {
-            Button("Clear Selection") { state.clearReaderSelection() }
+            Button("Clear selection") { state.clearReaderSelection() }
         } else {
             Text("Drag across sentences (or ⇧-click) to select a passage")
         }
@@ -107,58 +127,212 @@ struct ReaderTextView: View {
         Task { await state.playReader(document, segment: segment, target: target) }
     }
 
-    private func follow(_ cursor: PlaybackCursor, newParagraph: Bool, proxy: ScrollViewProxy) {
-        guard document.segments.indices.contains(cursor.segment) else { return }
+    /// Scroll with the voice: takes the page along. Whether it knew where to: not to a paragraph that isn't built.
+    @discardableResult
+    private func follow(_ cursor: PlaybackCursor, newParagraph: Bool, animated: Bool = true, proxy: ScrollViewProxy) -> Bool {
+        guard document.segments.indices.contains(cursor.segment) else { return true }
+        course.stop()
         let segment = document.segments[cursor.segment]
-        guard let height = layout.heights[cursor.segment] else {
-            // Not laid out yet (the lazy stack builds what is near the window): an animated
+        let height = layout.heights[cursor.segment] ?? 0
+        guard layout.frames[cursor.segment] != nil, height > 0 else {
+            // Not laid out (the lazy stack builds what is near the window): an animated
             // scroll doesn't get there, a jump does.
-            guard let move = TextFollow.move(for: cursor, in: segment, height: 0, viewport: viewport, newParagraph: true) else { return }
-            proxy.scrollTo(cursor.segment, anchor: move.anchor)
-            return
+            if let move = TextFollow.move(for: cursor, in: segment, height: height, viewport: viewport, newParagraph: true) {
+                proxy.scrollTo(cursor.segment, anchor: move.anchor)
+            }
+            return cursor.segment == document.titleIndex   // the heading, which has no height here
         }
-        TextFollow.scroll(to: cursor, in: segment, height: height, viewport: viewport, newParagraph: newParagraph, proxy: proxy)
+        TextFollow.scroll(to: cursor, in: segment, height: height, viewport: viewport, newParagraph: newParagraph,
+                          animated: animated && !reduceMotion, proxy: proxy)
+        return true
     }
 
-    /// Opens at the voice when this chapter plays and the page follows it, else at the paragraph
-    /// you were reading.
+    /// Scroll a screen at a time: moves the page once what is read has left the window. Whether it was in view.
+    private func moveScreen(to cursor: PlaybackCursor, animated: Bool = true, proxy: ScrollViewProxy) -> Bool {
+        guard viewport > 0 else { return false }
+        guard let spoken = spoken(cursor) else {
+            course.stop()
+            proxy.scrollTo(cursor.segment, anchor: .top)   // not laid out yet: near it first
+            return false
+        }
+        let visible = CGRect(x: spoken.minX, y: course.top(from: layout.top) + Self.margin, width: spoken.width, height: viewport)
+        guard let offset = ScreenAdvance.offset(spoken: spoken.offsetBy(dx: 0, dy: Self.margin), visible: visible,
+                                                contentHeight: contentHeight, line: look.lineHeight) else {
+            return isDrawn(cursor.segment)
+        }
+        scroll(toTop: offset - Self.margin, duration: animated ? 0.35 : 0, proxy: proxy)
+        return false
+    }
+
+    /// Whether it is known where a paragraph's words are, not only where it is.
+    private func isDrawn(_ segment: Int) -> Bool {
+        segment == document.titleIndex || recorders.existing(segment)?.map.boxes.isEmpty == false
+    }
+
+    /// Where what is read is, in the chapter's space; nil: it isn't laid out.
+    private func spoken(_ cursor: PlaybackCursor) -> CGRect? {
+        guard cursor.segment == document.titleIndex else {
+            return layout.spoken(cursor, map: recorders.existing(cursor.segment)?.map)
+        }
+        // The heading: all there is over the first paragraph.
+        return layout.frames[cursor.segment + 1].map { CGRect(x: $0.minX, y: -Self.margin, width: $0.width, height: $0.minY + Self.margin) }
+    }
+
+    /// Scrolls until this place in the chapter is at the window's top.
+    private func scroll(toTop top: CGFloat, duration: Double, proxy: ScrollViewProxy) {
+        guard let move = layout.move(toTop: top, viewport: viewport) else { return }
+        let duration = reduceMotion ? 0 : duration
+        func go() {
+            withAnimation(duration > 0 ? .easeInOut(duration: duration) : nil) { proxy.scrollTo(move.segment, anchor: move.anchor) }
+        }
+        course.start(to: top, from: layout.top, duration: duration)
+        go()
+        // Now and then SwiftUI drops a scroll, or finishes the one before over it (seen in windows that are laid out rarely):
+        // ask again.
+        let begun = course
+        Task {
+            for attempt in 0..<4 {
+                try? await Task.sleep(for: .seconds(duration + 0.15))
+                guard course == begun else { return }
+                if layout.isDone(move, viewport: viewport) { break }
+                if attempt < 3 { go() }
+            }
+            course.stop()
+        }
+    }
+
+    /// A key: you scroll yourself, so the page stops following the voice.
+    private func scroll(_ step: ScrollStep, held: Bool, proxy: ScrollViewProxy) {
+        guard viewport > 0 else { return }
+        let now = course.top(from: layout.top)
+        let top = max(-Self.margin, min(now + step.distance(line: look.lineHeight, viewport: viewport), end))
+        guard abs(top - now) >= 1 else { return }   // at the text's start or end
+        scrolled = true
+        state.readerFollow.userScrolled()
+        scroll(toTop: top, duration: held ? 0 : step.duration, proxy: proxy)
+    }
+
+    /// Goes to the voice from wherever the page is: first near it, then to it once it is laid out.
+    private func goToVoice(proxy: ScrollViewProxy) {
+        goingToVoice?.cancel()
+        goingToVoice = Task {
+            for _ in 0..<8 {
+                guard !Task.isCancelled, state.readerFollow.isFollowing, let cursor = state.readerCursor(for: document) else { return }
+                let isThere = advance == .scrollByScreen ? moveScreen(to: cursor, proxy: proxy) : follow(cursor, newParagraph: true, proxy: proxy)
+                if isThere { return }
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+        }
+    }
+
+    /// Your place is the line on top, from when the page has opened.
+    private func rememberPlace(in document: ReaderDocument) {
+        layout.moved = { [state, recorders, weak layout] line, reading in
+            let word = layout?.firstWord(on: line, map: recorders.existing(line.segment)?.map)
+            guard let (spot, paragraph) = document.place(at: line, word: word, reading: reading) else { return }
+            state.readerMemory.saveSpot(spot, reading: paragraph, bookID: document.bookID)
+        }
+    }
+
+    /// Goes to your place once the text is laid out: when the page opens, and when another size or font moved the lines.
     private func open(proxy: ScrollViewProxy) async {
-        defer { opened = true }
-        try? await Task.sleep(for: .milliseconds(30))  // the lazy stack lays out first
-        if state.readerFollow.isFollowing, let cursor = state.readerCursor(for: document) {
-            proxy.scrollTo(cursor.segment, anchor: UnitPoint(x: 0, y: 0.3))
-        } else if let id = ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id), sectionID: section.id),
-                  let i = document.index(ofParagraph: id), i > 0 {
-            proxy.scrollTo(i, anchor: .top)
+        layout.settled = nil
+        scrolled = false
+        course.stop()
+        // At least twice: the lazy stack lays out first, and only knows the heights around the place once it has been there.
+        // A page that doesn't move needn't be there: until it is laid out, no scroll moves it.
+        for pass in 0..<8 {
+            try? await Task.sleep(for: .milliseconds(pass == 0 ? 30 : 120))
+            guard !Task.isCancelled else { return }
+            if scrolled || goToPlace(proxy: proxy) && pass > 0 { break }
         }
-        try? await Task.sleep(for: .milliseconds(300))   // the scroll settles before the top is remembered again
+        try? await Task.sleep(for: .milliseconds(200))   // the scroll settles before the top is remembered again
+        guard !Task.isCancelled else { return }
+        opened = true
+        layout.settled = look.layoutKey
+        layout.rest = scrolled ? nil : layout.top
+        layout.findLine(in: look)
+        // At the voice it is a new place: stopped there, Play goes on from here.
+        if !scrolled, state.readerFollow.isFollowing, let cursor = state.readerCursor(for: document), let line = layout.line {
+            layout.moved?(line, cursor.segment)
+        }
     }
 
-    /// Under the heading: why there is nothing to play, or that the words are being timed.
-    @ViewBuilder private var notes: some View {
-        if let problem = state.readingProblem(document) {
-            note("exclamationmark.triangle", problem)
-        } else if document.isLive {
+    /// The voice when this chapter plays and the page follows it, else the line you were reading. Whether the page was there
+    /// already.
+    private func goToPlace(proxy: ScrollViewProxy) -> Bool {
+        if state.readerFollow.isFollowing, let cursor = state.readerCursor(for: document) {
+            if advance == .scrollByScreen { return moveScreen(to: cursor, animated: false, proxy: proxy) }
+            if opened || TextFollow.isTall(layout.heights[cursor.segment] ?? 0, viewport: viewport) {
+                follow(cursor, newParagraph: true, animated: false, proxy: proxy)
+            } else {
+                proxy.scrollTo(cursor.segment, anchor: UnitPoint(x: 0, y: 0.3))
+            }
+            return shows(cursor)
+        }
+        guard let line = opened ? layout.line : startLine else { return true }
+        // Above the first paragraph the heading is in view, and stays.
+        let first = (document.titleIndex ?? -1) + 1
+        guard line.segment > first || line.fraction >= 0, !layout.isOnTop(line, end: end) else { return true }
+        let move = layout.move(to: line, viewport: viewport) ?? (line.segment, .top)
+        proxy.scrollTo(move.segment, anchor: move.anchor)
+        return false
+    }
+
+    /// Whether the line being read is in the window; the first one where only its sentence or paragraph is known.
+    private func shows(_ cursor: PlaybackCursor) -> Bool {
+        guard isDrawn(cursor.segment), let spoken = spoken(cursor) else { return false }
+        return spoken.minY > layout.top - 1 && spoken.minY + min(spoken.height, look.lineHeight) < layout.top + viewport + 1
+    }
+
+    /// Where the page opens when it doesn't follow the voice; nil: at the chapter's start.
+    private var startLine: ChapterTextLayout.Line? {
+        guard let spot = state.readerMemory.opening(bookID: book.id, sectionID: section.id), let i = document.index(ofParagraph: spot.paragraphID),
+              i > 0 || spot.fraction > 0 else { return nil }
+        return ChapterTextLayout.Line(segment: i, fraction: spot.fraction)
+    }
+
+    /// Under the heading, the note. The lines stay where they are when it changes: one that goes leaves its room, and one that
+    /// comes waits until the heading is in the window.
+    private var notes: some View {
+        let note = note
+        return VStack(spacing: 0) {
+            if noteRoom > 0 || note != nil && (!opened || isHeadingInView) {
+                ZStack { if let note { label(note) } }
+                    .frame(maxWidth: .infinity, minHeight: noteRoom, alignment: .top)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noteRoom = max(noteRoom, $0) }
+                    .padding(.top, look.paragraphSpacing)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY > 0 } action: { isHeadingInView = $0 }
+    }
+
+    private typealias Note = (symbol: String, text: String, help: String)
+
+    /// Why there is nothing to play, or that the words are being timed.
+    private var note: Note? {
+        if let problem = state.readingProblem(document) { return ("exclamationmark.triangle", problem, "") }
+        if document.isLive {
             let chapter = ChapterState(section)
             let detail = chapter.isInProgress ? " (\(chapter.title.lowercased()))" : ""
-            note("waveform.badge.mic", "Not rendered yet\(detail): click a sentence to hear it read live")
-                .help("Drama 3 reads it now, as OpenReader does in Zotero: the book's words with no cues. Render it (Render tab) for the audiobook's voice and cues.")
-        } else if !document.isPlayable {
-            note("speaker.slash", "Nothing to read in this section")
-        } else if document.timing != .words {
-            note(document.aligning ? "hourglass" : "text.alignleft",
-                 document.aligning ? "Timing the words… until then, a click plays from the start of its paragraph"
-                                   : "Timed by paragraph: a click plays from the start of its paragraph")
+            return ("waveform.badge.mic", "Not rendered yet\(detail): click a sentence to hear it read live",
+                    "Drama 3 reads it now, as OpenReader does in Zotero: the book's words with no cues. Render it (Render tab) for the audiobook's voice and cues.")
         }
+        guard document.isPlayable else { return ("speaker.slash", "Nothing to read in this section", "") }
+        guard document.timing != .words else { return nil }
+        return document.aligning ? ("hourglass", "Timing the words… until then, a click plays from the start of its paragraph", "")
+                                 : ("text.alignleft", "Timed by paragraph: a click plays from the start of its paragraph", "")
     }
 
-    private func note(_ symbol: String, _ text: String) -> some View {
-        Label(text, systemImage: symbol)
+    private func label(_ note: Note) -> some View {
+        Label(note.text, systemImage: note.symbol)
             .font(.system(size: 12))
             .foregroundStyle(look.secondaryInk)
             .frame(maxWidth: .infinity)
             .padding(.leading, ReaderLook.gutter)
             .padding(.bottom, 6)
+            .help(note.help)
     }
 
     /// The end of the chapter: on to the next section.
@@ -166,6 +340,20 @@ struct ReaderTextView: View {
         ReaderNextChapter(book: book, section: section, look: look)
             .padding(.leading, ReaderLook.gutter)
             .padding(.top, 36)
+    }
+}
+
+extension ReaderDocument {
+    /// What is remembered when a line is on top, and the paragraph read there. Over the first paragraph both are the title,
+    /// for the heading is in view. `word`: the line's first.
+    func place(at line: ChapterTextLayout.Line, word: Int?, reading: Int) -> (spot: ReaderSpot, paragraphID: String)? {
+        guard segments.indices.contains(line.segment), segments.indices.contains(reading) else { return nil }
+        if let titleIndex, line.segment == titleIndex + 1, line.fraction < 0 {
+            let title = segments[titleIndex].paragraphId
+            return (ReaderSpot(paragraphID: title), title)
+        }
+        let segment = segments[line.segment], first = word.flatMap { segment.words.indices.contains($0) ? segment.words[$0].start : nil }
+        return (ReaderSpot(paragraphID: segment.paragraphId, fraction: line.fraction, character: first), segments[reading].paragraphId)
     }
 }
 
@@ -196,7 +384,7 @@ struct ReaderNextChapter: View {
                                 .font(look.fonts.heading)
                                 .foregroundStyle(look.ink)
                                 .lineLimit(2)
-                            Text(Self.detail(next, continues: state.readerContinues))
+                            Text(Self.detail(next, continues: state.readerContinues, stored: state.playableOffline(in: book)))
                                 .font(.system(size: 11))
                                 .foregroundStyle(look.secondaryInk)
                         }
@@ -220,15 +408,18 @@ struct ReaderNextChapter: View {
         }
     }
 
-    /// "Rendered · 41:15", "Read live by Drama 3", "Not in the audiobook"; and whether the voice goes on.
-    static func detail(_ next: BookSection, continues: Bool) -> String {
+    /// "Rendered · 41:15", "Not rendered · read live", "Isn't downloaded"; and whether the voice goes on. `stored`: as
+    /// `ChapterPlayback`'s.
+    static func detail(_ next: BookSection, continues: Bool, stored: Set<String>?) -> String {
         let what: String
-        if let rendered = next.rendered {
-            what = rendered.durationS > 0 ? "Rendered · \(Format.clock(rendered.durationS))" : "Rendered"
-        } else if !next.include {
-            what = "Left out of the audiobook · read live"
-        } else {
-            what = "Not rendered · read live"
+        switch ChapterPlayback(next, stored: stored) {
+        case .rendered:
+            let length = next.rendered?.durationS ?? 0
+            what = length > 0 ? "Rendered · \(Format.clock(length))" : "Rendered"
+        case .live:
+            what = next.include ? "Not rendered · read live" : "Left out of the audiobook · read live"
+        case .notDownloaded:
+            return "Isn't downloaded"   // the voice passes over it
         }
         return continues && next.include && next.words > 0 ? what + " · plays next" : what
     }

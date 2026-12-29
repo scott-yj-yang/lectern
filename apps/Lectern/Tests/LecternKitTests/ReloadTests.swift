@@ -325,6 +325,35 @@ struct ReloadTests {
         #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
     }
 
+    /// The Studio is back after that: the chapter's page has its new reading by itself, also when it was opened again
+    /// meanwhile and had nothing to show. Playing, the chapter goes on in the new render; paused, once it is played.
+    @Test(arguments: [(false, false), (false, true), (true, false), (true, true)])
+    func unansweredItsPageComesBackWithTheStudio(paused: Bool, openedMeanwhile: Bool) async throws {
+        let gate = RequestGate()
+        let state = try await reloading(gate, paused: paused)
+        defer { state.stopPlayback() }
+        state.player.seek(to: 120)
+        await server.failAll(URLError(.cannotConnectToHost))
+        await gate.open()
+        try #require(await eventually { state.staleRender?.isReloading != true && state.isOffline })
+        if openedMeanwhile {
+            await state.openReaderSection("s02", bookID: "b_1")
+            await state.openReaderSection("s01", bookID: "b_1")
+            #expect(state.readings["b_1/s01"]?.isPlayable == false && state.readingProblems["b_1/s01"] == AppState.notDownloaded)
+        }
+        #expect(state.player.item == Self.item && state.player.isPlaying == !paused)
+        await server.recover()
+        state.handle(.connection(.live))
+        #expect(await eventually(within: 20) { state.readings["b_1/s01"]?.audio?.jobId == "j_2" })
+        #expect(state.readingProblems["b_1/s01"] == nil && state.alert == nil)
+        if paused {
+            #expect(state.readerRender?.audio.jobId == "j_1" && !state.player.isPlaying && state.player.currentTime == 120)
+            await state.togglePlayback()
+        }
+        #expect(await reloaded(state))
+        #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
+    }
+
     /// Moved while paused to where nothing of the old stream has come: it says nothing until it is played, and then stays
     /// there. (AVPlayer says that it plays.)
     @Test func unansweredWithNothingToPlayThereItSaysSoOncePlayed() async throws {
@@ -346,7 +375,7 @@ struct ReloadTests {
         #expect(state.player.item == Self.item && !state.player.isPlaying && state.alert == nil)
         await state.togglePlayback()
         #expect(await eventually { state.alert == AppState.notDownloaded })
-        #expect(state.player.item == Self.item && !state.player.isPlaying && state.player.currentTime == place)
+        #expect(state.player.item == Self.item && !state.player.isPlaying && state.player.currentTime == place, "at \(state.player.currentTime)")
         await late.open()
     }
 

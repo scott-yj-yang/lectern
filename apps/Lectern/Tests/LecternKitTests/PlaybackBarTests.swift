@@ -255,7 +255,7 @@ struct PlaybackBarTests {
         state.player.seek(to: 720)
         #expect(await tree.holds(title, "Ch. 3 · Snow-Storms, Next: Ch. 4 · Snow Banners"), "\(tree.outline(title))")
         #expect(AccessibilityTree.help(title)?.contains("the voice goes on into") == true)
-        #expect(AccessibilityTree.help(title)?.contains("Continue to Next Chapter") == true)
+        #expect(AccessibilityTree.help(title)?.contains("Continue to next chapter") == true)
     }
 
     /// Without its book listed (the connection lost, the book not stored) there is nowhere to go: the title says what
@@ -409,19 +409,6 @@ struct PlaybackBarTests {
         #expect(contrast(colors.ink, over: colors.chrome) >= 4.5)
         #expect(contrast(colors.ink, over: colors.chrome, opacity: PlaybackLook.secondaryOpacity) >= 4.5)
         #expect(contrast(colors.chrome, over: colors.ink) >= 4.5)   // the play symbol, and the time in the bubble
-    }
-
-    private func contrast(_ text: UInt32, over background: UInt32, opacity: Double = 1) -> Double {
-        func luminance(_ channel: (Int) -> Double) -> Double {
-            zip([16, 8, 0], [0.2126, 0.7152, 0.0722]).reduce(0) { sum, part in
-                let v = channel(part.0) / 255
-                return sum + part.1 * (v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4))
-            }
-        }
-        func value(_ color: UInt32, _ shift: Int) -> Double { Double((color >> UInt32(shift)) & 0xFF) }
-        let pair = [luminance { value(text, $0) * opacity + value(background, $0) * (1 - opacity) },
-                    luminance { value(background, $0) }].sorted()
-        return (pair[1] + 0.05) / (pair[0] + 0.05)
     }
 
     // MARK: From the menu bar

@@ -38,6 +38,9 @@ public enum ConnectionCopy {
     static let notInstalled = "Lectern's service isn't installed on this Mac"
     static let notInstalledDetail = "Connect to the Mac that runs it, or run “lectern install” in Terminal."
 
+    /// The service answers, but refuses. Why stands under it.
+    static let refusedTitle = "The connection isn't working"
+
     /// The Studio's Mac answers, its service doesn't.
     static let studioStopped = "Lectern isn't running on the Studio. Start it there."
 

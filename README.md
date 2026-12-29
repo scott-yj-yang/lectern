@@ -117,17 +117,24 @@ and your own tags.
 
 <p align="center"><img src="docs/images/library.png" width="860" alt="The Library as a cover grid: the Studio's books with their render and reading badges, and below them a shelf of books listed from Apple Books"></p>
 
-**Read along.** Read the book in the app — the extracted text in a calm serif column, or the
+**Read along.** Read the book in the app — the extracted text in one calm column, or the
 EPUB's original pages — and click any sentence of a rendered chapter to hear the audiobook from
 there, with the sentence and word highlighted and the page following the voice. A chapter that
 isn't rendered yet plays too: Drama 3 reads it live, like OpenReader in Zotero (no LLM, no job;
-renders pause while you listen). At a chapter's end it goes on into the next one. Scroll, or turn
-**Pages** like in Books — two side by side on a wide window, turned with the arrow keys, a swipe or
-a click in the margin, and turned for you as the voice reads. Select a few sentences and *Tune
-This Passage* takes them straight to Tune. One player stays under every page, with chapter and
-15-second buttons, speed and a position bar; the Mac's media keys and Control Centre work it too.
+renders pause while you listen). At a chapter's end it goes on into the next one. Select a few
+sentences and *Tune this passage* takes them straight to Tune. One player stays under every page, with
+chapter and 15-second buttons, speed and a position bar; the Mac's media keys and Control Centre work
+it too.
 
-<p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the contents with rendered chapters marked, the chapter text with the sentence and word being read highlighted, and the chapter's player"></p>
+**Read your way.** The **Aa** menu sets the page, book by book or for all of them: six themes from White
+to Black, nine fonts and four Chinese ones, size, line spacing and width. The text scrolls with the voice
+or a screen at a time, or turns pages like in Books — one, or two side by side on a wide window, with the
+arrow keys, a swipe or a click in the margin, and for you as the voice reads. Eight highlight styles in six
+colours show what is being read, in Chinese character by character: a marker, a box, an underline, the
+sentence so far, a spotlight that dims the rest… The library steps aside while you read, the contents come
+over the page when you ask for them, and the toolbar fades while the voice reads.
+
+<p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the chapter text with the sentence and word being read highlighted, and the player under it"></p>
 
 <p align="center"><img src="docs/images/read-pages.png" width="860" alt="The Read page in Pages: the chapter as two pages side by side, the sentence and word being read highlighted, page numbers under the pages"></p>
 

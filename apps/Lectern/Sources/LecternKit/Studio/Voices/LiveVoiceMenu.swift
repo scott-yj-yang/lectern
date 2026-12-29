@@ -146,8 +146,7 @@ extension AppState {
     /// Where this book is being read live; nil when it isn't, or when its next chapter is on its way.
     func livePlace(bookID: String) -> LivePlace? {
         guard pendingPlayback == nil, let session = live, session.bookID == bookID, readerPlayingItem()?.isLive == true else { return nil }
-        let cursor = player.livePosition().flatMap { session.cursor(piece: $0.piece, time: $0.time) } ?? session.waitingCursor
-        return LivePlace(document: session.document, sentence: cursor?.sentence ?? SentenceRef(segment: 0, sentence: 0),
+        return LivePlace(document: session.document, sentence: liveCursor?.sentence ?? SentenceRef(segment: 0, sentence: 0),
                          plays: playButton == .playing, follows: readerFollow.isFollowing, marksReading: playingMarksReading)
     }
 
