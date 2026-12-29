@@ -112,13 +112,13 @@ struct RenderedAgainTests {
         #expect(page.state.player.isPlaying == playing)
     }
 
-    /// The book's own page, in each style: it isn't scrolled, and its mark stays on the sentence, or paragraph, read.
-    @Test(arguments: HighlightStyle.allCases, [false, true])
-    func theBooksOwnPageStays(_ style: HighlightStyle, playing: Bool) async throws {
+    /// The book's own page, in each style (one page for all of them: web pages are dear in a full run): it isn't scrolled,
+    /// and its mark stays on the sentence, or paragraph, read.
+    @Test(arguments: [false, true]) func theBooksOwnPageStays(playing: Bool) async throws {
         let state = PreviewData.appState(tab: .read)
         await state.openReaderSection("s05", bookID: Self.bookID)
-        let old = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05"))
-        state.changeReaderPlace(bookID: Self.bookID) { ($0.view, $0.highlight) = (.original, style) }
+        let old = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05")), reading = try #require(state.readings[Self.key])
+        state.changeReaderPlace(bookID: Self.bookID) { $0.view = .original }
         await state.playReader(old, at: old.segments[3].sentences[1].t0 + 0.1, autoplay: playing)
         let tree = AccessibilityTree(ReaderView(book: PreviewData.book).environment(state).environment(\._accessibilityReduceMotion, true)
             .frame(height: 556), width: 1000, height: 556)
@@ -134,12 +134,19 @@ struct RenderedAgainTests {
                 return [Math.round(scrollY), document.body.classList.contains("lectern-spotlight"), now].join(" ");
                 """, arguments: [:], in: nil, contentWorld: .world(name: ReaderPageScript.worldName)) as? String)
         }
-        let before = try await shown(), sentence = old.segments[3].sentences[1].text(in: old.segments[3].text)
-        #expect(before.hasSuffix(" \(style == .spotlight && playing) \(sentence)"), "\(before)")
-        try Self.render(state)
-        #expect(try await shown() == before)
-        await Self.goOn(state, from: old)
-        #expect(try await shown() == before)
+        let sentence = old.segments[3].sentences[1].text(in: old.segments[3].text)
+        for (n, style) in HighlightStyle.allCases.enumerated() {
+            state.changeReaderPlace(bookID: Self.bookID) { $0.highlight = style }
+            let before = try await shown(), old = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05"))
+            #expect(before.hasSuffix(" \(style == .spotlight && playing) \(sentence)"), "\(style): \(before)")
+            var new = n.isMultiple(of: 2) ? Self.again(reading) : reading
+            new.audio?.jobId = "j_\(style)"
+            state.readings[Self.key] = new
+            #expect(try await shown() == before, "\(style), the old audio")
+            await Self.goOn(state, from: old)
+            #expect(state.readerRender?.audio.jobId == "j_\(style)")
+            #expect(try await shown() == before, "\(style), the new one")
+        }
         #expect(tree.views.contains { $0 === page } && state.player.isPlaying == playing)
     }
 
