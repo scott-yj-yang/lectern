@@ -281,6 +281,9 @@ public final class AppState {
     var readerItem: AudioPlayer.Item?
     /// Whether it, and what it goes on to, marks the book Reading (`playingMarksReading`).
     @ObservationIgnored var readerMarksReading = true
+    /// The chapter (`readingKey`) in which your place goes with the voice: it was started on the Read page, or that page has
+    /// gone along with the voice in it since. One you only listen to, from a list, leaves your place alone.
+    var readAlongChapter: String?
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
     /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking, and the
     /// highlight there is found through `document`, whose times are the audio's.
@@ -388,7 +391,7 @@ public final class AppState {
     /// The window just opened on Home: switch to Rendering if the jobs that arrive show a render.
     @ObservationIgnored private var awaitingLanding = false
     /// The Studio window is open.
-    @ObservationIgnored private(set) var studioIsOpen = false
+    private(set) var studioIsOpen = false
     /// The window about to open shows what is playing, not its landing page.
     @ObservationIgnored private var opensAtPlaying = false
     @ObservationIgnored private var queueRefreshTask: Task<Void, Never>?
@@ -1818,6 +1821,7 @@ public final class AppState {
         let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
+        readsAlong(false, bookID: bookID, sectionID: sectionID)
         let shown = book(id: bookID)?.sections.first { $0.id == sectionID }?.shortTitle ?? title
         awaitPlayback(item, title: shown, bookID: bookID, marksReading: false, request: request)
         await loadReading(bookID: bookID, sectionID: sectionID, quiet: true)   // the file plays without it

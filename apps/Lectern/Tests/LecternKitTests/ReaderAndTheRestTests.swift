@@ -93,6 +93,114 @@ struct ReaderAndTheRestTests {
         #expect(state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p004")
     }
 
+    /// The window's content: the Read page is there only while it is the page.
+    private struct Pages: View {
+        @Environment(AppState.self) private var state
+        var body: some View { if state.showsReadPage, let book = state.selectedBook { ReaderView(book: book) } else { Text("Another page") } }
+    }
+
+    /// The demo's book at chapter 3, paragraph 4 on the Read page, with a text of its own for the chapter after it.
+    private static func atParagraphFour(tab: StudioTab) async throws -> (state: AppState, document: ReaderDocument) {
+        let state = PreviewData.appState(tab: tab)
+        state.studioOpened()
+        await state.open(bookID: bookID, tab: tab)
+        await state.openReaderSection("s05", bookID: bookID)
+        state.rememberReaderParagraph("s05.p004", bookID: bookID)
+        let paragraphs = (1...3).map { SectionParagraph(id: "s06.p00\($0)", kind: .text, text: "One sentence. Two sentences.") }
+        let segments = PreviewData.readerSegments(title: "Chapter 4.", sectionID: "s06", paragraphs: paragraphs, words: true)
+        state.readings[AppState.readingKey(bookID, "s06")] = SectionReading(
+            sectionId: "s06", rendered: true, audio: ReadingAudio(file: "/tmp/04.m4a", durationS: 60), timing: .words, segments: segments)
+        return (state, try #require(state.readerDocument(bookID: bookID, sectionID: "s05")))
+    }
+
+    /// Started from a list, but then the Read page went along with the voice: you read it like one started there, and so you do
+    /// the chapters it goes on to. `opening`: how the Read page came to show it.
+    @Test(arguments: [("Read opened later", "✕"), ("Read opened later", "Pause"), ("Read open before", "quit"),
+                      ("the window opened at it", "✕"), ("Read opened later", "the next chapter"),
+                      ("Read opened later, in Pages", "✕"), ("Read opened later, in Original", "✕")])
+    func aListedChapterReadAlongKeepsItsPlace(opening: String, _ how: String) async throws {
+        let (state, document) = try await Self.atParagraphFour(tab: opening.hasPrefix("Read opened later") ? .chapters : .read)
+        if opening.hasSuffix("Pages") { state.changeReaderPlace(bookID: Self.bookID) { $0.layout = .pages } }
+        if opening.hasSuffix("Original") { state.changeReaderPlace(bookID: Self.bookID) { $0.view = .original } }
+        func list() async { await state.playChapter(bookID: Self.bookID, sectionID: "s05", title: "Snow-Storms") }
+        let tree: AccessibilityTree
+        switch opening {
+        case "Read open before":   // read there already, and then started again from the menu bar's panel
+            tree = AccessibilityTree(Pages().environment(state), height: 600)
+            await state.playReader(document, at: 0)
+            #expect(await tree.find("Contents") != nil)
+            await list()
+        case "the window opened at it":
+            state.studioClosed()
+            await list()
+            await state.showPlayingInStudio {}
+            tree = AccessibilityTree(Pages().environment(state), height: 600)
+            state.studioOpened()
+        default:
+            tree = AccessibilityTree(Pages().environment(state), height: 600)
+            await list()
+            state.tab = .read
+        }
+        state.player.seek(to: document.segments[2].startS + 1)
+        #expect(await eventually {
+            if opening.hasSuffix("Original") { return Self.web(tree) != nil }
+            _ = tree.views   // lays the page out
+            return state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p002"
+        })
+        state.goLibrary()
+        #expect(await eventually { tree.says("Another page") })
+        state.player.seek(to: document.segments[6].startS + 1)
+        switch how {
+        case "Pause": await state.playOrPause()
+        case "quit": state.keepPlaceOfVoice()   // what the app does then
+        case "the next chapter":
+            await state.continueReading(after: try #require(document.item))
+            let next = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s06"))
+            #expect(state.player.item == next.item && state.readerPlace(bookID: Self.bookID).sectionID == "s06")
+            state.player.seek(to: next.segments[2].startS + 0.1)
+            state.stopPlayback()
+        default: state.stopPlayback()
+        }
+        #expect(state.readerMemory.paragraph(bookID: Self.bookID) == (how == "the next chapter" ? "s06.p002" : "s05.p006"))
+    }
+
+    /// Only listened to, it leaves your place alone in the chapters it goes on to as well: the Read page stays where you were,
+    /// and offers the way to the voice.
+    @Test(arguments: ["chapter's end", "next", "into the chapter you read"]) func aListedChapterThatGoesOnLeavesYourPlace(_ how: String) async throws {
+        let (state, document) = try await Self.atParagraphFour(tab: .read)
+        let yours = how == "into the chapter you read" ? "s06" : "s05"
+        if yours == "s06" {   // read there with the voice, and then on without it
+            await state.openReaderSection("s06", bookID: Self.bookID)
+            await state.playReader(try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s06")), at: 0)
+            state.stopPlayback()
+        }
+        let line = ReaderSpot(paragraphID: "\(yours).p003", fraction: 0.4)
+        state.readerMemory.saveSpot(line, bookID: Self.bookID)
+        state.tab = .chapters
+        await state.toggleChapter(bookID: Self.bookID, sectionID: "s05", title: "Snow-Storms")
+        if how == "next" { await state.playNeighbor(1) } else { await state.continueReading(after: try #require(document.item)) }
+        #expect(state.player.item == .chapter(bookID: Self.bookID, sectionID: "s06") && state.player.isPlaying)
+        let section = try #require(state.readerSection(of: PreviewData.book))
+        #expect(section.id == yours && state.offersBackToPlaying(over: section, in: PreviewData.book) == (yours == "s05"))
+        state.player.seek(to: 1)
+        state.stopPlayback()
+        #expect(state.readerPlace(bookID: Self.bookID).sectionID == yours)
+        #expect(state.readerMemory.opening(bookID: Self.bookID, sectionID: yours) == line)
+    }
+
+    /// The window was closed on Read. Opened again it shows that page for a moment, before Home: that is no reading either.
+    @Test func openingTheWindowLeavesYourPlace() async throws {
+        let (state, document) = try await Self.atParagraphFour(tab: .read)
+        state.studioClosed()
+        await state.toggleChapter(bookID: Self.bookID, sectionID: "s05", title: "Snow-Storms")
+        let tree = AccessibilityTree(Pages().environment(state), height: 600)
+        state.studioOpened()
+        #expect(await eventually { tree.says("Another page") })
+        state.player.seek(to: document.segments[6].startS + 1)
+        state.stopPlayback()
+        #expect(state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p004")
+    }
+
     /// The Read page can't keep your place when it isn't there: another page shows, or the window was closed on it and you
     /// listen from the menu bar.
     @Test(arguments: [false, true], ["a sample", "Pause", "quit"]) func thePlaceIsKeptWithoutTheReadPage(isClosed: Bool, _ how: String) async throws {

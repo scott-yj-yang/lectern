@@ -720,6 +720,26 @@ struct NowPlayingTests {
         #expect(await Self.patches(server) == 0)
     }
 
+    /// Next, pressed again before the chapter is here: the Read page goes along with one you read there, not with one from a list.
+    @Test(arguments: [true, false]) func pressingNextWhileAChapterLoadsTakesThePageAlongOnlyWhenYouReadIt(_ isRead: Bool) async throws {
+        let server = try await Self.studio()
+        let gate = RequestGate()
+        let state = Self.state(gatedClient(server, holding: "/studio/books/b_off1/sections/s02/reading", gate: gate))
+        defer { state.stopPlayback() }
+        await state.loadReading(bookID: "b_off1", sectionID: "s01")
+        await state.playReader(try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01")), at: 0)
+        state.changeReaderPlace(bookID: "b_off1") { $0.sectionID = isRead ? "s01" : "s02" }
+        let first = Task {
+            if isRead { await state.playNeighbor(1) } else { await state.playChapter(bookID: "b_off1", sectionID: "s02", title: "2") }
+        }
+        #expect(await eventually { await gate.held == 1 })
+        await state.playNeighbor(1)
+        await gate.open()
+        await first.value
+        #expect(state.player.item == Self.chapter("s03"))
+        #expect(state.readerPlace(bookID: "b_off1").sectionID == (isRead ? "s03" : "s02"))
+    }
+
     @Test(arguments: ["loads", "play pressed"])
     func theOfferedNextChapterShowsAsLoadingAndPlayDropsIt(_ how: String) async throws {
         let server = try await Self.studio()

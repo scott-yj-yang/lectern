@@ -416,7 +416,7 @@ extension AppState {
     }
 
     /// Goes on into the next chapter with text: its rendered file, else read live. The page goes
-    /// with it when it showed the chapter that ended (and follows the voice again); with going on
+    /// with it when you read the chapter that ended there (and follows the voice again); with going on
     /// turned off (or nothing next) playback stops and the page offers the next chapter. Until the next one is here the
     /// one that ended stays loaded: Play drops what is coming, and then starts it again.
     public func continueReading(after item: AudioPlayer.Item) async {
@@ -426,10 +426,30 @@ extension AppState {
         readerEnded = Self.readingKey(bookID, sectionID)
         let next = chapterToGoOnTo(after: sectionID, in: book)
         guard let next, case .next(_, let movePage) = ReaderAdvance.decide(continues: readerContinues, next: next,
-                                                                           pageShowsEnded: readerSection(of: book)?.id == sectionID)
+                                                                           pageShowsEnded: readPageGoesOn(from: sectionID, in: book))
         else { return }
         supersedePlayback()   // a request of its own: the end of the one that played this chapter isn't its end
         await playFromStart(next, bookID: bookID, movePage: movePage, marksReading: playingMarksReading, request: playbackRequest)
+    }
+
+    /// From now on your place goes with the voice in this chapter, or (played from a list) no longer.
+    func readsAlong(_ on: Bool, bookID: String, sectionID: String) {
+        let key = Self.readingKey(bookID, sectionID)
+        if on != (readAlongChapter == key) { readAlongChapter = on ? key : nil }
+    }
+
+    /// The Read page is at this chapter, and your place there goes with the voice: into the next chapter, too.
+    func readPageGoesOn(from sectionID: String, in book: Book) -> Bool {
+        readAlongChapter == Self.readingKey(book.id, sectionID) && readerSection(of: book)?.id == sectionID
+    }
+
+    /// A chapter played from a list that the Read page shows by now, going along with the voice: from here on you read it
+    /// (`readsAlong`). nil once that is known.
+    var chapterToReadAlong: String? {
+        guard studioIsOpen, showsReadPage, readerFollow.isFollowing, let (bookID, sectionID) = readerPlayingItem()?.chapter,
+              let book = selectedBook, book.id == bookID, readerSection(of: book)?.id == sectionID,
+              readAlongChapter != Self.readingKey(bookID, sectionID) else { return nil }
+        return sectionID
     }
 
     /// The chapter a chapter's end, the next button and the "Next: …" hints go on to (offline: stored ones only).
@@ -473,6 +493,7 @@ extension AppState {
         awaitPlayback(section.rendered == nil ? .live(bookID: bookID, sectionID: sectionID)
                           : .chapter(bookID: bookID, sectionID: sectionID),
                       title: section.shortTitle, bookID: bookID, marksReading: marksReading, request: request)
+        readsAlong(movePage, bookID: bookID, sectionID: sectionID)
         if movePage {
             changeReaderPlace(bookID: bookID) { $0.sectionID = sectionID }
             readerFollow.follow()

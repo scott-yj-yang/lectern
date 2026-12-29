@@ -62,6 +62,9 @@ package struct ReaderView: View {
         .onChange(of: state.serviceAnswers) { _, answers in   // again: a chapter that couldn't be had
             if answers, let section, document == nil { Task { await state.loadReader(bookID: book.id, sectionID: section.id) } }
         }
+        .onChange(of: state.chapterToReadAlong, initial: true) { _, sectionID in
+            if let sectionID { state.readsAlong(true, bookID: book.id, sectionID: sectionID) }
+        }
         .onChange(of: book.id) { state.closeReaderDrawer() }
         .onDisappear { state.closeReaderDrawer() }
     }

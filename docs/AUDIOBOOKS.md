@@ -175,7 +175,8 @@ is timed (Chinese character by character) — and the page follows the voice; sc
 following until you click *Back to playing*. It remembers, per book, the chapter and paragraph you
 were at, Text or Original, and everything in the Aa menu. Listen on from another page, or with the
 window closed, and it is the paragraph where the voice stopped. A chapter you play from a list (Chapters,
-Render, Home) leaves your place alone.
+Render, Home) leaves your place alone, and so do the chapters it goes on to, until the Read page shows the
+chapter that plays and follows the voice: from then on your place goes with it.
 
 The lines keep their place when a render of the chapter you are reading finishes, and when its words have been timed. If the
 service is stopped or refuses requests, the page says so, with *Start Service* or *Restart Service* (from another Mac *Retry* or
@@ -243,8 +244,8 @@ in Original, the style marks the whole sentence, or the paragraph when only that
 **Chapter to chapter.** At the end of a chapter the voice goes on into the next one: its rendered
 audio, or read live when it isn't rendered (sections left out of the audiobook, like front matter
 and tables, are passed over). The page goes along: it opens the new chapter and follows the voice,
-even if you had scrolled within the chapter that ended (if you were reading another chapter it stays
-there; *Back to playing* takes you to the voice). While the next chapter loads, the player shows it
+even if you had scrolled within the chapter that ended (if you were reading another chapter, or only
+listening to one you played from a list, it stays there; *Back to playing* takes you to the voice). While the next chapter loads, the player shows it
 as loading: **▶** then stops there, and pressed again it plays the chapter that ended from its
 start. Near a chapter's end the player shows *Next: …*; the end of every chapter has a *Next*
 button; **⌘]** / **⌘[** open the next / previous chapter.
@@ -310,8 +311,8 @@ the Studio doesn't answer then, the old one stays, at its place, and the next pl
 A chapter started from a chapter list (Render, Rendering, the menu bar panel) goes on into the next
 one as on the Read page, and leaves the book's reading status as it is. The Read page stays at the
 chapter it showed; *Back to playing* there takes you to the voice. If you play a sample or a take on another
-page, or press ✕ there, Read has kept the paragraph the voice was in, unless you had scrolled away from it or
-gone to another chapter; *Play this chapter* goes on from there. The panel in the menu bar
+page, or press ✕ there, Read has kept the paragraph the voice was in, unless you had scrolled away from it,
+gone to another chapter, or only listened to one from a list; *Play this chapter* goes on from there. The panel in the menu bar
 has a row for what is playing or loading, with play / pause and next chapter; its title opens the
 Studio there.
 
