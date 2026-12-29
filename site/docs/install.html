@@ -138,7 +138,7 @@ allowed_tailscale_logins = ["you@example.com"]</code></pre>
 <pre data-copy><code>lectern restart</code></pre>
       </li>
     </ol>
-    <p>On the other device, use <code>https://&lt;mac&gt;.&lt;tailnet&gt;.ts.net</code> as OpenReader’s base URL, with the same token. Requests then need both the token and an allowed login. If someone else’s device shares your tailnet, the allowlist keeps them out, which also keeps you within the Fish Audio Community License: it doesn’t cover offering Drama 3 to other people as a service.</p>
+    <p>On the other device, use <code>https://&lt;mac&gt;.&lt;tailnet&gt;.ts.net</code> as OpenReader’s base URL, with the same token. Requests then need both the token and an allowed login (a tagged device has no login and needs only the token). If someone else’s device shares your tailnet, the allowlist keeps them out, which also keeps you within the Fish Audio Community License: it doesn’t cover offering Drama 3 to other people as a service.</p>
 
     <h2 id="uninstall">Uninstall</h2>
 <pre data-copy><code>lectern uninstall</code></pre>
@@ -148,7 +148,7 @@ allowed_tailscale_logins = ["you@example.com"]</code></pre>
         <thead><tr><th scope="col">Flag</th><th scope="col">Also deletes</th></tr></thead>
         <tbody>
           <tr><th scope="row"><code>--cache</code></th><td>Cached audio in <code>~/Library/Caches/lectern</code></td></tr>
-          <tr><th scope="row"><code>--models</code></th><td>The downloaded and converted model weights</td></tr>
+          <tr><th scope="row"><code>--models</code></th><td>Drama 3 and Whisper. The two <a href="#optional">optional models</a> stay in <code>~/.cache/huggingface</code>, even with <code>--all</code></td></tr>
           <tr><th scope="row"><code>--all</code></th><td>Everything above, plus <code>~/Library/Application Support/lectern</code> (the token <strong>and your Studio library: books, takes and jobs</strong>), the logs and the Python environment</td></tr>
         </tbody>
       </table>

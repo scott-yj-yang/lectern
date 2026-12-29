@@ -1,8 +1,8 @@
 # Audiobook Studio
 
 Turn your own DRM-free books (EPUB, or PDF with a text layer) into audiobooks read by the same
-Drama 3 voice the service uses for Zotero, with an on-device LLM adding delivery cues (pauses,
-emphasis, tone). Everything runs on this Mac: Drama 3 in the Lectern service, the LLM in
+Drama 3 voice the service uses for Zotero, with an on-device LLM adding delivery cues (pauses
+and pace). Everything runs on this Mac: Drama 3 in the Lectern service, the LLM in
 LM Studio (`qwen3.8-27b-mlx`). Personal, non-commercial use (Fish Audio Community License).
 
 Built with Fish Audio.
@@ -739,7 +739,8 @@ yet (`""`: the default voice). What a book is in is worked out from its text, no
   the Read page times it with that; a chapter packaged before keeps the timings of its old layout
   until it is repackaged. Reopen a chapter on the Read page after repackaging it.
 * **Word timings.** After each paragraph of a take is narrated, a small forced aligner
-  (Qwen3-ForcedAligner 0.6B 8-bit, 1.3 GB, Apache-2.0, pinned revision) times every word against the
+  (Qwen3-ForcedAligner 0.6B 8-bit, 1.3 GB, Apache-2.0, pinned revision; the installer leaves it out)
+  times every word against the
   audio — about 0.5 s per minute of speech. The Studio highlights the word being spoken and plays from
   any word you click. Validation: on three takes, all 22 aligned sentence boundaries fell within
   120 ms of a silence. If alignment fails, the take is still made and highlights by sentence.
@@ -874,6 +875,7 @@ them offers it: they lead to *Connection settings…*, to use another Mac's.
   open the book in Books once so it downloads, then import it again.
 * **A paragraph sounds wrong** — chapters with paragraphs that failed the Whisper check twice show
   under **Need attention** on the Render page (ⓘ lists them; the job report too); listen, and
-  re-render the chapter if needed (or `lectern studio render BOOK --sections sNN`).
+  re-render the chapter there if needed (`lectern studio render BOOK --sections sNN` needs the book's style
+  as well: `--from-take T`, or `--voice`, `--expr` and `--direction`).
 * **A chapter says "File missing"** — its `.m4a` was deleted or moved out of the book's folder; put
   it back, or render the chapter again.

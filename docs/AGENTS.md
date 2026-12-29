@@ -58,7 +58,8 @@ lectern studio render $(lectern studio books --json | jq -r '.books[] | select(.
 ```
 
 MCP: `lectern_list_books`, then `lectern_render {"books": [ids with todo > 0], "todo": true}`. All
-books are checked before anything is queued; books with nothing left come back under `skipped`.
+books are checked before anything is queued; books with nothing left come back under `skipped`. Without a style
+(`--from-take T`, or `--voice`, `--expr`, `--direction`) every render uses the default one, not the book's own.
 
 **Watch the queue**
 
@@ -84,7 +85,7 @@ lectern studio resume --all
 
 ```bash
 lectern studio sections BOOK --json | jq -r '[.sections[] | select(.attention) | .id] | join(",")'
-lectern studio render BOOK --sections s04,s09
+lectern studio render BOOK --sections s04,s09 --from-take T   # T: a take in the book's style
 ```
 
 **Choose the sections first**

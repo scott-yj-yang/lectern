@@ -154,7 +154,7 @@ there too, but new ones are made and kept on the Studio itself. See
 
 Under the hood: cue calibration measured on this Mac (which cues Drama 3 actually honors), a
 Whisper check of every paragraph (regenerated once above 12 % word errors), word timings from a
-forced aligner, sentence pauses where Drama 3's internal chunks join, and AAC at −18 LUFS.
+forced aligner ([added separately](#install)), sentence pauses where Drama 3's internal chunks join, and AAC at −18 LUFS.
 Guide: **[docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md)** · cue schema: [docs/DRAMA3-CUES.md](docs/DRAMA3-CUES.md).
 
 ## Reading in Zotero
@@ -207,15 +207,17 @@ macOS 26, [uv](https://docs.astral.sh/uv/), Xcode 26 (for the app), ffmpeg, and
 ```bash
 scripts/install.sh --int8   # locked deps (uv.lock), pinned weights, 8-bit build, service, CLI
 lectern menubar             # build and install the menu bar app (~/Applications/Lectern.app)
-lectern menubar --client    # on a second Mac that uses the Studio's service: only the app, no service
 lectern doctor              # check dependencies, GPU, weights, memory, API, Tailscale
 ```
 
-The installer leaves out the model that makes a voice from your description, so `lectern doctor` reports
-`qwen3-voicedesign: missing` as a problem. Everything else works without it;
-[add it](https://scottyang.org/lectern/docs/install.html#optional) if you want to describe voices.
+The installer leaves out two models. Without the one that times words, no word is highlighted or clickable:
+a take follows the voice by sentence, a rendered chapter by paragraph. Without the one that makes a voice from
+your description, `lectern doctor` reports `qwen3-voicedesign: missing` as a problem. Everything else works
+without them; [how to add them](https://scottyang.org/lectern/docs/install.html#optional).
 
-Then [docs/TAILSCALE.md](docs/TAILSCALE.md) for other devices. Rollback: [docs/UNINSTALL.md](docs/UNINSTALL.md).
+Then [docs/TAILSCALE.md](docs/TAILSCALE.md) for other devices. A second Mac that uses this service needs only the
+app, not the installer: get the code there, `uv sync`, then `uv run lectern menubar --client`
+([steps](docs/TAILSCALE.md#install-the-app-on-the-other-mac)). Rollback: [docs/UNINSTALL.md](docs/UNINSTALL.md).
 
 <!-- lectern-rename: off -->
 ### Upgrading from Academic TTS
@@ -250,7 +252,8 @@ lectern start | stop | restart       the service (launchd)
 lectern studio books | sections BOOK the library; a book's sections, what is rendered and still to do
 lectern studio import PATH…          add books (EPUB/PDF files, Apple Books .epub folders, folders)
 lectern studio sample BOOK …         takes at several expressiveness levels + an HTML comparison
-lectern studio render BOOK… --todo   render what is still to do, in several books at once
+lectern studio render BOOK… --todo   render what is still to do, in several books at once; in the default style
+                                     unless you add --from-take T, or --voice, --expr and --direction
 lectern studio jobs | job | queue    what's running and queued, with ETAs; reorder or hold the queue
 lectern studio wait | pause | resume | cancel    one job, several, a book's, or --all
 lectern studio outputs | takes | transcripts     where the audiobooks are; export takes and transcripts
@@ -304,7 +307,8 @@ measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MO
 ## Security and privacy
 
 - The API listens on `127.0.0.1:8000` only; other devices reach it through Tailscale Serve
-  (tailnet only, no Funnel), with a bearer token **and** a Tailscale identity allowlist.
+  (tailnet only, no Funnel), with a bearer token **and**, once you fill in
+  `allowed_tailscale_logins`, an allowed Tailscale login (a tagged device has none and needs only the token).
 - The Studio API answers this Mac, or another Mac through Tailscale Serve from an allowed login
   with a second key (the remote key, `lectern remote-key`; the Zotero key doesn't open it). Endpoints
   that take or change folders on the Studio stay local-only. It only writes under your home folder.
