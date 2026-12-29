@@ -13,7 +13,7 @@ private extension AppState {
 
 /// A chapter streams and the Studio has rendered it again: until the new reading is here the old audio sounds on, and what
 /// you press in that time counts.
-@Suite("Reloading a changed chapter")
+@Suite("Reloading a changed chapter", .sounding)
 @MainActor
 struct ReloadTests {
     private nonisolated static let route = "/studio/books/b_1/chapters/s01/audio", readingPath = "/studio/books/b_1/sections/s01/reading"

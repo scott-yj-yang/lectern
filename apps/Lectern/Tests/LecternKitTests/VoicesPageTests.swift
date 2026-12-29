@@ -331,7 +331,7 @@ struct VoicesModelTests {
 }
 
 /// The page itself, comparing, and the ways to it.
-@Suite("The Voices page")
+@Suite("The Voices page", .sounding)
 @MainActor
 struct VoicesPageTests {
     private static let maker = "POST /studio/voices/drama3-q0001/sample"

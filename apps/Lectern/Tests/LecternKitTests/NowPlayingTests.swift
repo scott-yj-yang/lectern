@@ -5,7 +5,7 @@ import Testing
 
 /// The persistent player's model: what is playing, whatever page or book shows, and the actions the bar, the menus
 /// and the media keys call.
-@Suite("Now playing")
+@Suite("Now playing", .sounding)
 @MainActor
 struct NowPlayingTests {
 
@@ -1245,7 +1245,12 @@ struct NowPlayingTests {
         } else {
             try #require(await eventually { state.liveRequests.isEmpty && state.player.isPlaying && Self.sentence(state) == place })
             if stopped == "paused" { await state.playOrPause() } else {   // as when the headphones go
-                state.player.player.pause()
+                // Just started, AVPlayer goes back to its rate for a moment: it has stopped once it says so itself.
+                try #require(await eventually {
+                    if state.player.player.rate != 0 { state.player.player.pause() }
+                    try? await Task.sleep(for: .milliseconds(200))
+                    return state.player.player.rate == 0 && state.player.player.timeControlStatus == .paused
+                })
                 state.player.tick(state.player.playbackTime(), rate: 0)
             }
         }

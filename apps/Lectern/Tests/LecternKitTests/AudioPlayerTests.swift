@@ -4,7 +4,7 @@ import Testing
 @testable import LecternKit
 
 /// The player with real (silent) audio: its end, and the end while the scrubber's thumb is held.
-@Suite("Audio player")
+@Suite("Audio player", .sounding)
 @MainActor
 struct AudioPlayerTests {
     @MainActor private final class Ends { var count = 0 }
@@ -24,11 +24,11 @@ struct AudioPlayerTests {
     /// it stands still for good (seen on a busy Mac); paused and played again it goes. So it is told again, but only where it
     /// says that it plays: audio that the player didn't start stays silent.
     private func playsOn(_ player: AudioPlayer, from place: Double) async -> Bool {
-        var stands = ContinuousClock.now
+        var (stands, clock) = (ContinuousClock.now, -1.0)
         return await eventually {
-            let clock = player.player.currentItem?.timebase
-            if player.player.timeControlStatus != .playing || clock.map(CMTimebaseGetRate) != 0 {
-                stands = .now
+            let now = player.player.currentTime().seconds
+            if player.player.timeControlStatus != .playing || now != clock {
+                (stands, clock) = (.now, now)
             } else if .now - stands > .seconds(5) {
                 player.player.pause()
                 player.player.playImmediately(atRate: player.rate)
@@ -181,8 +181,8 @@ struct AudioPlayerTests {
         let player = try await playing(ends)
         defer { player.stop() }
         let last = player.duration - 0.5
-        // So slowly that AVPlayer doesn't come to the end by itself as well before it has moved, which takes seconds on a busy
-        // Mac: `didEnd()` here is the end's news, and a second one would count (`anEndThatComesAgainIsTheEnd`).
+        // Slowly while the news is given: `didEnd()` here is the end's news, and a second one, by AVPlayer itself before it has
+        // moved (which takes seconds on a busy Mac), would count (`anEndThatComesAgainIsTheEnd`).
         player.rate = 0.01
         for _ in 0..<8 {
             player.pause()
