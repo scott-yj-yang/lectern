@@ -8,8 +8,9 @@ too; `pytest --cache-clear` forgets them, `-p no:cacheprovider` keeps none.
 
 "The same" means the installed program, every argument, and the contents of every file the command reads (those an
 ffmpeg listing names, too) or of what is piped to it; only the names of the files don't count. Failures, and answers
-that name a file, are never remembered, and whatever this module doesn't recognize goes to ffmpeg. Tests about
-ffmpeg itself (how it is started, stopped, streamed to) carry `@pytest.mark.real_ffmpeg` and always run it.
+that name a file, are never remembered, and whatever this module doesn't recognize goes to ffmpeg: a listing written in
+another way than Lectern's, a pattern (`s%03d.wav`), a file written over one that is read. Tests about ffmpeg itself
+(how it is started, stopped, streamed to) carry `@pytest.mark.real_ffmpeg` and always run it.
 """
 
 from __future__ import annotations
@@ -35,6 +36,11 @@ class Answer(NamedTuple):
     stdout: bytes
     stderr: bytes
     written: bytes | None          # the output file, for a command that writes one
+
+
+class Question(NamedTuple):
+    digest: str                    # of the command and everything it reads
+    files: list[Path]              # the files it reads and writes
 
 
 class Replay:
@@ -75,7 +81,7 @@ class Replay:
         """(exit status, stdout, stderr) of `args`; `cmd` is the same without `nice`."""
         target = output_file(cmd)
         question = _question(cmd, data)
-        known = self._known(question) if question else None
+        known = self._known(question.digest) if question else None
         if known and _write(target, known.written, overwrite="-y" in cmd):
             return 0, known.stdout, known.stderr
         with self._lock:
@@ -83,10 +89,12 @@ class Replay:
         with _Popen(args, stdin=stdin if data is None else subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE) as proc:
             out, err = proc.communicate(data)
-        names_a_file = any(a.encode() in out + err for a in cmd[1:] if "/" in a)
-        if (question and proc.returncode == 0 and not names_a_file
+        # no target: ffmpeg took the last argument for more than a file (`tee:`, say)
+        if (question and proc.returncode == 0 and (target is None or target.exists())
                 and _question(cmd, data) == question):   # else a file was replaced meanwhile: which one was read?
-            self._remember(question, Answer(out, err, target.read_bytes() if target else None))
+            answer = Answer(out, err, target.read_bytes() if target else None)
+            if not any(_names(answer, file) for file in question.files):
+                self._remember(question.digest, answer)
         return proc.returncode, out, err
 
 
@@ -109,41 +117,84 @@ def output_file(cmd: list[str]) -> Path | None:
     return None if Path(cmd[0]).name == "ffprobe" or last.startswith(("-", "pipe:")) else Path(last)
 
 
-def _question(cmd: list[str], data: bytes | None) -> str | None:
-    """A digest of the command and everything it reads; None when a file it reads can't be read, and when it names a
-    file where none is expected (an ffprobe with options after the file, an output that isn't the last argument)."""
+def _question(cmd: list[str], data: bytes | None) -> Question | None:
+    """None when only ffmpeg can answer: a file can't be read, or is named where none is expected (an ffprobe with options
+    after the file, an output that isn't the last argument) or in a way that may mean other files; or the output is one of
+    the files read."""
     reads = {i for i in range(1, len(cmd)) if cmd[i - 1] == "-i" and not cmd[i].startswith("pipe:")}
     if Path(cmd[0]).name == "ffprobe" and not cmd[-1].startswith("-"):
         reads.add(len(cmd) - 1)
+    listings = {i for i in reads if _is_listing(cmd, i)}
+    if len(listings) != sum(pair == ("-f", "concat") for pair in _pairs(cmd)):       # one is piped, say
+        return None
     target = output_file(cmd)
+    if target and _MORE_THAN_A_NAME.search(cmd[-1]):
+        return None
+    files: list[Path] = []
     try:
         program = Path(shutil.which(cmd[0]) or cmd[0]).resolve(strict=True)
         installed = program.stat()
         parts = [_THIS_MODULE, f"program {program} {installed.st_size} {installed.st_mtime_ns}"]
         for i, arg in enumerate(cmd[1:], 1):
             if i in reads:
-                parts.append(f"file {Path(arg).suffix} {_contents(Path(arg))}")
+                parts.append(f"file {_file(arg, i in listings, files)}")
             elif target and i == len(cmd) - 1:
                 parts.append(f"writes {target.suffix}")
             elif "/" in arg or os.path.exists(arg):
                 return None
             else:
                 parts.append(f"arg {arg}")
+        parts.append(f"piped {_contents(data, False, files)}" if data is not None else "nothing piped")
+        if target and target.exists() and any(target.samefile(file) for file in files):
+            return None
     except OSError:
         return None
-    parts.append(f"piped {_digest(data)}" if data is not None else "nothing piped")
-    return _digest("\0".join(parts).encode())
+    return Question(_digest("\0".join(parts).encode()), files + ([target] if target else []))
 
 
-def _contents(path: Path) -> str:
-    """A digest of the file; for an ffmpeg listing, of the files it names instead of their paths."""
-    data = path.read_bytes()
-    if data.startswith(b"file '"):
-        named = re.findall(r"^file '(.*)'$", data.decode(), re.M)
-        if len(named) != len(data.decode().splitlines()):
-            raise OSError("not a plain listing")
-        data = "\n".join(_contents(Path(n.replace("'\\''", "'"))) for n in named).encode()
-    return _digest(data)
+_MORE_THAN_A_NAME = re.compile(r"%|^[\w+.-]+:")            # to ffmpeg: a pattern (s%03d.wav), a protocol (file:, concat:)
+_LISTED = re.compile(rb"file '(/(?:[^'\r\n\0]|'\\'')*)'")   # a line of a listing as Lectern writes it
+
+
+def _pairs(cmd: list[str]) -> list[tuple[str, str]]:
+    return [(option, value.lower() if option == "-f" else value) for option, value in zip(cmd, cmd[1:])]
+
+
+def _is_listing(cmd: list[str], i: int) -> bool:
+    """Whether the input at `i` is read as a listing of files (`-f concat`): ffmpeg's options for it stand between the
+    input before and this one, ffprobe's anywhere."""
+    if Path(cmd[0]).name != "ffprobe":
+        cmd = cmd[max((j for j in range(1, i - 1) if cmd[j] == "-i"), default=0):i]
+    return [value for option, value in _pairs(cmd) if option == "-f"][-1:] == ["concat"]
+
+
+def _file(name: str, listing: bool, files: list[Path]) -> str:
+    if _MORE_THAN_A_NAME.search(name):
+        raise OSError("may name other files")
+    path = Path(name)
+    files.append(path)
+    return f"{path.suffix} {_contents(path.read_bytes(), listing, files)}"
+
+
+def _contents(data: bytes, listing: bool, files: list[Path]) -> str:
+    """A digest of what a command reads; for a listing, of the files it names, added to `files`, instead of their paths.
+    An OSError when it may name files in another way: which ones, only ffmpeg knows."""
+    if not listing:
+        if data.startswith((b"ffconcat", b"#EXTM3U")):       # listings ffmpeg finds without being told
+            raise OSError("may name other files")
+        return _digest(data)
+    lines = [_LISTED.fullmatch(line) for line in data.removesuffix(b"\n").split(b"\n")]
+    if not all(lines):
+        raise OSError("not a plain listing")
+    names = [os.fsdecode(line[1].replace(b"'\\''", b"'")) for line in lines]
+    return _digest("\n".join(_file(name, False, files) for name in names).encode())
+
+
+def _names(answer: Answer, file: Path) -> bool:
+    """Whether the answer may name the file, with its folder or without. The characters that a format may escape (quotes in
+    JSON, say) are left out of the comparison: each piece of the name between them is looked for."""
+    pieces = re.findall(rb"[\w.\x80-\xff-]+", os.fsencode(file.name))
+    return any(all(piece in part for piece in pieces) for part in answer if part is not None)
 
 
 def _digest(data: bytes) -> str:

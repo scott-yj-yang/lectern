@@ -16,16 +16,17 @@ struct Typing: SuiteTrait, TestTrait, TestScoping {
 
     /// For a part of a test, in place of the trait, when the rest of it waits long for something else: the other tests that
     /// type wait too while it has its turn. It goes ahead of whole tests, as the rest of this one is still to come. In a
-    /// test that has its turn already, it is part of that turn.
-    nonisolated(nonsending) static func turn<R>(ahead: Bool = true, _ part: nonisolated(nonsending) () async throws -> R) async rethrows -> R {
+    /// test that has its turn already, it is part of that turn. `line` is for the tests about turns: one of their own.
+    nonisolated(nonsending) static func turn<R>(in line: Turns = .typing, ahead: Bool = true,
+                                                _ part: nonisolated(nonsending) () async throws -> R) async rethrows -> R {
         if isMyTurn { return try await part() }
-        await Turns.typing.take(ahead: ahead)
+        await line.take(ahead: ahead)
         do {
             let result = try await $isMyTurn.withValue(true, operation: part)
-            await Turns.typing.pass()
+            await line.pass()
             return result
         } catch {
-            await Turns.typing.pass()
+            await line.pass()
             throw error
         }
     }
