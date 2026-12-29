@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The Aa menu: how the page looks and goes on, for this book and for new ones, or for all. Everything applies at once; the
-/// two lines on top show it, a word being read in them.
+/// two lines on top show it, a word being read in them (in Original, a sentence).
 package struct ReaderAppearancePopover: View {
     private static let width: CGFloat = 340
     private static let margin: CGFloat = 16
@@ -29,7 +29,7 @@ package struct ReaderAppearancePopover: View {
         let isOriginal = place.view == .original && ReaderLook.hasOriginalPages(book), hasChinese = book.hasChinese(document)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                preview(look, isChinese: hasChinese)
+                preview(look, isChinese: hasChinese, isOriginal: isOriginal)
                 themes(look)
                 VStack(spacing: 6) {
                     fonts(hasChinese: hasChinese)
@@ -44,11 +44,12 @@ package struct ReaderAppearancePopover: View {
                     row("Width") { bar("Width", \.width, ReaderWidth.allCases.map { ($0, $0.title) }) }
                 }
                 advance(place, isOriginal: isOriginal)
-                highlights(place, look)
-                Divider()
+                highlights(place, look, isOriginal: isOriginal)
+                Color(nsColor: .separatorColor).frame(height: 1)   // a Divider would be in the ink, and too dark
                 forAll(place)
             }
             .font(.system(size: 13))
+            .foregroundStyle(Color.primary, Color.secondary)   // the app's: a popover takes the ink of the toolbar it hangs from
             .padding(Self.margin)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -60,11 +61,11 @@ package struct ReaderAppearancePopover: View {
     // MARK: Parts
 
     /// As tall for every size, so the menu stays still while you change it.
-    private func preview(_ look: ReaderLook, isChinese: Bool) -> some View {
+    private func preview(_ look: ReaderLook, isChinese: Bool, isOriginal: Bool) -> some View {
         var style = look.textStyle
         style.gutter = 0
         let sample = isChinese ? ReaderSample.chinese : .english
-        return sample.text(style, recorder: recorders[-1])
+        return sample.text(style, byWord: !isOriginal, recorder: recorders[-1])
             .lineLimit(2)
             .foregroundStyle(look.ink)
             .padding(.horizontal, 14)
@@ -150,7 +151,7 @@ package struct ReaderAppearancePopover: View {
             .choiceCards("Advance")
             .disabled(isOriginal)
             if isOriginal {
-                Text("Original always scrolls. Choose Text to change it.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                note("Original always scrolls. Choose Text to change it.")
             }
             row("Columns") { bar("Columns", \.columns, [(.one, "One"), (.two, "Two")]) }
                 .disabled(isOriginal || place.layout != .pages)
@@ -158,12 +159,12 @@ package struct ReaderAppearancePopover: View {
         }
     }
 
-    private func highlights(_ place: ReaderPlace, _ look: ReaderLook) -> some View {
+    private func highlights(_ place: ReaderPlace, _ look: ReaderLook, isOriginal: Bool) -> some View {
         section("Highlight", value: place.highlight.title) {
             LazyVGrid(columns: Array(repeating: GridItem(spacing: 6), count: 4), spacing: 6) {
                 ForEach(Array(HighlightStyle.allCases.enumerated()), id: \.element) { i, style in
                     LookTile(title: style.title, isSelected: style == place.highlight) { change { $0.highlight = style } } content: {
-                        ReaderSample.tile.text(tileStyle(look, style), recorder: recorders[i])
+                        ReaderSample.tile.text(tileStyle(look, style), byWord: !isOriginal, recorder: recorders[i])
                             .foregroundStyle(look.ink)
                             .frame(maxWidth: .infinity)
                             .frame(height: 44)
@@ -171,6 +172,7 @@ package struct ReaderAppearancePopover: View {
                     }
                 }
             }
+            if isOriginal { note("Original marks whole sentences, Text each word.") }
             HStack(spacing: 6) {
                 ForEach(HighlightTint.allCases) { tint in
                     LookTile(title: tint.title, isSelected: tint == place.tint, isRound: true) { change { $0.tint = tint } } content: {
@@ -216,6 +218,11 @@ package struct ReaderAppearancePopover: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityValue(value)
+    }
+
+    /// Under choices that do less, or nothing, in Original.
+    private func note(_ text: String) -> some View {
+        Text(text).font(.system(size: 11.5)).foregroundStyle(.secondary)
     }
 
     private func row(_ title: String, @ViewBuilder control: () -> some View) -> some View {
@@ -294,10 +301,11 @@ private struct ReaderSample {
     static let chinese = ReaderSample("雪下了一夜。", "早", "晨", " 7 点，每一根树枝都亮了起来，路也看不见了，只剩下一片白。")
     static let tile = ReaderSample("Then. ", "One ", "word", " more.")
 
+    /// `byWord`: a word is marked in the sentence; else only the sentence, as Original does.
     @MainActor
-    func text(_ style: TimedTextStyle, recorder: TextHitRecorder) -> some View {
-        TimedParagraph(sourceID: segment.text, index: 0, segment: segment, mode: .plain, style: style, highlight: .word(1, sentence: 1), playing: true,
-                       recorder: recorder, click: .none) { _ in }
+    func text(_ style: TimedTextStyle, byWord: Bool, recorder: TextHitRecorder) -> some View {
+        TimedParagraph(sourceID: segment.text, index: 0, segment: segment, mode: .plain, style: style,
+                       highlight: byWord ? .word(1, sentence: 1) : .sentence(1), playing: true, recorder: recorder, click: .none) { _ in }
     }
 }
 

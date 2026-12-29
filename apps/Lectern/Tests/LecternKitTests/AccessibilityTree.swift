@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Testing
 
 /// A view in a window nobody sees, with the accessibility elements SwiftUI makes of it: what VoiceOver finds there. An
 /// element lives as long as the view behind it, so the same element before and after a change is the same control: a
@@ -107,6 +108,34 @@ final class AccessibilityTree {
     /// Where it is on the screen.
     static func frame(_ element: NSObject) -> CGRect {
         element.responds(to: NSSelectorFromString("accessibilityFrame")) ? element.value(forKey: "accessibilityFrame") as? CGRect ?? .zero : .zero
+    }
+
+    /// An element as it is drawn, or its top `height` points: 0xRRGGBB for each pixel, four to a point, so that thin letters
+    /// have pixels of their full colour.
+    func drawing(of element: NSObject, height: CGFloat? = nil) throws -> (colors: [UInt32], commonest: UInt32) {
+        var area = host.convert(window.convertFromScreen(Self.frame(element)), from: nil).integral
+        if let height {
+            if !host.isFlipped { area.origin.y = area.maxY - height }
+            area.size.height = height
+        }
+        host.layoutSubtreeIfNeeded()
+        let (wide, high) = (Int(area.width) * 4, Int(area.height) * 4)
+        let image = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: wide, pixelsHigh: high, bitsPerSample: 8, samplesPerPixel: 4,
+                                                  hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)?
+            .retagging(with: .sRGB))
+        image.size = area.size
+        host.cacheDisplay(in: area, to: image)
+        var (colors, counts): ([UInt32], [UInt32: Int]) = ([], [:])
+        var pixel = [Int](repeating: 0, count: 4)
+        for y in 0..<high {
+            for x in 0..<wide {
+                image.getPixel(&pixel, atX: x, y: y)
+                let color = UInt32(pixel[0]) << 16 | UInt32(pixel[1]) << 8 | UInt32(pixel[2])
+                colors.append(color)
+                counts[color, default: 0] += 1
+            }
+        }
+        return (colors, try #require(counts.max { $0.value < $1.value }?.key))
     }
 
     static func isEnabled(_ element: NSObject) -> Bool {

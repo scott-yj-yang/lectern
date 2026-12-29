@@ -255,6 +255,15 @@ struct ReaderChromeTests {
         }
     }
 
+    /// The one of Text and Original that isn't chosen, as the toolbar draws it: it can be clicked, so it doesn't look switched off.
+    @Test(arguments: ReaderTheme.allCases, ReaderViewMode.allCases)
+    func theOtherViewIsReadable(_ theme: ReaderTheme, _ other: ReaderViewMode) async throws {
+        let (_, page) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { ($0.theme, $0.view) = (theme, other == .text ? .original : .text) } }
+        let (colors, fill) = try page.drawing(of: try #require(await page.find(other.rawValue)))
+        let best = Set(colors).map { contrast($0, over: fill) }.max() ?? 0
+        #expect(best >= 4.5, "\(best)")
+    }
+
     private func mix(_ top: UInt32, into bottom: UInt32, by share: Double) -> UInt32 {
         [16, 8, 0].reduce(0) { sum, shift in
             let (a, b) = (Double(top >> UInt32(shift) & 0xFF), Double(bottom >> UInt32(shift) & 0xFF))
@@ -477,6 +486,22 @@ struct ReaderChromeTests {
         return AccessibilityTree(menu.environment(state), width: 340, height: height)
     }
 
+    /// A popover takes the text's colour from the button it hangs from, and the toolbar's is the page's: dark on White, also where the
+    /// app and the menu are dark.
+    @Test(arguments: [(ColorScheme.dark, ReaderTheme.white), (.light, .night)])
+    func theMenuKeepsTheAppsInk(_ app: ColorScheme, _ theme: ReaderTheme) async throws {
+        let state = PreviewData.appState(tab: .read), book = try #require(state.selectedBook)
+        state.changeReaderPlace(bookID: book.id) { $0.theme = theme }
+        let menu = ReaderAppearancePopover(book: book, document: nil, maxHeight: 2000).environment(state)
+        let tree = AccessibilityTree(menu.background(app == .dark ? Color(hex: 0x1E1E1E) : .white).environment(\.colorScheme, app)
+            .foregroundStyle(ReaderLook(theme: theme).ink), width: 340, height: 2000)
+        for name in ["Use for all books", "Larger text"] {
+            let (colors, fill) = try tree.drawing(of: try #require(await tree.find(name)))
+            let best = Set(colors).map { contrast($0, over: fill) }.max() ?? 0
+            #expect(best >= 4.5, "\(name): \(best)")
+        }
+    }
+
     @Test func everythingInTheMenuAppliesAtOnce() async throws {
         let (state, _) = try await page()
         let menu = try menu(state)
@@ -523,6 +548,27 @@ struct ReaderChromeTests {
         #expect(menu.element("Loose") == nil && menu.says("The book's own"))
         for name in ["Sepia", "Larger text", "Font", "Wide", "Box", "Green"] {
             #expect(AccessibilityTree.isEnabled(try #require(menu.element(name))), "\(name)")
+        }
+    }
+
+    /// They mark the sentence, as the page does, which looks the same in three of them; in Text each has its own look.
+    @Test func theHighlightsShowWhatOriginalDraws() async throws {
+        let alike: [HighlightStyle] = [.marker, .readSoFar, .sentence], note = "Original marks whole sentences, Text each word."
+        for view in ReaderViewMode.allCases {
+            let (state, _) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { ($0.view, $0.highlight) = (view, .off) } }
+            let menu = try menu(state)
+            var tiles: [[UInt32]] = [], previews: [[UInt32]] = []
+            for style in alike {   // none is chosen: a chosen one has a ring
+                tiles.append(try menu.drawing(of: try #require(await menu.find(style.title)), height: 44).colors)
+            }
+            #expect(menu.says(note) == (view == .original))
+            for style in alike {
+                state.changeReaderPlace(bookID: Self.bookID) { $0.highlight = style }
+                #expect(await eventually { menu.element(style.title).map(AccessibilityTree.isSelected) == true })
+                previews.append(try menu.drawing(of: try #require(menu.element("Preview"))).colors)
+            }
+            #expect(Set(tiles).count == (view == .original ? 1 : 3), "tiles, \(view.rawValue)")
+            #expect(Set(previews).count == (view == .original ? 1 : 3), "previews, \(view.rawValue)")
         }
     }
 
