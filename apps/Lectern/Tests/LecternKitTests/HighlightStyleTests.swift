@@ -280,8 +280,10 @@ struct HighlightStyleTests {
         }
 
         var rows: [[RGB]] {
-            stride(from: 0, to: values.count, by: width * 4).map { row in
-                stride(from: row, to: row + width * 4, by: 4).map { (Double(values[$0]) / 255, Double(values[$0 + 1]) / 255, Double(values[$0 + 2]) / 255) }
+            func share(_ i: Int) -> Double { Double(values[i]) / 255 }
+            // With its types written out: in one expression, the compiler on GitHub's Mac gave up on it.
+            return stride(from: 0, to: values.count, by: width * 4).map { (row: Int) -> [RGB] in
+                stride(from: row, to: row + width * 4, by: 4).map { (i: Int) -> RGB in (share(i), share(i + 1), share(i + 2)) }
             }
         }
 
