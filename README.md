@@ -146,6 +146,8 @@ let Drama 3 surprise you, or describe the voice you want (that needs
 under a name you choose, and they can read at once, in Zotero too. Chinese books can have a default voice
 of their own.
 
+<p align="center"><img src="docs/images/voices.png" width="860" alt="The Voices page: new voices being made and the finished ones to keep or discard, and below them every voice by language and pitch, each with a play button"></p>
+
 **Use the Studio from another Mac.** Install the same app on a MacBook, choose *Settings › Connection ›
 Another Mac*, enter the Studio's Tailscale address and paste the remote key: browse, read along, tune
 and render there; the books, voices and GPU stay on the Studio. You can hear and choose its voices from

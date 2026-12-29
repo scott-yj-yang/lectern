@@ -197,7 +197,7 @@ time starts with the look you chose last.
 | **Line spacing** | Tight, Normal, Loose |
 | **Width** | Narrow, Normal, Wide: how wide the column of text gets, or each page. Greyed out while one or two pages fill the window and none of them changes anything |
 | **Advance** | how the page goes on: four ways, below |
-| **Highlight** | how what is being read is marked: eight styles in six colours, below |
+| **Highlight** | how what is being read is marked: seven styles in six colours, or not at all, below |
 
 *Use for all books* gives every book this look, and new ones too; each keeps its chapter, its voice, and
 Text or Original. *Back to the usual look* undoes what you chose in the menu, for this book and new ones.

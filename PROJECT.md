@@ -204,7 +204,7 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 
 ## Checking a change to the app
 
-Pictures of only what you changed, with demo data and out of sight. The full set takes about a minute, one page 3 to 20 seconds:
+Pictures of only what you changed, with demo data and out of sight. The full set takes about two minutes, one page 3 to 20 seconds:
 
 ```bash
 app=apps/Lectern/.build/debug/Lectern
@@ -213,10 +213,13 @@ $app --demo --snapshot DIR --only read --appearance light  # light or dark, not 
 $app --demo --snapshot --list                              # the names, nothing drawn
 ```
 
+`results/app/` holds the main states of every page, not each picture the command can draw; `scripts/readme-images.sh`
+makes the README's and the site's pictures (`docs/images/`) from them.
+
 A name no picture has ends the run with an error and the names. A picture is the same alone as in the full set, and is taken
 once the view has been still for a moment; the `wait` in `shot(_:wait:)` is only the longest it may take.
 
-`swift test --package-path apps/Lectern --filter SUITE` runs one suite; all of them take about 10 s. Most tests share the main
+`swift test --package-path apps/Lectern --filter SUITE` runs one suite; all of them take about a minute. Most tests share the main
 thread, so what one test holds up, all wait for:
 
 - wait for a condition (`eventually`), not for a time, and do long work off the main thread;
