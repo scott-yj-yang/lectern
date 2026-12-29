@@ -15,12 +15,11 @@ import Testing
         #expect(!Typing.isMyTurn)
     }
 
-    /// In a test that has `.typing`, say. If this fails the run may not end: the turn waits for itself, and every test that
-    /// types waits for the turn.
+    /// In a test that has `.typing`, say. In a line of its own: a turn that waits for itself keeps no other test waiting.
     @Test func aTurnInsideATurnIsTheSameTurn() async {
-        let isInside = Locked(false)
-        Task { await Typing.turn { await Typing.turn { isInside.withLock { $0 = Typing.isMyTurn } } } }
-        #expect(await eventually { isInside.value }, "a turn inside a turn waits for itself")
+        let (line, isInside) = (Typing.Turns(), Locked(false))
+        Task { await Typing.turn(in: line) { await Typing.turn(in: line) { isInside.withLock { $0 = Typing.isMyTurn } } } }
+        #expect(await eventually(within: 3) { isInside.value }, "a turn inside a turn waits for itself")
     }
 
     /// The rest of its test is still to come, and may take long; after a whole test nothing does.
