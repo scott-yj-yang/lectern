@@ -17,8 +17,8 @@ struct ReaderOriginalTests {
         let web: BookWebView
         private(set) var played: [String] = []
 
-        /// `paragraphs`: the sentences Lectern read, by the paragraph's id.
-        init(_ body: String, style: String = "", paragraphs: KeyValuePairs<String, [String]>, _ look: ReaderLook) async throws {
+        /// `paragraphs`: the sentences Lectern read, by the paragraph's id. `start`: the one it opens at.
+        init(_ body: String, style: String = "", paragraphs: KeyValuePairs<String, [String]>, start: String? = nil, _ look: ReaderLook) async throws {
             var sync = ReaderPageSync(document: nil)
             sync.playable = true
             sync.paragraphs = paragraphs.map { pid, sentences in
@@ -32,7 +32,7 @@ struct ReaderOriginalTests {
             let html = Data("<html><head><style>\(style)</style></head><body>\(body)</body></html>".utf8)
             var play: (String) -> Void = { _ in }
             let view = BookPageView(bookID: "b", sectionID: "s", sync: sync, highlight: nil, following: false, css: Self.css(look), zoom: 1,
-                                    background: .white, startParagraph: nil, fetch: { _ in (html, "text/html") },
+                                    background: .white, startParagraph: start, fetch: { _ in (html, "text/html") },
                                     onEvent: { if case .play(let pid, let s) = $0 { play("\(pid) \(s ?? -1)") } })
             host = NSHostingView(rootView: view)
             window.contentView = host
@@ -56,6 +56,15 @@ struct ReaderOriginalTests {
         }
 
         static func css(_ look: ReaderLook) -> String { ReaderPageStyle.css(look, isChinese: false) }
+
+        /// Gives the page another look, or the voice another place, as the Read page does.
+        func change(_ change: (inout BookPageView) -> Void) {
+            change(&host.rootView)
+            host.layoutSubtreeIfNeeded()
+        }
+
+        /// The paragraph on top.
+        func top() async throws -> String? { try await run("return lectern.topParagraph()") as? String }
 
         @discardableResult
         func run(_ script: String) async throws -> Any? {
@@ -273,6 +282,106 @@ struct ReaderOriginalTests {
         try await page.read("p1", 1, look, playing: true)
         try await ring()
         #expect(try await page.number("return hovered()") == 0)
+    }
+
+    // MARK: The place
+
+    private static let long = (1...200).map { "<p data-pid=\"p\($0)\">\(text($0))</p>" }.joined()
+
+    private static func text(_ i: Int) -> String {
+        "Paragraph \(i) is long enough for more than one line of a page this narrow, whatever size its text has, for it goes on and on until it does."
+    }
+
+    /// Another size or width moves every line. What was on top still is, also after several of them.
+    @Test func anotherSizeOrWidthKeepsYourPlace() async throws {
+        let look = ReaderLook(theme: .white)
+        let page = try await Page(Self.long, paragraphs: [:], start: "p100", look)
+        #expect(try await page.top() == "p100")
+        for size in [18.0, 24, 30, 13, 17] {
+            page.change { $0.zoom = size / 17 }
+            #expect(try await page.top() == "p100", "at \(size) pt")
+        }
+        for width in [ReaderWidth.wide, .narrow, .normal] {
+            page.change { $0.css = Page.css(ReaderLook(theme: .white, width: width)) }
+            #expect(try await page.top() == "p100", "\(width)")
+        }
+        // The very line, not only its paragraph; and where you scroll to since is the place that counts.
+        try await page.run("lectern.scrollToParagraph('p150'); scrollBy(0, 12);")
+        let line = "const r = document.querySelector('[data-pid=p150]').getBoundingClientRect(); return -r.top / r.height;"
+        let before = try await page.number(line)
+        page.change { $0.zoom = 24.0 / 17 }
+        let after = try await page.number(line)
+        #expect(abs(after - before) < 0.05, "\(before), then \(after)")
+    }
+
+    /// While the page follows the voice, the sentence read is what stays in the window.
+    @Test func anotherSizeKeepsTheVoiceInTheWindow() async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)]],
+                                  ReaderLook(theme: .white))
+        page.change { ($0.highlight, $0.following, $0.still) = (.init(pid: "p100", sentence: 0), true, true) }
+        for size in [17.0, 24, 30, 13] {
+            page.change { $0.zoom = size / 17 }
+            let share = try await page.number("return document.querySelector('.lectern-now').getBoundingClientRect().top / innerHeight")
+            #expect(share > 0 && share < 0.8, "at \(size) pt: \(share)")
+        }
+    }
+
+    /// The page glides after the voice, and goes there at once under Reduce Motion.
+    @Test(arguments: [false, true]) func thePageGlidesOnlyWhereMotionIsWelcome(still: Bool) async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)]],
+                                  ReaderLook(theme: .white))
+        try await page.run("window.behaviors = []; const scroll = window.scrollTo; window.scrollTo = (to) => { behaviors.push(to.behavior); scroll.call(window, to); };")
+        page.change { ($0.highlight, $0.following, $0.still) = (.init(pid: "p100", sentence: 0), true, still) }
+        #expect(try await page.run("return behaviors") as? [String] == [still ? "instant" : "smooth"])
+    }
+
+    /// The Read page of the demo's chapter 3 in Original, the chapter loaded in the player and paused.
+    private func readPage(_ change: (AppState, ReaderDocument) async -> Void) async throws -> (state: AppState, tree: AccessibilityTree, web: BookWebView) {
+        let state = PreviewData.appState(tab: .read), bookID = PreviewData.bookID
+        await state.openReaderSection("s05", bookID: bookID)
+        let document = try #require(state.readerDocument(bookID: bookID, sectionID: "s05"))
+        state.changeReaderPlace(bookID: bookID) { $0.view = .original }
+        await change(state, document)
+        let tree = AccessibilityTree(ReaderView(book: PreviewData.book).environment(state).environment(\._accessibilityReduceMotion, true)
+            .frame(height: 556), width: 1000, height: 556)
+        var web: BookWebView?
+        #expect(await eventually { web = tree.views.lazy.compactMap { $0 as? BookWebView }.first; return web?.isLoadingPage == false })
+        return (state, tree, try #require(web))
+    }
+
+    private func ask(_ web: BookWebView, _ script: String) async throws -> Any? {
+        try await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .world(name: ReaderPageScript.worldName))
+    }
+
+    /// From Text to Original you are where you were, also with the chapter in the player and the voice elsewhere in it.
+    @Test func originalOpensWhereYouWereReading() async throws {
+        let (_, _, web) = try await readPage { state, document in
+            await state.playReader(document, at: 0, autoplay: false)
+            state.readerFollow.userScrolled()
+            state.rememberReaderParagraph("s05.p003", bookID: PreviewData.bookID)
+        }
+        #expect(try await ask(web, "return lectern.topParagraph()") as? String == "s05.p003")
+    }
+
+    /// Followed, the voice is where it opens: at once under Reduce Motion, which the page's script is told.
+    @Test func originalOpensAtTheVoiceItFollows() async throws {
+        let (state, tree, web) = try await readPage { state, document in
+            state.changeReaderPlace(bookID: PreviewData.bookID) { $0.highlight = .spotlight }
+            await state.playReader(document, at: document.segments[3].startS + 0.1)
+        }
+        let share = "return document.querySelector('.lectern-now').getBoundingClientRect().top / innerHeight"
+        let opened = try #require(try await ask(web, share) as? Double)
+        #expect(opened > 0 && opened < 0.8, "\(opened)")
+        // Everything else is dimmed while it plays, not while it is paused.
+        #expect(try await ask(web, "return document.body.classList.contains('lectern-spotlight')") as? Bool == true)
+        state.player.pause()
+        var dimmed: Bool? = true
+        for _ in 0..<40 where dimmed == true {
+            _ = tree.views
+            try await Task.sleep(for: .milliseconds(25))
+            dimmed = try await ask(web, "return document.body.classList.contains('lectern-spotlight')") as? Bool
+        }
+        #expect(dimmed == false)
     }
 
     /// The demo's page has italics and a link, and its sentences are still found in it.

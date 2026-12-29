@@ -53,6 +53,11 @@ public struct PageGeometry: Equatable, Sendable {
             CGRect(x: x0 + CGFloat(i) * (width + Self.gutter), y: Self.top, width: width.rounded(.down), height: height)
         }
     }
+
+    /// Whether the reader's choice of a width changes the pages. Not where the window leaves each less than the narrowest.
+    static func widthMatters(in viewport: CGSize, textSize: Double, columns: ReaderColumns) -> Bool {
+        Set(ReaderWidth.allCases.map { PageGeometry(viewport: viewport, textSize: textSize, measure: $0.points, columns: columns).pageSize.width }).count > 1
+    }
 }
 
 /// Which pages show: a spread of `columns` pages starting at a multiple of `columns`.

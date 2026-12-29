@@ -9,7 +9,9 @@ package struct ReaderView: View {
     @Environment(\.colorScheme) private var appScheme
     var book: Book
     @State private var pointer = PointerIdle()
-    @State private var height: CGFloat = 600
+    /// The room for the text, under the toolbar.
+    @State private var pageSize = CGSize(width: 1000, height: 556)
+    @State private var isAppearanceOpen = false
 
     package init(book: Book) { self.book = book }
 
@@ -26,7 +28,7 @@ package struct ReaderView: View {
             }
             VStack(spacing: 0) {
                 ReaderToolbar(book: book, section: section, document: document, place: place, look: look, appScheme: appScheme,
-                              pointer: pointer, menuHeight: height - ReaderToolbar.height)
+                              pointer: pointer, pageSize: pageSize, isAppearanceOpen: $isAppearanceOpen)
                 ZStack(alignment: .bottom) {
                     if let section {
                         content(section: section, document: document, place: place, look: look)
@@ -39,13 +41,14 @@ package struct ReaderView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
+                .overlay { MenuClickShield(isMenuOpen: isAppearanceOpen) { isAppearanceOpen = false } }
                 .overlay { ReaderContentsDrawer(book: book, current: section?.id, look: look) }
             }
         }
-        .background(look.background)
+        .background(look.background, ignoresSafeAreaEdges: ReaderLook.pageEdges)
         .background { largerWithoutShift }
         .onContinuousHover { _ in pointer.moved() }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .environment(\.colorScheme, look.colorScheme)
         .task(id: section.map { "\(book.id)/\($0.id)" }) {
             guard let section else { return }

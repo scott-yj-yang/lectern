@@ -67,7 +67,7 @@ struct ReaderContents: View {
             }
             .onAppear { if let current { proxy.scrollTo(current, anchor: .center) } }
         }
-        .background(look.chrome)
+        .background(look.chrome, ignoresSafeAreaEdges: ReaderLook.pageEdges)
     }
 
     private func open(_ sectionID: String) {

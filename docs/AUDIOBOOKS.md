@@ -174,7 +174,7 @@ time starts with the look you chose last.
 | **Chinese font** | in a book with Chinese text: Songti, Kaiti, PingFang, Hiragino Sans, or *Automatic*, the one macOS sets beside the font above |
 | **Size** | 13 to 30 pt, also with ⌘+ and ⌘− |
 | **Line spacing** | Tight, Normal, Loose |
-| **Width** | Narrow, Normal, Wide: how wide the column of text gets, or each page |
+| **Width** | Narrow, Normal, Wide: how wide the column of text gets, or each page. Greyed out while two pages fill the window and none of them changes anything |
 | **Advance** | how the page goes on: four ways, below |
 | **Highlight** | how what is being read is marked: eight styles in six colours, below |
 
@@ -182,7 +182,8 @@ time starts with the look you chose last.
 Text or Original. *Back to the usual look* undoes what you chose in the menu, for this book and new ones.
 
 In **Original** the theme, size, width and highlight apply too. The page keeps the book's own line spacing,
-its fonts until you pick one, and its colours in White. It always scrolls.
+its fonts until you pick one, and its colours in White. It always scrolls, and opens where you were in
+Text. Another size or width keeps your place, or the sentence being read, in both views.
 
 **Advance: scroll or turn pages.** How the Text view goes on; changing it keeps the line you were on.
 
@@ -200,7 +201,7 @@ first the previous chapter's end. The page numbers are under the pages, and on t
 link. While the voice reads, the page turns with the word being read, also in the middle of a sentence
 (where words aren't timed, with the sentence); turn pages yourself and it stays where you are until *Back
 to Playing*. Selecting sentences for *Tune this passage* is done while scrolling, not in pages. With
-Reduce Motion on, nothing slides or glides: the page changes at once.
+Reduce Motion on, nothing slides or glides, in Original neither: the page changes at once.
 
 **Highlight.** Yellow, green, blue, pink, orange or purple, in one of these styles. None of them changes
 the text or moves a word.

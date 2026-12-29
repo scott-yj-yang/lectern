@@ -582,6 +582,10 @@ enum Snapshot {
             }
             await shot("studio-read-selection", 1.4)
             state.clearReaderSelection()
+            // A dark page in the light app and a light one in the dark: the title bar has the app's own look.
+            state.changeReaderPlace(bookID: bookID) { $0.theme = light ? .night : .sepia }
+            await shot("studio-read-other-theme", 1.4)
+            state.changeReaderPlace(bookID: bookID) { $0.theme = nil }
         }
         if demo, light {
             state.changeReaderPlace(bookID: bookID) { $0.theme = .sepia; $0.textSize = 18 }

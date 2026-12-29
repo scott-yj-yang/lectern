@@ -78,3 +78,28 @@ final class PointerIdle {
         isIdle = true
     }
 }
+
+/// Lies over the page while a menu is open over it. AppKit closes the menu on a click beside it and gives the page that click
+/// too, which would play from the sentence there or turn the page. The menu may be gone before the click comes, so this stays
+/// a moment longer.
+struct MenuClickShield: View {
+    var isMenuOpen: Bool
+    var close: () -> Void
+    @State private var lingers = false
+
+    var body: some View {
+        ZStack {
+            if isMenuOpen || lingers {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: close)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: isMenuOpen, initial: true) { if isMenuOpen { lingers = true } }
+        .task(id: isMenuOpen) {
+            guard !isMenuOpen, (try? await Task.sleep(for: .seconds(0.3))) != nil else { return }
+            lingers = false
+        }
+    }
+}

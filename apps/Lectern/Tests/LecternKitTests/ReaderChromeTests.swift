@@ -298,6 +298,37 @@ struct ReaderChromeTests {
         }
     }
 
+    /// The page's colour stays under the toolbar's top edge: the window's title and tabs over it have the app's ink, dark on
+    /// light, whatever the page's theme is.
+    @Test(arguments: [false, true]) func theTitleBarKeepsTheAppsLook(contentsKept: Bool) throws {
+        let state = PreviewData.appState(tab: .read)
+        state.changeReaderPlace(bookID: Self.bookID) { $0.theme = .night }
+        state.setReaderKeepsContents(contentsKept)
+        let titleBar: CGFloat = 52
+        let page = ReaderView(book: PreviewData.book).environment(state)
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: titleBar) }   // it lies in the window as this does
+            .background(Color.white)
+        let host = try #require(AccessibilityTree(page.frame(height: 600), width: 1000, height: 600).views.first)
+        let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        let scale = CGFloat(image.pixelsHigh) / 600
+        func isWhite(x: CGFloat, y: CGFloat) -> Bool { (image.colorAt(x: Int(x * scale), y: Int(y * scale))?.greenComponent ?? 0) > 0.98 }
+        for x in [6, 120, 500, 990] as [CGFloat] {
+            #expect(isWhite(x: x, y: titleBar - 4), "the title bar at \(x)")
+            #expect(!isWhite(x: x, y: titleBar + 4), "the page at \(x)")
+        }
+    }
+
+    /// The way on at the end of a chapter in Pages.
+    @Test func theNextChapterUnderThePagesIsLargeEnough() async throws {
+        let (_, page) = try await page { state in
+            state.changeReaderPlace(bookID: Self.bookID) { $0.layout = .pages }
+            state.readerOpensAtEnd = AppState.readingKey(Self.bookID, "s05")
+        }
+        let size = AccessibilityTree.frame(try #require(await page.first { $0.hasPrefix("Next:") })).size
+        #expect(size.height >= 28 && size.width > 60, "\(size)")
+    }
+
     @Test func aBookWithoutItsOwnPagesHasNoSwitch() async throws {
         let (_, page) = try await page { state in
             state.books[try #require(state.books.firstIndex { $0.id == Self.bookID })].source = "pdf"
@@ -451,6 +482,35 @@ struct ReaderChromeTests {
         #expect(await eventually { (try? inkInTheToolbar()) == true })
     }
 
+    /// The click that closes the Aa menu reaches the window's views too. The page is covered from the menu's opening until a
+    /// moment after it closed, so that click neither plays nor turns the page.
+    @Test func theClickThatClosesAMenuIsNotForThePage() async throws {
+        let window = CoverableWindow.make(width: 600, height: 400), canvas = PagedTextCanvas()
+        func show(menu isOpen: Bool) {
+            let page = ZStack { Hosted(view: canvas); MenuClickShield(isMenuOpen: isOpen) {} }.frame(width: 600, height: 400)
+            if let host = window.contentView as? NSHostingView<AnyView> { host.rootView = AnyView(page) } else { window.contentView = NSHostingView(rootView: AnyView(page)) }
+            window.contentView?.layoutSubtreeIfNeeded()
+        }
+        func reachesThePage() -> Bool {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return window.contentView?.hitTest(NSPoint(x: 300, y: 200)) === canvas
+        }
+        show(menu: false)
+        #expect(await eventually { reachesThePage() })
+        show(menu: true)
+        #expect(!reachesThePage())
+        try await Task.sleep(for: .milliseconds(50))
+        show(menu: false)   // it closes as the click comes
+        #expect(!reachesThePage())
+        #expect(await eventually { reachesThePage() })
+    }
+
+    private struct Hosted: NSViewRepresentable {
+        var view: NSView
+        func makeNSView(context: Context) -> NSView { view }
+        func updateNSView(_ view: NSView, context: Context) {}
+    }
+
     // MARK: The window
 
     @Test func theWindowHidesItsLibraryWhileYouRead() async throws {
@@ -480,9 +540,10 @@ struct ReaderChromeTests {
 
     // MARK: The Aa menu
 
-    private func menu(_ state: AppState, height: CGFloat = 2000) throws -> AccessibilityTree {
+    private func menu(_ state: AppState, height: CGFloat = 2000, pageSize: CGSize = CGSize(width: 1000, height: 556)) throws -> AccessibilityTree {
         let book = try #require(state.selectedBook), section = try #require(state.readerSection(of: book))
-        let menu = ReaderAppearancePopover(book: book, document: state.readerDocument(bookID: book.id, sectionID: section.id), maxHeight: height)
+        let menu = ReaderAppearancePopover(book: book, document: state.readerDocument(bookID: book.id, sectionID: section.id), maxHeight: height,
+                                           pageSize: pageSize)
         return AccessibilityTree(menu.environment(state), width: 340, height: height)
     }
 
@@ -492,7 +553,7 @@ struct ReaderChromeTests {
     func theMenuKeepsTheAppsInk(_ app: ColorScheme, _ theme: ReaderTheme) async throws {
         let state = PreviewData.appState(tab: .read), book = try #require(state.selectedBook)
         state.changeReaderPlace(bookID: book.id) { $0.theme = theme }
-        let menu = ReaderAppearancePopover(book: book, document: nil, maxHeight: 2000).environment(state)
+        let menu = ReaderAppearancePopover(book: book, document: nil, maxHeight: 2000, pageSize: CGSize(width: 1000, height: 556)).environment(state)
         let tree = AccessibilityTree(menu.background(app == .dark ? Color(hex: 0x1E1E1E) : .white).environment(\.colorScheme, app)
             .foregroundStyle(ReaderLook(theme: theme).ink), width: 340, height: 2000)
         for name in ["Use for all books", "Larger text"] {
@@ -535,6 +596,16 @@ struct ReaderChromeTests {
         press(try #require(menu.element("Back to the usual look")))
         #expect(state.readerPlace(bookID: Self.bookID).hasUsualLook)
         #expect(await menu.find("Use for all books") != nil)   // another look since
+    }
+
+    /// Two pages in a window that is no wider are narrower than any width asks for: the choice says so instead of doing nothing.
+    @Test(arguments: [(1240.0, ReaderColumns.two, AdvanceMode.pagesAtOnce, false), (1240, .one, .pagesAtOnce, true), (1240, .two, .scrollWithVoice, true),
+                      (1330, .two, .pagesAtOnce, true)])
+    func widthIsOfferedWhereItChangesSomething(_ window: CGFloat, _ columns: ReaderColumns, _ advance: AdvanceMode, _ applies: Bool) async throws {
+        let (state, _) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { ($0.columns, $0.advance) = (columns, advance) } }
+        let menu = try menu(state, pageSize: CGSize(width: window, height: 556))
+        let narrow = try #require(await menu.find("Narrow"))
+        #expect(AccessibilityTree.isEnabled(narrow) == applies)
     }
 
     /// The book's own pages only scroll, with the book's own leading.

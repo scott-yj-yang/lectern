@@ -19,11 +19,12 @@ struct ReaderToolbar: View {
     var appScheme: ColorScheme
     /// The pointer over the whole page.
     var pointer: PointerIdle
-    /// How tall the Aa menu gets: the room there is in the window.
-    var menuHeight: CGFloat
+    /// The room for the text under the toolbar, and so for the Aa menu.
+    var pageSize: CGSize
+    /// The Aa menu is open.
+    @Binding var isAppearanceOpen: Bool
 
     @State private var isPointerInside = false
-    @State private var isAppearanceOpen = false
     @State private var isMenuOpen = false
     @State private var press = PopoverPress()
     @FocusState private var hasFocus: Bool
@@ -47,7 +48,7 @@ struct ReaderToolbar: View {
         .padding(.horizontal, 10)
         .frame(height: Self.height)
         .foregroundStyle(look.ink)
-        .background(look.background)
+        .background(look.background, ignoresSafeAreaEdges: ReaderLook.pageEdges)
         .overlay(alignment: .bottom) { Rectangle().fill(look.hairline).frame(height: 1) }
         .focused($hasFocus)
         .onHover { isPointerInside = $0 }
@@ -144,7 +145,8 @@ struct ReaderToolbar: View {
             .buttonStyle(IconActionStyle { press.begin(isOpen: isAppearanceOpen, at: ProcessInfo.processInfo.systemUptime) })
             .help("Theme, font, size, turning pages and the highlight")
             .popover(isPresented: $isAppearanceOpen, arrowEdge: .bottom) {
-                ReaderAppearancePopover(book: book, document: document, maxHeight: menuHeight).environment(\.colorScheme, appScheme)
+                ReaderAppearancePopover(book: book, document: document, maxHeight: pageSize.height, pageSize: pageSize)
+                    .environment(\.colorScheme, appScheme)
             }
             .onChange(of: isAppearanceOpen) {
                 guard !isAppearanceOpen else { return state.closeReaderDrawer() }

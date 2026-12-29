@@ -54,7 +54,8 @@ extension Snapshot {
         func menu(_ state: AppState, height: CGFloat) -> some View {
             let book = state.selectedBook ?? PreviewData.chineseBook, section = state.readerSection(of: book)
             let document = section.flatMap { state.readerDocument(bookID: book.id, sectionID: $0.id) }
-            return ReaderAppearancePopover(book: book, document: document, maxHeight: height).popoverLook().environment(state).padding(16)
+            return ReaderAppearancePopover(book: book, document: document, maxHeight: height, pageSize: CGSize(width: 1240, height: 740))
+                .popoverLook().environment(state).padding(16)
         }
         host(menu(PreviewData.appState(tab: .read), height: 2000), to: dir.appendingPathComponent("read-aa-\(suffix).png"))
         guard light else { return }

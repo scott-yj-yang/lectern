@@ -7,6 +7,7 @@ import WebKit
 /// Pages and resources come only from the service, through `BookPageScheme`.
 struct ReaderOriginalView: View {
     @Environment(AppState.self) private var state
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var book: Book
     var section: BookSection
     var document: ReaderDocument?
@@ -20,7 +21,7 @@ struct ReaderOriginalView: View {
             BookPageView(
                 bookID: book.id, sectionID: section.id, sync: ReaderPageSync(document: document),
                 highlight: ReaderPageHighlight(cursor: cursor, document: document), following: state.readerFollow.isFollowing,
-                spotlight: look.highlight == .spotlight && playing, playing: playing,
+                spotlight: look.highlight == .spotlight && playing, playing: playing, still: reduceMotion,
                 css: css, zoom: look.size / ReaderTextSize.standard,
                 background: NSColor(look.background),
                 startParagraph: ReaderNavigation.openingParagraph(remembered: state.readerMemory.paragraph(bookID: book.id),
@@ -134,6 +135,8 @@ struct BookPageView: NSViewRepresentable {
     var spotlight = false
     /// The voice reads the page now.
     var playing = false
+    /// Reduce Motion is on: the page goes to the voice at once.
+    var still = false
     var css: String
     var zoom: Double
     var background: NSColor
@@ -199,7 +202,11 @@ struct BookPageView: NSViewRepresentable {
                 return
             }
             guard ready else { return }
-            if abs(web.pageZoom - view.zoom) > 0.001 { web.pageZoom = view.zoom }
+            if abs(web.pageZoom - view.zoom) > 0.001 {   // the web process takes these three in their order
+                run("lectern.holdPlace()")
+                web.pageZoom = view.zoom
+                run("lectern.returnToPlace()")
+            }
             push()
         }
 
@@ -224,7 +231,6 @@ struct BookPageView: NSViewRepresentable {
 
         /// Sends what changed to the page's script.
         private func push() {
-            guard let web else { return }
             var calls: [(String, [String: Any])] = []
             if sent.css != view.css {
                 sent.css = view.css
@@ -234,7 +240,8 @@ struct BookPageView: NSViewRepresentable {
                 let first = sent.sync == nil
                 sent.sync = view.sync
                 calls.append(("lectern.setup(json)", ["json": view.sync.json]))
-                if first, view.highlight == nil, let start = view.startParagraph {
+                // Else it goes to the voice, with the highlight.
+                if first, view.highlight == nil || !view.following, let start = view.startParagraph {
                     calls.append(("lectern.scrollToParagraph(pid)", ["pid": start]))
                 }
             }
@@ -245,12 +252,14 @@ struct BookPageView: NSViewRepresentable {
                 sent.spotlight = view.spotlight
                 sent.playing = view.playing
                 let args: [String: Any] = ["pid": view.highlight?.pid ?? NSNull(), "s": view.highlight?.sentence.map { $0 as Any } ?? NSNull(),
-                                           "follow": view.following || jump, "spotlight": view.spotlight, "playing": view.playing]
-                calls.append(("lectern.highlight(pid, s, follow, spotlight, playing)", args))
+                                           "follow": view.following || jump, "spotlight": view.spotlight, "playing": view.playing, "still": view.still]
+                calls.append(("lectern.highlight(pid, s, follow, spotlight, playing, still)", args))
             }
-            for (body, args) in calls {
-                web.callAsyncJavaScript(body, arguments: args, in: nil, in: world) { _ in }
-            }
+            for (body, args) in calls { run(body, args) }
+        }
+
+        private func run(_ body: String, _ arguments: [String: Any] = [:]) {
+            web?.callAsyncJavaScript(body, arguments: arguments, in: nil, in: world) { _ in }
         }
 
         // MARK: Navigation: only the page we load, and jumps inside it.

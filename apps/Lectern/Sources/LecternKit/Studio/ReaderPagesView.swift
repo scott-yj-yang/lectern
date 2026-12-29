@@ -60,13 +60,10 @@ struct ReaderPagesView: View {
                     Button {
                         Task { await state.openReaderSection(next.id, bookID: book.id) }
                     } label: {
-                        Label("Next: \(next.shortTitle)", systemImage: "arrow.right")
-                            .labelStyle(.titleAndIcon)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(look.link)
-                            .lineLimit(1)
+                        Label("Next: \(next.shortTitle)", systemImage: "arrow.right").labelStyle(.titleAndIcon)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(QuietLinkStyle(ink: look.link))
+                    .padding(.trailing, -QuietLinkStyle.padding)   // its words end where the text does
                     .help(ReaderNextChapter.detail(next, continues: state.readerContinues, stored: state.playableOffline(in: book)))
                 }
             }
@@ -98,6 +95,25 @@ struct ReaderPagesView: View {
         guard let next = ReaderNavigation.neighbor(of: section.id, in: book, offset: step) else { return }
         if step < 0 { state.readerOpensAtEnd = AppState.readingKey(book.id, next.id) }
         Task { await state.openReaderSection(next.id, bookID: book.id) }
+    }
+}
+
+/// A line of small text that is a button: as high as one, with a fill under the pointer.
+private struct QuietLinkStyle: ButtonStyle {
+    static let padding: CGFloat = 8
+    var ink: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        ActionBody(configuration: configuration, shape: shape) { look in
+            configuration.label
+                .font(.system(size: 11.5, weight: .medium))
+                .lineLimit(1)
+                .padding(.horizontal, Self.padding)
+                .frame(height: SecondaryActionStyle.height)
+                .foregroundStyle(ink)
+                .background { shape.fill(ink.opacity(look == .pressed ? 0.18 : look == .hover ? 0.09 : 0)) }
+        }
     }
 }
 

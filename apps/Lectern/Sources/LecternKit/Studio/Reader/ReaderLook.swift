@@ -78,6 +78,10 @@ struct ReaderLook: Equatable {
         highlight.look(word: nil, sentence: nil, inPlayingParagraph: isRead, highlight: .paragraph, playing: playing)
     }
 
+    /// Where the page's colours go on under what surrounds it: not under the window's title and tabs, which have the app's own
+    /// ink, dark on a dark page in a light app.
+    static let pageEdges: Edge.Set = [.horizontal, .bottom]
+
     // MARK: Type
 
     /// The font of all text of the chapter, at a size: the Latin face, with the Chinese one after it for the characters

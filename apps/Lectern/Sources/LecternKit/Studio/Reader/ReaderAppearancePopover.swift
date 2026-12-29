@@ -13,15 +13,18 @@ package struct ReaderAppearancePopover: View {
     private var document: ReaderDocument?
     /// It scrolls where the window is shorter than all of it.
     private var maxHeight: CGFloat
+    /// The room for the text on the page, which decides whether Width changes anything in Pages.
+    private var pageSize: CGSize
     /// The look that was just given to all books: until it changes there is nothing more to give.
     @State private var givenToAll: ReaderPlace?
     @State private var recorders = TextHitRecorders()
 
     /// `document`: the chapter showing.
-    package init(book: Book, document: ReaderDocument?, maxHeight: CGFloat) {
+    package init(book: Book, document: ReaderDocument?, maxHeight: CGFloat, pageSize: CGSize) {
         self.book = book
         self.document = document
         self.maxHeight = maxHeight
+        self.pageSize = pageSize
     }
 
     package var body: some View {
@@ -41,7 +44,7 @@ package struct ReaderAppearancePopover: View {
                             bar("Line spacing", \.spacing, ReaderSpacing.allCases.map { ($0, $0.title) })
                         }
                     }
-                    row("Width") { bar("Width", \.width, ReaderWidth.allCases.map { ($0, $0.title) }) }
+                    width(place, isOriginal: isOriginal)
                 }
                 advance(place, isOriginal: isOriginal)
                 highlights(place, look, isOriginal: isOriginal)
@@ -133,6 +136,13 @@ package struct ReaderAppearancePopover: View {
                 .accessibilityLabel("Larger text")
         }
         .buttonStyle(SecondaryActionStyle())
+    }
+
+    private func width(_ place: ReaderPlace, isOriginal: Bool) -> some View {
+        let isFilled = !isOriginal && place.layout == .pages && !PageGeometry.widthMatters(in: pageSize, textSize: place.textSize, columns: place.columns)
+        return row("Width") { bar("Width", \.width, ReaderWidth.allCases.map { ($0, $0.title) }) }
+            .disabled(isFilled)
+            .help(isFilled ? "Two pages fill this window. Choose one column to set the width" : "How wide the text gets, where the window has the room")
     }
 
     private func advance(_ place: ReaderPlace, isOriginal: Bool) -> some View {

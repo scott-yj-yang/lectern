@@ -8,7 +8,8 @@ import Foundation
 /// whole element stands for the paragraph. It highlights the sentence being read, keeps it in
 /// view while the page follows the voice, shows a ▶ beside the hovered sentence and posts clicks,
 /// your own scrolling and the paragraph at the top back to the app (`reader` message handler).
-/// What the pointer is on shows as long as you point, as in the app's text (`PointerRest`).
+/// What the pointer is on shows as long as you point, as in the app's text (`PointerRest`). Another size or width of the
+/// text leaves the page at its place.
 enum ReaderPageScript {
     static let worldName = "lectern-reader"
     static let handlerName = "reader"
@@ -105,7 +106,7 @@ enum ReaderPageScript {
       marker.id = "lectern-play";
       marker.setAttribute("aria-hidden", "true");
       const REST = 2000;   // ms, as PointerRest's
-      let playable = false, following = true, playing = false, now = [], hover = [], hoverKey = null, markerHit = null;
+      let playable = false, following = true, still = false, playing = false, now = [], hover = [], hoverKey = null, markerHit = null;
       let pointer = null, isLetGo = false, restTimer = null, frames = [];
 
       const byPid = (pid) => document.querySelector('[data-pid="' + CSS.escape(pid) + '"]');
@@ -129,10 +130,34 @@ enum ReaderPageScript {
         return p.spans[s];
       }
 
-      function keepInView(list) {
+      function keepInView(list, glides) {
         const top = list[0].getBoundingClientRect().top, bottom = list[list.length - 1].getBoundingClientRect().bottom;
         const h = window.innerHeight;
-        if (top < h * 0.12 || bottom > h * 0.82) window.scrollTo({ top: Math.max(0, window.scrollY + top - h * 0.3), behavior: "smooth" });
+        if (top < h * 0.12 || bottom > h * 0.82) {
+          window.scrollTo({ top: Math.max(0, window.scrollY + top - h * 0.3), behavior: glides ? "smooth" : "instant" });
+        }
+      }
+
+      // Another size or width of the text moves every line. Before it, `holdPlace` remembers the one on top; after it,
+      // `returnToPlace` goes back there, or to the voice while the page follows it. Until you scroll, the place stays the
+      // one it was before the first of several changes.
+      let place = null;
+
+      function holdPlace() {
+        if (place && Math.abs(window.scrollY - place.y) < 1) return;
+        const el = window.scrollY > 0 ? topElement() : null, r = el && el.getBoundingClientRect();
+        place = r && { el, above: Math.max(0, -r.top) / r.height, under: Math.max(0, r.top) };
+      }
+
+      function returnToPlace() {
+        if (following && now.length) {
+          place = null;
+          keepInView(now, false);
+        } else if (place) {
+          const r = place.el.getBoundingClientRect();
+          window.scrollTo({ top: window.scrollY + r.top + r.height * place.above - place.under, behavior: "instant" });
+          place.y = window.scrollY;
+        }
       }
 
       // The lines of some elements' text: the pieces of a line in one, whatever markup they are in.
@@ -174,8 +199,10 @@ enum ReaderPageScript {
       }
 
       // spotlight: the page's style dims the rest of it, as long as the sentence read is on it. reads: the voice reads now.
-      function highlight(pid, s, follow, spotlight, reads) {
+      // stays: Reduce Motion is on, so the page goes to the voice at once.
+      function highlight(pid, s, follow, spotlight, reads, stays) {
         following = follow;
+        still = !!stays;
         playing = !!reads;
         for (const e of now) e.classList.remove("lectern-now");
         now = pid ? pieces(pid, s) : [];
@@ -183,10 +210,11 @@ enum ReaderPageScript {
         document.body.classList.toggle("lectern-spotlight", !!spotlight && now.length > 0);
         drawFrames();
         awaitRest();
-        if (follow && now.length) keepInView(now);
+        if (follow && now.length) keepInView(now, !still);
       }
 
       function setStyle(css) {
+        holdPlace();
         let style = document.getElementById("lectern-style");
         if (!style) {
           style = document.createElement("style");
@@ -194,6 +222,7 @@ enum ReaderPageScript {
           (document.head || document.documentElement).appendChild(style);
         }
         style.textContent = css;
+        returnToPlace();
         drawFrames();
       }
 
@@ -202,11 +231,13 @@ enum ReaderPageScript {
         if (el) el.scrollIntoView({ block: "start" });
       }
 
+      function topElement() {
+        return [...document.querySelectorAll("[data-pid]")].find((el) => el.getBoundingClientRect().bottom > 8) || null;
+      }
+
       function topParagraph() {
-        for (const el of document.querySelectorAll("[data-pid]")) {
-          if (el.getBoundingClientRect().bottom > 8) return el.getAttribute("data-pid");
-        }
-        return null;
+        const el = topElement();
+        return el && el.getAttribute("data-pid");
       }
 
       // What a pointer is on: a sentence of a paragraph Lectern read (s null: a whole element).
@@ -301,7 +332,7 @@ enum ReaderPageScript {
       }, { passive: true });
 
       const textOf = (el) => readText(el).map((r) => r.ch).join("");
-      window.lectern = { setup, highlight, setStyle, scrollToParagraph, topParagraph, textOf };
+      window.lectern = { setup, highlight, setStyle, holdPlace, returnToPlace, scrollToParagraph, topParagraph, textOf };
     })();
     """#
 }
