@@ -26,7 +26,7 @@ Studio's; offline, importing is off.
    into a normal EPUB file when you import it.
    Front/back matter (e.g. the Project Gutenberg header and license), contents pages and table-only
    sections are switched off automatically; check the **Chapters** tab and override any row.
-2. **Tune** — pick a passage (*Choose…*, *Surprise me*, or *Tune This Passage* on the Read page;
+2. **Tune** — pick a passage (*Choose…*, *Surprise me*, or *Tune this passage* on the Read page;
    see *Choosing a passage* below), then set:
    * **Voice** — any Drama 3 voice the service offers (the BF16 narrator by default). To make more —
      from Drama 3's own random voices or from a written description — and listen before keeping
@@ -136,30 +136,88 @@ read (plus the 60 s hold-off).
 
 ## Reading along: the Read page
 
-**Read** (Chapters · Read · Tune · Render) shows the book like a reader app: the contents on the
-left (a waveform marks chapters that are rendered; others say *Rendering*, *Queued*…), the chapter
-in a calm serif column, text size (A A), and light, sepia or dark. Two views, switched in the
-toolbar:
+**Read** (Chapters · Read · Tune · Render) shows the book like a reader app: one column of text and
+nothing beside it. The library's sidebar goes away while you read and comes back when you leave (its
+button in the title bar shows it meanwhile). Over the text is one slim toolbar in the page's own colour:
 
-* **Text** — the words Lectern extracted, which are exactly the words the narrator reads.
-* **Original** — the EPUB's own pages, with their styles and images, shown offline (page scripts
-  off; only the book's own files load). PDF books have Text only.
+* **Contents** (⌘T) — the chapters, over the left of the page. A waveform marks those that are
+  rendered; others say *Rendering*, *Queued*… Choosing a chapter closes them, as do a click on the page
+  beside them and esc.
+* **‹** and **›** — the previous and next chapter (⌘[ / ⌘]).
+* **Text / Original** (EPUB books; a PDF has Text only) — *Text* is the words Lectern extracted, which
+  are exactly the words the narrator reads. *Original* is the EPUB's own pages, with their styles and
+  images, shown offline (page scripts off; only the book's own files load).
+* **Aa** — how the page looks, how it goes on and how it marks what is read: *Reading your way*, below.
+* **⋯** — *Continue to next chapter*, *Keep contents open* (as a column beside the text), *Keep library
+  open* and *Fade the toolbar while playing*.
+
+While something plays, the toolbar fades once the pointer has rested for 2.5 seconds; move the pointer
+and it is back. The text doesn't move for it. It stays while you use it, while the contents or a menu
+are open and while it offers *Play this chapter* or *Tune this passage*; with Reduce Motion or VoiceOver
+on it never fades.
 
 In a rendered chapter, click a sentence (a ▶ shows beside the one under the pointer) to play the
 chapter's `.m4a` from there. The sentence being read is highlighted — and the word, once the chapter
 is timed (Chinese character by character) — and the page follows the voice; scroll away and it stops
-following until you click **Back to playing**. It remembers, per book, the chapter and paragraph you
-were at, the view, the layout, the look and the text size.
+following until you click *Back to Playing*. It remembers, per book, the chapter and paragraph you
+were at, Text or Original, and everything in the Aa menu.
 
-**Scroll or Pages.** The toolbar's second switch lays the Text view out as one long column
-(**Scroll**) or in **Pages** the size of the window, like Books: two side by side when the window is
-wide enough (each at least about 21 characters' width of the text size, so larger text shows one
-page sooner). Turn pages with ← / → (also ↑ / ↓, Page Up / Down, Space), a swipe on the trackpad,
-the mouse wheel, or a click in the margin left or right of the pages; past the last page comes the
-next chapter, before the first the previous chapter's end. The page numbers are under the pages,
-and on the last spread a *Next* link. While the voice reads, the page turns when the highlighted
-sentence moves off it; turn pages yourself and it stays where you are until *Back to Playing*.
-Selecting sentences for *Tune This Passage* is done in Scroll; the Original view always scrolls.
+### Reading your way: the Aa menu
+
+What you choose applies at once; the lines at the top of the menu show it. A book you open for the first
+time starts with the look you chose last.
+
+| Choice | What there is |
+|---|---|
+| **Theme** | White, Paper, Sepia, Grey, Night, Black, for the page, the toolbar and the player. Until you pick one it is White or Night, with the app's light or dark appearance |
+| **Font** | Iowan, New York, Charter, Georgia, Palatino, Athelas, Avenir Next, Seravek, San Francisco, or *Automatic*, the usual serif. A font this Mac doesn't have isn't listed |
+| **Chinese font** | in a book with Chinese text: Songti, Kaiti, PingFang, Hiragino Sans, or *Automatic*, the one macOS sets beside the font above |
+| **Size** | 13 to 30 pt, also with ⌘+ and ⌘− |
+| **Line spacing** | Tight, Normal, Loose |
+| **Width** | Narrow, Normal, Wide: how wide the column of text gets, or each page |
+| **Advance** | how the page goes on: four ways, below |
+| **Highlight** | how what is being read is marked: eight styles in six colours, below |
+
+*Use for all books* gives every book this look, and new ones too; each keeps its chapter, its voice, and
+Text or Original. *Back to the usual look* undoes what you chose in the menu, for this book and new ones.
+
+In **Original** the theme, size, width and highlight apply too. The page keeps the book's own line spacing,
+its fonts until you pick one, and its colours in White. It always scrolls.
+
+**Advance: scroll or turn pages.** How the Text view goes on; changing it keeps the line you were on.
+
+* *Scroll with the voice* — one long column that moves along sentence by sentence.
+* *Scroll a screen at a time* — the text keeps still until the voice leaves the window, then moves once,
+  so that the line being read is near the top.
+* *Pages that slide* and *Pages that change at once* — pages the size of the window, like Books.
+  With *Columns* on Two they stand two side by side when the window is wide enough (each at least about
+  21 characters' width of the text size, so larger text shows one page sooner).
+
+Scrolling, ↑ ↓ move two lines and Page Up / Page Down a window, without a click in the text first. Turn
+pages with ← / → (also ↑ / ↓, Page Up / Down, Space), a swipe on the trackpad, the mouse wheel, or a
+click in the margin left or right of the pages; past the last page comes the next chapter, before the
+first the previous chapter's end. The page numbers are under the pages, and on the last spread a *Next*
+link. While the voice reads, the page turns with the word being read, also in the middle of a sentence
+(where words aren't timed, with the sentence); turn pages yourself and it stays where you are until *Back
+to Playing*. Selecting sentences for *Tune this passage* is done while scrolling, not in pages. With
+Reduce Motion on, nothing slides or glides: the page changes at once.
+
+**Highlight.** Yellow, green, blue, pink, orange or purple, in one of these styles. None of them changes
+the text or moves a word.
+
+| Style | Marks |
+|---|---|
+| Marker | the word with a marker, its sentence with a light tint |
+| Box | the word with a frame |
+| Underline | the word with a line under it |
+| Colour | the word by its colour |
+| Read so far | the sentence with a light tint, up to the word |
+| Spotlight | the sentence, by dimming everything else (paused, with a light tint instead) |
+| Sentence | the sentence with a light tint |
+| Off | nothing; the page still follows the voice |
+
+In Chinese the word is one character. Where words aren't timed (a chapter read live, or not timed yet) and
+in Original, the style marks the whole sentence, or the paragraph when only that is timed.
 
 **Chapter to chapter.** At the end of a chapter the voice goes on into the next one: its rendered
 audio, or read live when it isn't rendered (sections left out of the audiobook, like front matter
@@ -169,13 +227,13 @@ there; *Back to Playing* takes you to the voice). While the next chapter loads, 
 as loading: **▶** then stops there, and pressed again it plays the chapter that ended from its
 start. Near a chapter's end the player shows *Next: …*; the end of every chapter has a *Next*
 button; **⌘]** / **⌘[** open the next / previous chapter.
-To stop at the end of each chapter instead, turn off **⋯ › Continue to Next Chapter** (then *Next: …*
+To stop at the end of each chapter instead, turn off **⋯ › Continue to next chapter** (then *Next: …*
 shows over the page when the chapter ends).
 
-**Tune This Passage.** In the Text view, drag across sentences or ⇧-click one to select whole
+**Tune this passage.** In the Text view, drag across sentences or ⇧-click one to select whole
 sentences (a plain click still plays, live in a chapter that isn't rendered, and clears the
 selection). The toolbar then shows how many sentences are selected and
-**Tune This Passage**, which is also in the text's context menu: it makes the selection the book's
+**Tune this passage**, which is also in the text's context menu: it makes the selection the book's
 passage and switches to Tune, ready for *Generate*.
 
 **Timing a chapter.** Renders don't time words by default (`studio.align_renders = false`), so the
