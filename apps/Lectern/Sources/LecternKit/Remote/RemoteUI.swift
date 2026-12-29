@@ -41,6 +41,9 @@ public enum ConnectionCopy {
     /// The Studio's Mac answers, its service doesn't.
     static let studioStopped = "Lectern isn't running on the Studio. Start it there."
 
+    /// After Start Service or Restart Service, once the wait for it is over.
+    static let stillNotAnswering = "The service still isn't answering. Its log may say why."
+
     /// For the row that asked. It stays there until the next try, also once the service is back, so it says what happened
     /// and not how the service is.
     static func didNotAnswer(remote: Bool) -> String {

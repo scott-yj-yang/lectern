@@ -443,6 +443,19 @@ import Testing
         #expect(await eventually { !tree.says("Bootstrap failed: 5") && tree.element("Open Log") == nil })
     }
 
+    /// It came up later than the app waited, but answers with an error or is from before the Studio: that it isn't answering
+    /// is no longer so.
+    @Test(arguments: [false, true]) func aServiceThatAnswersLateIsNotSaidToBeSilent(isOld: Bool) async throws {
+        let (state, _) = try await stopped(answering: nil)
+        state.serviceInstalled = true
+        let why = await state.runService(.start) ?? "nothing", tree = tree(state, .connection)
+        #expect(await says(tree, why) && tree.element("Open Log") != nil)
+        let old = try StudioStatus(legacy: decodeFixture(LegacyAdminStatus.self, "admin_status_legacy"))
+        state.handle(isOld ? .event(.status(old)) : .problem("Internal server error"))
+        #expect(await tree.find("Restart Service") != nil)
+        #expect(!tree.says(why) && tree.element("Open Log") == nil)
+    }
+
     /// On this Mac a service that answers with an error can be restarted from both places.
     @Test func aServiceThatRefusesCanBeRestartedInConnection() async {
         let state = PreviewData.appState()

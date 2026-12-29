@@ -83,7 +83,8 @@ public final class AppState {
     /// else, and stays until a status comes; the last `status` stays too.
     public private(set) var connectionProblem: String?
     /// Why Start Service or Restart Service didn't bring the service up, said beside those buttons wherever they are. It
-    /// stays until the service answers as it should, or one of them is pressed again.
+    /// stays until the service answers as it should, or one of them is pressed again; that it isn't answering, until it
+    /// answers at all.
     package var serviceFailure: String?
 
     // Library
@@ -627,13 +628,14 @@ public final class AppState {
             if !connection.isReachable { handle(.connection(.polling)) }  // it answered
             if alert != message { alert = message }
             connectionProblem = message
+            clearServiceFailure()
         case .event(.status(let s)):
             if case .unreachable = connection { handle(.connection(.polling)) }   // it answered
             if !isOffline { downloads?.retryStalled() }   // the stream may stay up while one download request failed
             if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { forgetStudioData() }  // restarted
             status = s
             connectionProblem = nil
-            if isServing { serviceFailure = nil }
+            clearServiceFailure()
             statusGPU.update(s.gpuPercent)
             if let job = s.job { merge(job) }
             retryTakes()
@@ -821,6 +823,11 @@ public final class AppState {
 
     /// The service answers as it should. One from before the Studio, or that refuses its status, needs a restart.
     private var isServing: Bool { status?.service.up == true && connectionProblem == nil && status?.isLegacy == false }
+
+    /// The service answered, be it with an error or as one from before the Studio.
+    private func clearServiceFailure() {
+        if isServing || serviceFailure == ConnectionCopy.stillNotAnswering { serviceFailure = nil }
+    }
 
     /// The job the panel shows: the service's active job, else the newest unfinished one.
     public var currentJob: JobSummary? {
@@ -2136,7 +2143,7 @@ public final class AppState {
             if answers { break }
         }
         guard generation == connectionGeneration else { return nil }
-        let why = refusal.map(message) ?? (isAwaited && !answers ? "The service still isn't answering. Its log may say why." : nil)
+        let why = refusal.map(message) ?? (isAwaited && !answers ? ConnectionCopy.stillNotAnswering : nil)
         if let refusal, command == .stop || serviceUp { report(refusal) }
         if command != .stop, !isServing { serviceFailure = why }
         return why

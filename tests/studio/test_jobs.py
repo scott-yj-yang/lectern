@@ -623,8 +623,8 @@ def test_a_render_that_stepped_aside_forgets_why_once_you_stop_it(tmp_path, acti
         assert wait_for(lambda: m.job(render.id).status == "running")
         m.submit("voices", None, {})
         assert wait_for(lambda: m.job(render.id).message == "Paused while new voices are made")
-        getattr(m, action)(render.id)
-        assert (m.job(render.id).status, m.job(render.id).message) == (status, None)
+        getattr(m, action)(render.id)   # the worker may still be letting go of it, and settles it then
+        assert wait_for(lambda: (m.job(render.id).status, m.job(render.id).message) == (status, None))
     finally:
         block.set()
         m.stop()

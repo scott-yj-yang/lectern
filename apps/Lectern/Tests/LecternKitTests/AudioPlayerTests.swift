@@ -157,8 +157,8 @@ struct AudioPlayerTests {
     }
 
     /// The same in its last moment, while AVPlayer's clock may still stand there: it goes to the new place once AVPlayer has got
-    /// there. The next chapter must not start.
-    @Test func movedBackInItsLastMomentTheAudioPlaysOn() async throws {
+    /// there. The next chapter must not start. Moved there twice: AVPlayer says at once that the first of them is over.
+    @Test(arguments: [1, 2]) func movedBackInItsLastMomentTheAudioPlaysOn(times: Int) async throws {
         let ends = Ends()
         let player = try await playing(ends)
         defer { player.stop() }
@@ -168,11 +168,30 @@ struct AudioPlayerTests {
             player.seek(to: last)
             try #require(await eventually { player.player.currentTime().seconds == last })
             player.play()
-            player.seek(to: 1)
+            for _ in 0..<times { player.seek(to: 1) }
             player.didEnd()
             #expect(ends.count == 0 && player.isPlaying)
         }
         #expect(await eventually { player.isPlaying && player.currentTime > 1.1 && player.currentTime < LongSilence.half })
+    }
+
+    /// The app is busy from a jump into the chapter's last moments until its audio has run out: the news that AVPlayer got there
+    /// and the news of the end, which comes only once, wait for it together. The book must go on.
+    @Test func anEndThatCameWhileTheAppWasBusyIsTheEnd() async throws {
+        let ends = Ends()
+        let player = try await playing(ends)
+        defer { player.stop() }
+        func isBusyUntilItRanOut() {
+            let giveUp = Date.now + 5
+            while player.player.currentTime().seconds < player.duration - 0.01, Date.now < giveUp { Thread.sleep(forTimeInterval: 0.01) }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        player.rate = 2
+        try #require(await eventually { player.player.rate == 2 })
+        player.seek(to: player.duration - 1.2)
+        isBusyUntilItRanOut()
+        #expect(await eventually(within: 3) { ends.count > 0 })
+        #expect(ends.count == 1 && !player.isPlaying)
     }
 
     /// A file cut short ends before its length says: the first such end may be an old one, the next at that place is the end.
