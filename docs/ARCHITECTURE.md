@@ -22,8 +22,9 @@
 
 ## Request path (`POST /v1/audio/speech`)
 1. **Auth** — bearer token (`~/Library/Application Support/lectern/api.token`, 0600), and,
-   for requests that came through Tailscale Serve, the `Tailscale-User-Login` header must be in
-   `allowed_tailscale_logins` (git-ignored `config/local.toml`). Serve strips client-supplied copies
+   for requests that came through Tailscale Serve, the `Tailscale-User-Login` header, if there is one, must be in
+   `allowed_tailscale_logins` (git-ignored `config/local.toml`) unless that list is empty.
+   Serve strips client-supplied copies
    of that header, and the server only listens on loopback, so it cannot be spoofed from the tailnet.
 2. **Routing** — the only model is the virtual `lectern` (empty model also accepted, and so is the
    id from before the rename, `legacy.MODEL_ALIASES`; `/v1/models` lists both); the

@@ -55,7 +55,7 @@ needs a second key, the **remote key**, which is not the Zotero API token.
 ## Install the app on the other Mac
 The other Mac runs only the app (and its login agent), never the service.
 * With the repo there: `uv sync`, install Xcode's command line tools (`xcode-select --install`), then
-  `lectern menubar --client`. It builds `~/Applications/Lectern.app` and starts the menu bar agent; it does not
+  `uv run lectern menubar --client`. It builds `~/Applications/Lectern.app` and starts the menu bar agent; it does not
   install the service.
 * Or build the app once on the Studio and carry it over: `scripts/package-app.sh` writes `dist/Lectern-app.zip`.
   Copy it with `scp` over Tailscale or AirDrop, unzip it into `~/Applications`, then clear the download flag:

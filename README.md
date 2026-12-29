@@ -3,7 +3,7 @@
 <p align="center">
   <b>Private, on-device narration for the Mac.</b><br>
   Papers read aloud as you go in Zotero, and books turned into chapter-split audiobooks —<br>
-  by the same voice, on your own GPU, with nothing sent to the cloud.
+  by the same voices, on your own GPU, with nothing sent to the cloud.
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/home.png" width="860" alt="The Audiobook Studio's Home: the book in progress, the library, activity and what the GPU is doing">
+  <img src="docs/images/home.png" width="860" alt="The Audiobook Studio's Home: the book in progress, the library, recent activity, and whether Drama 3, the LLM and Zotero are busy">
 </p>
 
 Lectern is a local text-to-speech service plus a native macOS app. It runs **Fish Audio Drama 3**
@@ -27,7 +27,7 @@ with [MLX](https://github.com/ml-explore/mlx) on the Apple GPU and does two jobs
   and symbols are normalized so they're spoken correctly.
 - **Make audiobooks.** The **Audiobook Studio** turns DRM-free EPUBs (and PDFs with a text layer)
   into one `.m4a` per chapter plus a single `.m4b` with chapter markers and cover. An on-device LLM
-  adds delivery cues (pauses, emphasis, tone), you tune the style on a sample, then render the book.
+  adds delivery cues (pauses and pace), you tune the style on a sample, then render the book.
 
 Zotero always comes first: reading a paper interrupts book work within a fraction of a second, and
 book work waits until you've stopped reading.
@@ -58,7 +58,7 @@ inserting cues as verified edits (the book's words never change), and Drama 3 re
 Choose the passage in the chapter itself — search the whole book, then drag across the sentences you
 want, from one sentence to a few paragraphs — and the take reads exactly those.
 
-<p align="center"><img src="docs/images/tune.png" width="860" alt="Tune: the enriched passage with cue chips, the spoken word highlighted, and the style inspector"></p>
+<p align="center"><img src="docs/images/tune.png" width="860" alt="Tune: the enriched passage with cue chips and the spoken word highlighted, the style beside it, and the player below"></p>
 
 <table>
 <tr>
@@ -78,8 +78,8 @@ memory pressure; pause the render, play the last finished chapter, or open the S
 </td>
 </tr>
 <tr>
-<td align="center"><img src="docs/images/takes.png" width="300" alt="The takes library"></td>
-<td align="center"><img src="docs/images/panel.png" width="300" alt="The menu bar panel"></td>
+<td align="center"><img src="docs/images/takes.png" width="300" alt="The takes library: takes grouped by chapter and passage, two of them marked A and B"></td>
+<td align="center"><img src="docs/images/panel.png" width="300" alt="The menu bar panel: Zotero, the render with its progress and what comes after it, and memory"></td>
 </tr>
 </table>
 
@@ -87,8 +87,8 @@ memory pressure; pause the render, play the last finished chapter, or open the S
 attention* or *Choose chapters*, each with how many and how long. Every chapter shows its state —
 rendered, rendering, queued, paused, *2 to check*, *failed*, *file missing* — and the ⓘ next to one
 that needs attention says which paragraphs failed and why. *How it will sound* shows the book's own
-style and plays the take it comes from; *Change…* picks another take or your own settings. The lines
-above the button say when it will be ready and which rendered chapters it replaces.
+style and, when that comes from a take, plays the take; *Change…* picks another take or your own settings.
+The lines above the button say when it will be ready and which rendered chapters it replaces.
 
 <p align="center"><img src="docs/images/render.png" width="860" alt="Render: What to render (still to do, need attention, choose), each chapter's state, how it will sound, and when it will be ready"></p>
 
@@ -101,10 +101,10 @@ finishes first). Every book in the queue shows the voice, style and settings it 
 **History** keeps what finished, failed or was cancelled, with its report. Renders survive restarts
 and step aside for Zotero.
 
-<p align="center"><img src="docs/images/rendering.png" width="860" alt="The Rendering page: the render running now with its chapters, speed and finish time; GPU and memory; the queue with start and finish times; history"></p>
+<p align="center"><img src="docs/images/rendering.png" width="860" alt="The Rendering page: the render running now with its voice, style, chapters, speed and finish time; GPU and memory; and the queue, each book with its voice, style, start and finish times"></p>
 
 **Manage the library.** Your books as covers, like the Books app: the Studio's books on one shelf, with
-badges for *In queue #2*, *Rendering 41%*, *Needs attention*, *Done*… and your reading status, and below them a
+badges for their place in the queue, how far a render is, *Attention*, *Done*… and your reading status, and below them a
 collapsible shelf of your Apple Books. Drop an EPUB or PDF anywhere in the Studio
 window to add it; the row under the sidebar imports, shows what the service is doing and opens Settings.
 Pick a collection in the sidebar (*To Read*, *Reading*, *In the Queue*,
@@ -126,31 +126,37 @@ sentences and *Tune this passage* takes them straight to Tune. One player stays 
 chapter and 15-second buttons, speed and a position bar; the Mac's media keys and Control Centre work
 it too.
 
-**Read your way.** The **Aa** menu sets the page, book by book or for all of them: six themes from White
-to Black, nine fonts and four Chinese ones, size, line spacing and width. The text scrolls with the voice
-or a screen at a time, or turns pages like in Books — one, or two side by side on a wide window, with the
-arrow keys, a swipe or a click in the margin, and for you as the voice reads. Eight highlight styles in six
-colours show what is being read, in Chinese character by character: a marker, a box, an underline, the
-sentence so far, a spotlight that dims the rest… The library steps aside while you read, the contents come
-over the page when you ask for them, and the toolbar fades while the voice reads.
+**Read your way.** The **Aa** menu sets the page, book by book or for all of them: six themes from White to
+Black, nine fonts (and four Chinese ones in a book with Chinese text), size, line spacing and width. The
+text scrolls with the voice or a screen at a time, or turns pages like in Books — one, or two side by side
+on a wide window, with the arrow keys, a swipe or a click in the margin, and for you as the voice reads.
+Seven highlight styles in six colours show what is being read, in Chinese character by character: a marker,
+a box, an underline, the sentence so far, a spotlight that dims the rest… You can also turn it off. The
+library steps aside while you read, the contents come over the page when you ask for them, and the toolbar
+fades while the voice reads.
 
 <p align="center"><img src="docs/images/read.png" width="860" alt="The Read page: the chapter text with the sentence and word being read highlighted, and the player under it"></p>
 
 <p align="center"><img src="docs/images/read-pages.png" width="860" alt="The Read page in Pages: the chapter as two pages side by side, the sentence and word being read highlighted, page numbers under the pages"></p>
 
 **Hear every voice, and make your own.** The **Voices** page plays a sample of each voice in English or
-Mandarin, or two voices in turn saying the same words. Make new ones: let Drama 3 surprise you, or
-describe the voice you want. Listen, keep the ones you like under a name you choose, and they can
-read at once, in Zotero too. Chinese books can have a default voice of their own.
+Mandarin, or two voices in turn saying the same words. Make new ones, from English or Mandarin speech:
+let Drama 3 surprise you, or describe the voice you want (that needs
+[one more model](https://scottyang.org/lectern/docs/install.html#optional)). Listen, keep the ones you like
+under a name you choose, and they can read at once, in Zotero too. Chinese books can have a default voice
+of their own.
+
+<p align="center"><img src="docs/images/voices.png" width="860" alt="The Voices page: new voices being made and the finished ones to keep or discard, and below them every voice by language and pitch, each with a play button"></p>
 
 **Use the Studio from another Mac.** Install the same app on a MacBook, choose *Settings › Connection ›
 Another Mac*, enter the Studio's Tailscale address and paste the remote key: browse, read along, tune
-and render there; the books, voices and GPU stay on the Studio. See
+and render there; the books, voices and GPU stay on the Studio. You can hear and choose its voices from
+there too, but new ones are made and kept on the Studio itself. See
 [docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#using-the-studio-from-another-mac).
 
 Under the hood: cue calibration measured on this Mac (which cues Drama 3 actually honors), a
 Whisper check of every paragraph (regenerated once above 12 % word errors), word timings from a
-forced aligner, sentence pauses where Drama 3's internal chunks join, and AAC at −18 LUFS.
+forced aligner ([added separately](#install)), sentence pauses where Drama 3's internal chunks join, and AAC at −18 LUFS.
 Guide: **[docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md)** · cue schema: [docs/DRAMA3-CUES.md](docs/DRAMA3-CUES.md).
 
 ## Reading in Zotero
@@ -203,11 +209,17 @@ macOS 26, [uv](https://docs.astral.sh/uv/), Xcode 26 (for the app), ffmpeg, and
 ```bash
 scripts/install.sh --int8   # locked deps (uv.lock), pinned weights, 8-bit build, service, CLI
 lectern menubar             # build and install the menu bar app (~/Applications/Lectern.app)
-lectern menubar --client    # on a second Mac that uses the Studio's service: only the app, no service
 lectern doctor              # check dependencies, GPU, weights, memory, API, Tailscale
 ```
 
-Then [docs/TAILSCALE.md](docs/TAILSCALE.md) for other devices. Rollback: [docs/UNINSTALL.md](docs/UNINSTALL.md).
+The installer leaves out two models. Without the one that times words, no word is highlighted or clickable:
+a take follows the voice by sentence, a rendered chapter by paragraph. Without the one that makes a voice from
+your description, `lectern doctor` reports `qwen3-voicedesign: missing` as a problem. Everything else works
+without them; [how to add them](https://scottyang.org/lectern/docs/install.html#optional).
+
+Then [docs/TAILSCALE.md](docs/TAILSCALE.md) for other devices. A second Mac that uses this service needs only the
+app, not the installer: get the code there, `uv sync`, then `uv run lectern menubar --client`
+([steps](docs/TAILSCALE.md#install-the-app-on-the-other-mac)). Rollback: [docs/UNINSTALL.md](docs/UNINSTALL.md).
 
 <!-- lectern-rename: off -->
 ### Upgrading from Academic TTS
@@ -231,7 +243,8 @@ roll back: [docs/UPGRADING.md](docs/UPGRADING.md).
 
 The **menu bar item** (the waveform, top right) starts at login. Opening *Lectern* yourself
 (Spotlight, Launchpad, `~/Applications`) shows the Audiobook Studio; the service keeps running
-whether the app is open or not.
+whether the app is open or not. **Settings** (⌘,) are grouped by what they change: voice and quality,
+the library, performance, the connection to another Mac.
 
 ```text
 lectern status                       service, loaded models, memory, cache
@@ -241,7 +254,8 @@ lectern start | stop | restart       the service (launchd)
 lectern studio books | sections BOOK the library; a book's sections, what is rendered and still to do
 lectern studio import PATH…          add books (EPUB/PDF files, Apple Books .epub folders, folders)
 lectern studio sample BOOK …         takes at several expressiveness levels + an HTML comparison
-lectern studio render BOOK… --todo   render what is still to do, in several books at once
+lectern studio render BOOK… --todo   render what is still to do, in several books at once; in the default style
+                                     unless you add --from-take T, or --voice, --expr and --direction
 lectern studio jobs | job | queue    what's running and queued, with ETAs; reorder or hold the queue
 lectern studio wait | pause | resume | cancel    one job, several, a book's, or --all
 lectern studio outputs | takes | transcripts     where the audiobooks are; export takes and transcripts
@@ -275,7 +289,8 @@ These come with Lectern:
 All of them are synthetic: the narrator was made from a written description, the others by Drama 3 itself.
 Make more, in English or Mandarin, on the Studio's **Voices** page
 ([docs/AUDIOBOOKS.md](docs/AUDIOBOOKS.md#voices)) or with `lectern voices`
-([voices/README.md](voices/README.md)); what you keep stays on this Mac.
+([voices/README.md](voices/README.md)); what you keep stays on this Mac. Making one from a description needs
+[one more model](https://scottyang.org/lectern/docs/install.html#optional).
 
 Listen: [results/samples/](results/samples/) ·
 measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MODELS.md](docs/MODELS.md).
@@ -294,7 +309,8 @@ measurements: [results/BENCHMARKS.md](results/BENCHMARKS.md) · models: [docs/MO
 ## Security and privacy
 
 - The API listens on `127.0.0.1:8000` only; other devices reach it through Tailscale Serve
-  (tailnet only, no Funnel), with a bearer token **and** a Tailscale identity allowlist.
+  (tailnet only, no Funnel), with a bearer token **and**, once you fill in
+  `allowed_tailscale_logins`, an allowed Tailscale login (a tagged device has none and needs only the token).
 - The Studio API answers this Mac, or another Mac through Tailscale Serve from an allowed login
   with a second key (the remote key, `lectern remote-key`; the Zotero key doesn't open it). Endpoints
   that take or change folders on the Studio stay local-only. It only writes under your home folder.
