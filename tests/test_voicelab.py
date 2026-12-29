@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 from scipy.io import wavfile
 
+from lectern import voicelab
+from lectern.studio import voices
 from lectern.voicelab import band_energy_db, exact_wer, measure, median_f0, pitch_band
 
 MANDARIN = ("清晨，山谷里起了薄雾。老人推开木门，看见远处湖面闪着微光。风从松林吹来，带着泥土和雨水清香。小船慢慢靠岸，"
@@ -40,6 +42,18 @@ def test_f0_of_pure_and_harmonic_tones(sr):
 def test_f0_of_the_tracked_voices(name, hz):
     audio, sr = read(ROOT / "voices" / name)
     assert median_f0(audio, sr) == pytest.approx(hz, rel=0.05)
+
+
+def test_the_pitch_the_voices_tests_share_is_the_real_one(pitch_once, monkeypatch):
+    """`pitch_once` (conftest.py): each recording's own answer, at its own rate, worked out once."""
+    low, high = tone(121.5, 44100), tone(223.5, 44100)
+    asked = [(low, 44100), (high, 44100), (low, 24000)]
+    real = [median_f0(audio, sr) for audio, sr in asked]             # imported above: always the real one
+    assert len(set(real)) == 3 and [voicelab.median_f0(audio, sr) for audio, sr in asked] == real
+    monkeypatch.setattr(voicelab, "_frame_f0", None)                 # from here on nothing can be worked out
+    assert [voices.median_f0(audio.copy(), sr) for audio, sr in asked] == real
+    with pytest.raises(TypeError):
+        voices.median_f0(tone(150.5, 44100), 44100)
 
 
 def test_band_energy():

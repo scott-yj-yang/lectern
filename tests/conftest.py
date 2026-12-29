@@ -3,6 +3,7 @@ whose engine produces synthetic audio, so API tests need no GPU or weights."""
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -155,6 +156,28 @@ def _ffmpeg_once(request, monkeypatch, _ffmpeg_answers):
     """Tests marked `real_ffmpeg` (they are about ffmpeg itself) always run it."""
     real = request.node.get_closest_marker("real_ffmpeg")
     monkeypatch.setattr(ffmpeg_replay, "current", None if real else _ffmpeg_answers)
+
+
+_PITCHES: dict[tuple, float | None] = {}   # (rate, recording) -> its pitch, for the whole run
+
+
+@pytest.fixture
+def pitch_once(monkeypatch):
+    """The real pitch of a recording, worked out once a run. It takes 0.1 s of processor time for 30 s of audio, and the
+    voices tests ask some 400 times, mostly about the same dozen recordings: each test's new Studio measures the
+    built-in voices again, in the background, while the test runs."""
+    from lectern import voicelab
+    from lectern.studio import voices
+
+    real = voicelab.median_f0
+
+    def median_f0(audio, sr):
+        key = sr, audio.dtype.str, audio.shape, hashlib.sha256(np.ascontiguousarray(audio)).digest()
+        if key not in _PITCHES:
+            _PITCHES[key] = real(audio, sr)
+        return _PITCHES[key]
+    monkeypatch.setattr(voicelab, "median_f0", median_f0)
+    monkeypatch.setattr(voices, "median_f0", median_f0)
 
 
 APPLE_BOOKS_FOLDER = "iCloud~com~apple~iBooks"

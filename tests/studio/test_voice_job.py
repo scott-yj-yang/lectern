@@ -16,15 +16,15 @@ import numpy as np
 import pytest
 from conftest import LOCAL_URL, TOKEN, FakeEngine, lectern_logs, remote_headers
 
+from lectern import voicelab, voices_cli
 from lectern import voicemaking as vm
-from lectern import voices_cli
 from lectern.runtime import Preempted
-from lectern.voicelab import median_f0
 
 from .test_api_studio import _import, _wait_job
 from .test_pipelines import FakeLLM
 from .test_voices_api import ENGLISH, MANDARIN, _all, _candidate, _error, _keep, _until
 
+pytestmark = pytest.mark.usefixtures("pitch_once")
 WRONG = ENGLISH.replace("brain", "train")
 CALM, BRIGHT = "A calm, low voice in its fifties", "A bright, quick voice in its twenties"
 
@@ -310,7 +310,7 @@ def pitched(monkeypatch):
     monkeypatch.setattr(FakeEngine, "design", lambda self, text, seed, instruct=None, *a, **kw: at(
         {CALM: 110, BRIGHT: 230}[instruct], design, self, text, seed, instruct, *a, **kw))
     monkeypatch.setattr(FakeEngine, "clone", lambda self, text, ref_audio, *a, **kw: at(
-        median_f0(*vm.decode_wav(ref_audio.read_bytes())), clone, self, text, ref_audio, *a, **kw))
+        voicelab.median_f0(*vm.decode_wav(ref_audio.read_bytes())), clone, self, text, ref_audio, *a, **kw))
 
 
 def _command(c, settings, *options, transcribe=None) -> int:
@@ -334,7 +334,7 @@ def _heard(c) -> dict[str, tuple]:
     """Each candidate's description, and the pitch of the recording it plays."""
     def hz(cid):
         r = c.get(f"/studio/voices/candidates/{cid}/audio")
-        return round(median_f0(*vm.decode_wav(r.content)), -1)
+        return round(voicelab.median_f0(*vm.decode_wav(r.content)), -1)
     return {t["id"]: (t["description"], hz(t["id"])) for t in _all(c)["candidates"]}
 
 
