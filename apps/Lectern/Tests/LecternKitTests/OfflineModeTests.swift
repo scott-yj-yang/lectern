@@ -85,6 +85,9 @@ import Testing
         let (s, _) = try offlineAppState(); s.setWorkOffline(true)
         await s.loadReading(bookID: "b_off1", sectionID: "s02")
         #expect(s.reading(bookID: "b_off1", sectionID: "s02")?.isPlayable == false)
+        #expect(s.readingProblems["b_off1/s02"] == "Not rendered: reading it needs the Studio.")   // there is nothing to download
+        s.books = [offlineBook(rendered: ["s01": "j_1", "s02": "j_1"])]
+        await s.loadReading(bookID: "b_off1", sectionID: "s02")
         #expect(s.readingProblems["b_off1/s02"] == "This chapter isn't downloaded.")
         await s.loadReading(bookID: "b_off1", sectionID: "s01")
         #expect(s.reading(bookID: "b_off1", sectionID: "s01")?.audio?.jobId == "j_1" && s.readingProblems["b_off1/s01"] == nil)
@@ -118,25 +121,28 @@ import Testing
         #expect(s.player.source == .file(store.chapterAudio(bookID: "b_off1", sectionID: "s01")!))
     }
 
-    /// With nothing playing, a click in the text of a chapter that isn't downloaded says so; no player opens over it.
-    @Test func offlineAClickInAChapterNotDownloadedOpensNothing() async throws {
+    /// With nothing playing, a click in the text of a chapter that isn't downloaded, or was never rendered, says so; no player
+    /// opens over it.
+    @Test(arguments: [true, false]) func offlineAClickInAChapterThatIsntHereOpensNothing(isRendered: Bool) async throws {
         let server = StubServer()
         let (s, store) = try offlineAppState(server); s.setWorkOffline(true)
+        if isRendered { s.books = [offlineBook(rendered: ["s01": "j_1", "s02": "j_1"])] }
         try store.write(Data(#"{"id":"s02","title":"s02","paragraphs":[{"id":"s02.p001","kind":"text","text":"One. Two."}]}"#.utf8),
                         "sections/s02.json", bookID: "b_off1")
         await s.loadReader(bookID: "b_off1", sectionID: "s02")
         let doc = try #require(s.readerDocument(bookID: "b_off1", sectionID: "s02"))
         #expect(doc.isLive)
         await s.playReader(doc, segment: 0, target: nil)
-        #expect(s.alert == "This chapter isn't downloaded.")
+        #expect(s.alert == (isRendered ? "This chapter isn't downloaded." : "Not rendered: reading it needs the Studio."))
         #expect(s.live == nil && s.player.item == nil && s.nowPlaying == nil)
         #expect(await server.requests.filter { $0.url?.path.hasSuffix("/live") == true }.isEmpty)
     }
 
-    /// The Studio goes while it reads a chapter live: the chapter stays in the player, which says what a click there needs.
+    /// The Studio goes while it reads a chapter live, and nothing of it is here to play: the chapter stays in the player, which
+    /// says what a click there needs.
     @Test func aChapterReadLiveWhenTheStudioGoesNeedsIt() async throws {
         let server = StubServer()
-        try await server.on("POST /studio/books/b_off1/sections/s02/live", fixture: "live_piece")
+        await server.on("POST /studio/books/b_off1/sections/s02/live", status: 503, json: #"{"error": {"message": "Server busy."}}"#)
         let (s, _) = try offlineAppState(server)
         defer { s.stopPlayback() }
         s.books = [offlineBook(rendered: ["s01": "j_1"])]
@@ -169,7 +175,7 @@ import Testing
         #expect(s.player.item == playing && s.player.isPlaying)
         #expect(s.player.source == .file(store.chapterAudio(bookID: "b_off1", sectionID: "s01")!))
         #expect(s.live == nil && s.nowPlaying?.isLoading == false)
-        #expect(s.alert == "This chapter isn't downloaded.")
+        #expect(s.alert == "Not rendered: reading it needs the Studio.")
     }
 
     @Test func workOfflineIsOfflineWhileTheStudioAnswers() throws {
@@ -317,7 +323,56 @@ extension OfflineModeTests {
                   })
     }
 
-    /// I1: a poll the Studio answers with an error (a rotated key, a 502 while it restarts) means it is back: offline ends
+    /// The Studio is awake and its service is stopped: nothing can be had from it, so the downloaded books come up by
+    /// themselves, and go once the service runs. The Settings window still says what to do.
+    @Test(arguments: [false, true]) func aStoppedServiceOnTheStudioIsOfflineToo(_ wasAsleep: Bool) async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let down = Locked(true)
+        let (s, store) = try offlineAppState(server, client: flakyClient(server, down: down))
+        s.downloads?.downloadChapters(["s02"], bookID: "b_off1")
+        await s.downloads?.idle()                                            // stopped: no Studio
+        (s.status, s.connection) = (PreviewData.status, .live)
+        s.books = [offlineBook(rendered: ["s01": "j_1"]), offlineBook(id: "b_2", rendered: [:])]
+        if wasAsleep { s.handle(.connection(.unreachable("no route"))) }
+        for _ in 0..<2 {
+            s.handle(.problem(ConnectionCopy.studioStopped))                 // every 4 s
+            #expect(s.isOffline && s.books.map(\.id) == ["b_off1"])
+            #expect(s.alert == nil && !s.serviceUp && s.serviceSummary.text == "Offline")
+        }
+        #expect(s.connectionLine.text == ConnectionCopy.studioStopped && s.settingsNotice?.text == ConnectionCopy.studioStopped)
+        down.withLock { $0 = false }
+        s.handle(.connection(.live))
+        s.handle(.event(.status(PreviewData.status)))
+        #expect(!s.isOffline && s.connectionProblem == nil)
+        #expect(await eventually { s.books.map(\.id) != ["b_off1"] || store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil })
+    }
+
+    /// A download under way when the service stops waits for it, as it does for a Studio that is asleep.
+    @Test func aDownloadWaitsForAStoppedService() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let isStopped = Locked(true)
+        let (s, store) = try offlineAppState(server, client: APIClient(baseURL: URL(string: "https://studio.example.ts.net")!,
+                                                                       token: .remoteKey(remoteKeyStore()), transport: { request in
+            if isStopped.value { return (Data(), HTTPURLResponse(url: request.url!, statusCode: 502, httpVersion: nil, headerFields: nil)!) }
+            return try await server.handle(request)
+        }))
+        s.downloads?.downloadChapters(["s02"], bookID: "b_off1")
+        await s.downloads?.idle()
+        #expect(s.downloads?.queue.isEmpty == false && s.downloads?.lastError == nil)
+        s.handle(.problem(ConnectionCopy.studioStopped))
+        isStopped.withLock { $0 = false }
+        s.handle(.event(.status(PreviewData.status)))
+        #expect(await eventually { store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil })
+    }
+
+    /// Without a store (another Mac that never has one) it is said as any refusal is.
+    @Test func aStoppedServiceWithoutAStoreIsAProblem() {
+        let s = AppState(client: remoteClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+        s.handle(.problem(ConnectionCopy.studioStopped))
+        #expect(!s.isOffline && s.alert == ConnectionCopy.studioStopped && s.serviceIsAway)
+    }
+
+    /// I1: a poll the Studio answers with an error (a rotated key) means it is back: offline ends
     /// as on any answer, and the next drop shows the store again.
     @Test func anAnswerWithAProblemEndsOfflineAndTheNextDropShowsTheStoreAgain() async throws {
         let server = StubServer(); try await stubOfflineStudio(server)

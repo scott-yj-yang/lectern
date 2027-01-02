@@ -2,6 +2,18 @@ import LecternKit
 import AppKit
 import SwiftUI
 
+/// What the program starts as. An option it doesn't know stops it here, before anything of the app's own is touched.
+@main
+enum Launch {
+    static func main() {
+        if let mistake = LaunchIntent.mistake(in: CommandLine.arguments) {
+            FileHandle.standardError.write(Data("Lectern: \(mistake)\n".utf8))
+            exit(2)
+        }
+        LecternApp.main()
+    }
+}
+
 /// Lectern: a menu bar app (LSUIElement) with the rich panel, plus the Audiobook Studio window.
 ///
 /// Launch arguments: `--login` (used by the launchd agent) starts menu-bar-only; any other launch,
@@ -9,8 +21,7 @@ import SwiftUI
 /// built-in sample data (The Yosemite, 41% narrated) instead of talking to the service;
 /// `--snapshot DIR` writes PNGs of the panel and the Studio tabs, then quits. A snapshot run adds
 /// no menu bar item (it opens its own Studio window), so it never shows a second icon, and it stays
-/// off the screen.
-@main
+/// off the screen. Any other option starts nothing (`LaunchIntent.mistake`).
 struct LecternApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var inserted = Snapshot.options == nil
@@ -20,7 +31,8 @@ struct LecternApp: App {
             PanelView()
                 .environment(delegate.state)
         } label: {
-            MenuBarLabel(model: MenuBarLabelModel(status: delegate.state.status, connection: delegate.state.connection))
+            MenuBarLabel(model: MenuBarLabelModel(status: delegate.state.status, connection: delegate.state.connection,
+                                                  job: delegate.state.currentJob))
                 .modifier(LaunchActions(state: delegate.state))
         }
         .menuBarExtraStyle(.window)
@@ -141,6 +153,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let dir = URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { StatusItemDump.write(to: dir); NSApp.terminate(nil) }
         }
+    }
+
+    /// A setting changed a moment ago, or half typed, is saved first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard state.hasUnsavedSettings else { return .terminateNow }
+        Task {
+            await state.saveSettings(within: .seconds(2))
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        // Asked to quit from a block of the main queue, no task runs until that is over: the app quits all the same.
+        let limit = Timer(timeInterval: 2.5, repeats: false) { _ in
+            MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        RunLoop.main.add(limit, forMode: .common)
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) { state.keepPlaceOfVoice() }

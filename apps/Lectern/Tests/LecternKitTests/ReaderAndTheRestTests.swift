@@ -201,9 +201,10 @@ struct ReaderAndTheRestTests {
         #expect(state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p004")
     }
 
-    /// The Read page can't keep your place when it isn't there: another page shows, or the window was closed on it and you
-    /// listen from the menu bar.
-    @Test(arguments: [false, true], ["a sample", "Pause", "quit"]) func thePlaceIsKeptWithoutTheReadPage(isClosed: Bool, _ how: String) async throws {
+    /// The Read page can't keep your place when it isn't there, or nobody sees it (it stands still then): another page shows, or
+    /// the window was closed on it, minimized or covered, and you listen from the menu bar.
+    @Test(arguments: ["another page", "closed", "out of sight"], ["a sample", "Pause", "quit"])
+    func thePlaceIsKeptWithoutTheReadPage(_ left: String, _ how: String) async throws {
         let state = PreviewData.appState(tab: .read)
         state.studioOpened()
         await state.open(bookID: Self.bookID, tab: .read)
@@ -211,7 +212,12 @@ struct ReaderAndTheRestTests {
         let document = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05"))
         await state.playReader(document, at: 0)
         state.rememberReaderParagraph("s05.p001", bookID: Self.bookID)
-        if isClosed { state.studioClosed() } else { state.goLibrary() }
+        let window = CoverableWindow()   // not on the screen: macOS says so, as of a minimized one
+        switch left {
+        case "closed": state.studioClosed()
+        case "out of sight": state.studioWindow = window
+        default: state.goLibrary()
+        }
         state.player.seek(to: document.segments[6].startS + 1)
         switch how {
         case "Pause": await state.playOrPause()
@@ -219,6 +225,17 @@ struct ReaderAndTheRestTests {
         default: try await Self.end(state, .sample)
         }
         #expect(state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p006")
+    }
+
+    /// In sight, the page itself knows your line, and nothing else writes over it.
+    @Test func aPageInSightKeepsItsOwnPlace() async throws {
+        let (state, document) = try await Self.atParagraphFour(tab: .read)
+        let window = CoverableWindow()
+        window.shows = true
+        state.studioWindow = window
+        await state.playReader(document, at: document.segments[6].startS + 1)
+        await state.playOrPause()
+        #expect(state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p004")
     }
 
     /// Read live, too.
@@ -351,15 +368,18 @@ struct ReaderAndTheRestTests {
 
     /// The voices of a chapter read live open over the page from the player. The click that closes them neither plays from the
     /// sentence it falls on nor turns the page, as with the Aa menu.
-    @Test func theClickThatClosesTheVoiceListIsNotForThePage() async throws {
+    @Test(arguments: [(ReaderLayout.pages, ReaderViewMode.text), (.scroll, .text), (.scroll, .original)])
+    func theClickThatClosesTheVoiceListIsNotForThePage(_ layout: ReaderLayout, _ view: ReaderViewMode) async throws {
         let state = PreviewData.appState(tab: .read)
-        state.changeReaderPlace(bookID: Self.bookID) { $0.layout = .pages }
+        state.changeReaderPlace(bookID: Self.bookID) { ($0.layout, $0.view) = (layout, view) }
         await state.openReaderSection("s05", bookID: Self.bookID)
         let tree = AccessibilityTree(ReaderView(book: PreviewData.book).environment(state), height: 600)
         let host = try #require(tree.views.first)
         func reachesThePage() -> Bool {
             host.layoutSubtreeIfNeeded()
-            return host.hitTest(NSPoint(x: host.bounds.midX, y: host.bounds.midY)) is PagedTextCanvas
+            let hit = host.hitTest(NSPoint(x: host.bounds.midX, y: host.bounds.midY))
+            if view == .original { return Self.web(tree).map { hit?.isDescendant(of: $0) == true } ?? false }
+            return layout == .pages ? hit is PagedTextCanvas : hit?.enclosingScrollView != nil
         }
         #expect(await eventually { reachesThePage() })
         state.choosingLiveVoice = LiveVoiceChoice(bookID: Self.bookID)

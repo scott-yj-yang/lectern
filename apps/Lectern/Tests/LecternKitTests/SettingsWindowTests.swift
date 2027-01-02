@@ -243,6 +243,7 @@ import Testing
         let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
         state.prefs = try decodeFixture(StudioPrefs.self, "settings")
         (state.status, state.connection) = (PreviewData.status, .live)
+        state.loadedStudioData = true   // else the next status reads all of it, and what is missing here is an alert of its own
         return state
     }
 
@@ -532,6 +533,19 @@ import Testing
         window.settle()
         await editor.flush()
         #expect(await names(server) == ["left", "gone"])
+    }
+
+    /// ⌘Q in the middle of a name, and right after a press on + whose wait still runs.
+    @Test(.typing) func quittingSavesWhatIsHalfTyped() async throws {
+        let server = StubServer()
+        let (state, window, editor) = try await typing(server)
+        #expect(state.hasUnsavedSettings)   // the field has the keyboard: there may be something in it
+        window.type("half")
+        editor.change(.batchHoldoffS(75), after: .seconds(600))
+        await state.saveSettings(within: .seconds(60))
+        #expect(await names(server) == ["half"])
+        #expect(await server.requests.contains { bodyJSON($0)?["batch_holdoff_s"] as? Double == 75 })
+        #expect(!state.hasUnsavedSettings)
     }
 
     @Test(.typing) func escapePutsTheNameBackAndABlankOneIsRefused() async throws {

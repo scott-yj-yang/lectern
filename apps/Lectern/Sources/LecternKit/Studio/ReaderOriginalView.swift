@@ -143,6 +143,12 @@ public final class BookWebView: WKWebView {
 
     public override func registerForDraggedTypes(_ newTypes: [NSPasteboard.PasteboardType]) {}
 
+    /// ↑ ↓ and Page Up / Down scroll it without a click in it first, as the text.
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { PageFocus.take(self) }
+    }
+
     /// Esc is the window's (it closes the contents over the page): the page has no use for it, and WebKit would keep it.
     public override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 { nextResponder?.keyDown(with: event) } else { super.keyDown(with: event) }

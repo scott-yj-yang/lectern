@@ -104,6 +104,12 @@ final class AccessibilityTree {
         return all(under: host).contains { Self.label($0).contains(text) || Self.value($0)?.contains(text) == true }
     }
 
+    /// Every label and every text there now.
+    var texts: [String] {
+        host.layoutSubtreeIfNeeded()
+        return all(under: host).flatMap { [Self.label($0), Self.value($0) ?? ""] }.filter { !$0.isEmpty }
+    }
+
     /// The names of the text fields; one without a name is "".
     var textFields: [String] {
         host.layoutSubtreeIfNeeded()

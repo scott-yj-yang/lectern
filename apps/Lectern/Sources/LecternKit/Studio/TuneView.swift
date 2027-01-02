@@ -2,11 +2,13 @@ import SwiftUI
 
 /// Tune: try a short passage, adjust, compare takes (approved mockup, screen 1). The text shows
 /// a take of the passage chosen above it; the inspector holds the style and the takes library.
-struct TuneView: View {
+package struct TuneView: View {
     @Environment(AppState.self) private var state
     var book: Book
 
-    var body: some View {
+    package init(book: Book) { self.book = book }
+
+    package var body: some View {
         @Bindable var state = state
         VStack(spacing: 0) {
             header
@@ -30,36 +32,22 @@ struct TuneView: View {
     private var shownTake: Take? { state.shownTake(bookID: book.id) }
 
     private var header: some View {
-        @Bindable var state = state
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 8) {
-                Group {
-                    if let p = state.passages[book.id] {
-                        Text("\(Text(p.title).fontWeight(.semibold)) · \(p.rangeText)")
-                    } else {
-                        Text("No passage chosen").foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 9) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    passageChip
+                    passageButtons
+                    Spacer()
+                    textModePicker
+                }
+                VStack(alignment: .leading, spacing: 8) {   // a small window: the passage's name has its own line
+                    passageChip
+                    FlowLayout(spacing: 8, lineSpacing: 8) {
+                        passageButtons
+                        textModePicker
                     }
                 }
-                .font(.system(size: 12))
-                .lineLimit(1)
-                .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.08)))
-                .help(state.passages[book.id].map { "\($0.chipText): the passage the next take reads" } ?? "Choose a passage to make takes of")
-
-                Button("Choose…") { state.choosingPassage = true }
-                    .help("Pick the sentences to tune from any chapter, or search the book")
-                Button("Surprise me") { Task { await state.surpriseMe() } }
-                    .help("Pick a random passage from the included chapters")
-                Spacer()
-                Picker("Show", selection: $state.textMode) {
-                    ForEach(TextMode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .help("With cues: the book's text with the LLM's cues · Plain text: the book only · Changes: exactly what Drama 3 reads")
             }
-            .controlSize(.small)
             if let take = shownTake {
                 HStack(spacing: 10) {
                     if take.isPlayable { TakePlayButton(take: take) }
@@ -73,6 +61,38 @@ struct TuneView: View {
         .padding(.bottom, 10)
     }
 
+    private var passageChip: some View {
+        Group {
+            if let p = state.passages[book.id] {
+                Text("\(Text(p.title).fontWeight(.semibold)) · \(p.rangeText)")
+            } else {
+                Text("No passage chosen").foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 12))
+        .lineLimit(1)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.08)))
+        .help(state.passages[book.id].map { "\($0.chipText): the passage the next take reads" } ?? "Choose a passage to make takes of")
+    }
+
+    private var passageButtons: some View {
+        Group {
+            Button("Choose…") { state.choosingPassage = true }
+                .help("Pick the sentences to tune from any chapter, or search the book")
+            Button("Surprise me") { Task { await state.surpriseMe() } }
+                .help("Pick a random passage from the included chapters")
+        }
+        .buttonStyle(SecondaryActionStyle())
+    }
+
+    private var textModePicker: some View {
+        @Bindable var state = state
+        return ChoiceBar("Show", selection: $state.textMode, items: TextMode.allCases.map { ChoiceItem(value: $0, title: $0.rawValue) },
+                         size: .compact)
+        .help("With cues: the book's text with the LLM's cues · Plain text: the book only · Changes: exactly what Drama 3 reads")
+    }
+
     @ViewBuilder private var content: some View {
         if let take = shownTake, !take.segments.isEmpty {
             EnrichedTextView(take: take, mode: state.textMode, player: state.player) { start in
@@ -82,10 +102,10 @@ struct TuneView: View {
             let job = state.activeTakeJob(bookID: book.id)
             let others = state.takes(for: book.id).count
             ContentUnavailableView {
-                Label(job != nil ? "Generating a take…" : (others == 0 ? "No takes yet" : "No takes of this passage yet"),
+                Label(job?.isPausedByUser == true ? "The take is paused" : job != nil ? "Generating a take…" : (others == 0 ? "No takes yet" : "No takes of this passage yet"),
                       systemImage: "text.badge.plus")
             } description: {
-                Text(job != nil
+                Text(job?.isPausedByUser == true ? "Resume it on the right, or cancel it to make another." : job != nil
                      ? "The LLM is adding cues, then Drama 3 reads. Zotero always goes first, so this pauses while you read there."
                      : "Set the voice and expressiveness on the right, then Generate. The LLM adds cues; the book's words never change.")
             } actions: {
@@ -125,32 +145,35 @@ private struct TakePlayButton: View {
     }
 }
 
-/// "A  Warm, slower  Take 4 · Lively 55 · Narrator · 1:11 · Today 9:31 PM ★"
-private struct TakeIdentity: View {
+/// "A  Warm, slower · Take 4 · Lively 55 · Narrator · 1:11 · Today 9:31 PM ★", on up to three lines where one has no room for it.
+struct TakeIdentity: View {
     @Environment(AppState.self) private var state
     var take: Take
 
     var body: some View {
-        HStack(spacing: 6) {
+        let voice = state.voiceName(take.settings.voice)
+        let line = Self.line(take, voice: voice, now: state.now)
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             if let side = state.comparison.side(of: take.id) { ABBadge(side: side, size: 16) }
-            Text(take.displayName).fontWeight(.semibold).lineLimit(1)
-            Text(details).foregroundStyle(.secondary).lineLimit(1)
+            Text("\(Text(take.displayName).fontWeight(.semibold))\(Text(line.dropFirst(take.displayName.count)).foregroundStyle(.secondary))")
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(line)
             if take.favorite {
                 Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Tint.orange).accessibilityLabel("Favorite")
             }
         }
         .font(.system(size: 12.5))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Showing \(take.displayName), \(details)")
+        .accessibilityLabel("Showing \(line)")
     }
 
-    private var details: String {
-        var parts: [String] = []
+    static func line(_ take: Take, voice: String, now: Date) -> String {
+        var parts = [take.displayName]
         if take.hasCustomName { parts.append("Take \(take.number)") }
-        parts.append(StyleText.level(take.settings))
-        parts.append(state.voiceName(take.settings.voice))
+        parts += [StyleText.level(take.settings), voice]
         if let d = take.durationS { parts.append(Format.clock(d)) }
-        parts.append(Format.when(take.createdAt, now: state.now))
+        parts.append(Format.when(take.createdAt, now: now))
         if take.status != "done" { parts.append(take.status) }
         return parts.joined(separator: " · ")
     }

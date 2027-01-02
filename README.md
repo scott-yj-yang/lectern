@@ -214,7 +214,7 @@ lectern doctor              # check dependencies, GPU, weights, memory, API, Tai
 
 The installer leaves out two models. Without the one that times words, no word is highlighted or clickable:
 a take follows the voice by sentence, a rendered chapter by paragraph. Without the one that makes a voice from
-your description, `lectern doctor` reports `qwen3-voicedesign: missing` as a problem. Everything else works
+your description, *Describe a voice* is off. `lectern doctor` notes both as missing. Everything else works
 without them; [how to add them](https://scottyang.org/lectern/docs/install.html#optional).
 
 Then [docs/TAILSCALE.md](docs/TAILSCALE.md) for other devices. A second Mac that uses this service needs only the
@@ -254,8 +254,8 @@ lectern start | stop | restart       the service (launchd)
 lectern studio books | sections BOOK the library; a book's sections, what is rendered and still to do
 lectern studio import PATH…          add books (EPUB/PDF files, Apple Books .epub folders, folders)
 lectern studio sample BOOK …         takes at several expressiveness levels + an HTML comparison
-lectern studio render BOOK… --todo   render what is still to do, in several books at once; in the default style
-                                     unless you add --from-take T, or --voice, --expr and --direction
+lectern studio render BOOK…          render what is still to do, in several books at once, each in its own style;
+                                     --again: finished chapters too; --voice, --expr, --direction change the style
 lectern studio jobs | job | queue    what's running and queued, with ETAs; reorder or hold the queue
 lectern studio wait | pause | resume | cancel    one job, several, a book's, or --all
 lectern studio outputs | takes | transcripts     where the audiobooks are; export takes and transcripts

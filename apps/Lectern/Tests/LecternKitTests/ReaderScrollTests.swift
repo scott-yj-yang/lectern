@@ -41,6 +41,36 @@ struct ReaderScrollTests {
         #expect(try await page.settles { try page.offset() == 60 })
     }
 
+    /// The window gets narrower or wider than the column, or the contents come beside it: the line on top stays there.
+    @Test func anotherWidthOfTheWindowKeepsTheLineOnTop() async throws {
+        let page = try await ScrollPage(still: true)
+        try await page.scroll(to: 1, down: 0.5)
+        let start = try page.top()
+        #expect(start.segment == 1 && start.word > 20)
+        for width in [600.0, 760, 520] {
+            page.resize(to: width)
+            var lines = 0
+            let kept = try await page.settles {
+                lines = try page.lines(to: start)
+                return abs(lines) <= 1
+            }
+            #expect(kept, "\(width) points: the words that were on top are \(lines) lines from there")
+        }
+        // While the page follows the voice, its word stays in the window.
+        await ScrollPage.Start(state: page.state, document: page.document).reads(.init(segment: 1, word: 300))
+        #expect(try await page.settles { try page.shows(.init(segment: 1, word: 300)) })
+        page.resize(to: 760)
+        #expect(try await page.settles { try page.shows(.init(segment: 1, word: 300)) })
+    }
+
+    /// Where no word is timed the line on top is known to its first character all the same, so that Pages open on it.
+    @Test(arguments: [0.2, 0.55, 0.9]) func theLineOnTopIsKnownWithoutTimedWords(down: Double) async throws {
+        let page = try await ScrollPage { $0.forgetWords() }
+        try await page.scroll(to: 1, down: down)
+        let top = try page.top(), first = page.document.segments[1].words[top.word].start
+        #expect(page.state.readerMemory.opening(bookID: PreviewData.bookID, sectionID: "s05")?.character == first)
+    }
+
     /// `scrollTo` lays a point of a paragraph on the same point of the window, so a paragraph as tall as the window goes
     /// to one place only, whatever the point: another one has to take the window to the line.
     @Test func aParagraphAsTallAsTheWindowKeepsItsLineToo() throws {
@@ -67,6 +97,38 @@ struct ReaderScrollTests {
         #expect(layout.isDone(move, viewport: 500))
         // At the text's end a line further down can't get on top.
         #expect(layout.isOnTop(line, end: 340) && !layout.isOnTop(line, end: 400))
+    }
+
+    /// The lines move once for another width, whichever paragraph says so first, and not for one that is only built or moved.
+    @Test func anotherWidthMovesTheLinesOnce() {
+        let layout = ChapterTextLayout(), look = ReaderLook(theme: .white)
+        var told: [Int] = []
+        layout.wrapped = { told.append($0) }
+        func place(_ segment: Int, y: CGFloat, height: CGFloat = 100, column: CGFloat) {
+            layout.place(segment, .init(frame: CGRect(x: 0, y: y, width: 600, height: height), column: column))
+        }
+        for (i, y) in [(1, 0), (2, 120), (3, 240)] as [(Int, CGFloat)] { place(i, y: y, column: 700) }
+        place(3, y: 260, column: 700)
+        layout.disappeared(1)
+        #expect(told == [] && layout.wraps == 0)
+        layout.top = 130
+        layout.settled = look.layoutKey
+        layout.findLine(in: look)
+        let line = layout.line
+        #expect(line == ChapterTextLayout.Line(segment: 2, fraction: 0.1))
+        // Narrower: paragraph 3 says so first. Until the page is back at its line, none is remembered.
+        place(3, y: 400, height: 150, column: 500)
+        place(2, y: 150, height: 200, column: 500)
+        layout.findLine(in: look)
+        #expect(told == [1] && layout.settled == nil && layout.line == line)
+        // The first one is built again, and a new one.
+        layout.appeared(1)
+        #expect(layout.frames[1] == nil)
+        place(1, y: 0, height: 140, column: 500)
+        place(4, y: 570, column: 500)
+        #expect(told == [1])
+        place(2, y: 120, column: 700)
+        #expect(told == [1, 2])
     }
 
     /// Which line and paragraph the page remembers, by how much of the first one is left in the window.
@@ -127,6 +189,7 @@ final class ScrollPage {
     let document: ReaderDocument
     let tree: AccessibilityTree
     private let bookID = PreviewData.bookID
+    private let room = Room()
     private var segments: [TakeSegment] { document.segments }
 
     /// `still`: with Reduce Motion, as a window nobody sees doesn't animate; else without, whatever this Mac has. `before`: what happens before the page opens.
@@ -135,7 +198,7 @@ final class ScrollPage {
         await state.loadReader(bookID: bookID, sectionID: "s05")
         document = try #require(state.readerDocument(bookID: bookID, sectionID: "s05"))
         await before(Start(state: state, document: document))
-        let page = ReaderView(book: PreviewData.book).environment(state).frame(height: 520)
+        let page = Resized(room: room, content: ReaderView(book: PreviewData.book).environment(state)).frame(height: 520)
         tree = AccessibilityTree(page.environment(\._accessibilityReduceMotion, still), width: 760, height: 520)
         // This makes SwiftUI build every paragraph, whose heights are a guess until then. Asked for later, in a busy app, it would
         // take the page away from the place it had opened at.
@@ -150,7 +213,25 @@ final class ScrollPage {
         func reads(_ word: Word, autoplay: Bool = false) async {
             await state.playReader(document, at: document.segments[word.segment].words[word.word].t0 + 0.01, autoplay: autoplay)
         }
+
+        /// The chapter as it is before its words are timed.
+        func forgetWords() {
+            let key = AppState.readingKey(document.bookID, document.sectionID)
+            for i in document.segments.indices { state.readings[key]?.segments[i].words = [] }
+            state.readings[key]?.timing = .sentences
+        }
     }
+
+    /// How wide the window is, up to what it was made with.
+    @Observable final class Room { var width: CGFloat = 760 }
+
+    private struct Resized<Content: View>: View {
+        let room: Room
+        let content: Content
+        var body: some View { content.frame(width: room.width) }
+    }
+
+    func resize(to width: CGFloat) { room.width = width }
 
     /// The voice comes to a word, wherever the page is.
     func voice(at word: Word) { state.player.seek(to: segments[word.segment].words[word.word].t0 + 0.01) }

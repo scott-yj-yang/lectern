@@ -20,6 +20,8 @@ extension AppState {
     public static let needsStudio = "Needs the Studio"
     /// Offline, a chapter whose audio and timings aren't stored.
     public nonisolated static let notDownloaded = "This chapter isn't downloaded."
+    /// Offline, for a chapter that isn't rendered: it is read live, so there is nothing to download.
+    public nonisolated static let needsStudioToRead = "Not rendered: reading it needs the Studio."
     static let offlineLog = Logger(subsystem: "local.lectern.app", category: "offline")
 
     /// The one rule for everything that offers an import: the Studio does the importing.
@@ -28,12 +30,12 @@ extension AppState {
     static let importNeedsStudio = "Importing needs the Studio"
 
     /// The Library and the Read page work from the store: a remote app with a store (or the demo, which sets this state
-    /// itself) whose Studio can't be reached, or that works offline.
+    /// itself) whose Studio can't be reached or has its service stopped, or that works offline.
     public var isOffline: Bool {
         guard isRemote, offline != nil || isPreview else { return false }
         if workOffline { return true }
         if case .unreachable = connection { return true }
-        return false
+        return connectionProblem == ConnectionCopy.studioStopped
     }
 
     /// "Work Offline": on, nothing talks to the Studio: the live updates and the downloads stop (the running one stays
@@ -262,12 +264,18 @@ extension AppState {
             if readingProblems[key] != nil { readingProblems[key] = nil }
         } else {
             readings[key] = SectionReading(sectionId: sectionID, rendered: false, audio: nil, timing: .paragraphs, segments: [])
-            readingProblems[key] = Self.notDownloaded
+            readingProblems[key] = offlineProblem(bookID: bookID, sectionID: sectionID)
             // Its text instead (every section's is stored with the book): the page shows it at once.
             if sectionTexts[key] == nil, let text = offline?.sectionText(bookID: bookID, sectionID: sectionID) {
                 sectionTexts[key] = text
             }
         }
+    }
+
+    /// Why a chapter doesn't play offline: its file isn't here, or there is none.
+    func offlineProblem(bookID: String, sectionID: String) -> String {
+        guard let section = book(id: bookID)?.sections.first(where: { $0.id == sectionID }) else { return Self.notDownloaded }
+        return ChapterPlayback(section, stored: []) == .needsStudio ? Self.needsStudioToRead : Self.notDownloaded
     }
 
     /// The stored copy of a chapter when it is the render `audio` belongs to: the stored reading's audio has the same job

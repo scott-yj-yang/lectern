@@ -54,7 +54,7 @@ render started from a take (`name` null when the take is gone), else `null`.
 
 ### Queue
 * `GET /studio/queue` →
-  `{"held": bool, "seconds_per_word": float, "est_finish_at": ts|null,
+  `{"held": bool, "seconds_per_word": float, "seconds_per_word_in": {"english": float, "chinese": float}, "est_finish_at": ts|null,
     "jobs": [job summary + {"position": int, "words": int, "est_remaining_s": float,
              "est_start_at": ts, "est_finish_at": ts}]}` — unfinished render/calibrate jobs in the
   order they will run (the running one first). Estimates: running job from its `eta_s` minus the

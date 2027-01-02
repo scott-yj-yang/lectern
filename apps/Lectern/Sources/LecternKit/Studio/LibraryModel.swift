@@ -150,7 +150,7 @@ public enum SourceFilter: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// What the Library shows: search, the three filters, sort and grouping.
-public struct LibraryQuery: Equatable, Sendable {
+public struct LibraryQuery: Hashable, Sendable {
     public var search: String
     public var reading: ReadingFilter
     /// Tags an item must all carry (case-insensitive); `LibraryModel.autoDiscoveredTag` matches auto-discovered items.

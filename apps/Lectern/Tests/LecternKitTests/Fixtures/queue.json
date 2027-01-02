@@ -1,6 +1,7 @@
 {
   "held": false,
   "seconds_per_word": 0.212,
+  "seconds_per_word_in": {"english": 0.25, "chinese": 0.15, "klingon": 1, "french": null},
   "est_finish_at": 1796421000.0,
   "jobs": [
     {

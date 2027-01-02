@@ -117,8 +117,8 @@ struct SystemPlaybackTests {
         #expect(center.shown.count == shown)
     }
 
-    /// A stream whose next piece is late: the system counts on while the audio waits, and hears where it is as it goes on
-    /// (under a held thumb, once that is let go).
+    /// A stream whose next piece is late: the system stops its clock while the audio waits, and hears where it is as it goes
+    /// on (under a held thumb, once that is let go).
     @Test(arguments: [false, true])
     func aStreamThatWaitedIsOneUpdateAsItGoesOn(held: Bool) async throws {
         let (state, center, _) = watched()
@@ -135,14 +135,18 @@ struct SystemPlaybackTests {
         state.player.rate = 2
         state.player.load(asset: asset, retaining: loader, source: .stream(path: path),
                           item: .chapter(bookID: PreviewData.bookID, sectionID: "s05"), title: "")
-        try #require(await eventually { state.player.currentTime > 0.3 })
+        try #require(await eventually { state.player.currentTime > 0.3 && state.player.duration > 0 })   // its length is an update too
+        // Where it stands says nothing: short of cores, the clock runs on past the audio (to 26 s, with four there) until
+        // AVPlayer notices that it has run out.
         var stood = 0.0
         try #require(await eventually {
             stood = state.player.playbackTime()
             try? await Task.sleep(for: .milliseconds(300))
-            return state.player.playbackTime() == stood
+            return state.player.playbackTime() == stood && state.player.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         })
-        try #require(stood < 10 && state.player.isPlaying)   // in the noise
+        try #require(await gate.held > 0 && state.player.isPlaying)
+        #expect(await eventually { center.last?.isWaiting == true })
+        #expect(center.last?.isPlaying == true && abs((center.last?.elapsed ?? -1) - stood) < 0.5)
         await settle()
         let shown = center.shown.count
         if held { state.player.hold() }
@@ -157,6 +161,7 @@ struct SystemPlaybackTests {
         #expect(info.isPlaying && info.elapsed >= stood && info.elapsed <= state.player.playbackTime())
         #expect(await eventually { state.player.currentTime > stood + 1 })
         #expect(center.shown.count == shown + 1)
+        #expect(center.last?.isWaiting == false && center.last?.isPlaying == true)
     }
 
     @Test func eachChangeIsOneUpdate() async {
@@ -291,7 +296,11 @@ struct SystemPlaybackTests {
         #expect(playing[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 1.5)
         #expect(playing[MPNowPlayingInfoPropertyDefaultPlaybackRate] as? Double == 1.5)
         #expect(playing[MPNowPlayingInfoPropertyIsLiveStream] as? Bool == false)
-        info.isPlaying = false
+        info.isWaiting = true
+        let waiting = MediaCenter.dictionary(info)   // its clock stands still, and the speed chosen stays
+        #expect(waiting[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 0)
+        #expect(waiting[MPNowPlayingInfoPropertyDefaultPlaybackRate] as? Double == 1.5)
+        (info.isPlaying, info.isWaiting) = (false, false)
         #expect(MediaCenter.dictionary(info)[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 0)
         info = SystemNowPlaying(title: "T", book: "B", duration: nil, elapsed: 0, rate: 1, isPlaying: true, isLive: true)
         let live = MediaCenter.dictionary(info)

@@ -129,5 +129,6 @@ cache); finished books in `~/Audiobooks/`. Details and the workflow: [AUDIOBOOKS
 
 ## Privacy
 Logs record voice, character count, timings and a 10-hex-digit hash of the text — never the
-text (unless `server.log_text = true`). The service runs with `HF_HUB_OFFLINE=1`; after the
+text (unless `server.log_text = true`). Of an error they record its kind and the places in the code it
+came through, not its message: that can quote a book or name its file. The service runs with `HF_HUB_OFFLINE=1`; after the
 one-time downloads nothing leaves the machine except audio to your own tailnet devices.

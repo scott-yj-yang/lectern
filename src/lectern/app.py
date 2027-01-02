@@ -30,6 +30,7 @@ from . import audio as audiolib
 from . import legacy
 from .cache import AudioCache, cache_key
 from .config import Settings, VoiceSpec, expand_path, load_settings
+from .logs import safe_error
 from .normalize import NORMALIZER_VERSION, normalize
 from .remote import KeyFile, is_remote, log_refusal
 from .runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, QueueFull, Runtime
@@ -139,8 +140,8 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
             await asyncio.sleep(float(settings.runtime["idle_check_interval_s"]))
             try:
                 runtime.idle_sweep()  # also retries preloads that failed (e.g. memory tight right after login)
-            except Exception:
-                log.exception("idle sweep failed")
+            except Exception as exc:
+                log.error("idle sweep failed: %s", safe_error(exc))
 
     async def watchdog():
         """Exit non-zero if the GPU worker died or a job hangs, so launchd restarts the
@@ -177,7 +178,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
             await asyncio.to_thread(runtime.stop, 30)
             log.info("Lectern stopped")
 
-    app = FastAPI(title="Lectern", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Lectern", version="0.2.0", lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
     app.state.settings, app.state.runtime, app.state.cache, app.state.studio = settings, runtime, cache, studio
 
     @app.exception_handler(APIError)
@@ -271,6 +272,10 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
             body["loading" if (runtime.busy or "").startswith("load:") else "not_loaded"] = pending
         return JSONResponse(body, status_code=200 if ok else 503)
 
+    @app.get("/openapi.json", dependencies=[Depends(authorize)], include_in_schema=False)
+    async def api_description():   # a route of ours, as FastAPI's own asks for no key
+        return app.openapi()
+
     # The model id, then the ids it had before the rename (OpenReader may still be configured with one).
     model_ids = list(dict.fromkeys([settings.server["virtual_model"], *legacy.MODEL_ALIASES]))
 
@@ -282,6 +287,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
 
     @app.get("/v1/audio/voices", dependencies=[Depends(authorize)])
     async def list_voices():
+        await asyncio.to_thread(studio.voice_library.take_in)   # also those `lectern voices add` has added since
         names = studio.voice_library.names()
         return {"voices": [{"id": v.id, "name": names.get(v.id, v.label), "model": v.model} for v in offered_voices()]}
 

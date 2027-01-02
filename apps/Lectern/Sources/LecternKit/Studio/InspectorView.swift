@@ -97,7 +97,7 @@ public struct InspectorView: View {
                 Group {
                     if let job = runningJob {
                         HStack(spacing: 6) {
-                            ProgressView().controlSize(.small).tint(.white)
+                            if !job.isPausedByUser { ProgressView().controlSize(.small).tint(.white) }
                             Text(progressLabel(job))
                         }
                     } else {
@@ -116,6 +116,14 @@ public struct InspectorView: View {
                 Text(job.status == .running ? (job.current ?? job.phase?.title ?? "") : PauseText.describe(job))
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
                     .multilineTextAlignment(.center)
+                if job.isPausedByUser {   // nothing else shows it, or would get it going
+                    HStack(spacing: 8) {
+                        Button("Resume") { Task { await state.resume(job) } }.accessibilityLabel("Resume the take")
+                        Button("Cancel") { Task { await state.cancel(job) } }.accessibilityLabel("Cancel the take")
+                    }
+                    .buttonStyle(SecondaryActionStyle())
+                    .padding(.top, 3)
+                }
             } else {
                 Group {
                     if state.tuneDraftIsKnown(book.id) {
@@ -134,6 +142,7 @@ public struct InspectorView: View {
         let n = state.takeNumber(for: job)
         switch job.status {
         case .queued: return "Take \(n) queued"
+        case .paused where job.isPausedByUser: return "Take \(n) paused"
         case .waiting, .paused: return "Take \(n) waiting"
         default: return "Take \(n): \(job.phase?.title ?? "Working")… \(Format.percent(job.progress))"
         }
@@ -143,7 +152,7 @@ public struct InspectorView: View {
         guard let passage = state.passages[book.id] else { return "Choose a passage first" }
         if voiceIsGone { return "Choose a voice first" }
         let cues = state.tuneDraft(book.id).usesLLM(palette: state.palette)
-        let e = RenderEstimate(words: passage.words, enrich: cues)
+        let e = RenderEstimate(words: passage.words, language: book.textLanguage, enrich: cues)
         return "Ready in about \(Format.duration(e.renderS.rounded()))"
     }
 }

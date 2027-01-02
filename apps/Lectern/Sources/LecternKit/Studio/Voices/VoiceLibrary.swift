@@ -36,15 +36,17 @@ public enum VoiceBand: String, LenientStringEnum, CaseIterable {
     }
 }
 
-/// How a voice was made: it came with Lectern, is one of Drama 3's own, or was described to Qwen.
+/// How a voice was made: it came with Lectern, is one of Drama 3's own, was described to Qwen, or was put into the Studio's
+/// list of voices by hand.
 public enum VoiceOrigin: String, LenientStringEnum, CaseIterable {
-    case builtin, drama, qwen, unknown
+    case builtin, drama, qwen, hand, unknown
     public static var fallback: VoiceOrigin { .unknown }
 }
 
 /// What keeps a voice from being removed: a render that isn't finished, or failed and can be resumed, or being a default.
+/// `unsure` is the app's own: a default until now that may still be Zotero's, which only the list read again tells.
 public enum VoiceUse: String, LenientStringEnum, CaseIterable {
-    case render, `default`, unknown
+    case render, `default`, unsure, unknown
     public static var fallback: VoiceUse { .unknown }
 }
 
@@ -66,6 +68,10 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
     public var defaultFor: [VoiceLanguage]
     public var removable: Bool
     public var usedBy: [VoiceUse]
+    /// The titles of the books whose renders and takes need it. Empty from a service that doesn't say.
+    public var usedByBooks: [String] = []
+    /// As read: whether it is the service's own default, which Zotero gets. nil: it is a language's, which hides that.
+    private(set) var isServiceDefault: Bool?
     /// By language (`VoiceLanguage`'s raw value).
     public var samples: [String: VoiceSampleState]
     /// The short sentences in its own language, where its sample is the whole recording it was made from (in the other
@@ -90,10 +96,11 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
         self.usedBy = usedBy
         self.samples = samples
         self.shortSample = shortSample
+        isServiceDefault = defaultFor.isEmpty ? usedBy.contains(.default) : nil
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, language, band, f0Hz, made, description, defaultFor, removable, usedBy, samples, shortSample
+        case id, name, language, band, f0Hz, made, description, defaultFor, removable, usedBy, usedByBooks, samples, shortSample
     }
 
     public init(from decoder: any Decoder) throws {
@@ -108,8 +115,10 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
         defaultFor = c.lenientList(VoiceLanguage.self, forKey: .defaultFor)
         removable = c.readable(Bool.self, forKey: .removable) ?? false
         usedBy = c.lenientList(VoiceUse.self, forKey: .usedBy)
+        usedByBooks = c.readable([String].self, forKey: .usedByBooks) ?? []
         samples = c.readable([String: VoiceSampleState].self, forKey: .samples) ?? [:]
         shortSample = c.readable(VoiceSampleState.self, forKey: .shortSample)
+        isServiceDefault = defaultFor.isEmpty ? usedBy.contains(.default) : nil
     }
 }
 
@@ -262,8 +271,12 @@ public struct VoiceLibrary: Decodable, Sendable, Equatable {
             let id = voices[i].id, was = voices[i].defaultFor
             voices[i].defaultFor = [(VoiceLanguage.english, defaults.english), (.chinese, defaults.chinese)].filter { $0.1 == id }.map(\.0)
             guard voices[i].defaultFor.isEmpty != was.isEmpty else { continue }
-            voices[i].usedBy.removeAll { $0 == .default }
-            if was.isEmpty { voices[i].usedBy.append(.default) }
+            voices[i].usedBy.removeAll { $0 == .default || $0 == .unsure }
+            if was.isEmpty || voices[i].isServiceDefault == true {
+                voices[i].usedBy.append(.default)
+            } else if voices[i].isServiceDefault == nil {
+                voices[i].usedBy.append(.unsure)
+            }
         }
     }
 
@@ -328,6 +341,17 @@ public enum VoiceGroups {
     /// New voices as the voices, in the order they come within a group.
     static func make(_ candidates: [VoiceCandidate], first: VoiceLanguage = .english) -> [CandidateGroup] {
         sorted(candidates, first: first) { ($0.language, $0.band) }.map { CandidateGroup(language: $0, band: $1, candidates: $2) }
+    }
+
+    /// The first so many of them, in the order they stand.
+    static func first(_ count: Int, of groups: [CandidateGroup]) -> [CandidateGroup] {
+        var left = count
+        return groups.compactMap { group in
+            var part = group
+            part.candidates = Array(group.candidates.prefix(left))
+            left -= part.candidates.count
+            return part.candidates.isEmpty ? nil : part
+        }
     }
 
     private static func sorted<Item>(_ items: [Item], first: VoiceLanguage, by sound: (Item) -> (VoiceLanguage, VoiceBand))
@@ -433,8 +457,8 @@ extension AppState {
     /// it is ready unless something else was started, or the player stopped, since.
     public func playSample(voice: StudioVoice, language: VoiceLanguage) async { await play(VoiceSample(voice, language)) }
 
-    private func play(_ sample: VoiceSample) async {
-        await listen(to: sample.item, title: sample.voice.name, seconds: 9) { try await self.sampleFile(sample, $0) }
+    private func play(_ sample: VoiceSample, comparing: [AudioPlayer.Item] = []) async {
+        await listen(to: sample.item, title: sample.voice.name, seconds: 9, comparing: comparing) { try await self.sampleFile(sample, $0) }
     }
 
     /// Compare: plays one voice's sample, then the other's once that has come to its end, unless something else was asked for
@@ -443,7 +467,8 @@ extension AppState {
     public func compareVoices(_ first: StudioVoice, _ second: StudioVoice, language: VoiceLanguage) async {
         let short = VoiceCompare.sameWords([first, second].map(asListed), in: language)
         let one = VoiceSample(first, language, short: short), other = VoiceSample(second, language, short: short)
-        await listen(to: one.item, title: first.name, seconds: 9) { request in
+        await listen(to: one.item, title: first.name, seconds: 9, comparing: [one.item, other.item]) { request in
+            guard request == self.playbackRequest else { throw CancellationError() }   // stopped before this began
             self.sampleToFollow = (one.item, other)
             if !self.isListed(other) { try await self.makeSample(other) }
             guard request == self.playbackRequest else { throw CancellationError() }
@@ -454,7 +479,21 @@ extension AppState {
     /// The sample `item` came to its end.
     func playSampleToFollow(_ item: AudioPlayer.Item) {
         guard let next = sampleToFollow, next.after == item, pendingPlayback == nil else { return }
-        Task { await play(next.sample) }
+        let compared = comparedSamples
+        Task { await play(next.sample, comparing: compared) }
+    }
+
+    /// Stopped, or something else is asked for. A pause ends nothing.
+    func endComparison() {
+        sampleToFollow = nil
+        if !comparedSamples.isEmpty { comparedSamples = [] }
+    }
+
+    /// Play both is at it with these two: one of them loads or plays. Paused, it can be started again.
+    func isComparing(_ voices: [StudioVoice], language: VoiceLanguage) -> Bool {
+        guard !comparedSamples.isEmpty, comparedSamples.map(\.asInItsRow) == voices.map({ VoiceSample($0, language).item }) else { return false }
+        if let pending = pendingPlayback { return comparedSamples.contains(pending.item) }
+        return player.isPlaying && player.item.map(comparedSamples.contains) == true
     }
 
     private func sampleFile(_ sample: VoiceSample, _ request: Int) async throws -> URL {
@@ -525,9 +564,10 @@ extension AppState {
     }
 
     /// Always downloaded, also from another Mac: it is a few seconds long. `seconds`: how long a preview says it is.
-    private func listen(to item: AudioPlayer.Item, title: String, seconds: Double,
+    private func listen(to item: AudioPlayer.Item, title: String, seconds: Double, comparing: [AudioPlayer.Item] = [],
                         _ file: @escaping (_ request: Int) async throws -> URL) async {
         let request = newPlaybackRequest()
+        if !comparing.isEmpty { comparedSamples = comparing }
         defer { finishPlayback(request) }
         if isPreview {
             player.showPreview(item: item, title: title, duration: seconds, at: 0, playing: true)
@@ -537,7 +577,9 @@ extension AppState {
         let fetch = Task { try await file(request) }
         sampleRequest = fetch
         do {
-            try await load(.file(fetch.value), item: item, title: title, waveform: true, marksReading: false, request: request)
+            let file = try await fetch.value
+            defer { if player.source != .file(file) { AudioFiles.drop(file) } }   // something else was asked for meanwhile
+            try await load(.file(file), item: item, title: title, waveform: true, marksReading: false, request: request)
         } catch {
             if request == playbackRequest { report(error) }
         }
@@ -558,24 +600,33 @@ extension AppState {
     /// app has gone to another Studio since.
     @discardableResult
     public func keepCandidate(_ candidate: VoiceCandidate, name: String) async -> StudioVoice? {
-        await changeVoices { try await $0.keepCandidate(id: candidate.id, name: name) }
+        let voice = await changeVoices { try await $0.keepCandidate(id: candidate.id, name: name) }
+        if let voice { voicesPage.kept = voice.id }
+        return voice
     }
 
     @discardableResult
     public func discardCandidate(_ candidate: VoiceCandidate) async -> Bool {
-        await changeVoices(gone: candidate.id) { try await $0.discardCandidate(id: candidate.id) } != nil
+        let done = DiscardedVoices(candidates: [candidate], isAll: false)
+        return await changeVoices(gone: candidate.id, apply: { voicesPage.discarded.append(done) }) {
+            try await $0.discardCandidate(id: candidate.id)
+        } != nil
     }
 
     /// Discards several, then reads the list once. It stops at the first the Studio refuses (an alert says why).
     func discardCandidates(_ candidates: [VoiceCandidate]) async {
+        let generation = connectionGeneration
+        var done: [VoiceCandidate] = []
         do {
             for candidate in candidates {
                 try await fromService { try await $0.discardCandidate(id: candidate.id) }
+                done.append(candidate)
                 stopListening(to: candidate.id)
             }
         } catch {
             report(error)
         }
+        if !done.isEmpty, generation == connectionGeneration { voicesPage.discarded.append(DiscardedVoices(candidates: done, isAll: true)) }
         await loadVoiceLibrary()
     }
 

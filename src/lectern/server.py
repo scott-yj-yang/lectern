@@ -30,9 +30,11 @@ def bind_refusal(host: str, settings) -> str | None:
 
 
 def configure_logging(log_dir) -> None:
+    from .logs import Formatter, log_dead_threads
+
     log_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(log_dir, 0o700)
-    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    fmt = Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     rotating = logging.handlers.RotatingFileHandler(log_dir / "lectern.log", maxBytes=10_000_000, backupCount=5)
     rotating.setFormatter(fmt)
     console = logging.StreamHandler(sys.stderr)
@@ -43,6 +45,7 @@ def configure_logging(log_dir) -> None:
     root.setLevel(logging.INFO)
     for noisy in ("httpx", "huggingface_hub", "transformers", "uvicorn.access"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    log_dead_threads(logging.getLogger("lectern"))
 
 
 def build_server(app, host: str, port: int):

@@ -3,19 +3,28 @@ import SwiftUI
 
 /// What the menu bar item shows (the icon-state strip of the approved mockup):
 /// nothing loaded = dimmed `waveform` · Drama 3 loaded = `waveform` "72 GB" · enriching =
-/// `sparkles` "12%" · narrating = `waveform` "41%" · paused for Zotero = `book` `pause.fill` "41%".
+/// `sparkles` "12%" · narrating = `waveform` "41%" · paused for Zotero = `book` `pause.fill` "41%" ·
+/// paused by you, with Pause or Pause Queue = `pause.circle` "Paused".
 public struct MenuBarLabelModel: Hashable, Sendable {
     public var symbols: [String]
     public var text: String?
     public var dimmed: Bool
+    /// What VoiceOver says for `text`, when that is too short to be understood.
+    public var spoken: String?
 
-    public init(symbols: [String], text: String? = nil, dimmed: Bool = false) {
+    public init(symbols: [String], text: String? = nil, dimmed: Bool = false, spoken: String? = nil) {
         self.symbols = symbols
         self.text = text
         self.dimmed = dimmed
+        self.spoken = spoken
     }
 
     public init(status: StudioStatus?, connection: ConnectionState) {
+        self.init(status: status, connection: connection, job: CurrentJob.pick(reported: status?.job, jobs: [:]))
+    }
+
+    /// `job`: the current one (`AppState.currentJob`).
+    public init(status: StudioStatus?, connection: ConnectionState, job: JobSummary?) {
         if case .unreachable = connection {
             self.init(symbols: ["speaker.slash"])
             return
@@ -24,9 +33,13 @@ public struct MenuBarLabelModel: Hashable, Sendable {
             self.init(symbols: ["waveform"], dimmed: true)
             return
         }
-        if let job = status.job, job.status.isActive {
+        if let job, job.status.isActive {
             let percent = Format.percent(job.progress)
-            if job.isHeldForZotero {
+            if job.isPausedByUser {
+                self.init(symbols: ["pause.circle"], text: "Paused", spoken: "render paused by you at \(percent)")
+            } else if job.pauseReason == .held {
+                self.init(symbols: ["pause.circle"], text: "Paused", spoken: "render queue paused")
+            } else if job.isHeldForZotero {
                 self.init(symbols: ["book", "pause.fill"], text: percent)
             } else if job.status == .paused || job.status == .waiting {
                 self.init(symbols: ["pause.circle"], text: percent)
@@ -50,7 +63,7 @@ public struct MenuBarLabelModel: Hashable, Sendable {
         var parts = ["Lectern"]
         if symbols == ["speaker.slash"] { parts.append("service not running") }
         if symbols.contains("book") { parts.append("audiobook paused while you read in Zotero") }
-        if let text { parts.append(text) }
+        if let text = spoken ?? text { parts.append(text) }
         return parts.joined(separator: ", ")
     }
 }

@@ -316,15 +316,25 @@ final class TextHitRecorder: @unchecked Sendable {
     }
 }
 
-/// Custom text attributes the renderer reads (SwiftUI `Text` can't carry AttributedString keys).
+/// Custom text attributes the renderer reads (SwiftUI `Text` can't carry AttributedString keys, nor tell what its glyphs say).
 struct PillMark: TextAttribute { var style: CueStyle }
 struct SpanMark: TextAttribute {}
 struct TimingMark: TextAttribute {
     var word: Int?
     var sentence: Int?
-    /// How far the word's box reaches past this piece, left and right (the renderer can't see its text).
+    /// How far the word's box reaches past this piece, left and right.
     var paddingBefore: CGFloat
     var paddingAfter: CGFloat
+    /// What the piece says, and where it starts in the whole text, in UTF-16.
+    var text = ""
+    var start = 0
+
+    /// What a glyph of this piece stands for. `index`: its first character's, in the whole text.
+    func character(at index: Int) -> Character? {
+        let units = text.utf16
+        guard let i = units.index(units.startIndex, offsetBy: index - start, limitedBy: units.endIndex), i >= units.startIndex, i < units.endIndex else { return nil }
+        return text[text.rangeOfComposedCharacterSequence(at: i)].first
+    }
 }
 
 /// Reading-highlight colors: a yellow marker for the spoken word (dark ink on it in both
@@ -394,7 +404,10 @@ struct CueText: View {
     static func text(_ attributed: AttributedString) -> Text {
         var pieces: [Text] = []
         let characters = attributed.characters
+        var length = 0   // of the text before the run
         for run in attributed.runs {
+            let text = String(characters[run.range]), here = length
+            length += text.utf16.count
             var piece = Text(AttributedString(attributed[run.range]))
             if let pill = run[CuePillKey.self], pill.style != .spanLabel {
                 piece = piece.customAttribute(PillMark(style: pill.style))
@@ -402,12 +415,12 @@ struct CueText: View {
             if run[SpanCueKey.self] != nil { piece = piece.customAttribute(SpanMark()) }
             let word = run[WordIndexKey.self], sentence = run[SentenceIndexKey.self]
             if word != nil || sentence != nil {
-                let text = String(characters[run.range]), (start, end) = (run.range.lowerBound, run.range.upperBound)
+                let (start, end) = (run.range.lowerBound, run.range.upperBound)
                 let before = start > characters.startIndex ? characters[characters.index(before: start)] : nil
                 let after = end < characters.endIndex ? characters[end] : nil
                 piece = piece.customAttribute(TimingMark(word: word, sentence: sentence,
                                                          paddingBefore: HighlightShape.wordPadding(text, beside: before),
-                                                         paddingAfter: HighlightShape.wordPadding(text, beside: after)))
+                                                         paddingAfter: HighlightShape.wordPadding(text, beside: after), text: text, start: here))
             }
             pieces.append(piece)
         }
@@ -452,17 +465,22 @@ struct CueTextRenderer: TextRenderer, Equatable {
         var hover: [CGRect] = []
         // The selection, then the sentence (or paragraph) wash: one band per line each. The
         // selection's bands meet between lines, like selected text.
-        let lineRects = layout.map { $0.typographicBounds.rect }
+        let lineRects = layout.map { $0.typographicBounds.rect }, first = layout.first?.first?.characterIndices.first
         for (n, line) in layout.enumerated() {
             var band: CGRect?
             var bandEnd: CGFloat = 3   // how far the wash reaches past its last word: as a word's box where it ends at the word
             var hoverBand: CGRect?
             var selectionBand: CGRect?
             var isInShape = false
+            let end = end(of: line, first)
             for run in line {
-                let rect = run.typographicBounds.rect
+                var rect = run.typographicBounds.rect
                 let mark = run[TimingMark.self], look = look(of: mark)
-                boxes.append(TextHitMap.Box(rect: rect, word: mark?.word, sentence: mark?.sentence, line: n))
+                let offset = boxes.last?.line == n ? nil : run.characterIndices.first.flatMap { first?.distance(to: $0) }
+                boxes.append(TextHitMap.Box(rect: rect, word: mark?.word, sentence: mark?.sentence, line: n, offset: offset))
+                if isSelected(mark) { selectionBand = selectionBand.map { $0.union(rect) } ?? rect }   // like selected text, the space too
+                rect.size.width = min(rect.maxX, end) - rect.minX
+                guard rect.width > 0 else { continue }
                 if look.wash {
                     band = band.map { $0.union(rect) } ?? rect
                     if style == .readSoFar, highlight.word != nil, let mark { bandEnd = mark.paddingAfter }
@@ -476,7 +494,6 @@ struct CueTextRenderer: TextRenderer, Equatable {
                 }
                 isInShape = look.shape != nil
                 if isHovered(mark) { hoverBand = hoverBand.map { $0.union(rect) } ?? rect }
-                if isSelected(mark) { selectionBand = selectionBand.map { $0.union(rect) } ?? rect }
             }
             if let selectionBand {
                 let top = n > 0 ? (lineRects[n - 1].maxY + lineRects[n].minY) / 2 : lineRects[n].minY - 3
@@ -520,6 +537,7 @@ struct CueTextRenderer: TextRenderer, Equatable {
                 var ink = ctx
                 switch look(of: mark).ink {
                 case .normal: ctx.draw(run)
+                case .onMarker where isEmoji(run, mark, first), .tint where isEmoji(run, mark, first): ctx.draw(run)   // colours of its own
                 case .onMarker:
                     ink.addFilter(.colorMultiply(palette.wordInk))
                     ink.draw(run)
@@ -541,6 +559,28 @@ struct CueTextRenderer: TextRenderer, Equatable {
 
     private func look(of mark: TimingMark?) -> PieceLook {
         style.look(word: mark?.word, sentence: mark?.sentence, inPlayingParagraph: highlight != .none, highlight: highlight, playing: playing)
+    }
+
+    /// Where a line's last word ends: the space after it, where the text goes on below, isn't highlighted. `first`: the text's
+    /// first character.
+    private func end(of line: Text.Layout.Line, _ first: Text.Layout.CharacterIndex?) -> CGFloat {
+        for run in line.reversed() {
+            guard let mark = run[TimingMark.self] else { return run.typographicBounds.rect.maxX }
+            for glyph in run.reversed() where character(of: glyph.characterIndices.first, mark, first)?.isWhitespace != true {
+                return glyph.typographicBounds.rect.maxX
+            }
+        }
+        return line.typographicBounds.rect.maxX
+    }
+
+    /// Text in another font is a run of its own, and so are emoji.
+    private func isEmoji(_ run: Text.Layout.Run, _ mark: TimingMark?, _ first: Text.Layout.CharacterIndex?) -> Bool {
+        mark.flatMap { character(of: run.characterIndices.first, $0, first) }?.isEmoji == true
+    }
+
+    private func character(of index: Text.Layout.CharacterIndex?, _ mark: TimingMark, _ first: Text.Layout.CharacterIndex?) -> Character? {
+        guard let index, let first else { return nil }
+        return mark.character(at: first.distance(to: index))
     }
 
     /// Not where the highlight itself is: the word on the marker, a sentence washed from end to end.

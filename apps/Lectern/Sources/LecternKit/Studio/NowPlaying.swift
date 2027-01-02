@@ -58,6 +58,8 @@ struct PendingPlayback: Equatable {
     var bookID: String?
     var autoplay: Bool
     var marksReading: Bool
+    /// Once it plays, your place goes with the voice in it (`readAlongChapter`).
+    var readsAlong = false
 }
 
 /// The actions the player bar, the menus and the media keys call.
@@ -147,30 +149,37 @@ extension AppState {
     func newPlaybackRequest() -> Int {
         keepPlaceOfVoice()
         supersedePlayback()
-        sampleToFollow = nil
+        endComparison()
         stopLive()
         if player.item?.isLive == true { player.stop() }
         return playbackRequest
     }
 
+    /// The Studio window is open, and some of it is on the screen: not minimized, nor behind other windows.
+    private var studioIsSeen: Bool { studioIsOpen && studioWindow?.occlusionState.contains(.visible) != false }
+
     /// The chapter is about to leave the player, stops, or the app quits. Listened to from another page, or with the window
-    /// closed, it went on without the Read page, which would have remembered where it is: back there, you go on from that
-    /// paragraph. Not when you had left the voice for a place of your own, nor when you only listened (`readAlongChapter`).
+    /// closed or out of sight (the page stands still then), it went on without the Read page, which would have remembered
+    /// where it is: back there, you go on from that paragraph. Not when you had left the voice for a place of your own, nor
+    /// when you only listened (`readAlongChapter`).
     package func keepPlaceOfVoice() {
         guard let (bookID, sectionID) = readerPlayingItem()?.chapter, readerFollow.isFollowing,
-              !(studioIsOpen && showsReadPage && selectedBookID == bookID),
+              !(studioIsSeen && showsReadPage && selectedBookID == bookID),
               let book = book(id: bookID), readPageGoesOn(from: sectionID, in: book),
               let document = readerDocument(bookID: bookID, sectionID: sectionID), let cursor = readerCursor(for: document) else { return }
         rememberReaderParagraph(document.segments[cursor.segment].paragraphId, bookID: bookID)
     }
 
-    /// `request` has to wait for the service: what plays pauses, and the player shows what is coming.
+    /// `request` has to wait for the service: what plays pauses, and the player shows what is coming. `readsAlong`: as
+    /// `startedPlaying`'s.
     func awaitPlayback(_ item: AudioPlayer.Item, title: String, bookID: String?, autoplay: Bool = true,
-                       marksReading: Bool, request: Int) {
+                       marksReading: Bool, readsAlong: Bool? = nil, request: Int) {
         guard request == playbackRequest else { return }
+        let along = readsAlong ?? pendingPlayback?.readsAlong
+            ?? (marksReading || item.chapter.map { readAlongChapter == Self.readingKey($0.bookID, $0.sectionID) } ?? false)
         player.pause()   // whatever it says of itself: just after Play that can be late
         pendingPlayback = PendingPlayback(item: item, title: title, bookID: bookID, autoplay: autoplay,
-                                          marksReading: marksReading)
+                                          marksReading: marksReading, readsAlong: along)
     }
 
     /// Whether what is playing (or coming) marks its book Reading: not a chapter started from a list, nor anything it
@@ -178,12 +187,15 @@ extension AppState {
     var playingMarksReading: Bool { pendingPlayback?.marksReading ?? readerMarksReading }
 
     /// The chapter now loaded, which goes on into the next one at its end. Only now is the one before it gone, with what
-    /// was left of its live reading: until something else starts, Play goes back to it.
-    func startedPlaying(_ item: AudioPlayer.Item, marksReading: Bool) {
+    /// was left of its live reading: until something else starts, Play goes back to it. `readsAlong`: whether your place goes
+    /// with the voice from here on (nil: as it did); always for one that marks its book Reading.
+    func startedPlaying(_ item: AudioPlayer.Item, marksReading: Bool, readsAlong along: Bool? = nil) {
         if !item.isLive { stopLive() }
         readerItem = item
         readerMarksReading = marksReading
-        if marksReading, let (bookID, sectionID) = item.chapter { readsAlong(true, bookID: bookID, sectionID: sectionID) }
+        if let (bookID, sectionID) = item.chapter, let along = marksReading ? true : along {
+            readsAlong(along, bookID: bookID, sectionID: sectionID)
+        }
         readerEnded = nil
     }
 
@@ -267,15 +279,24 @@ extension AppState {
         if !player.isPlaying { readerEnded = nil }   // played again after its end: the page's "Next: …" goes
         player.togglePlay()
         reloadToPlay()
-        if player.isPlaying, player.isStarved { enqueueLive() }   // paused before a last piece with nothing to say: the end
+        if player.isPlaying, player.isStarved {   // a sentence chosen while it was paused, or a last piece with nothing to say: the end
+            enqueueLive()
+            pumpLive()
+        }
     }
 
     /// Asks for the live piece to go on with when nobody has: it failed, or another voice was chosen while it was paused.
-    /// False when the live chapter loaded has none.
+    /// One ahead that failed is asked for while the voice goes on where it was. False when the live chapter loaded has none.
     func retryLivePiece() async -> Bool {
         guard let session = live, session.failure != nil || (!player.isPlaying && readerEnded == nil && !session.isAskedFor),
               player.item == .live(bookID: session.bookID, sectionID: session.sectionID),
               session.plan.pieces.indices.contains(session.current) else { return false }
+        if player.livePosition() != nil {
+            live?.failure = nil
+            toggleLoadedPlayback()
+            pumpLive()
+            return true
+        }
         let piece = session.plan.pieces[session.current]
         await playLive(session.document, from: SentenceRef(segment: piece.segment, sentence: session.startSentence ?? piece.start),
                        follow: session.failure != nil, marksReading: playingMarksReading)
@@ -309,8 +330,10 @@ extension AppState {
             guard let next = ReaderNavigation.nextToPlay(after: sectionID, in: book, rendered: only) else { return }
             target = next
         }
-        let movePage = readPageGoesOn(from: sectionID, in: book)
-        let marksReading = playingMarksReading   // read before the request drops what is pending
+        // Both read before the request drops what is pending.
+        let movePage = pendingPlayback.map { $0.readsAlong && readerSection(of: book)?.id == sectionID }
+            ?? readPageGoesOn(from: sectionID, in: book)
+        let marksReading = playingMarksReading
         await playFromStart(target, bookID: bookID, movePage: movePage, marksReading: marksReading, request: newPlaybackRequest())
     }
 
@@ -325,6 +348,8 @@ extension AppState {
             if document.isLive {
                 await playLive(document, from: SentenceRef(segment: 0, sentence: 0), follow: false,
                                marksReading: playingMarksReading)
+            } else if document.untimedLength != nil {
+                await playUntimed(document, from: SentenceRef(segment: 0, sentence: 0), follow: false, marksReading: playingMarksReading)
             } else {   // rendered since it was started live
                 await playReader(document, at: 0, follow: false, marksReading: playingMarksReading)
             }
@@ -354,8 +379,8 @@ extension AppState {
             await open(take: take)
         case .sample(let id, let language, _)?:
             // Its row shows it as playing. A new voice's own language is no choice of yours.
-            if voiceLibrary?.voices.contains(where: { $0.id == id }) == true { voicesPage.language = language }
             goVoices()
+            if voiceLibrary?.voices.contains(where: { $0.id == id }) == true { voicesPage.language = language }
         case nil:
             return
         }
@@ -365,6 +390,7 @@ extension AppState {
     public func stopPlayback() {
         keepPlaceOfVoice()
         supersedePlayback()
+        endComparison()
         unloadPlayer()
     }
 

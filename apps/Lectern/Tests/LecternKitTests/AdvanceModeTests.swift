@@ -290,6 +290,27 @@ struct AdvanceModeTests {
         #expect(try await page.staysPut())
     }
 
+    /// A pointer left on the text lights nothing that the keys bring under it, until it moves.
+    @Test func theKeysLetGoOfAPointerThatRests() async throws {
+        let state = PreviewData.appState(tab: .read), book = PreviewData.book
+        await state.loadReader(bookID: book.id, sectionID: "s05")
+        let document = try #require(state.readerDocument(bookID: book.id, sectionID: "s05")), section = try #require(book.sections.first { $0.id == "s05" })
+        var place = CGPoint(x: 100, y: 100)
+        let pointer = PointerRest { place }
+        let tree = AccessibilityTree(ReaderTextView(book: book, section: section, document: document, look: ReaderLook(theme: .white), pointer: pointer)
+            .environment(state).environment(\._accessibilityReduceMotion, true).frame(height: 520), width: 760, height: 520)
+        #expect(pointer.isPointing())
+        let keys = try #require(tree.views.lazy.compactMap { $0 as? ScrollKeysView }.first)
+        #expect(await eventually {
+            _ = tree.views   // the page is laid out first: before that there is nowhere to go
+            NSEvent.key(125, [.function, .numericPad]).map(keys.keyDown)
+            return !state.readerFollow.isFollowing
+        })
+        #expect(!pointer.isPointing())
+        place.x += 1
+        #expect(pointer.isPointing())
+    }
+
     /// The app is busy between two keys, so the page doesn't know yet where the first one took it: the second goes on from
     /// there all the same, and the ones back undo them.
     @Test func aKeyGoesOnFromTheOneBeforeInABusyApp() async throws {
@@ -387,6 +408,52 @@ struct AdvanceModeTests {
         // Only the sentence is timed: its start stays in view.
         pages.show(word: nil)
         #expect(pages.words.first == 0)
+    }
+
+    /// Only its sentence is timed: the page turns once as much of it is read as stands on the page, and not before.
+    @Test func aSentenceWithoutTimedWordsTurnsThePageAsItIsRead() throws {
+        let pages = TestSpreads()
+        pages.show(word: nil, offset: 0)
+        let last = try #require(pages.words.last)
+        pages.show(word: nil, offset: pages.start(of: last))
+        #expect(pages.words.first == 0)
+        pages.show(word: nil, offset: pages.start(of: last + 1), slides: true)
+        #expect(pages.words.first == last + 1)
+        #expect(pages.push()?.subtype == .fromRight)
+        pages.resize(width: 660, height: 300)
+        #expect(pages.words.contains(last + 1))
+        pages.show(word: nil, offset: 0)
+        let now = try #require(pages.words.last)
+        #expect(pages.words.first == 0)                                            // played from there again
+        pages.show(word: nil, offset: pages.start(of: now + 1), following: false)
+        #expect(pages.words.first == 0)                                            // you turned the pages yourself
+    }
+
+    /// The same on the Read page, in a chapter whose words aren't timed yet.
+    @Test func thePageTurnsInsideASentenceOfAChapterTimedBySentences() async throws {
+        let page = try await ScrollPage(still: true) { start in
+            start.state.changeReaderPlace(bookID: PreviewData.bookID) { $0.advance = .pagesAtOnce; $0.textSize = 30 }
+            start.forgetWords()
+            await start.reads(Word(segment: 1, word: 0))
+        }
+        #expect(try await page.opens { page.pages != nil })
+        let segment = page.document.segments[1], canvas = try #require(page.canvas)
+        func shows(_ timing: TextTiming, end: Bool) -> Bool {
+            let text = timing.text(in: segment.text)
+            return page.pages?.contains(end ? text.suffix(12) : text.prefix(12)) == true
+        }
+        // Turned page by page, until one ends inside a sentence.
+        var crossing: TextTiming?
+        for _ in 0..<12 where crossing == nil {
+            crossing = segment.sentences.last { shows($0, end: false) && !shows($0, end: true) && $0.end - $0.start > 40 }
+            if crossing == nil { canvas.keyDown(with: try #require(.key(124))) }
+        }
+        let sentence = try #require(crossing)
+        page.state.readerFollow.follow()
+        page.state.player.seek(to: sentence.t0 + 0.01)
+        #expect(try await page.settles { shows(sentence, end: false) && !shows(sentence, end: true) })
+        page.state.player.seek(to: sentence.t1 - 0.01)
+        #expect(try await page.settles { shows(sentence, end: true) })
     }
 
     @Test func pagesThatSlideAreSlidInTheDirectionOfTheTurn() throws {
@@ -562,14 +629,16 @@ private final class TestSpreads {
     }
 
     /// The voice at a word (nil: at the sentence, which is all that is timed).
-    func show(word: Int?, following: Bool = true, size: Double = 17, columns: ReaderColumns = .two, slides: Bool = false) {
+    func show(word: Int?, offset: Int? = nil, following: Bool = true, size: Double = 17, columns: ReaderColumns = .two, slides: Bool = false) {
         let highlight: TextHighlight = word.map { .word($0, sentence: 0) } ?? .sentence(0)
         canvas.update(PagedTextRepresentable(
             content: PagedContent(documentID: "d", segments: [segment], label: "", title: "", look: ReaderLook(theme: .white, size: size),
                                   playable: true, columns: columns),
-            cursor: PlaybackCursor(segment: 0, highlight: highlight), following: following, startAtEnd: false,
+            cursor: PlaybackCursor(segment: 0, highlight: highlight), offset: offset, following: following, startAtEnd: false,
             events: PagedEvents(tap: { _, _ in }, turned: {}, edge: { _ in }, top: { _ in }, pages: { _ in }), slides: slides))
     }
+
+    func start(of word: Int) -> Int { segment.words[word].start }
 
     /// The numbers on the pages shown.
     var words: [Int] { (canvas.accessibilityValue() as? String ?? "").split(whereSeparator: \.isWhitespace).compactMap { Int($0) } }

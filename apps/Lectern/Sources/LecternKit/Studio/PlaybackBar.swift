@@ -43,8 +43,9 @@ package struct PlaybackBar: View {
     private var readPage: ReadPage? {
         guard state.page == .book, state.tab == .read, let book = state.selectedBook,
               let section = state.readerSection(of: book) else { return nil }
-        return ReadPage(book: book, section: section, document: state.readerDocument(bookID: book.id, sectionID: section.id),
-                        problem: state.readingProblems[AppState.readingKey(book.id, section.id)],
+        let document = state.readerDocument(bookID: book.id, sectionID: section.id)
+        return ReadPage(book: book, section: section, document: document,
+                        problem: state.readingProblems[AppState.readingKey(book.id, section.id)] ?? document.flatMap(state.readingProblem),
                         look: ReaderLook(state.readerPlace(bookID: book.id), appScheme: appScheme))
     }
 
@@ -111,7 +112,7 @@ package struct PlaybackBar: View {
                        page: ReadPage?) -> (audio: NowPlaying.Kind?, isLoaded: Bool, canSeek: Bool, length: Double) {
         switch content {
         case .playing(let now): (now.kind, !now.isLoading, now.canSeek, length(now))
-        case .ready(let sectionID, _, _): (.chapter(sectionID: sectionID), false, false, page?.document?.audio?.durationS ?? 0)
+        case .ready(let sectionID, _, _): (.chapter(sectionID: sectionID), false, false, page?.document?.audio?.durationS ?? page?.document?.untimedLength ?? 0)
         case .hidden: (nil, false, false, 0)
         }
     }

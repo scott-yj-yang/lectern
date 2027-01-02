@@ -17,13 +17,13 @@ extension PreviewData {
                                                 autoplay: true, marksReading: false)
     }
 
-    /// `state` as another Mac working offline (or back at the Studio), with chapter 3 downloaded and chapter 7 not.
+    /// `state` as another Mac working offline (or back at the Studio), with chapter 3 downloaded and chapter 7 never rendered.
     @MainActor
     package static func setOffline(_ offline: Bool, on state: AppState) {
         state.status?.caller = offline ? .remote : .local
         state.workOffline = offline
         state.chapterDownloads = offline ? ["\(bookID)/s05": .downloaded(bytes: 12_100_000)] : [:]
-        state.readingProblems = offline ? ["\(bookID)/s09": AppState.notDownloaded] : [:]
+        state.readingProblems = offline ? ["\(bookID)/s09": AppState.needsStudioToRead] : [:]
     }
 
     /// Every state of the bar, at the widths where what fits changes.
@@ -78,7 +78,7 @@ extension PreviewData {
             state.live?.failure = "The voice didn't answer in time. The service may be busy with a paper."
         }
         for offline in [false, true] {   // on the Read page, nothing playing
-            await add(offline ? "Ready, not downloaded" : "Ready, read live", [1000, 700]) { state in
+            await add(offline ? "Ready, offline" : "Ready, read live", [1000, 700]) { state in
                 setOffline(offline, on: state)
                 state.page = .book
                 state.tab = .read

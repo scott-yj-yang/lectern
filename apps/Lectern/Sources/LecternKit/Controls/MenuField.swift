@@ -130,7 +130,10 @@ package struct MenuFieldPopover<Value: Hashable, Accessory: View>: View {
 
     @State private var list: MenuFieldList<Value>
     @State private var popover = PopoverWindow()
+    /// Where the keyboard is as the list opens: the search field of a long one, the rows of a short one.
     @FocusState private var isFocused: Bool
+    /// The search field of a list that became long while it was open.
+    @FocusState private var isSearchFocused: Bool
 
     /// `list` is how it opens; `width` the field's; `announce` has VoiceOver say something.
     package init(_ label: String, list: MenuFieldList<Value>, items: [MenuFieldItem<Value>], selection: Value, width: CGFloat,
@@ -176,13 +179,13 @@ package struct MenuFieldPopover<Value: Hashable, Accessory: View>: View {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
             TextField("Search", text: Binding(get: { list.query }, set: { search($0) }))
                 .textFieldStyle(.plain)
-                .focused($isFocused)
+                .focused(list.openedWithSearch ? $isFocused : $isSearchFocused)
         }
         .font(.system(size: 13))
         .padding(.horizontal, MenuFieldMetrics.margin + MenuFieldMetrics.inset)
         .frame(height: 36)
         .contentShape(Rectangle())
-        .onTapGesture { isFocused = true }
+        .onTapGesture { if list.openedWithSearch { isFocused = true } else { isSearchFocused = true } }
     }
 
     @ViewBuilder private var rows: some View {
@@ -204,7 +207,7 @@ package struct MenuFieldPopover<Value: Hashable, Accessory: View>: View {
         .frame(height: MenuFieldMetrics.height(items))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
-        if list.showsSearch {
+        if list.openedWithSearch {
             scroll
         } else {
             scroll

@@ -2,11 +2,16 @@
 # The whole service suite, in 4 pytest processes at once: scripts/test-service.sh [pytest options]
 #   e.g. scripts/test-service.sh -m "not slow"; LECTERN_TEST_JOBS=8 for more processes.
 # Every test file runs in exactly one of them. `uv run pytest -q` runs the same tests in one process.
-# Exits 1 when a test failed, 5 when no test was selected, as pytest does. It keeps no list of the failed tests, as each
-# process would write its own over the others': --lf, here or with pytest after it, runs every test.
+# Exits 1 when a test failed, 4 when it can't be run like that, 5 when no test was selected, as pytest does. It keeps no
+# list of the failed tests, as each process would write its own over the others': --lf, here or with pytest after it,
+# runs every test.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 jobs_n="${LECTERN_TEST_JOBS:-4}"
+if [[ "$jobs_n" != <1-> ]]; then
+  echo "LECTERN_TEST_JOBS is $jobs_n: it takes a whole number, 1 or more" >&2
+  exit 4
+fi
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 

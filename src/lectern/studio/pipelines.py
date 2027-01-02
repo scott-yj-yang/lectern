@@ -27,6 +27,7 @@ from concurrent.futures import CancelledError, Future
 
 from .. import audio as audiolib
 from ..config import PROJECT_ROOT, expand_path
+from ..logs import safe_error
 from ..normalize import normalize
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
 from ..text_units import HAN, mostly_chinese, reading_units
@@ -39,8 +40,9 @@ from .enrich import Enricher, cue_density, make_windows
 from .packaging import PackagePool
 from .jobs import TERMINAL, JobContext, JobRecord, Step, StepInterrupted
 from .synth import Turn
-from .textmodel import WORDS_PER_MINUTE, Paragraph, Section
+from .textmodel import HAN_PER_MINUTE, WORDS_PER_MINUTE, Paragraph, Section, measured_pace
 from .textmodel import sentence_spans as _sentence_spans
+from .voice_job import seconds_left
 from .voices import book_language, default_voice_for
 
 log = logging.getLogger("lectern.studio.pipelines")
@@ -60,7 +62,9 @@ GAP_CHAPTER_END = 2.5
 # 2: the pauses above, the chapter's end included, recorded per unit in jobs/<job>/package/<sid>.json.
 PAUSE_LAYOUT = 2
 MAX_UNIT_BYTES = 1200
-SECONDS_PER_WORD_GUESS = 0.26   # GPU seconds per narrated word before measurements exist (RTF 0.58, 155 wpm, + checks)
+# GPU seconds per narrated word (Chinese: character) before measurements exist: 0.58 of real time (results/BENCHMARKS.md).
+# That counts the pauses, which cost nothing, for about what the checks cost: 0.30 a word, measured 0.275-0.292.
+SECONDS_PER_WORD_GUESS = {"english": 0.58 * 60 / WORDS_PER_MINUTE, "chinese": 0.58 * 60 / HAN_PER_MINUTE}
 NARRATE_OVERHEAD = 1.07         # wall time / synthesis time with checks and packaging: 1.06-1.07 on four
                                 # uninterrupted jobs (2026-12-04, e.g. Chapter 5: 0.275 -> 0.292 s/word)
 ENRICH_WORDS_PER_S = 60.0       # ~3,600 words/min with 4 parallel windows (measured 2026-12-04)
@@ -79,7 +83,7 @@ class PackagingFailed(RuntimeError):
 
 
 def _failure(exc: BaseException) -> str:
-    """How a background packaging failure reads on the job and in the log: an OSError by its type, errno and
+    """How a background packaging failure reads on the job: an OSError by its type, errno and
     reason, without its file names (the book's folder and files carry its author and titles: invariant 4);
     any other as `Type: message` (ffmpeg's messages hide the files, `assemble._hide`)."""
     if isinstance(exc, OSError):
@@ -260,6 +264,7 @@ class StudioServices:
     _palette: Palette | None = None
     _take_lock: threading.Lock = field(default_factory=threading.Lock)
     _checks_cache: dict = field(default_factory=dict)
+    _text_languages: dict[str, str] = field(default_factory=dict)
     _package_pool: object = None
     _package_lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -412,14 +417,38 @@ class StudioServices:
                 pass
         return take
 
-    def takes(self, book_id: str) -> list[dict]:
+    def takes(self, book_id: str, untimed: bool = False) -> list[dict]:
+        """A book's takes, the newest first. `untimed`: only finished ones that `align_take` has something to do in."""
         out = []
         root = self.store.path("takes")
         for d in sorted(root.iterdir()) if root.exists() else []:
             t = self.store.read_json(f"takes/{d.name}/take.json")
             if t and t.get("book_id") == book_id:
                 out.append(self.take(t["id"]))
+        if untimed:
+            out = [t for t in out if t.get("status") == "done" and self._untimed(t)]
         return sorted(out, key=lambda t: t["number"], reverse=True)
+
+    def _take_plan(self, take: dict) -> tuple[object, list[Paragraph], list[Unit], dict[str, list[Cue]], Path]:
+        """A finished take's (book, paragraphs, units, cues, folder of its units), planned again as it was made."""
+        book = self.store.book(take["book_id"])
+        section = book.section(take["passage"]["section_id"])
+        paras = passage_paragraphs(section, take["passage"])
+        cues = saved_cues(self.store, f"takes/{take['id']}/cues.json")
+        advanced = take.get("settings", {}).get("advanced") or {}
+        units = plan_units(section, cues, read_titles=False,
+                           paragraph_pause_s=float(advanced.get("paragraph_pause_s", 0.75)), paragraphs=paras)
+        return book, paras, units, cues, self.store.path(f"takes/{take['id']}/units")
+
+    def _untimed(self, take: dict) -> bool:
+        """Whether a narrated part of the take needs timing (`align.needs_timing`). Not when the book has lost the
+        passage: there is nothing to time it with."""
+        try:
+            _book, _paras, units, _cues, units_dir = self._take_plan(take)
+        except (KeyError, ValueError):
+            return False
+        rel = units_dir.relative_to(self.store.root)
+        return any(needs_timing(u.plain_text, self.store.read_json(rel / f"{u.file_stem}.json")) for u in units)
 
     def set_favorite(self, take_id: str, favorite: bool) -> dict:
         return self.update_take(take_id, favorite=favorite)
@@ -427,7 +456,7 @@ class StudioServices:
     def update_take(self, take_id: str, **fields) -> dict:
         """favorite: bool; name: str (trimmed; empty or None clears it)."""
         with self._take_lock:
-            take = self.store.read_json(f"takes/{take_id}/take.json")
+            take = self.store.take_record(take_id)
             if take is None:
                 raise KeyError(take_id)
             name = take.get("name")
@@ -460,22 +489,13 @@ class StudioServices:
     def align_take(self, take_id: str) -> dict:
         """Word timings for a finished take's units that need them (takes made before word
         timing existed, or whose alignment failed or was left empty); then rebuild its segments.
-        A unit the aligner fails on stays untimed."""
+        A unit the aligner fails on stays untimed: the answer's `untimed` counts those."""
         take = self.take(take_id)
         if take.get("status") != "done":
             raise ValueError("This take isn't finished yet.")
         if self.aligner is None:
             raise ValueError("Word timing is turned off (studio.align_words).")
-        book = self.store.book(take["book_id"])
-        section = book.section(take["passage"]["section_id"])
-        paras = passage_paragraphs(section, take["passage"])
-        tdir = self.store.take_dir(take_id)
-        saved = self.store.read_json(tdir.relative_to(self.store.root) / "cues.json", default={"cues": {}}) or {"cues": {}}
-        cues = {pid: [Cue.from_json(x) for x in v] for pid, v in saved.get("cues", {}).items()}
-        advanced = take.get("settings", {}).get("advanced") or {}
-        units = plan_units(section, cues, read_titles=False,
-                           paragraph_pause_s=float(advanced.get("paragraph_pause_s", 0.75)), paragraphs=paras)
-        units_dir = tdir / "units"
+        book, paras, units, cues, units_dir = self._take_plan(take)
         metas = []
         try:
             for u in units:
@@ -505,7 +525,7 @@ class StudioServices:
             current = self.store.read_json(f"takes/{take_id}/take.json") or {}
             current["segments"] = segments
             self.store.write_json(f"takes/{take_id}/take.json", current)
-        return self.take(take_id)
+        return {**self.take(take_id), "untimed": sum(needs_timing(u.plain_text, m) for u, m in zip(units, metas))}
 
     # renders ---------------------------------------------------------------------------
 
@@ -524,14 +544,18 @@ class StudioServices:
                                                        "from_take": from_take},
                                    book_title=book.title, author=book.author)
 
+    def _going_on(self, job: JobRecord) -> JobRecord:
+        """The unfinished job that does what was asked for now; one that waited for Resume goes on."""
+        return self.manager.resume(job.id) if job.waits_for_resume else job
+
     def start_repackage(self, book_id: str) -> JobRecord:
         """Queue a `repackage` job: the book's rendered chapter files and its .m4b rebuilt from the stored
-        narrated units with the current pauses, in place (or the one already queued or running for the
-        book). Nothing is narrated again. KeyError: no such book; NotRendered: nothing of it is rendered."""
+        narrated units with the current pauses, in place (or the unfinished one for the book, which goes on
+        if it was paused). Nothing is narrated again. KeyError: no such book; NotRendered: nothing of it is rendered."""
         book = self.store.book(book_id)
         for job in self.manager.jobs():
             if job.kind == "repackage" and job.book_id == book_id and job.status not in TERMINAL:
-                return job
+                return self._going_on(job)
         rendered, _states = self.section_states(book_id)
         sections = [s.id for s in book.sections if s.id in rendered]
         if not sections:
@@ -550,12 +574,23 @@ class StudioServices:
 
     # the render queue -----------------------------------------------------------------
 
-    def seconds_per_word(self) -> float:
-        """Wall seconds per narrated word, from the last jobs that narrated at least 100 words."""
-        recent = [j for j in self.manager.jobs() if j.stats.get("narrate_words", 0) >= 100][:10]
+    def text_language(self, book_id: str | None) -> str:
+        """What a book's text is in, kept by its id: the queue's estimates ask it of every recent job."""
+        if book_id not in self._text_languages:
+            try:
+                self._text_languages[book_id] = book_language(self.store.book(book_id))
+            except (KeyError, TypeError):   # deleted since, or a job without a book
+                return "english"
+        return self._text_languages[book_id]
+
+    def seconds_per_word(self, language: str | None = None) -> float:
+        """Wall seconds per narrated word (Chinese: character), from the last jobs that narrated at least 100 of them: in
+        books in `language`, or (None) in any."""
+        recent = [j for j in self.manager.jobs() if j.stats.get("narrate_words", 0) >= 100
+                  and (language is None or self.text_language(j.book_id) == language)][:10]
         words = sum(j.stats["narrate_words"] for j in recent)
         if not words:
-            return SECONDS_PER_WORD_GUESS
+            return SECONDS_PER_WORD_GUESS[language or "english"]
         return sum(j.stats.get("narrate_s", 0.0) for j in recent) / words * NARRATE_OVERHEAD
 
     def job_sections(self, job: JobRecord) -> list[str]:
@@ -572,7 +607,7 @@ class StudioServices:
         wanted = job.payload.get("sections")
         return [s.id for s in book.sections if (s.id in wanted if wanted else s.include)]
 
-    def _job_estimate(self, job: JobRecord, spw: float) -> tuple[int, float]:
+    def _job_estimate(self, job: JobRecord) -> tuple[int, float]:
         """(words still to narrate, seconds still to go) for a queued or running render."""
         if job.kind == "calibrate":
             return 0, float(job.eta_s if job.eta_s is not None else CALIBRATE_EST_S)
@@ -591,22 +626,29 @@ class StudioServices:
         enrich = job.phases.get("enrich") or {}
         enrich_left = 1.0 if not enrich else (1 - enrich["done"] / enrich["total"] if enrich.get("total") else 0.0)
         total_words = sum(words.get(sid, 0) for sid in sids)
+        spw = self.seconds_per_word(self.text_language(job.book_id))
         seconds = left * spw + (enrich_left * (total_words / ENRICH_WORDS_PER_S + ENRICH_OVERHEAD_S) if enrich_left else 0)
         return round(left), seconds
 
+    def _voices_first_s(self) -> float:
+        """Seconds of making voices that go before every render: not those paused by hand, or for want of memory."""
+        jobs = self.manager.jobs()
+        return sum(seconds_left(j, jobs) for j in jobs if j.kind == "voices" and j.status not in TERMINAL
+                   and not (j.status == "paused" and j.pause_reason != "take"))
+
     def queue_view(self) -> dict:
         """The render queue in run order with estimates (Zotero pauses not included)."""
-        now, spw = time.time(), self.seconds_per_word()
-        t, jobs = now, []
+        t, jobs = time.time() + self._voices_first_s(), []
         for i, job in enumerate(self.manager.queue_order()):
-            words, seconds = self._job_estimate(job, spw)
-            scheduled = not (job.status == "paused" and job.pause_reason != "take")
+            words, seconds = self._job_estimate(job)
+            scheduled = not job.waits_for_resume
             start = t if scheduled else None
             if scheduled:
                 t += seconds
             jobs.append({**self.manager.summary(job), "position": i + 1, "words": words, "est_remaining_s": round(seconds),
                          "est_start_at": start, "est_finish_at": t if scheduled else None})
-        return {"held": self.manager.held, "seconds_per_word": round(spw, 3),
+        return {"held": self.manager.held, "seconds_per_word": round(self.seconds_per_word(), 3),
+                "seconds_per_word_in": {lang: round(self.seconds_per_word(lang), 3) for lang in SECONDS_PER_WORD_GUESS},
                 "est_finish_at": t if any(j["est_finish_at"] for j in jobs) else None, "jobs": jobs}
 
     def section_states(self, book_id: str) -> tuple[dict, dict]:
@@ -738,7 +780,7 @@ class StudioServices:
         return legacy_gaps(units, float(advanced.get("paragraph_pause_s", 0.75)))
 
     def chapter_aligning(self, book_id: str, section_id: str, render_job_id: str) -> JobRecord | None:
-        """The unfinished align job for this rendered chapter, if one is queued or running."""
+        """The unfinished align job for this rendered chapter, if there is one (it may wait for Resume)."""
         for job in self.manager.jobs():
             if (job.kind == "align" and job.book_id == book_id and job.status not in TERMINAL
                     and job.payload.get("section_id") == section_id
@@ -748,7 +790,7 @@ class StudioServices:
 
     def align_chapter(self, book_id: str, section_id: str) -> JobRecord:
         """Queue word timings for the newest rendered file of a chapter (an `align` job), or
-        return the one already queued or running for it. KeyError: no such book or section;
+        return the unfinished one for it, which goes on if it was paused. KeyError: no such book or section;
         NotRendered; ValueError: word timing is turned off."""
         book = self.store.book(book_id)
         book.section(section_id)
@@ -759,7 +801,7 @@ class StudioServices:
             raise ValueError("Word timing is turned off (studio.align_words).")
         existing = self.chapter_aligning(book_id, section_id, rendered["job_id"])
         if existing is not None:
-            return existing
+            return self._going_on(existing)
         return self.manager.submit("align", book_id, {"section_id": section_id, "render_job_id": rendered["job_id"]},
                                    book_title=book.title, author=book.author)
 
@@ -767,7 +809,8 @@ class StudioServices:
         """What the reader needs to play a chapter from any sentence: the newest rendered file of
         the chapter and its text as segments (one per paragraph, the title first when the render
         read it) timed on that file. `timing` is "words" once every text unit has word timings,
-        else "paragraphs" (each sentence then spans its paragraph). KeyError: no such section;
+        else "paragraphs" (each sentence then spans its paragraph). `aligning`: an align job is queued or
+        running; false for one that waits for Resume, which `align_chapter` gives it. KeyError: no such section;
         ValueError: the render's narrated units are gone."""
         section = self.store.book(book_id).section(section_id)
         rendered = self.section_states(book_id)[0].get(section_id)
@@ -784,10 +827,11 @@ class StudioServices:
             raise ValueError("This chapter's narrated paragraphs are missing; render it again to read along.")
         spans, length = unit_layout(units, units_dir, self.file_gaps(job, section_id, units))
         segments, timing = reading_segments(section, units, spans, metas, cues)
+        timed_by = self.chapter_aligning(book_id, section_id, job.id)
         return {"section_id": section_id, "rendered": True,
                 "audio": {"file": rendered["file"], "url": f"/studio/books/{book_id}/chapters/{section_id}/audio",
                           "duration_s": round(length, 3), "job_id": job.id},
-                "timing": timing, "aligning": self.chapter_aligning(book_id, section_id, job.id) is not None,
+                "timing": timing, "aligning": timed_by is not None and not timed_by.waits_for_resume,
                 "segments": segments}
 
     def transcripts(self, book_id: str, sections: list[str] | None = None) -> dict:
@@ -1005,9 +1049,9 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
     return meta
 
 
-def _seconds_per_word(job: JobRecord) -> float:
+def _seconds_per_word(job: JobRecord, language: str) -> float:
     words = job.stats.get("narrate_words", 0)
-    return job.stats["narrate_s"] / words if words >= 50 else SECONDS_PER_WORD_GUESS
+    return job.stats["narrate_s"] / words if words >= 50 else SECONDS_PER_WORD_GUESS[language]
 
 
 def _gaps(units: list[Unit], gaps: list[float] | None) -> list[float]:
@@ -1221,16 +1265,16 @@ class RenderPipeline:
         self._failures: dict[str, dict[str, str]] = {}
         self._failures_lock = threading.Lock()
 
-    def _report(self, c: JobContext, key: str, message: str) -> None:
-        """A background failure (`message` names its exception with `_failure`): logged with ids and that text
-        only (no traceback: its last line would name the file), kept for the job's next step and shown on the
-        job at once; only logged for a job the manager no longer knows (book deleted)."""
-        log.error("job %s: background packaging (%s) failed: %s", c.job.id, key, message)
+    def _report(self, c: JobContext, key: str, what: str, exc: Exception) -> None:
+        """A background failure: logged with ids, its kind and place, kept for the job's next step and shown on
+        the job at once; only logged for a job the manager no longer knows (book deleted)."""
+        log.error("job %s: background packaging (%s) failed: %s", c.job.id, key, safe_error(exc))
+        message = f"{what} failed: {_failure(exc)}"
         if not _known(self.s.manager, c.job.id):
             return
         with self._failures_lock:
             self._failures.setdefault(c.job.id, {})[key] = message
-        c.emit(message)
+        c.emit(message, log_it=False)
 
     def _raise_failures(self, job_id: str) -> None:
         with self._failures_lock:
@@ -1273,13 +1317,18 @@ class RenderPipeline:
         jdir = store.job_dir(job.id)
         rel = jdir.relative_to(store.root)
         parallel = max(1, int(self.s.studio.get("llm_parallel", 4)))
+        language = self.s.text_language(job.book_id)
+
+        def audio_s() -> float:
+            finished = {sid: r["duration_s"] for sid, r in self.s.section_states(job.book_id)[0].items()}
+            return round(sum(s.est_audio_s for s in sections) * measured_pace(book.sections, finished), 1)
 
         def extract(c: JobContext):
             words = sum(s.words for s in sections)
-            c.job.audio_total_s = round(words / WORDS_PER_MINUTE * 60, 1)
+            c.job.audio_total_s = audio_s()
             c.job.chapters = [{"section_id": s.id, "title": s.spoken_title.rstrip(".") or s.title, "status": "pending",
                                "progress": 0.0, "duration_s": None} for s in sections]
-            c.set_eta(words * SECONDS_PER_WORD_GUESS + words / 3600 * 60)
+            c.set_eta(words * SECONDS_PER_WORD_GUESS[language] + words / 3600 * 60)
             store.write_json(rel / "plan.json", {"sections": [s.id for s in sections]})
 
         yield Step("extract", "extract", extract, "none")
@@ -1297,7 +1346,7 @@ class RenderPipeline:
                 job.phases["enrich"] = {"done": len(batches), "total": len(batches)}
                 batches = []
             else:
-                job.audio_total_s = round(total_words / WORDS_PER_MINUTE * 60, 1)
+                job.audio_total_s = audio_s()
                 job.phases["enrich"] = {"done": sum(k.startswith(prefix) for k in job.done), "total": len(batches)}
         for bi, batch in enumerate(batches):
             def enrich(c: JobContext, bi=bi, batch=batch):
@@ -1312,7 +1361,7 @@ class RenderPipeline:
                 store.write_json(rel / "cues.json", saved)
                 # windows of a batch run concurrently, so a batch takes about one window's time
                 per_batch = max(enricher.stats["seconds"] / max(1, enricher.stats["windows"]), 5.0)
-                c.set_eta((len(batches) - bi - 1) * per_batch + total_words * SECONDS_PER_WORD_GUESS)
+                c.set_eta((len(batches) - bi - 1) * per_batch + total_words * SECONDS_PER_WORD_GUESS[language])
             yield Step("enrich", f"{prefix}{bi}", enrich, "llm" if enricher.pending(batch, settings) else "none")
 
         cues = saved_cues(store, rel / "cues.json")
@@ -1385,7 +1434,7 @@ class RenderPipeline:
             try:
                 rebuild_m4b(c, final=False)
             except Exception as exc:  # noqa: BLE001 - reported on the job, raised by its next step
-                self._report(c, "m4b", f"Updating the audiobook (.m4b) failed: {_failure(exc)}")
+                self._report(c, "m4b", "Updating the audiobook (.m4b)", exc)
 
         def package_task(c: JobContext, section: Section) -> None:
             # A pool thread, while the job thread narrates: never change the record's dicts in place (the job
@@ -1418,7 +1467,7 @@ class RenderPipeline:
                 save(c)
                 pool.rebuild(str(m4b), lambda: background_rebuild(c))
             except Exception as exc:  # noqa: BLE001 - reported on the job, raised by its next step
-                self._report(c, sid, f"Packaging chapter {n + 1} ({sid}) failed: {_failure(exc)}")
+                self._report(c, sid, f"Packaging chapter {n + 1} ({sid})", exc)
 
         def hand_out(c: JobContext, section: Section) -> None:
             # A failure kept for the chapter stays: this may return its still-running task, not a new one.
@@ -1447,7 +1496,7 @@ class RenderPipeline:
                     chapter["progress"] = round((i + 1) / len(units), 3)
                     c.job.audio_done_s += meta["duration_s"] + units[i].gap_after_s
                     done_words = c.job.stats.get("narrate_words", 0)
-                    c.set_eta(max(0, total_words - done_words) * _seconds_per_word(c.job))
+                    c.set_eta(max(0, total_words - done_words) * _seconds_per_word(c.job, language))
                 yield Step("narrate", f"narrate:{section.id}:{unit.key}", narrate, "tts")
 
             # Packaged as soon as it is narrated, so it can be played right away, but in the background: the

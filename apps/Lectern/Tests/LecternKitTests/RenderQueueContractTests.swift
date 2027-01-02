@@ -18,6 +18,7 @@ struct RenderQueueContractTests {
         let q = try decodeFixture(RenderQueue.self, "queue")
         #expect(!q.held)
         #expect(q.secondsPerWord == 0.212)
+        #expect(q.secondsPerWordIn == [.english: 0.25, .chinese: 0.15])   // a language it doesn't know is left out
         #expect(q.estFinishAt == 1796421000)
         #expect(q.jobs.map(\.id) == ["j_20261204_0941_ab12", "j_20261204_1002_9f31", "j_20261204_1010_cal"])
         let first = q.jobs[0]
@@ -42,7 +43,7 @@ struct RenderQueueContractTests {
     @Test func heldQueueDecodesWithoutEstimates() throws {
         let q = try decodeFixture(RenderQueue.self, "queue_held")
         #expect(q.held)
-        #expect(q.secondsPerWord == nil)
+        #expect(q.secondsPerWord == nil && q.secondsPerWordIn.isEmpty)
         #expect(q.estFinishAt == nil)
         #expect(q.jobs.count == 2)
         #expect(q.jobs[0].job.status == .queued)

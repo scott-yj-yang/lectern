@@ -512,9 +512,7 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         etaAt = (try? c.decodeIfPresent(Double.self, forKey: .etaAt)) ?? nil
         stats = (try? c.decodeIfPresent(JobStats.self, forKey: .stats)) ?? nil
         fromTake = (try? c.decodeIfPresent(JobTake.self, forKey: .fromTake)) ?? nil
-        // A job of ours that was encoded says it itself: its `settings` were written out whole.
-        unsaid = (try? c.decodeIfPresent(Set<StyleField>.self, forKey: .unsaid))
-            ?? (try? c.nestedContainer(keyedBy: StyleSettings.CodingKeys.self, forKey: .settings)).map(StyleField.unsaid) ?? []
+        unsaid = StyleField.unsaid(in: c, .settings, said: .unsaid)
     }
 
     /// Phases in pipeline order (extract, enrich, narrate, package), unknown names last.
@@ -560,6 +558,13 @@ public struct JobTake: Codable, Sendable, Equatable {
 /// A part of a style that a job may leave out (an older client's, or the `lectern` command's).
 public enum StyleField: String, Codable, Sendable, CaseIterable {
     case voice, expressiveness, paragraphPause, sentencePause, readTitles, cueTypes
+
+    /// The parts a job's or a chapter's settings don't say. One of ours that was encoded says them itself: its settings
+    /// were written out whole.
+    static func unsaid<Key>(in job: KeyedDecodingContainer<Key>, _ settings: Key, said: Key) -> Set<StyleField> {
+        (try? job.decodeIfPresent(Set<StyleField>.self, forKey: said))
+            ?? (try? job.nestedContainer(keyedBy: StyleSettings.CodingKeys.self, forKey: settings)).map(unsaid) ?? []
+    }
 
     /// The parts these settings don't say, where `StyleSettings` puts its default.
     static func unsaid(in style: KeyedDecodingContainer<StyleSettings.CodingKeys>) -> Set<StyleField> {
@@ -945,6 +950,8 @@ public struct RenderedChapter: Codable, Sendable, Equatable, Hashable {
     public var settings: StyleSettings?
     /// The take whose style it used (nil: a custom style).
     public var fromTake: String?
+    /// What its file doesn't say of its style: `settings` has the defaults there.
+    public var unsaid: Set<StyleField> = []
 
     public init(file: String, durationS: Double, finishedAt: Double, jobId: String? = nil, failedUnits: Int = 0,
                 wer: Double? = nil, issues: [UnitIssue] = [], settings: StyleSettings? = nil, fromTake: String? = nil) {
@@ -970,6 +977,7 @@ public struct RenderedChapter: Codable, Sendable, Equatable, Hashable {
         issues = c.lenientList(UnitIssue.self, forKey: .issues)
         settings = (try? c.decodeIfPresent(StyleSettings.self, forKey: .settings)) ?? nil
         fromTake = (try? c.decodeIfPresent(String.self, forKey: .fromTake)) ?? nil
+        unsaid = StyleField.unsaid(in: c, .settings, said: .unsaid)
     }
 }
 
@@ -1838,15 +1846,19 @@ public struct RenderQueue: Decodable, Sendable, Equatable {
     public var held: Bool
     /// Measured narration seconds per word (nil until measured).
     public var secondsPerWord: Double?
+    /// The same for books in one language; a Chinese character counts as a word (empty: an older service).
+    public var secondsPerWordIn: [VoiceLanguage: Double]
     /// When the last job is expected to finish (nil: empty or not estimated).
     public var estFinishAt: Double?
     public var jobs: [QueuedJob]
 
-    enum CodingKeys: String, CodingKey { case held, secondsPerWord, estFinishAt, jobs }
+    enum CodingKeys: String, CodingKey { case held, secondsPerWord, secondsPerWordIn, estFinishAt, jobs }
 
-    public init(held: Bool = false, secondsPerWord: Double? = nil, estFinishAt: Double? = nil, jobs: [QueuedJob] = []) {
+    public init(held: Bool = false, secondsPerWord: Double? = nil, secondsPerWordIn: [VoiceLanguage: Double] = [:], estFinishAt: Double? = nil,
+                jobs: [QueuedJob] = []) {
         self.held = held
         self.secondsPerWord = secondsPerWord
+        self.secondsPerWordIn = secondsPerWordIn
         self.estFinishAt = estFinishAt
         self.jobs = jobs
     }
@@ -1855,6 +1867,10 @@ public struct RenderQueue: Decodable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         held = ((try? c.decodeIfPresent(Bool.self, forKey: .held)) ?? nil) ?? false
         secondsPerWord = (try? c.decodeIfPresent(Double.self, forKey: .secondsPerWord)) ?? nil
+        let speeds = (try? c.decodeIfPresent([String: Double?].self, forKey: .secondsPerWordIn)) ?? nil
+        secondsPerWordIn = (speeds ?? [:]).reduce(into: [:]) { known, speed in
+            if let language = VoiceLanguage(rawValue: speed.key), let seconds = speed.value { known[language] = seconds }
+        }
         estFinishAt = (try? c.decodeIfPresent(Double.self, forKey: .estFinishAt)) ?? nil
         let listed = c.lenientList(QueuedJob.self, forKey: .jobs)
         // Run order: by position when the service gives one (stable for the rest).

@@ -41,6 +41,15 @@ struct HighlightShapeTests {
         #expect(10 - frame.boundingBox.minY <= ScreenAdvance.reach)
     }
 
+    /// Chinese characters stand side by side: the frame's sides share the little room between two of them, and lie on neither.
+    @Test func aFrameAroundChineseStaysOffTheCharacter() {
+        let type = CGRect(x: 10, y: 10, width: 17, height: 20)
+        let frame = HighlightShape.path(.outline, around: type, before: 0.5, after: 0.5)
+        for x in [10.6, 26.4] { #expect(!frame.contains(CGPoint(x: x, y: 20)), "on the character at \(x)") }
+        for x in [9.6, 10.3, 26.7, 27.4] { #expect(frame.contains(CGPoint(x: x, y: 20)), "no line at \(x)") }
+        #expect(frame.boundingBox.minX == 9.5 && frame.boundingBox.maxX == 27.5)
+    }
+
     @Test func aViewKeepsItsOwnUsualBox() {
         #expect(HighlightShape.wordPadding("moon", usual: 3) == 3)
         #expect(HighlightShape.wordPadding("月", usual: 3) == 0.5)

@@ -6,17 +6,29 @@ package struct VoicesPage: View {
     @FocusState private var isFiltering: Bool
     @State private var filterBox = DirectionBox()
     @State private var removing: StudioVoice?
+    /// The page's width, and the list's: narrower where the Mac always shows scroll bars.
+    @State private var width: CGFloat = 0
+    @State private var listWidth: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How long Undo is offered after Discard, and how long a voice just kept is marked.
+    private let undoFor: Duration
+    private let marksFor: Duration
 
-    package init() {}
+    package init(undoFor: Duration = .seconds(20), marksFor: Duration = .seconds(6)) {
+        self.undoFor = undoFor
+        self.marksFor = marksFor
+    }
 
     package var body: some View {
         @Bindable var state = state
         Group {
             if let library = state.voiceLibrary {
-                let new = NewVoiceList(library.candidates, jobs: state.jobs.values.filter { $0.kind == .voices })
+                let new = NewVoiceList(library.candidates, jobs: state.jobs.values.filter { $0.kind == .voices },
+                                      keeping: state.voicesPage.discardedInPlace)
                 let hasFilter = max(library.voices.count, new.earlier.count) > VoiceSearch.above
                 VStack(spacing: 0) {
                     header(library, hasFilter: hasFilter)
+                        .padding(.trailing, listWidth > 0 ? max(0, width - listWidth) : 0)   // ends where the rows do
                     Divider()
                     list(library, new, query: hasFilter ? state.voicesPage.query : "")   // no field to clear it with
                 }
@@ -29,10 +41,13 @@ package struct VoicesPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task(id: state.connectionGeneration) { await read() }
         .onDisappear {
             state.voicesPage.sheet = nil
             state.voicesPage.query = ""
+            state.voicesPage.discarded = []
+            state.voicesPage.kept = nil
         }
         .sheet(item: $state.voicesPage.sheet) { VoicesPageSheet(sheet: $0).environment(state) }
         .confirmationDialog("Remove \(removing.map(name) ?? "this voice")?", isPresented: Binding(
@@ -72,7 +87,8 @@ package struct VoicesPage: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
                     Text("Samples in").font(.system(size: 12.5)).foregroundStyle(.secondary).accessibilityHidden(true)
-                    ChoiceBar("Samples in", selection: $state.voicesPage.language, items: VoiceLanguage.choices)
+                    ChoiceBar("Samples in", selection: Binding(get: { state.voicesPage.language }, set: { state.chooseSamples(in: $0) }),
+                              items: VoiceLanguage.choices)
                 }
                 if state.controls.voiceChanges { newVoices }
             }
@@ -128,8 +144,8 @@ package struct VoicesPage: View {
         let isSearching = !query.allSatisfy(\.isWhitespace)
         let found = isSearching ? new.matching(query) : []
         let booksVoice = state.selectedBookID.flatMap { state.voice(ofBook: $0) }
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+        return ScrollViewReader { proxy in ScrollView {
+            VStack(alignment: .leading, spacing: 0) {   // not a lazy one: it guesses at heights, and the page went blank
                 if !isSearching { CandidateList(list: new) }
                 if library.voices.isEmpty, !isSearching {
                     noVoices
@@ -143,7 +159,8 @@ package struct VoicesPage: View {
                         VoicesHeading("\(group.language.title), \(group.title.lowercased())")
                         VoicesCard(group.voices) { voice in
                             VoiceRow(voice: voice, name: name(voice), language: state.voicesPage.language,
-                                     book: voice.id == booksVoice ? state.selectedBook : nil) { removing = voice }
+                                     book: voice.id == booksVoice ? state.selectedBook : nil,
+                                     isNew: voice.id == state.voicesPage.kept) { removing = voice }
                         }
                     }
                     .padding(.bottom, 20)
@@ -154,11 +171,26 @@ package struct VoicesPage: View {
                 } else if !isSearching, !new.earlier.isEmpty {
                     EarlierVoices(candidates: new.earlier, opens: new.opensEarlier, first: first)
                 }
+                ForEach(state.voicesPage.discarded.filter(\.isAll)) { DiscardedLine($0).padding(.bottom, 20) }
             }
             .padding(.horizontal, Self.margin)
             .padding(.top, 16)
             .onPage()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         }
+        .modifier(DiscardedLinesGo(after: undoFor))
+        .task(id: state.voicesPage.kept) { await showKept(in: library, proxy) }
+        }
+    }
+
+    /// After Keep: to the voice among yours, which is marked for a moment. A search it isn't in would hide it.
+    private func showKept(in library: VoiceLibrary, _ proxy: ScrollViewProxy) async {
+        guard let id = state.voicesPage.kept else { return }
+        if !library.voices(matching: state.voicesPage.query).contains(where: { $0.id == id }) { state.voicesPage.query = "" }
+        try? await Task.sleep(for: .milliseconds(50))   // its row is there
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
+        guard (try? await Task.sleep(for: marksFor)) != nil else { return }
+        state.voicesPage.kept = nil
     }
 
     // MARK: Nothing to list
@@ -219,11 +251,17 @@ private struct CompareLine: View {
         let names = voices.map(name)
         HStack(spacing: 10) {
             if voices.count == 2 {
-                Button { Task { await state.compareVoices(voices[0], voices[1], language: state.voicesPage.language) } } label: {
-                    Label("Play both", systemImage: "play.fill")
+                let language = state.voicesPage.language, isPlaying = state.isComparing(voices, language: language)
+                Button {
+                    if isPlaying { state.stopPlayback() } else { Task { await state.compareVoices(voices[0], voices[1], language: language) } }
+                } label: {
+                    ZStack {   // as wide as the wider one: nothing beside it moves
+                        Label("Play both", systemImage: "play.fill").opacity(isPlaying ? 0 : 1)
+                        Label("Stop", systemImage: "stop.fill").opacity(isPlaying ? 1 : 0)
+                    }
                 }
                 .buttonStyle(SecondaryActionStyle())
-                .accessibilityLabel("Play \(names[0]), then \(names[1])")
+                .accessibilityLabel(isPlaying ? "Stop comparing \(names[0]) and \(names[1])" : "Play \(names[0]), then \(names[1])")
                 VStack(alignment: .leading, spacing: 0) {
                     Text("\(names[0]), then \(names[1])").truncationMode(.middle)
                     if let note = VoiceCompare.note(voices, in: state.voicesPage.language, name: name) {
@@ -283,9 +321,9 @@ extension VoiceLanguage {
 extension AppState {
     /// The Voices page with New voices… open for this language.
     func goVoices(making language: VoiceLanguage) {
+        goVoices()
         voicesPage.language = language
         voicesPage.sheet = .new(language)
-        goVoices()
     }
 
     /// The jobs making voices that aren't finished, the oldest first.

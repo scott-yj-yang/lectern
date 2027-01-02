@@ -96,7 +96,7 @@ struct VoiceLibraryTests {
     }
 
     /// As the service refuses: `more` are the fields a code brings along.
-    static func refusal(_ code: String, _ message: String, more: String = "") -> String {
+    nonisolated static func refusal(_ code: String, _ message: String, more: String = "") -> String {
         #"{"error":{"message":"\#(message)","type":"invalid_request_error","param":null,"code":"\#(code)"\#(more)}}"#
     }
 
@@ -402,6 +402,34 @@ struct VoiceLibraryTests {
         #expect(state.voices.map(\.name) == ["Two"])
     }
 
+    /// A sample's file goes once the player has let go of it, whatever takes its place.
+    @Test func samplesAreClearedAwayOnceHeard() async throws {
+        let server = try await Self.studio()
+        let state = await Self.state(localClient(server))
+        defer { state.stopPlayback() }
+        func file() throws -> URL {
+            guard case .file(let url)? = state.player.source else { throw FixtureMissing(name: "a file in the player") }
+            return url
+        }
+        let voice = try Self.voice(state)
+        await state.playSample(voice: voice, language: .english)
+        let first = try file()
+        #expect(first.pathExtension == "wav" && FileManager.default.fileExists(atPath: first.path))
+        await state.playSample(voice: voice, language: .english)   // the same one again
+        let second = try file()
+        #expect(!FileManager.default.fileExists(atPath: first.path) && FileManager.default.fileExists(atPath: second.path))
+        await state.toggleCandidate(try Self.candidate(state))
+        let third = try file()
+        #expect(!FileManager.default.fileExists(atPath: second.path))
+        // Any other file stays: a chapter the Studio rendered.
+        let chapter = tempDir().appending(path: "chapter.wav")
+        try Self.wav.write(to: chapter)
+        try await state.hold(.file(chapter), item: .chapter(bookID: "b", sectionID: "s"))
+        #expect(!FileManager.default.fileExists(atPath: third.path))
+        state.stopPlayback()
+        #expect(FileManager.default.fileExists(atPath: chapter.path))
+    }
+
     // MARK: Keeping, naming, removing
 
     @Test func aKeptVoiceIsInThePageAndTheMenusAtOnce() async throws {
@@ -412,7 +440,7 @@ struct VoiceLibraryTests {
         await server.on(Self.list, json: #"{"voices":[{"id":"drama3-zh-d3001","name":"Fern","language":"chinese"}]}"#)
         await server.on("GET /v1/audio/voices", json: #"{"voices":[{"id":"drama3-zh-d3001","name":"Fern","model":"drama3-bf16"}]}"#)
         let voice = await state.keepCandidate(try Self.candidate(state), name: "  Fern ")
-        #expect(voice?.id == "drama3-zh-d3001" && voice?.name == "Fern")
+        #expect(voice?.id == "drama3-zh-d3001" && voice?.name == "Fern" && state.voicesPage.kept == voice?.id)
         #expect(bodyJSON(await server.requests.first { $0.url?.path.hasSuffix("/keep") == true })?["name"] as? String == "Fern")
         #expect(state.voiceLibrary?.voices.map(\.name) == ["Fern"] && state.voices.map(\.name) == ["Fern"])
     }

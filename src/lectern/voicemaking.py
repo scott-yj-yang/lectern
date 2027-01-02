@@ -43,6 +43,8 @@ PASSAGE_FILES = {"english": PROJECT_ROOT / "voices" / "narrator.txt",
                  "chinese": PROJECT_ROOT / "voices" / "narrator.zh.txt"}
 WHISPER_LANGUAGE = {"english": "en", "chinese": "zh"}
 
+NO_WHISPER = ("Whisper, which checks that a new voice says every word, isn't installed on this Mac, so no voices can be made. "
+              "Run `lectern doctor` to see what is.")
 Transcribe = Callable[..., str]   # (audio, sample rate, *, language: Whisper's code), as `studio.checks.Checker.transcribe`
 
 

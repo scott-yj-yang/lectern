@@ -31,7 +31,7 @@ ENGLISH, MANDARIN = vm.passage("english"), vm.passage("chinese")
 DESCRIPTION = "A bright, quick voice in its twenties"
 HAN = "落日映在水面。山间微风吹过松林，小船慢慢靠岸。"
 VOICE = {"id", "name", "language", "band", "f0_hz", "made", "description", "default_for", "removable", "used_by", "samples",
-         "short_sample"}
+         "short_sample", "used_by_books"}
 CANDIDATE = {"id", "language", "method", "seed", "description", "band", "f0_hz", "pace", "pace_unit", "seconds",
              "status", "reason", "made_at"}
 
@@ -532,7 +532,7 @@ def test_a_voice_list_that_cant_be_read_is_left_as_it_was(lib, settings, tmp_pat
 
 
 def test_a_voice_the_command_kept_is_not_kept_again(lib, settings, takes):
-    """`lectern voices add` while the service runs: listed as kept, though it reads only after a restart."""
+    """`lectern voices add` while the service runs: listed as kept, and not kept twice."""
     vm.add_voice(takes, "d3000", "female", None, designed_dir=Path(settings.studio["designed_voices_dir"]),
                  local_toml=_local_toml(settings))
     before = _local_toml(settings).read_bytes()

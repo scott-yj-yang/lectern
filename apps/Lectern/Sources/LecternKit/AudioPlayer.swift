@@ -40,7 +40,9 @@ public final class AudioPlayer {
 
     public private(set) var item: Item?
     /// Where the loaded take or chapter plays from (nil for live pieces, previews and when stopped).
-    public private(set) var source: AudioSource?
+    public private(set) var source: AudioSource? {
+        didSet { if case .file(let old)? = oldValue, source != oldValue { AudioFiles.drop(old) } }
+    }
     public private(set) var title = ""
     public private(set) var isPlaying = false { didSet { if oldValue, !isPlaying { onPause?() } } }
     /// Play was asked for last, not a pause, and the audio hasn't come to its end. What AVPlayer says of itself comes late
@@ -63,6 +65,9 @@ public final class AudioPlayer {
     /// Counts the times the audio went somewhere else than on: loaded, moved to, let go after a drag, or going on after a
     /// wait for the stream. For whoever shows the time without watching the clock (Control Centre).
     private(set) var jumps = 0
+    /// The sound waits for its data (a stream's next piece), so its clock stands still. Under a held thumb it says what was
+    /// before.
+    private(set) var isStalled = false
     /// Peak envelope for the scrubber (takes only; empty for long chapters).
     public private(set) var waveform: [Float] = []
     public var rate: Float = 1 {
@@ -286,6 +291,7 @@ public final class AudioPlayer {
     public func release(at seconds: Double?) {
         guard isHeld else { return }
         isHeld = false
+        tellWait()
         if let seconds { seek(to: seconds) } else { jumps += 1 }
         guard ranOut else { return }   // still sounding: at the very end AVPlayer says so
         if isAtEnd(currentTime) {
@@ -304,7 +310,10 @@ public final class AudioPlayer {
         isPlaying = true
     }
 
-    private func letGo() { (isHeld, ranOut) = (false, false) }
+    private func letGo() {
+        (isHeld, ranOut) = (false, false)
+        tellWait()
+    }
 
     private func isAtEnd(_ seconds: Double) -> Bool { duration > 0 && seconds >= duration - 0.05 }
 
@@ -343,6 +352,12 @@ public final class AudioPlayer {
     private func noticeWait(_ status: AVPlayer.TimeControlStatus) {
         if isWaiting, status == .playing, !isHeld { jumps += 1 }   // under the thumb, its release counts
         isWaiting = status == .waitingToPlayAtSpecifiedRate
+        if !isHeld { tellWait() }
+    }
+
+    private func tellWait() {
+        let stalls = isWaiting && player.currentItem != nil   // given a speed with nothing to play, AVPlayer waits too
+        if isStalled != stalls { isStalled = stalls }
     }
 
     // MARK: Live pieces

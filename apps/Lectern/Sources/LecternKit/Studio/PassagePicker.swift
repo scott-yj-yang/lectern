@@ -245,7 +245,7 @@ struct PassagePicker: View {
                 .padding(.bottom, 6)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 1) {   // 200 at most; a lazy one guesses at heights and could go blank
                         ForEach(order, id: \.self) { id in
                             Text(found.results[groups[id]![0]].chapterTitle)
                                 .font(.system(size: 11.5, weight: .semibold))
@@ -360,7 +360,7 @@ struct PassagePicker: View {
             return "Click a sentence to select it · drag across the text or ⇧-click to select more"
         }
         let sentences = range.count(in: text.paragraphs.map(\.sentences.count))
-        let audio = RenderEstimate(words: passage.words).audioS
+        let audio = RenderEstimate(words: passage.words, language: book.textLanguage).audioS
         return "\(sentences) sentence\(sentences == 1 ? "" : "s") · \(Format.count(passage.words)) words · ≈ \(Format.duration(audio)) of audio"
     }
 }

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..config import local_snapshot
 from ..text_units import HAN
 
 _TOKEN = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
@@ -122,6 +123,9 @@ class Checker:
     def __init__(self, repo: str, revision: str):
         self.repo, self.revision = repo, revision
         self.model = None
+
+    def installed(self) -> bool:
+        return self.model is not None or local_snapshot(self.repo, self.revision) is not None
 
     def _load(self):
         if self.model is None:

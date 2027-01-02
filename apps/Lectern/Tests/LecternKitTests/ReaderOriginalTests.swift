@@ -215,6 +215,24 @@ struct ReaderOriginalTests {
         #expect(heights.count == 2 && heights[0] > 50 && heights[1] < 30, "\(heights)")
     }
 
+    /// A lowered figure makes its line taller, and a small raised one after it is on that line all the same.
+    @Test func aLoweredAndARaisedFigureAreOnOneLine() async throws {
+        let box = ReaderLook(theme: .white, highlight: .box)
+        let page = try await Page("<p data-pid=\"p\">Take H<sub>2</sub> and x<sup>2</sup> here.</p>",
+                                  style: "p { font-size: 17px; line-height: 30px; } sub, sup { position: relative; vertical-align: baseline; } "
+                                      + "sub { font-size: 13px; top: 7px; } sup { font-size: 10px; top: -5px; }",
+                                  paragraphs: ["p": ["Take H2 and x2 here."]], box)
+        try await page.read("p", 0, box)
+        let frames = try #require(try await page.run("""
+            return [...document.querySelectorAll("lectern-frame")].map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom]);
+            """) as? [[Double]])
+        #expect(frames.count == 1, "\(frames)")
+        let figures = try #require(try await page.run("""
+            return [...document.querySelectorAll("sub, sup")].map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom]);
+            """) as? [[Double]])
+        #expect(figures.allSatisfy { $0[0] >= frames[0][0] && $0[1] <= frames[0][1] })
+    }
+
     /// A link in the sentence read has the ink while a wash is under it, and a line that says it is one.
     @Test(arguments: ReaderTheme.allCases)
     func aLinkIsReadableOnTheWash(_ theme: ReaderTheme) async throws {
@@ -272,6 +290,35 @@ struct ReaderOriginalTests {
         let ground = try await page.run("return getComputedStyle(document.querySelector('.tip')).backgroundColor") as? String
         #expect(ground == (theme == .white ? "rgb(34, 48, 60)" : "rgba(0, 0, 0, 0)"))
         #expect(try await page.contrast("sentence('p2', 0)[0]", page: theme.colors.page) >= 4.5)
+    }
+
+    /// White keeps a book's dark box, and there the deep tint, which is made for the page, couldn't be seen: the line, the frame and
+    /// the coloured text take the bright one.
+    @Test(arguments: [HighlightStyle.colour, .underline, .box]) func aTintIsSeenInADarkBox(_ style: HighlightStyle) async throws {
+        let night = ReaderLook(theme: .night, highlight: style)
+        let page = try await Page(Self.boxed, style: ".tip { background: #22303c; color: #fff; }",
+                                  paragraphs: ["p1": ["The first one.", "The second one."], "p2": ["A tip in a dark box.", "Read it."]], night)
+        func line(_ pid: String) async throws -> UInt32 {
+            let property = switch style {
+            case .box: "getComputedStyle(document.querySelector('lectern-frame')).boxShadow"
+            case .underline: "getComputedStyle(sentence('\(pid)', 0)[0]).textDecorationColor"
+            default: "getComputedStyle(sentence('\(pid)', 0)[0]).color"
+            }
+            let values = try #require(try await page.run("return \(property).match(/rgba?\\(([^)]*)/)[1].split(',').map(Number)") as? [Double])
+            return values.prefix(3).reduce(0) { $0 << 8 | UInt32($1) }
+        }
+        for tint in HighlightTint.allCases {
+            let white = ReaderLook(theme: .white, highlight: style, tint: tint)
+            // Read in White, and in White after Night, which has no boxes.
+            for before in [white, night] {
+                for (pid, colour, ground) in [("p1", tint.deep, UInt32(0xFFFFFF)), ("p2", tint.bright, 0x22303C)] {
+                    try await page.read(pid, 0, before)
+                    try await page.run("lectern.setStyle(`\(Page.css(white))`)")
+                    let seen = try await line(pid)
+                    #expect(seen == colour && contrast(seen, over: ground) >= 4.5, "\(tint), \(pid): \(String(seen, radix: 16))")
+                }
+            }
+        }
     }
 
     /// Also where the book insists on the box's colour, or draws it as a picture.
@@ -471,6 +518,21 @@ struct ReaderOriginalTests {
         #expect(page.scrolledAway == 0)
         try await page.run("await step(0.9, 62_000)")
         #expect(await eventually { page.scrolledAway == 1 })
+    }
+
+    /// You scrolled away while the page glided to the voice: hidden and shown again, it stays with you. Otherwise it goes on to
+    /// where it was going, as the glide stops in a hidden page.
+    @Test(arguments: [true, false]) func scrolledAwayFromAGlideThePageStaysThere(_ scrolls: Bool) async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)]], onScreen: true, ReaderLook(theme: .white))
+        try await page.run("window.goals = []; window.scrollTo = (to) => { goals.push(to.top); };")
+        page.change { ($0.highlight, $0.following) = (.init(pid: "p100", sentence: 0), true) }
+        #expect(await eventually { (try? await page.number("return goals.length")) == 1 })
+        if scrolls {
+            try await page.run("dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }))")
+            #expect(await eventually { page.scrolledAway == 1 })
+        }
+        try await page.run("document.dispatchEvent(new Event('visibilitychange'))")
+        #expect(try await page.number("return goals.length") == (scrolls ? 1 : 2))
     }
 
     /// At another text size a glide ends up to 4 px off its goal, for WebKit cuts places to whole numbers. Having been at the

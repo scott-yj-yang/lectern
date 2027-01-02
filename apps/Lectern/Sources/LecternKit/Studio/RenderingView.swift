@@ -4,7 +4,7 @@ import SwiftUI
 /// Rendering: the Studio's control room for long jobs. What is rendering now (progress, phases,
 /// chapters, audio, speed, time left, finish time), the GPU and memory, the queue (reorder,
 /// pause, remove) and the renders that finished.
-struct RenderingView: View {
+package struct RenderingView: View {
     /// Under this the system's card stands below the render's, which would be too narrow for its times and buttons, and a
     /// waiting book's size below its title, which would be cut off beside it.
     private static let twoColumns: CGFloat = 950
@@ -12,7 +12,9 @@ struct RenderingView: View {
     @Environment(AppState.self) private var state
     @State private var width = Self.twoColumns
 
-    var body: some View {
+    package init() {}
+
+    package var body: some View {
         let queue = state.liveQueue
         let isNarrow = width < Self.twoColumns
         let cards = isNarrow ? AnyLayout(VStackLayout(spacing: 16)) : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
@@ -263,7 +265,7 @@ private struct NowRenderingCard: View {
                  detail: wpm.map { "\(Format.count(Int($0))) words a minute" } ?? "after a minute of narration")
             stat("Time left", left.map { "≈ \(Format.duration($0))" } ?? "—", detail: running ? "at this speed" : "while it waits")
             stat("Finishes", finish.map { "≈ \(Format.clockTime($0, now: state.now))" } ?? "—",
-                 detail: running ? "if nothing pauses it" : "once it runs again")
+                 detail: running ? "if nothing pauses it" : job.startedAt == nil ? "once it runs" : "once it runs again")
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -799,10 +801,11 @@ private struct HistoryRow: View {
             BookCover(title: job.displayTitle, image: job.bookId.flatMap { state.covers[$0] }, width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(job.displayTitle).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
-                Text(facts).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                Text(facts).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1).help(facts)
+                if isFailed, let note { Text(note.text).font(.system(size: 11.5)).foregroundStyle(note.color).lineLimit(1).help(note.help) }
             }
-            .frame(minWidth: 200, maxWidth: .infinity, alignment: .leading)
-            if let note {
+            .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
+            if !isFailed, let note {
                 Text(note.text)
                     .font(.system(size: 11.5))
                     .foregroundStyle(note.color)
@@ -811,7 +814,9 @@ private struct HistoryRow: View {
                     .frame(maxWidth: 300, alignment: .trailing)
                     .help(note.help)
             }
+            if isFailed, let message = job.message { InfoButton(text: message, about: "what went wrong") }
             HStack(spacing: 4) {
+                ResumeFailedRender(job: job)
                 if let id = job.bookId {
                     Button("Report") {
                         Task {
@@ -840,13 +845,17 @@ private struct HistoryRow: View {
                     .accessibilityLabel("Open \(job.displayTitle) in Books")
                 }
             }
-            .frame(width: 150, alignment: .trailing)
+            .frame(width: isFailed ? nil : 150, alignment: .trailing)
+            .fixedSize(horizontal: isFailed, vertical: false)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.035)))
         .accessibilityElement(children: .contain)
     }
+
+    /// Why takes a line of its own, and its buttons more room than the others'.
+    private var isFailed: Bool { job.status == .failed }
 
     private var facts: String {
         var parts: [String] = []

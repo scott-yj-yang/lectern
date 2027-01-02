@@ -61,6 +61,10 @@ struct LibraryGrid: View {
                                 }
                         }
                 }
+                // Fewer books than before end higher up than the page was, and a lazy stack could stay blank there. So what
+                // a search finds is a page of its own, from its top; a shelf that closes leaves its name in sight.
+                .id(state.libraryQuery)
+                .onChange(of: settings.appleShelfCollapsed) { if settings.appleShelfCollapsed { proxy.scrollTo(Self.appleHeaderID) } }
                 .focusable(interactions: .edit)   // takes keys, like a table (and a click focuses it: `click`)
                 .focused($focused)
                 .focusEffectDisabled()
@@ -112,6 +116,7 @@ struct LibraryGrid: View {
                         appleBooksHeader
                     }
                 }
+                .id(Self.appleHeaderID)
                 .padding(.top, shelves.studio.isEmpty ? 0 : Self.shelfSpacing)
                 .padding(.bottom, collapsed ? 0 : Self.headerSpacing)
                 if !collapsed { rows(shelves.appleBooks, columns: columns, columnWidth: columnWidth, order: order) }
@@ -131,6 +136,7 @@ struct LibraryGrid: View {
         var cards: [LibraryRow]
     }
 
+    private static let appleHeaderID = "apple books"
     private static func rowID(_ firstCard: String) -> String { "row:\(firstCard)" }
 
     private func rows(_ shelf: [LibraryRow], columns: Int, columnWidth: Double, order: [String]) -> some View {

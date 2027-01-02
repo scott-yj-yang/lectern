@@ -223,21 +223,26 @@ public struct QueuePlacement: Equatable, Sendable {
         self.estimated = estimated
     }
 
-    /// Seconds of narration a word takes before the service has measured it.
-    public static let defaultSecondsPerWord = RenderEstimate.secondsPerWord * RenderEstimate.realTimeFactor
+    /// Seconds it takes to narrate these words, each at the speed of its language: as the service measured it, else (an older
+    /// one) as it measured all, else the usual one.
+    public static func narrateS(_ words: [(language: VoiceLanguage, words: Int)], in queue: RenderQueue?) -> Double {
+        words.reduce(0) { sum, text in
+            let measured = [queue?.secondsPerWordIn[text.language], queue?.secondsPerWord].compactMap { $0 }.first { $0 > 0 }
+            return sum + (measured.map { Double(text.words) * $0 } ?? RenderEstimate(words: text.words, language: text.language).narrateS)
+        }
+    }
 
     /// `extraS`: time on top of narration (the LLM adding cues). Renders paused by you don't run
     /// until you resume them, so they are not ahead of it.
-    public static func estimate(queue: RenderQueue?, words: Int, extraS: Double, now: Double) -> QueuePlacement {
+    public static func estimate(queue: RenderQueue?, narrateS: Double, extraS: Double, now: Double) -> QueuePlacement {
         let jobs = (queue?.jobs ?? []).filter { !$0.job.isPausedByUser }
-        let spw = queue?.secondsPerWord.flatMap { $0 > 0 ? $0 : nil } ?? defaultSecondsPerWord
         var start = now
         var estimated = true
         if !jobs.isEmpty {
             estimated = queue?.estFinishAt != nil || jobs.contains { $0.estRemainingS != nil }
             start = max(now, queue?.estFinishAt ?? (now + jobs.reduce(0) { $0 + ($1.estRemainingS ?? 0) }))
         }
-        return QueuePlacement(ahead: jobs.count, startAt: start, finishAt: start + Double(words) * spw + extraS,
+        return QueuePlacement(ahead: jobs.count, startAt: start, finishAt: start + narrateS + extraS,
                               held: queue?.held ?? false, estimated: estimated)
     }
 }

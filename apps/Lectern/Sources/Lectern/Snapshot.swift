@@ -113,6 +113,7 @@ enum Snapshot {
             NSApp.appearance = NSAppearance(named: appearance)
             let suffix = appearance == .darkAqua ? "dark" : "light"
             panel(state: state, to: dir.appendingPathComponent("panel-\(suffix).png"))
+            if demo { jobShots(suffix: suffix, to: dir) }
             host(ControlsGallery(), to: dir.appendingPathComponent("controls-\(suffix).png"))
             host(CardsGallery(), to: dir.appendingPathComponent("controls-cards-\(suffix).png"))
             host(FieldsGallery(), to: dir.appendingPathComponent("controls-fields-\(suffix).png"))
@@ -701,7 +702,7 @@ enum Snapshot {
         }
         await shot("player-live", 1.6)
         state.stopPlayback()
-        // Offline, a chapter that isn't downloaded on the page: with nothing playing, then while a downloaded one plays.
+        // Offline, a chapter that was never rendered on the page: with nothing playing, then while a downloaded one plays.
         PreviewData.setOffline(true, on: state)
         await shot("player-offline-ready", 1.2)
         await playChapter()

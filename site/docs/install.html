@@ -122,7 +122,7 @@ uv run hf download mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16 \
   --revision 7d3824abff87e49756bb0f83fb5411de75d160c4
 lectern restart</code></pre>
     <p>The second model needs the restart: a running service remembers that it was missing, and <em>Describe a voice</em> stays off until then.</p>
-    <p>Without the first, takes are still made and highlight by sentence. Without the second, <em>Describe a voice</em> is off, <em>Surprise me</em> still makes new voices, and <code>lectern doctor</code> keeps reporting <code>qwen3-voicedesign: missing</code>.</p>
+    <p>Without the first, takes are still made and highlight by sentence. Without the second, <em>Describe a voice</em> is off, <em>Surprise me</em> still makes new voices, and <code>lectern doctor</code> keeps noting <code>qwen3-voicedesign: missing</code>.</p>
 
     <h2 id="other-devices">Use it from your other devices</h2>
     <p>Lectern listens on <code>127.0.0.1</code> only, so nothing on your network can reach it. To listen from a laptop or another Mac, publish it to your own tailnet with Tailscale Serve: HTTPS, tailnet only, no Funnel, no router ports.</p>

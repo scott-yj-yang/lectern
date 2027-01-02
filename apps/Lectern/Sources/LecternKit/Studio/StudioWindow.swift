@@ -71,6 +71,7 @@ public struct StudioWindow: View {
         }
         .onChange(of: state.readerKeepsLibrary) { _, keeps in sidebar = sidebarMemory.keeps(open: keeps, current: sidebar) }
         .background { SpacePlays() }
+        .background { WindowReader { [weak state] in if let window = $0 { state?.studioWindow = window } } }
         .sheet(item: $state.tagSheet) { sheet in
             switch sheet {
             case .new(let keys): NewTagSheet(keys: keys).environment(state)
@@ -148,7 +149,7 @@ public struct StudioWindow: View {
             ServiceDownPage()
         } else if state.status?.isLegacy == true {
             ContentUnavailableView("The Studio needs Lectern 0.2", systemImage: "arrow.triangle.2.circlepath",
-                                   description: Text("The running service predates the Audiobook Studio. Update Lectern and restart the service from the menu bar."))
+                                   description: Text(state.outdatedServiceText))
         } else {
             NoBooksView(importAction: importWithPanel)
         }

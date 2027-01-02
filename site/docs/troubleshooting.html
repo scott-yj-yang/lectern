@@ -102,7 +102,7 @@
           <tr><td>“This EPUB is DRM-protected”</td><td>Only DRM-free books can be read.</td></tr>
           <tr><td>Punctuation shows as “â€™” or “wasnât”</td><td>The book was imported before Lectern read undeclared chapter files as UTF-8. Run <code>lectern studio reingest BOOK</code>: it reads the book again from its stored copy and keeps your chapter choices. A book with rendered chapters is left as it is; import it again as a new copy instead.</td></tr>
           <tr><td>“Some of this book’s files are still in iCloud”</td><td>The Apple Books copy isn’t fully on this Mac. Open the book in Books once so it downloads, then import it again.</td></tr>
-          <tr><td>A paragraph sounds wrong</td><td>Chapters with paragraphs that failed the speech check twice show under <em>Need attention</em> on the Render page; the ⓘ lists them. Listen, and render the chapter again there if needed. (<code>lectern studio render BOOK --sections sNN</code> needs the book’s style as well: <code>--from-take T</code>, or <code>--voice</code>, <code>--expr</code> and <code>--direction</code>.)</td></tr>
+          <tr><td>A paragraph sounds wrong</td><td>Chapters with paragraphs that failed the speech check twice show under <em>Need attention</em> on the Render page; the ⓘ lists them. Listen, and render the chapter again there if needed. (Or run <code>lectern studio render BOOK --sections sNN</code>, which uses the book’s own style.)</td></tr>
           <tr><td>A chapter says “File missing”</td><td>Its <code>.m4a</code> was deleted or moved out of the book’s folder. Put it back, or render the chapter again.</td></tr>
         </tbody>
       </table>
@@ -136,7 +136,7 @@ curl -s -o /tmp/t.mp3 -D - -H "Authorization: Bearer $TOKEN" \
 
     <h2 id="offline">Offline use</h2>
     <p>The service runs with Hugging Face downloads switched off and finds every model in the local cache by its pinned revision. If <code>lectern doctor</code> reports a model as missing, run <code>scripts/install.sh</code> again while online (with <code>--int8</code> for <code>drama3-int8</code>).</p>
-    <p>The installer doesn’t fetch <code>qwen3-voicedesign</code>, the optional model that makes a voice from your description. Without it, <code>lectern doctor</code> always reports it as missing and counts one problem; that is expected, and nothing else needs it. To add it, see <a href="install.html#optional">Word timings and described voices</a>.</p>
+    <p>The installer doesn’t fetch <code>qwen3-voicedesign</code>, the optional model that makes a voice from your description. Without it, <code>lectern doctor</code> notes it as missing, which is no problem: nothing else needs it. To add it, see <a href="install.html#optional">Word timings and described voices</a>.</p>
 
   <nav class="pager" aria-label="Previous and next page">
     <a class="prev" href="cli.html"><span>Previous</span><strong>Command line</strong></a>

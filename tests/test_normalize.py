@@ -49,6 +49,49 @@ def test_rules(src, expected):
     assert n(src) == expected
 
 
+@pytest.mark.parametrize("src, expected", [
+    # a hyphen between two numbers is a range when one of them has a sign or a unit
+    ("between 20%-30% of cells", "between 20% to 30% of cells"),
+    ("a 2-3% rise, or 1.5%-2.5%", "a 2 to 3% rise, or 1.5% to 2.5%"),
+    ("20%–30% of cells", "20% to 30% of cells"),
+    ("at 10 °C-20 °C, or 10-20°C", "at 10 degrees Celsius to 20 degrees Celsius, or 10 to 20 degrees Celsius"),
+    ("turned by 45°-90°", "turned by 45 degrees to 90 degrees"),
+    ("5 μm-10 μm apart", "5 micrometers to 10 micrometers apart"),
+    ("costs $20-$30, €5-€10 or $1,200-1,500", "costs $20 to $30, €5 to €10 or $1,200 to 1,500"),
+    ("20€-30€ and US$5-US$10", "20€ to 30€ and US$5 to US$10"),
+    # of numbers below zero too
+    ("from -10%-5%", "from minus 10% to 5%"),
+    ("between -10°C--5°C", "between minus 10 degrees Celsius to minus 5 degrees Celsius"),
+    ("(efficiency = 20%-30%)", "(efficiency equals 20% to 30%)"),
+])
+def test_ranges_with_a_hyphen(src, expected):
+    assert n(src) == expected
+
+
+@pytest.mark.parametrize("src, expected", [
+    ("between -10 and 5, or -3%", "between minus 10 and 5, or minus 3%"),
+    ("5 - 3 = 2", "5 - 3 equals 2"),
+    ("5-3 = 2", "5-3 equals 2"),
+    ("x − 3%", "x minus 3%"),
+    ("on 2020-10-05, in 2019-2020, 10-20-2020", "on 2020-10-05, in 2019-2020, 10-20-2020"),
+    ("pp. 20-30, pages 110-120, Figs. 3-5", "pp. 20-30, pages 110-120, Figures 3-5"),
+    ("call 555-1234 or +1-858-555-0123", "call 555-1234 or +1-858-555-0123"),
+    ("10-20 Hz in a 5-10-year plan", "10-20 Hz in a 5-10-year plan"),
+    ("SARS-CoV-2, GPT-4, COVID-19 and IL-6", "SARS-CoV-2, GPT-4, COVID-19 and IL-6"),
+    ("lr = 1e-3", "lr equals 1 times 10 to the minus 3"),
+])
+def test_hyphens_that_are_no_range(src, expected):
+    assert n(src) == expected
+
+
+@pytest.mark.parametrize("src, expected", [
+    ("8%-3%=5%", "8%minus 3%=5%"), ("margin = 8%-3%", "margin equals 8%minus 3%"),
+    ("10%+8%-3%", "10%+8%minus 3%"), ("30%-10%-5%", "30%minus 10%minus 5%"),
+])
+def test_a_formula_of_percentages_keeps_its_minus(src, expected):
+    assert n(src) == expected
+
+
 def test_negation_and_numbers_preserved():
     src = "Inhibition did not increase firing (n = 12, 3.5% of cells; ~40 trials)."
     out = n(src)
@@ -123,6 +166,24 @@ def test_plain_text_unchanged():
     ("三十厘米 × 四十厘米，一点五米×两米，3米×四米", "三十厘米 乘以 四十厘米，一点五米乘以两米，3米乘以四米"),
     ("十里×村，毫米×某，打了三个×两个√", "十里×村，毫米×某，打了三个×两个√"),
     ("面积是3×高，体积是(甲)×2，写作a×b", "面积是3乘以高，体积是(甲)乘以2，写作a乘以b"),
+    # a hyphen between two numbers with a sign or a unit is a range
+    ("大约20%-30%，也可能是5-10%", "大约20%到30%，也可能是5到10%"),
+    ("气温10°C-20°C，水深3-5米，长10米-20米", "气温10摄氏度到20摄氏度，水深3到5米，长10米到20米"),
+    ("票价20-30元，奖金20万-30万元，定价¥20-¥30", "票价20到30元，奖金20万到30万元，定价¥20到¥30"),
+    ("夜里-10-5度，山上-10--5度，10度～20度", "夜里负10到5度，山上负10到负5度，10度到20度"),
+    ("利润率：8%-3%=5%，利润率＝8%-3%", "利润率：8%-3%等于5%，利润率等于8%-3%"),
+    ("2026-01-05，2019-2020年，第20-30页，电话010-12345678", "2026-01-05，2019-2020年，第20-30页，电话010-12345678"),
+    ("周一3-5点，2019-2020年度，3-5人", "周一3-5点，2019-2020年度，3-5人"),
+    # one number below zero, right after a word
+    ("气温在-3度左右，最低-3度", "气温在负3度左右，最低负3度"),
+    ("同比-5%，噪声-3分贝，海拔-3米，电位-70 mV", "同比负5%，噪声负3分贝，海拔负3米，电位负70 mV"),
+    ("最低-3，最高-1.5。气温-3到5度", "最低负3，最高负1.5。气温负3到5度"),
+    ("歼-20，东风-41，神舟-5号，图-3", "歼-20，东风-41，神舟-5号，图-3"),
+    ("从-3号，现在-3点，在-3楼，宽-3米", "从-3号，现在-3点，在-3楼，宽-3米"),
+    # a short line of numbers
+    ("3.5–4.5米", "3.5到4.5米"),
+    ("12 ± 3 度，10 20 30", "12 正负 3 度，10 20 30"),
+    ("长3–5 cm", "长3到5 cm"),
 ])
 def test_chinese_text_gets_chinese_readings(src, expected):
     out = n(src)
@@ -131,10 +192,11 @@ def test_chinese_text_gets_chinese_readings(src, expected):
 
 
 def test_what_counts_as_chinese_text():
-    """At least half of the reading units (a Han character, or a word) are Han."""
+    """At least half of the Han characters and words are Han. Numbers are in no language."""
     assert n("Beijing (北京) rose by 12 ± 3 °C.") == "Beijing (北京) rose by 12 plus or minus 3 degrees Celsius."
     assert n("误差 ab ±3") == "误差 ab 正负3"                          # 2 of 4
-    assert n("误差 ab cd ±3") == "误差 ab cd plus or minus 3"          # 2 of 5
+    assert n("误差 ab cd ±3") == "误差 ab cd 正负3"                    # 2 of 4: the number doesn't count
+    assert n("误差 ab cd ef ±3") == "误差 ab cd ef plus or minus 3"    # 2 of 5
     assert n("±3 °C") == "plus or minus 3 degrees Celsius"
     assert n("気温は±3 です。水温は低い。") == "気温は plus or minus 3 です。水温は低い。"   # Japanese isn't Chinese
     assert n("他买了优の良品，误差±3") == "他买了优の良品，误差正负3"                  # a brand's one kana changes nothing

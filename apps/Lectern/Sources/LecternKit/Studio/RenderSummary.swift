@@ -129,14 +129,14 @@ struct RenderSummary: View {
         let queue = state.liveQueue
         let voiceIsGone = style.isKnown && StyleText.missingVoice(style.style.settings.voice, in: state.voices) != nil
         let action = RenderAction(voiceIsGone: voiceIsGone, queueIsEmpty: queue.jobs.isEmpty, held: queue.held)
-        let placement = QueuePlacement.estimate(queue: queue, words: plan.words, extraS: plan.enrichS, now: state.now.timeIntervalSince1970)
+        let placement = QueuePlacement.estimate(queue: queue, narrateS: plan.narrateS(in: queue), extraS: plan.enrichS, now: state.now.timeIntervalSince1970)
         let canStart = state.serviceUp && style.isKnown && !voiceIsGone
         let isStarting = state.startingRenders.contains(book.id)
         VStack(alignment: .leading, spacing: 10) {
             RenderSentenceView(lines: RenderSentence.lines(chapters: plan.sections.count, audioS: plan.audioS,
                                                            placement: canStart ? placement : nil, now: state.now))
             if let replaces = RenderSentence.replaces(plan.replaced) { WarningLine(replaces) }
-            if !state.serviceUp { WarningLine("\(ConnectionCopy.serviceDownTitle(remote: state.isRemote)).") }
+            if !state.serviceUp { WarningLine("\(state.serviceDownTitle).") }
             Button {
                 if action == .chooseVoice { changeVoice() } else { Task { await state.startRender(book: book) } }
             } label: { Text(isStarting ? action.busyTitle : action.title).frame(maxWidth: .infinity) }

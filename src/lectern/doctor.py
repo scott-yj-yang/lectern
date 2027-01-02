@@ -8,9 +8,10 @@ import shutil
 import stat
 import subprocess
 from importlib.metadata import version
+from pathlib import Path
 
 from .cli import FAIL, LABEL, OK, PLIST, TAILSCALE, WARN, api, loaded
-from .config import load_settings
+from .config import Settings, load_settings, local_snapshot
 
 problems = 0
 
@@ -24,6 +25,34 @@ def report(level: str, message: str) -> None:
 
 def section(title: str) -> None:
     print(f"\n{title}")
+
+
+def check_models(s: Settings) -> None:
+    """Without the models of the default voices nothing is read, and without Whisper every render fails while its check is
+    on: problems. Any other model that is missing is a note."""
+    defaults = (s.server["default_voice"], s.studio.get("default_voice"), s.studio.get("default_voice_chinese"))
+    needed = {s.voices[vid].model for vid in defaults if vid in s.voices}
+    found = {key: m.local_path() for key, m in s.models.items()}
+    for key, m in s.models.items():
+        if found[key] is None:
+            report(FAIL if key in needed else WARN, f"{key}: missing ({m.identity})" + (
+                "" if key in needed else ": only needed for " + ("describing new voices" if "design" in m.variant else "its own voices")))
+        else:
+            report(OK, f"{key}: {_size_gb(found[key]):.1f} GB  {m.identity}")
+    checked = s.studio.get("asr_check", True)
+    small = [("asr", FAIL if checked else WARN, "Whisper", "checks renders and new voices",
+              ("renders fail (it checks them), and " if checked else "") + "no new voices can be made")]
+    if s.studio.get("align_words", True):
+        small.append(("aligner", WARN, "word timings", "times each word", "the spoken word isn't highlighted"))
+    for name, level, title, does, without in small:
+        repo, revision = s.studio[f"{name}_repo"], s.studio[f"{name}_revision"]
+        path = local_snapshot(repo, revision)
+        report(level if path is None else OK, f"{title}: missing ({repo}@{revision}): {without}" if path is None
+               else f"{title} ({does}): {_size_gb(path):.1f} GB  {repo}@{revision}")
+
+
+def _size_gb(path: Path) -> float:
+    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / 1e9
 
 
 def run_doctor(synth: bool = False) -> int:
@@ -57,13 +86,7 @@ def run_doctor(synth: bool = False) -> int:
     report(OK, f"iogpu.wired_limit_mb = {wired} (0 = macOS default; not modified by this project)")
 
     section("Model weights (local, pinned)")
-    for key, m in s.models.items():
-        path = m.local_path()
-        if path is None:
-            report(WARN if key in ("drama3-int8", "qwen-base") else FAIL, f"{key}: missing ({m.identity})")
-        else:
-            size = sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / 1e9
-            report(OK, f"{key}: {size:.1f} GB  {m.identity}")
+    check_models(s)
     for v in s.voices.values():
         if v.ref_audio is not None:
             if not v.ref_audio.exists():

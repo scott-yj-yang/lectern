@@ -125,7 +125,8 @@ public struct AddToQueueSheet: View {
                                        failed: unknown.filter { $0.style.failure != nil }.map(\.book.title))
         // The LLM's time only for the books whose style has cues.
         let cueWords = chosen.filter { $0.style.style.settings.usesLLM(palette: state.palette) }.reduce(0) { $0 + $1.words }
-        let placement = QueuePlacement.estimate(queue: state.liveQueue, words: chosen.reduce(0) { $0 + $1.words },
+        let placement = QueuePlacement.estimate(queue: state.liveQueue,
+                                                narrateS: QueuePlacement.narrateS(chosen.map { ($0.book.textLanguage, $0.words) }, in: state.liveQueue),
                                                 extraS: Double(cueWords) / RenderEstimate.enrichWordsPerMinute * 60,
                                                 now: state.now.timeIntervalSince1970)
         return HStack(alignment: .center, spacing: 10) {
@@ -135,7 +136,7 @@ public struct AddToQueueSheet: View {
                                            books: chosen.count, placement: held.isEmpty && state.serviceUp ? placement : nil, now: state.now))
                 if let replaces = RenderSentence.replaces(count: chosen.flatMap(\.sections).count { $0.rendered != nil }) { WarningLine(replaces) }
                 ForEach(held, id: \.self) { WarningLine($0) }
-                if !state.serviceUp { WarningLine("\(ConnectionCopy.serviceDownTitle(remote: state.isRemote)).") }
+                if !state.serviceUp { WarningLine("\(state.serviceDownTitle).") }
                 if let cutShort { WarningLine(cutShort) }
             }
             Spacer(minLength: 8)

@@ -45,6 +45,23 @@ private let fileTypes: Set<NSPasteboard.PasteboardType> = [.fileURL, .URL, .init
         #expect(hosted.views(NSView.self).flatMap(\.registeredDraggedTypes).isEmpty)
     }
 
+    /// The Read page's own text, in both layouts, with its words on the page. It has no text view, the kind that registers by
+    /// itself and only later.
+    @Test(arguments: ReaderLayout.allCases) func theReadPageTakesNoDrags(_ layout: ReaderLayout) async throws {
+        let state = PreviewData.appState(tab: .read), bookID = PreviewData.bookID
+        state.changeReaderPlace(bookID: bookID) { $0.layout = layout }
+        await state.openReaderSection("s05", bookID: bookID)
+        let hosted = Hosted(ReaderView(book: PreviewData.book).environment(state))
+        let tree = try AccessibilityTree(of: hosted.window)
+        #expect(await tree.find("Contents") != nil)
+        if layout == .pages { #expect(await hosted.first(PagedTextCanvas.self) != nil) } else {
+            #expect(await eventually { hosted.views(NSScrollView.self).contains { ($0.documentView?.frame.height ?? 0) > 2000 } })
+        }
+        // Not of any kind: SwiftUI registers what takes files for "public.item".
+        #expect(hosted.views(NSView.self).flatMap(\.registeredDraggedTypes).isEmpty)
+        #expect(hosted.views(NSTextView.self).isEmpty)
+    }
+
     /// Once it has settled: a text view that is there from the start registers its file types again half a second after
     /// it appears, so nothing earlier than that counts. And again once it has had the focus and lost it: the text view that
     /// edits it goes with the focus, and the other tests that type don't wait for the rest.
@@ -100,6 +117,46 @@ private final class Drag: NSObject, NSDraggingInfo {
         guard !view.draggingEntered(self).isEmpty else { return }
         _ = view.draggingUpdated(self)
         if view.prepareForDragOperation(self), view.performDragOperation(self) { view.concludeDragOperation(self) }
+    }
+}
+
+/// A book dropped on a text box that one is typing in.
+@Suite @MainActor struct TypingDropTests {
+    /// SwiftUI registers a drop target for everything there is.
+    private func takesFiles(_ view: NSView) -> Bool {
+        !fileTypes.union([.init("public.data"), .init("public.item")]).isDisjoint(with: view.registeredDraggedTypes)
+    }
+
+    @Test(.typing) func theBookIsImportedAndTheTextStays() async throws {
+        let server = StubServer(), pasteboard = NSPasteboard.withUniqueName()
+        pasteboard.clearContents()
+        pasteboard.writeObjects([URL(fileURLWithPath: "/tmp/walden.epub") as NSURL])
+        let state = AppState(client: localClient(server), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
+        (state.status, state.connection) = (PreviewData.idleStatus, .live)
+        let text = Locked("")
+        let box = DirectionField(text: Binding { text.value } set: { new in text.withLock { $0 = new } }).padding(60)
+        let hosted = Hosted(box.bookDrop(state, id: "page").environment(\.dragPasteboard, pasteboard.name))
+        let field = try #require(hosted.views(NSTextField.self).first { $0.acceptsFirstResponder })
+        try #require(hosted.window.makeFirstResponder(field))
+        try #require(await eventually { hosted.window.firstResponder is NSTextView })
+        let editor = try #require(hosted.window.firstResponder as? NSTextView)
+        editor.insertText("Calm, and slow", replacementRange: editor.selectedRange())
+        try await Task.sleep(for: .milliseconds(1_000))   // until AppKit has registered it for files again
+        editor.insertText("ly", replacementRange: editor.selectedRange())
+        #expect(fileTypes.isDisjoint(with: editor.registeredDraggedTypes))    // also for a drag that comes straight to the box
+        #expect(editor.registeredDraggedTypes.contains(.init("NSStringPboardType")))    // text is still dragged into it
+        // The drag comes over the page's edge, and then over the box. The Finder may offer the name as text.
+        let page = try #require(hosted.views(NSView.self).first { !($0 is NSText) && takesFiles($0) })
+        let drag = Drag(pasteboard, over: editor)
+        _ = page.draggingEntered(drag)
+        #expect(editor.registeredDraggedTypes.isEmpty)
+        page.draggingExited(drag)
+        #expect(editor.registeredDraggedTypes.contains(.init("NSStringPboardType")) && !takesFiles(editor))
+        _ = page.draggingEntered(drag)
+        drag.drop(on: page)
+        #expect(await eventually(within: 10) { await server.requests.contains { bodyJSON($0)?["path"] as? String == "/tmp/walden.epub" } })
+        #expect(hosted.window.firstResponder === editor && editor.string == "Calm, and slowly")
+        #expect(!editor.registeredDraggedTypes.isEmpty)
     }
 }
 

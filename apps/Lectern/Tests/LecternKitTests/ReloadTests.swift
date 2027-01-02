@@ -81,6 +81,13 @@ struct ReloadTests {
         return true
     }
 
+    /// It plays, or with `playing` false is paused. The app knows at once which it is meant to do. Paused and played again,
+    /// AVPlayer can read a rate of 0 for a moment (seen in GitHub's logs), and a tick of the clock just then says paused.
+    private func plays(_ state: AppState, _ playing: Bool = true) async -> Bool {
+        guard state.player.isMeantToPlay == playing else { return false }
+        return await eventually { state.player.isPlaying == playing }
+    }
+
     @Test(arguments: ["the player", "the chapter's row"])
     func pausedMeanwhileItStaysPaused(_ button: String) async throws {
         let gate = RequestGate()
@@ -111,7 +118,7 @@ struct ReloadTests {
         #expect(asked.value == 2)   // one reload is enough
         await gate.open()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying)
+        #expect(await plays(state))
     }
 
     /// Moved to its second sentence, it goes on there, not where the change was seen.
@@ -124,7 +131,7 @@ struct ReloadTests {
         await gate.open()
         #expect(await reloaded(state))
         #expect((150..<300).contains(state.player.currentTime))
-        #expect(state.player.isPlaying == !paused)
+        #expect(await plays(state, !paused))
     }
 
     @Test(arguments: [false, true])
@@ -135,7 +142,8 @@ struct ReloadTests {
         state.player.rate = 1.5
         await gate.open()
         #expect(await reloaded(state))
-        #expect(state.player.rate == 1.5 && state.player.isPlaying == !paused)
+        #expect(await plays(state, !paused))
+        #expect(state.player.rate == 1.5)
     }
 
     /// The old audio comes to its end meanwhile and the next chapter is on its way: that one plays.
@@ -166,7 +174,8 @@ struct ReloadTests {
         #expect(!state.player.isPlaying && state.player.currentTime >= 600)
         await state.togglePlayback()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && state.player.currentTime < 150 && state.readerEnded == nil)
+        #expect(await plays(state))
+        #expect(state.player.currentTime < 150 && state.readerEnded == nil)
     }
 
     /// Well into the chapter, and back to its start: the new render from its start.
@@ -181,7 +190,8 @@ struct ReloadTests {
         }
         await gate.open()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && state.player.currentTime < 150)
+        #expect(await plays(state))
+        #expect(state.player.currentTime < 150)
     }
 
     /// AVPlayer stops without a pause, as it may when the output device goes: the new render doesn't start to talk.
@@ -226,7 +236,7 @@ struct ReloadTests {
             await state.togglePlayback()
         }
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying)
+        #expect(await plays(state))
         let place = state.player.currentTime
         #expect((button == "previous, then play" ? 0..<150 : 150..<300).contains(place), "at \(place)")
     }
@@ -299,7 +309,8 @@ struct ReloadTests {
         state.handle(.connection(.live))
         await state.togglePlayback()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
+        #expect(await plays(state))
+        #expect((150..<300).contains(state.player.currentTime))
     }
 
     /// The Studio is gone as the change is seen: the old audio plays on, or stays paused, where it is, and nobody says that
@@ -322,7 +333,8 @@ struct ReloadTests {
         if !paused { await state.togglePlayback() }
         await state.togglePlayback()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
+        #expect(await plays(state))
+        #expect((150..<300).contains(state.player.currentTime))
     }
 
     /// The Studio is back after that: the chapter's page has its new reading by itself, also when it was opened again
@@ -351,7 +363,8 @@ struct ReloadTests {
             await state.togglePlayback()
         }
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
+        #expect(await plays(state))
+        #expect((150..<300).contains(state.player.currentTime))
     }
 
     /// Moved while paused to where nothing of the old stream has come: it says nothing until it is played, and then stays
@@ -387,7 +400,8 @@ struct ReloadTests {
         await state.playReader(ReaderDocument(bookID: "b_1", reading: Self.new), at: 200)
         await gate.open()
         try #require(await answered(state))
-        #expect(state.player.item == Self.item && state.player.isPlaying)
+        #expect(await plays(state))
+        #expect(state.player.item == Self.item)
         #expect((200..<300).contains(state.player.currentTime))
     }
 
@@ -449,7 +463,7 @@ struct ReloadTests {
             }
         }
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying)
+        #expect(await plays(state))
         #expect((150..<300).contains(state.player.currentTime))
     }
 
@@ -464,6 +478,32 @@ struct ReloadTests {
         await state.togglePlayback()
         try #require(await reloaded(state))
         #expect(state.readerCursor(for: page)?.sentence == SentenceRef(segment: 0, sentence: 1))   // now by its own times
+    }
+
+    /// Its text couldn't be had, so its file plays alone. Rendered again, the new one comes all the same: now, or with the
+    /// next Play, at the sentence as far into it as the old one had come (half of it: the second one).
+    @Test(arguments: [false, true], ["its paragraphs are gone", "an error"])
+    func aFileWithoutItsTextMakesWayToo(paused: Bool, _ why: String) async throws {
+        let state = try await renderedAgainHere(paused: paused, without: why)
+        defer { state.stopPlayback() }
+        if paused {
+            try #require(await eventually { state.readings["b_1/s01"]?.audio?.jobId == "j_2" })
+            #expect(!state.player.isPlaying && state.player.currentTime == LongSilence.half)
+            await state.togglePlayback()
+        }
+        #expect(await reloaded(state))
+        #expect(state.player.isPlaying && state.alert == nil)
+        #expect((150..<300).contains(state.player.currentTime))
+    }
+
+    /// Until then its times say nothing of the file that plays: the page marks no sentence rather than a wrong one. Those of
+    /// the render that plays do, once the text is there.
+    @Test func aFileWithoutItsTextMarksOnlyItsOwnSentences() async throws {
+        let state = try await renderedAgainHere(paused: true, without: "its paragraphs are gone")
+        defer { state.stopPlayback() }
+        try #require(await eventually { state.readings["b_1/s01"]?.audio?.jobId == "j_2" })
+        #expect(state.readerCursor(for: ReaderDocument(bookID: "b_1", reading: Self.new)) == nil)
+        #expect(state.readerCursor(for: ReaderDocument(bookID: "b_1", reading: Self.old))?.sentence == SentenceRef(segment: 0, sentence: 2))
     }
 
     /// Nobody answers as ▶ is pressed: the old file plays, and the next ▶ asks again.
@@ -488,6 +528,31 @@ struct ReloadTests {
         try await served(Self.new)
         await state.togglePlayback()
         #expect(await reloaded(state))
+        #expect(await plays(state))
+        #expect((150..<300).contains(state.player.currentTime))
+    }
+
+    /// The service here was stopped when the new one should have come: back while the old one plays, it comes without another
+    /// ▶. `missed`: what nobody answered.
+    @Test(arguments: ["the reload", "the render's end"])
+    func theServiceBackTheNewOneComes(_ missed: String) async throws {
+        let state = try await playsHere(paused: missed == "the reload")
+        defer { state.stopPlayback() }
+        if missed == "the reload" {
+            try await renderAgain(state)
+            try #require(await answered(state))
+            await server.failAll(URLError(.cannotConnectToHost))
+            await state.togglePlayback()
+            try #require(await eventually { state.staleRender?.isReloading == false && state.isUnreachable })
+        } else {
+            await server.failAll(URLError(.cannotConnectToHost))
+            try await renderAgain(state)
+            try #require(await eventually { state.isUnreachable })
+        }
+        #expect(state.player.item == Self.item && state.player.isPlaying && state.readerRender?.audio.jobId == "j_1")
+        await server.recover()
+        state.handle(.connection(.live))
+        #expect(await reloaded(state))
         #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
     }
 
@@ -498,26 +563,41 @@ struct ReloadTests {
     }
 
     /// The chapter plays from its file on this Mac, or is paused, at 120 s, in its second sentence, and is rendered again.
-    private func renderedAgainHere(paused: Bool) async throws -> AppState {
+    /// `without`: why its reading can't be had; its file plays alone then, half of it.
+    private func renderedAgainHere(paused: Bool, without why: String? = nil) async throws -> AppState {
+        let state = try await playsHere(paused: paused, without: why)
+        try await renderAgain(state)
+        try #require(await answered(state))
+        return state
+    }
+
+    private func playsHere(paused: Bool, without why: String? = nil) async throws -> AppState {
         try LongSilence.audio.write(to: file)
+        let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
+        state.books = [offlineBook(id: "b_1", rendered: ["s01": "j_1"])]
+        await server.on("GET /studio/books/b_1", json: try jsonText(state.books[0]))   // read again at a render's end
+        if let why {
+            await server.on("GET \(Self.readingPath)", status: why == "an error" ? 500 : 409, json: #"{"error": {"message": "Gone."}}"#)
+            await server.on("GET \(Self.route)", bytes: LongSilence.audio, contentType: "audio/mp4")
+        } else { try await served(Self.old) }
+        await state.playChapter(bookID: "b_1", sectionID: "s01", title: "1")
+        if why == nil {
+            try #require(state.readerRender?.audio.jobId == "j_1" && state.player.source == .file(URL(fileURLWithPath: file.path)))
+        }
+        try #require(await eventually { state.player.duration > 0 && state.player.isPlaying })
+        state.player.seek(to: why == nil ? 120 : LongSilence.half)
+        if paused { state.player.pause() }
+        return state
+    }
+
+    private func renderAgain(_ state: AppState) async throws {
         func job(_ status: JobStatus, _ chapter: ChapterStatus) -> JobSummary {
             JobSummary(id: "j_2", kind: .render, bookId: "b_1", bookTitle: "B", author: nil, status: status, phase: .narrate, phases: [:],
                        progress: 0, createdAt: 1, chapters: [ChapterProgress(sectionId: "s01", title: "1", status: chapter, progress: 0, durationS: nil)])
         }
-        let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
-        state.books = [offlineBook(id: "b_1", rendered: ["s01": "j_1"])]
-        await server.on("GET /studio/books/b_1", json: try jsonText(state.books[0]))   // read again at a render's end
-        try await served(Self.old)
-        await state.playChapter(bookID: "b_1", sectionID: "s01", title: "1")
-        try #require(state.readerRender?.audio.jobId == "j_1" && state.player.source == .file(URL(fileURLWithPath: file.path)))
-        state.player.seek(to: 120)
-        if paused { state.player.pause() }
-
         state.merge(job(.running, .running))
         try LongSilence.audio.write(to: file, options: .atomic)
         try await served(Self.new)
         state.merge(job(.running, .done))
-        try #require(await answered(state))
-        return state
     }
 }

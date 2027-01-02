@@ -33,7 +33,10 @@ class Whisper:
     """Hears the passage of the language it is asked for, except the answers queued in `wrong` (None: right)."""
 
     def __init__(self):
-        self.wrong, self.languages, self.threads, self.unloads = [], [], set(), 0
+        self.wrong, self.languages, self.threads, self.unloads, self.here = [], [], set(), 0, True
+
+    def installed(self):
+        return self.here
 
     def transcribe(self, audio, sr, *, language="en"):
         self.threads.add(threading.current_thread().name)
@@ -240,6 +243,30 @@ def test_a_missing_model_is_reported_not_fetched(settings, tmp_path, gone, refus
             r = _ask(c, method, **extra)
             assert (_error(r) == (409, "model_missing")) if method in refused else (r.status_code == 200), method
         assert _all(c)["can_design"] == {m: m not in refused for m in ("drama", "qwen")}
+
+
+@pytest.mark.parametrize("method, extra", [("drama", {}), ("qwen", {"descriptions": [CALM]})])
+def test_without_whisper_nothing_is_made(studio, settings, method, extra):
+    """Every new voice is checked by it: without it the first one would be made, and then the job would fail."""
+    _whisper(studio).here = False
+    r = _ask(studio, method, **extra)
+    assert _error(r) == (409, "model_missing") and "Whisper" in r.json()["error"]["message"]
+    assert studio.get("/studio/jobs").json()["jobs"] == [] and FakeEngine.design_calls == []
+    assert not _store(settings).file.exists()                    # no numbers were given out either
+    _whisper(studio).here = True                                 # downloaded: no restart
+    assert _ask(studio, method, **extra).status_code == 200
+
+
+def test_a_model_downloaded_later_is_found_without_a_restart(settings, tmp_path):
+    import shutil
+
+    model, aside = settings.models["qwen3-voicedesign"].path, tmp_path / "aside"
+    shutil.move(model, aside)
+    with _service(settings, tmp_path) as c:
+        assert _all(c)["can_design"] == {"drama": True, "qwen": False}
+        shutil.move(aside, model)
+        assert _all(c)["can_design"] == {"drama": True, "qwen": True}
+        assert _wait_job(c, _make(c, "qwen", 1, descriptions=[CALM])["id"])["status"] == "done"
 
 
 def test_a_candidates_file_that_cant_be_read_is_never_written_over(studio, settings):
@@ -471,6 +498,97 @@ def test_a_failed_job_goes_on_when_resumed(studio, settings, monkeypatch):
     assert set(_takes(studio)) == {"d3000", "d3001", "d3002", "d3003"}
 
 
+# ---- the time it takes ---------------------------------------------------------------------------------
+
+@pytest.fixture
+def ten_seconds_each(monkeypatch):
+    """Every voice takes ten seconds by the job's clock."""
+    from itertools import count
+
+    from lectern.studio import voice_job
+
+    ticks = count(0, 10)
+    monkeypatch.setattr(voice_job, "_clock", lambda: next(ticks))
+
+
+def test_the_time_left_comes_from_this_jobs_voices(studio, gate, ten_seconds_each):
+    job = _make(studio, "drama", 3)
+    _until(lambda: gate.started)
+    assert _job(studio, job)["eta_s"] is None                    # nothing to go by yet
+    gate.open.set()
+    assert _wait_job(studio, job["id"])["eta_s"] == 0
+    times = studio.app.state.studio.manager.job(job["id"]).stats["voice_s"]
+    assert times == pytest.approx([10, 10, 10], abs=1)
+
+
+def test_the_time_left_while_the_rest_is_made(studio, gate, ten_seconds_each):
+    gate.free = 2
+    job = _make(studio, "drama", 5)
+    _until(lambda: len(gate.started) == 3)
+    now = _job(studio, job)
+    assert (now["eta_s"], now["current"]) == (pytest.approx(30, abs=2), "Voice 3 of 5") and now["eta_at"] is not None
+    studio.post(f"/studio/jobs/{job['id']}/cancel")
+
+
+def test_renders_start_after_the_voices_that_go_first(studio, tmp_path, gate, ten_seconds_each):
+    book = _import(studio, tmp_path)
+    studio.post("/studio/queue/hold")
+    studio.post(f"/studio/books/{book['id']}/renders", json={"settings": {"expressiveness": 0}})
+
+    def starts_in() -> float:
+        return studio.get("/studio/queue").json()["jobs"][0]["est_start_at"] - time.time()
+    assert starts_in() == pytest.approx(0, abs=2)
+    gate.free = 2
+    running = _make(studio, "drama", 5)
+    _until(lambda: len(gate.started) == 3)
+    assert starts_in() == pytest.approx(30, abs=3)               # three left, ten seconds each
+    waiting = _make(studio, "drama", 2)
+    assert starts_in() == pytest.approx(30 + 20, abs=3)          # as the others took
+    described = _make(studio, "qwen", 1, descriptions=[CALM])
+    assert starts_in() == pytest.approx(30 + 20 + 24, abs=3)     # none of these was made yet: the usual time
+    studio.post(f"/studio/jobs/{described['id']}/pause")         # doesn't go first any more
+    assert starts_in() == pytest.approx(30 + 20, abs=3)
+    for job in (waiting, described, running):
+        studio.post(f"/studio/jobs/{job['id']}/cancel")
+    _wait_job(studio, running["id"])
+    assert starts_in() == pytest.approx(0, abs=2)
+
+
+# ---- the memory ----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("ask, status", [("pause", "paused"), ("cancel", "cancelled")])
+def test_whisper_goes_when_the_job_is_paused_or_cancelled(studio, gate, ask, status):
+    gate.free = 1
+    job = _make(studio, "drama", 3)
+    _until(lambda: len(gate.started) == 2)
+    assert _whisper(studio).unloads == 0                         # it has checked one voice, and will be needed again
+    studio.post(f"/studio/jobs/{job['id']}/{ask}")
+    assert _wait_job(studio, job["id"])["status"] == status
+    _until(lambda: _whisper(studio).unloads)
+
+
+def test_whisper_goes_when_the_job_fails(studio, monkeypatch):
+    def broken(self, *a, **kw):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(FakeEngine, "design", broken)
+    assert _wait_job(studio, _make(studio, "drama", 1)["id"])["status"] == "failed"
+    _until(lambda: _whisper(studio).unloads)
+
+
+def test_cancel_doesnt_wait_for_a_check(studio, monkeypatch):
+    """Whisper loads and listens for some seconds and can't be stopped; nobody needs its answer any more."""
+    whisper, hearing, go_on = _whisper(studio), threading.Event(), threading.Event()
+    monkeypatch.setattr(whisper, "transcribe", lambda *a, **kw: (hearing.set(), go_on.wait(20), ENGLISH)[-1])
+    job = _make(studio, "drama", 1)
+    assert hearing.wait(10)
+    studio.post(f"/studio/jobs/{job['id']}/cancel")
+    try:
+        assert _wait_job(studio, job["id"], timeout=5)["status"] == "cancelled" and _takes(studio) == {}
+    finally:
+        go_on.set()
+    _until(lambda: whisper.unloads)
+
+
 # ---- beside the other work ---------------------------------------------------------------------------------
 
 def test_the_llm_is_gone_before_a_voice_is_made(settings, tmp_path, monkeypatch):
@@ -499,11 +617,11 @@ def test_a_render_waits_for_the_voices_and_says_so(studio, tmp_path, gate, monke
     _until(lambda: gate.started)
     waiting = _job(studio, render)
     assert (waiting["status"], waiting["pause_reason"]) == ("paused", "take")
-    assert waiting["message"] == "Paused while new voices are made"   # the app would call it a sample take
-    assert waiting["events"][-1]["text"] == "Paused while new voices are made"
+    assert waiting["message"] == "Paused while new voices are made; goes on by itself"   # the app would call it a sample take
+    assert waiting["events"][-1]["text"] == "Paused while new voices are made; goes on by itself"
     assert studio.get("/studio/status").json()["job"]["id"] == voices["id"]
     states = [s["render_state"] for s in studio.get(f"/studio/books/{book['id']}").json()["sections"]]
-    assert "Paused while new voices are made" in {s["message"] for s in states if s}
+    assert "Paused while new voices are made; goes on by itself" in {s["message"] for s in states if s}
     gate.open.set()
     assert _wait_job(studio, voices["id"])["status"] == "done"
     assert _until(lambda: _job(studio, render)["status"] == "done", timeout=30)

@@ -181,36 +181,36 @@ struct QueueModelTests {
 
     @Test func newRenderStartsAfterTheQueue() {
         let q = Self.queue([Self.job("run", status: .running), Self.job("q")], finish: Self.now + 7_200, spw: 0.25)
-        let p = QueuePlacement.estimate(queue: q, words: 4_000, extraS: 60, now: Self.now)
+        let p = QueuePlacement.estimate(queue: q, narrateS: QueuePlacement.narrateS([(.english, 4_000)], in: q), extraS: 60, now: Self.now)
         #expect(p == QueuePlacement(ahead: 2, startAt: Self.now + 7_200, finishAt: Self.now + 7_200 + 1_000 + 60, held: false))
     }
 
     @Test func rendersPausedByYouAreNotAhead() {
         let q = Self.queue([Self.job("run", status: .running), Self.job("p", status: .paused, reason: .user)], finish: Self.now + 600)
-        #expect(QueuePlacement.estimate(queue: q, words: 0, extraS: 0, now: Self.now).ahead == 1)
+        #expect(QueuePlacement.estimate(queue: q, narrateS: QueuePlacement.narrateS([(.english, 0)], in: q), extraS: 0, now: Self.now).ahead == 1)
     }
 
     @Test func emptyQueueStartsNow() {
-        let p = QueuePlacement.estimate(queue: RenderQueue(), words: 4_000, extraS: 0, now: Self.now)
+        let p = QueuePlacement.estimate(queue: RenderQueue(), narrateS: QueuePlacement.narrateS([(.english, 4_000)], in: RenderQueue()), extraS: 0, now: Self.now)
         #expect(p.ahead == 0)
         #expect(p.startAt == Self.now)
-        // No measured speed yet: the default estimate (0.39 s of audio a word at 0.58× real time).
-        #expect(abs(p.finishAt - (Self.now + 4_000 * 0.39 * 0.58)) < 0.001)
-        #expect(QueuePlacement.estimate(queue: nil, words: 1, extraS: 0, now: Self.now).ahead == 0)
+        // No measured speed yet: the default estimate (117 words of audio a minute at 0.58× real time).
+        #expect(abs(p.finishAt - (Self.now + 4_000 * 60 / 117 * 0.58)) < 0.001)
+        #expect(QueuePlacement.estimate(queue: nil, narrateS: QueuePlacement.narrateS([(.english, 1)], in: nil), extraS: 0, now: Self.now).ahead == 0)
     }
 
     @Test func heldQueueSaysItWaits() {
         let q = Self.queue([Self.job("run", status: .queued, reason: .held)], held: true)
-        let p = QueuePlacement.estimate(queue: q, words: 100, extraS: 0, now: Self.now)
+        let p = QueuePlacement.estimate(queue: q, narrateS: QueuePlacement.narrateS([(.english, 100)], in: q), extraS: 0, now: Self.now)
         #expect(p.held)
     }
 
     /// Nothing estimated (an older service, or before the queue was read): no made-up times.
     @Test func noEstimatesNoTimes() {
         let q = RenderQueue.derived(from: [Self.job("run", status: .running), Self.job("q")])
-        let p = QueuePlacement.estimate(queue: q, words: 1_000, extraS: 0, now: Self.now)
+        let p = QueuePlacement.estimate(queue: q, narrateS: QueuePlacement.narrateS([(.english, 1_000)], in: q), extraS: 0, now: Self.now)
         #expect(!p.estimated)
-        #expect(QueuePlacement.estimate(queue: RenderQueue(), words: 1_000, extraS: 0, now: Self.now).estimated)
+        #expect(QueuePlacement.estimate(queue: RenderQueue(), narrateS: QueuePlacement.narrateS([(.english, 1_000)], in: RenderQueue()), extraS: 0, now: Self.now).estimated)
     }
 
     /// Without a finish estimate for the queue, the jobs' remaining time is added up.
@@ -218,7 +218,7 @@ struct QueueModelTests {
         var q = Self.queue([Self.job("run", status: .running), Self.job("q")], finish: nil)
         q.jobs[0].estRemainingS = 600
         q.jobs[1].estRemainingS = 900
-        #expect(QueuePlacement.estimate(queue: q, words: 0, extraS: 0, now: Self.now).startAt == Self.now + 1_500)
+        #expect(QueuePlacement.estimate(queue: q, narrateS: QueuePlacement.narrateS([(.english, 0)], in: q), extraS: 0, now: Self.now).startAt == Self.now + 1_500)
     }
 
     // MARK: Panel

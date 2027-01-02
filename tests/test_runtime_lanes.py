@@ -231,3 +231,12 @@ def test_a_sample_is_told_apart_from_reading(rt, settings):
     rt.synth(settings.voices["drama3-narrator"], "A sentence.", None).future.result(10)
     assert rt.reading_idle_s() < 5
     assert seen == [True, False] and rt.sampling is False
+
+
+def test_a_model_is_never_shown_as_gone_without_the_reason(rt, monkeypatch):
+    rt.load("drama3-bf16").future.result(10)
+    seen = []
+    monkeypatch.setattr(FakeEngine, "unload", lambda self: seen.append((list(rt.engines), rt.last_unload)))
+    rt.unload("drama3-bf16", "idle for 30 min").future.result(10)
+    (engines, last), = seen                                  # what /health and the Studio answer while it is let go
+    assert engines == [] and last is not None and (last["model"], last["reason"]) == ("drama3-bf16", "idle for 30 min")

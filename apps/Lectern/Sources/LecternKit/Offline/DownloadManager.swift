@@ -407,7 +407,7 @@ public final class DownloadManager {
             case .failure(let error):
                 if interrupted { return }                    // whatever it threw: the job stays queued
                 switch error {
-                case APIClientError.unreachable, is CancellationError:
+                case APIClientError.unreachable, APIClientError.http(_, ConnectionCopy.studioStopped), is CancellationError:
                     Self.log.info("downloads stopped: the Studio can't be reached")
                     stalled()
                     return
@@ -675,7 +675,7 @@ public final class DownloadManager {
         case .failure(let error):
             if interrupted { return false }                 // the chapter stays queued
             switch error {
-            case APIClientError.unreachable, is CancellationError:
+            case APIClientError.unreachable, APIClientError.http(_, ConnectionCopy.studioStopped), is CancellationError:
                 Self.log.info("word timings stopped: the Studio can't be reached")
                 stalled()
                 return false

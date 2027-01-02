@@ -69,7 +69,9 @@ public struct LibrarySidebar: View {
                 .badge(state.renderingBadge.map { Text($0) })
                 .tag(SidebarItem.rendering)
                 .accessibilityHint("What is rendering, the queue, GPU and history")
+            let newVoices = state.newVoicesWaiting
             Label("Voices", systemImage: "person.wave.2")
+                .badge(newVoices == 0 ? nil : Text("\(newVoices) new"))
                 .tag(SidebarItem.voices)
                 .accessibilityHint("Hear every voice, and make new ones")
             // The Library: All Books is the Library row (Go › Library); the others open it filtered.

@@ -72,6 +72,29 @@ struct BookStyleTests {
         #expect(BookStyle.initial(bookID: "b", jobs: [], takes: [], prefs: nil).settings == .defaults())
     }
 
+    /// An old render may not say which voice it had: the book's next one gets the default voice, as a book without a render.
+    @Test func aRenderThatDoesNotSayItsVoiceGivesTheDefaultOne() {
+        var job = Self.job("j", created: 1, settings: .defaults())
+        job.unsaid = [.voice]
+        let style = BookStyle.initial(bookID: "b", jobs: [job], takes: [], prefs: Self.prefs)
+        #expect(style.source == .lastRender(jobID: "j") && style.settings.voice == "my-voice")
+        let state = AppState(preview: true)
+        (state.jobs, state.jobsLoaded) = (["j": job], true)
+        #expect(!state.styleIsKnown("b") && !state.tuneDraftIsKnown("b"))   // its voice comes with the settings
+        state.prefs = Self.prefs
+        #expect(state.styleIsKnown("b") && state.tuneDraft("b").voice == "my-voice")
+    }
+
+    @Test func aChapterThatDoesNotSayItsVoiceShowsNone() async throws {
+        let rendered = try StudioJSON.decoder().decode(RenderedChapter.self, from: Data(#"{"file": "/x.m4a", "duration_s": 60, "settings": {"expressiveness": 50, "direction": "Calm."}}"#.utf8))
+        #expect(rendered.unsaid.contains(.voice) && !rendered.unsaid.contains(.expressiveness))
+        var section = try #require(PreviewData.walkBook.sections.first)
+        section.rendered = rendered
+        let info = AccessibilityTree(ChapterInfoView(book: PreviewData.walkBook, section: section).environment(PreviewData.appState()), width: 400, height: 400)
+        #expect(await eventually { info.says("50") })
+        #expect(!info.says("Narrator"))
+    }
+
     // MARK: Per book
 
     @Test func twoBooksKeepDifferentDirections() {
@@ -131,13 +154,24 @@ struct BookStyleTests {
         #expect(state.styleState("b").custom.direction == "")   // the typed one was not kept either
     }
 
+    /// The Studio's key changed, not the Studio.
+    @Test func aNewKeyForTheSameStudioKeepsWhatWasTyped() {
+        let address = URL(string: "https://mac-studio.example.ts.net")!
+        let state = AppState(client: APIClient(baseURL: address), preview: true)
+        state.setBookStyle(.custom(Self.settings("x")), bookID: "b")
+        state.setTuneDraft(Self.settings("y"), bookID: "b")
+        state.adopt(APIClient(baseURL: URL(string: "https://Mac-Studio.example.ts.net/")!))
+        #expect(state.tuneDraft("b").direction == "y" && state.bookStyle("b").settings.direction == "x")
+        #expect(state.styleState("b").custom.direction == "x")
+    }
+
     /// A book's id is its file's hash: importing the same file again must not bring its old direction back.
     @Test func aDeletedBookComesBackBlank() async throws {
         let server = StubServer()
         await server.on("DELETE /studio/books/b", json: #"{"deleted":"b"}"#)
         let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
                                transport: { try await server.handle($0) })
-        let state = AppState(client: client)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         state.setBookStyle(.custom(Self.settings("x")), bookID: "b")
         state.setTuneDraft(Self.settings("y"), bookID: "b")
         state.jobs["j"] = Self.job("j", created: 1, settings: Self.settings("rendered"))
@@ -262,7 +296,7 @@ struct BookStyleTests {
         try await server.on("POST /studio/books/b_ab12cd34/renders", fixture: "job")
         let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
                                transport: { try await server.handle($0) })
-        let state = AppState(client: client)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         state.status = PreviewData.status
         state.connection = .live
         let book = PreviewData.book
@@ -307,7 +341,7 @@ struct BookStyleTests {
         let server = StubServer()
         let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
                                transport: { try await server.handle($0) })
-        let state = AppState(client: client)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         let book = PreviewData.book
         state.books = [book]
         state.selectedBookID = book.id

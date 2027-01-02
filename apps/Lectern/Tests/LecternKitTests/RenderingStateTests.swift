@@ -11,7 +11,7 @@ struct RenderingStateTests {
     private func stubState(_ server: StubServer) -> AppState {
         let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
                                transport: { try await server.handle($0) })
-        let state = AppState(client: client, gpuSource: FixedGPUSource(values: []))
+        let state = AppState(client: client, gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
         state.status = PreviewData.status
         state.connection = .live
         return state
@@ -55,6 +55,20 @@ struct RenderingStateTests {
         state.queue = RenderQueue()
         for id in Array(state.jobs.keys) where state.jobs[id]?.status.isActive == true { state.jobs[id] = nil }
         #expect(state.renderingBadge == nil)
+    }
+
+    /// First in line while the queue is paused: one that never ran can't run "again".
+    @Test func whenARenderThatWaitsWillFinish() async throws {
+        let state = PreviewData.appState()
+        var job = PreviewData.renderJob
+        (job.status, job.pauseReason, job.startedAt) = (.queued, .held, nil)
+        state.queue?.held = true
+        state.jobs[job.id] = job
+        let page = AccessibilityTree(RenderingView().environment(state), width: 1000, height: 1400)
+        #expect(await eventually { page.says("once it runs") } && !page.says("once it runs again"))
+        job.startedAt = job.createdAt + 1
+        state.jobs[job.id] = job
+        #expect(await eventually { page.says("once it runs again") })
     }
 
     @Test func runNextAndPauseQueueInTheDemo() async {
@@ -131,7 +145,7 @@ struct RenderingStateTests {
                 return try await server.handle(request)
             })
         }
-        let state = AppState(client: client(first, holds: true), gpuSource: FixedGPUSource(values: []))
+        let state = AppState(client: client(first, holds: true), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
         (state.status, state.connection) = (PreviewData.status, .live)
         let list = Task {
             switch what {

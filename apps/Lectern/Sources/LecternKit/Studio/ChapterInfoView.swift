@@ -91,7 +91,9 @@ public struct ChapterInfoView: View {
             Text([rendered.finishedAt > 0 ? Format.when(rendered.finishedAt, now: state.now) : nil, Format.duration(rendered.durationS)]
                 .compactMap { $0 }.joined(separator: " · "))
             if let settings = rendered.settings {
-                Text("\(state.voiceName(settings.voice)) · \(StyleText.level(settings))")
+                let style = [rendered.unsaid.contains(.voice) ? nil : state.voiceName(settings.voice),
+                             rendered.unsaid.contains(.expressiveness) ? nil : StyleText.level(settings)].compactMap(\.self)
+                if !style.isEmpty { Text(style.joined(separator: " · ")) }
                 Text(StyleText.direction(settings)).lineLimit(3)
             }
         }

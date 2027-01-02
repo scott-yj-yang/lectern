@@ -83,6 +83,17 @@ extension Snapshot {
         many.voicesPage.language = .chinese
         for id in ["drama3-chinese-linden", "drama3-narrator"] { many.voicesPage.ticks.toggle(id) }
         host(VoicesPage().environment(many), size: small, to: dir.appendingPathComponent("voices-compare-\(suffix).png"))
+        // One just kept, one just discarded, two being compared; the sidebar with new ones that wait.
+        let decided = PreviewData.appState()
+        decided.jobs[made.id] = made
+        host(LibrarySidebar(importAction: {}).environment(decided), size: CGSize(width: 230, height: 420),
+             to: dir.appendingPathComponent("voices-sidebar-\(suffix).png"))
+        PreviewData.keptAndDiscarded(in: decided)
+        decided.voicesPage.language = .english
+        let pair = Array((decided.voiceLibrary?.voices ?? []).prefix(2))
+        for voice in pair { decided.voicesPage.ticks.toggle(voice.id) }
+        if pair.count == 2 { await decided.compareVoices(pair[0], pair[1], language: .english) }
+        host(VoicesPage().environment(decided), size: CGSize(width: 788, height: 1120), to: dir.appendingPathComponent("voices-decided-\(suffix).png"))
         // A job that broke off, and one that waits; the menu bar panel while voices are made.
         let broken = PreviewData.appState()
         var failed = PreviewData.voicesJob
@@ -92,6 +103,7 @@ extension Snapshot {
         let making = PreviewData.appState()
         making.jobs = [PreviewData.voicesJob.id: PreviewData.voicesJob]
         making.status?.job = PreviewData.voicesJob
+        making.status?.zotero.active = false
         host(PanelView().environment(making), to: dir.appendingPathComponent("voices-panel-\(suffix).png"))
         host(ServiceDetails().environment(making), to: dir.appendingPathComponent("voices-service-\(suffix).png"))
         // A search with a batch under way: what it finds comes first.

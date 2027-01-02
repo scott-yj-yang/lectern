@@ -411,12 +411,15 @@ def test_align_endpoint_backfills_word_timings(api, monkeypatch):
     services = c.app.state.studio
     services.aligner = None
     assert take["segments"][0]["words"] == []
+    listed = f"/studio/books/{take['book_id']}/takes?untimed=true"
+    assert [t["id"] for t in c.get(listed).json()["takes"]] == [take["id"]]
     services.aligner = FakeAligner()
     r = c.post(f"/studio/takes/{take['id']}/align")
     assert r.status_code == 200, r.text
     seg = r.json()["segments"][0]
     assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == seg["text"].split()
     assert len(services.aligner.calls) == 2
+    assert r.json()["untimed"] == 0 and c.get(listed).json()["takes"] == []
     c.post(f"/studio/takes/{take['id']}/align")          # already aligned: nothing to do
     assert len(services.aligner.calls) == 2
 
@@ -718,6 +721,62 @@ def test_aligning_a_rendered_chapter(api):
     assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == seg["text"].split()
     assert align["id"] in [j["id"] for j in c.get("/studio/jobs").json()["jobs"]]
     assert align["id"] not in [j["id"] for j in c.get("/studio/queue").json()["jobs"]]
+
+
+def test_a_render_from_the_command_line_goes_on_in_the_books_style(api):
+    """`lectern studio render BOOK` against the service itself: what its jobs and takes answer is what it takes."""
+    from lectern import control
+
+    c, tmp_path = api
+
+    def call(method, path, body=None, timeout=30):
+        r = c.request(method, path, json=body)
+        return r.status_code, r.json()
+    book = _import(c, tmp_path)["id"]
+    sample = {"passage": {"section_id": "s01", "start": 0, "end": 1}, "settings": {"expressiveness": 0, "direction": "Slow."}}
+    take = c.post(f"/studio/books/{book}/takes", json=sample).json()
+    assert _wait_job(c, take["id"])["status"] == "done"
+    c.patch(f"/studio/takes/{take['take_id']}", json={"favorite": True})
+    first, = control.render(call, [book], sections=["s01"])["jobs"]
+    assert (first["style"]["source"], first["style"]["direction"]) == ("take", "Slow.")
+    done = _wait_job(c, first["id"], timeout=60)
+    assert done["status"] == "done" and done["from_take"]["id"] == take["take_id"]
+    second, = control.render(call, [book], settings={"direction": "Calm."})["jobs"]
+    assert second["sections"] == ["s02"] and second["style"]["source"] == "last_render"
+    now = _wait_job(c, second["id"], timeout=60)
+    assert now["status"] == "done" and now["settings"] == {**done["settings"], "direction": "Calm."}
+    assert control.render(call, [book])["jobs"] == []
+
+
+def test_an_id_that_is_no_takes_reads_and_changes_no_file(api):
+    """`..` names the folder above the takes."""
+    c, tmp_path = api
+    above = tmp_path / "studio"
+    (above / "take.m4a").write_bytes(b"not a take")
+    (above / "take.json").write_text('{"id": "..", "favorite": false}')
+    for take_id in ("%2E%2E", "t_ab%00"):
+        for r in (c.get(f"/studio/takes/{take_id}/audio"), c.patch(f"/studio/takes/{take_id}", json={"favorite": True})):
+            assert r.status_code == 404 and "No take" in r.json()["error"]["message"], r.text
+    assert json.loads((above / "take.json").read_text())["favorite"] is False
+
+
+def test_a_chapters_timing_paused_by_hand_is_no_current_job_and_goes_on_when_asked_for(api):
+    from .test_reader import GatedAligner
+
+    c, tmp_path = api
+    base = f"/studio/books/{_import(c, tmp_path)['id']}"
+    render = c.post(f"{base}/renders", json={"sections": ["s01"]}).json()
+    assert _wait_job(c, render["id"], timeout=60)["status"] == "done"
+    aligner = c.app.state.studio.aligner = GatedAligner()
+    align = c.post(f"{base}/sections/s01/align").json()
+    c.post(f"/studio/jobs/{align['id']}/pause")
+    aligner.gate.set()
+    assert _wait_job(c, align["id"])["status"] == "paused"
+    assert c.get("/studio/status").json()["job"] is None
+    assert c.get(f"{base}/sections/s01/reading").json()["aligning"] is False
+    again = c.post(f"{base}/sections/s01/align").json()
+    assert again["id"] == align["id"] and again["status"] != "paused"
+    assert _wait_job(c, align["id"])["status"] == "done"
 
 
 def test_original_pages_and_their_resources(api):

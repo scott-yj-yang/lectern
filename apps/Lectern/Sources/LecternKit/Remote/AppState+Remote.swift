@@ -21,7 +21,7 @@ extension AppState {
     /// it is forgotten, and the new one's stream opens.
     public func connect(client: APIClient) {
         stop()
-        adopt(client)
+        adopt(isPreview ? client.cutOff() : client)
         start()
     }
 

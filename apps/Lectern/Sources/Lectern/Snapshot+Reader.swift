@@ -57,13 +57,18 @@ extension Snapshot {
             let refused = PreviewData.appState(status: nil, connection: .live, tab: .read)
             refused.handle(.problem(APIClientError.unauthorized.localizedDescription))
             host(missing(refused, theme), size: smallest, to: dir.appendingPathComponent("read-refused\(suffix).png"))
+            let failed = PreviewData.appState(tab: .read)
+            failed.sectionProblems["\(PreviewData.bookID)/s11"] = "The book's text couldn't be read."
+            host(missing(failed, theme), size: smallest, to: dir.appendingPathComponent("read-not-loaded\(suffix).png"))
         }
         let original = dir.appendingPathComponent("read-original-missing.png")
         if draws(original) {
             await write(hosted(missing(PreviewData.appState(tab: .read), .sepia, .original), size: smallest).window, within: 6, to: original)
         }
         // Left alone while the voice reads.
-        await readerShot(PreviewData.appState(tab: .read), "read-faded", size: smallest, fades: true, to: dir) { $0.theme = .paper }
+        for (name, theme) in [("read-faded", ReaderTheme.paper), ("read-faded-night", .night)] {
+            await readerShot(PreviewData.appState(tab: .read), name, size: smallest, fades: true, to: dir) { $0.theme = theme }
+        }
     }
 
     /// The Aa menu, all of it; in the light run also with a Chinese book's own pages showing, in a short window.

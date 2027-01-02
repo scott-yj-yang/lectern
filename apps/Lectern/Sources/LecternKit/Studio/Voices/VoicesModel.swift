@@ -4,16 +4,34 @@ import Foundation
 
 /// What the page keeps while you are elsewhere in the Studio.
 public struct VoicesPageState: Equatable, Sendable {
-    /// The language samples are played in.
-    public var language: VoiceLanguage = .english
+    /// The language samples are played in: as chosen for the open book, else what the page started with (`start`).
+    public var language: VoiceLanguage {
+        get { chosenLanguage ?? startLanguage }
+        set { chosenLanguage = newValue }
+    }
+    private var chosenLanguage: VoiceLanguage?
+    private var startLanguage = VoiceLanguage.english
+    /// The book that was open when the page was; nil: the page hasn't been open.
+    private var startedWith: String??
     package var ticks = VoiceTicks()
     /// What is typed in Find a voice; gone with the page.
     package var query = ""
     /// Jobs that broke off and that you are done with (`DismissedJobs`).
     var dismissedJobs: Set<String> = []
     public var sheet: VoiceSheet?
+    /// The voice just kept: the page goes to it and marks it for a moment.
+    package var kept: String?
+    /// Just discarded, each with its Undo.
+    var discarded: [DiscardedVoices] = []
 
     public init() {}
+
+    /// The page opens, with this book open (or none), whose text is in `language`. What you chose holds for the same book.
+    mutating func start(with book: String?, in language: VoiceLanguage) {
+        if let startedWith, startedWith != book { chosenLanguage = nil }
+        startedWith = .some(book)
+        startLanguage = language
+    }
 }
 
 public enum VoiceSheet: Identifiable, Equatable, Sendable {
@@ -28,6 +46,21 @@ public enum VoiceSheet: Identifiable, Equatable, Sendable {
         case .keep(let candidate): "keep:\(candidate.id)"
         case .rename(let voice): "rename:\(voice.id)"
         }
+    }
+}
+
+extension AppState {
+    private static let samplesKey = "voices.samplesIn"
+
+    /// Samples in the open book's language: a voice for it is what one comes for. With no book open, in the one chosen last.
+    func startVoicesPage() {
+        let last = libraryDefaults?.string(forKey: Self.samplesKey).flatMap(VoiceLanguage.init(rawValue:)) ?? .english
+        voicesPage.start(with: selectedBookID, in: selectedBookID == nil ? last : textLanguage(selectedBookID))
+    }
+
+    func chooseSamples(in language: VoiceLanguage) {
+        voicesPage.language = language
+        libraryDefaults?.set(language.rawValue, forKey: Self.samplesKey)
     }
 }
 
@@ -49,6 +82,7 @@ enum VoiceText {
     private static func made(_ voice: StudioVoice) -> String? {
         switch voice.made {
         case .builtin: voice.removable ? "added by hand" : "comes with Lectern"
+        case .hand: "added by hand"
         case .drama: "made with Drama 3"
         case .qwen: voice.description.map { "made from “\($0)”" } ?? "made from a description"
         case .unknown: nil
@@ -83,24 +117,50 @@ enum VoiceText {
     /// ", 4 of 12 made"
     static func made(_ job: JobSummary) -> String { job.phases["voices"].map { ", \($0.done) of \($0.total) made" } ?? "" }
 
+    /// What made a job break off, and what to do: the service says it as its program does ("RuntimeError: …").
+    static func whatWentWrong(_ message: String?) -> String {
+        let message = message ?? "", lowercased = message.lowercased()
+        if lowercased.contains("no space left") { return "The Studio's disk is full. Free some space there, then press Resume." }
+        if lowercased.contains("memory") { return "The Studio ran out of memory. Close other big apps there, then press Resume." }
+        if !message.isEmpty, message.prefixMatch(of: /[A-Za-z_.]+:/) == nil { return message }
+        return "The Studio couldn't make the next voice. Press Resume to try again. If it stops again, restart the service first."
+    }
+
     /// Why Remove is off; empty when it isn't.
     static func reasonsToStay(_ voice: StudioVoice) -> [String] {
-        guard voice.removable else { return ["It comes with Lectern"] }
+        guard voice.removable else {
+            return [voice.made == .builtin ? "It comes with Lectern" : "It was added by hand, to config/voices.toml: take it out there"]
+        }
         return voice.usedBy.map { use in
             switch use {
-            case .render: "An unfinished render or take, or a failed render, uses it"
+            case .render: neededBy(voice.usedByBooks)
             case .default:
                 // The service's own default is no language's.
                 voice.defaultFor.isEmpty ? "It is the voice Zotero uses by default"
                     : "It is the default for " + voice.defaultFor.map(\.title).joined(separator: " and ")
+            case .unsure: "It was a default until just now, and the voices haven't been read again since"
             case .unknown: "The Studio still uses it"
             }
         }
     }
 
+    /// The books by name, each once; from a service that doesn't say, none.
+    private static func neededBy(_ books: [String]) -> String {
+        let names = books.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            .map { "“\($0.count > 40 ? $0.prefix(39).trimmingCharacters(in: .whitespaces) + "…" : $0)”" }
+        guard !names.isEmpty else { return "An unfinished render or take, or a failed render, uses it" }
+        let shown = names.count > 3 ? names.prefix(2) + ["\(names.count - 2) more books"] : names[...]
+        return "\(shown.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(names.count == 1 ? "needs" : "need") it: "
+            + "a render or take isn't finished, or a render failed"
+    }
+
     /// Asked before a voice is removed. Which voice Zotero reads with is set in OpenReader, so nothing here can tell.
     static let removal = "What it has read stays. Its recording is set aside on the Studio, not deleted. "
         + "If Zotero reads with this voice, choose another one there first."
+
+    /// Said of a voice whose sample isn't made yet, and which another model reads than the one in use.
+    static let anotherModel = "To make this sample, the Studio loads another model first. If Zotero asks for speech in those seconds, it waits. "
+        + "Once made, the sample is kept."
 
     /// Said of a voice made from speech in another language than the book's text. That it sounds accented isn't known.
     static func languageNote(voice: VoiceLanguage, book: VoiceLanguage) -> String? {
@@ -158,8 +218,10 @@ struct NewVoiceList: Equatable {
     private var noneUsable: Bool
 
     /// `jobs`: those that make voices. The last batch is what came since the first of the unfinished ones was asked for, or
-    /// since the newest; voices made with the command line have no job.
-    init(_ candidates: [VoiceCandidate], jobs: [JobSummary]) {
+    /// since the newest; voices made with the command line have no job. `keeping`: just discarded, they keep their places.
+    init(_ listed: [VoiceCandidate], jobs: [JobSummary], keeping discarded: [VoiceCandidate] = []) {
+        let held = Set(discarded.map(\.id))
+        let candidates = held.isEmpty ? listed : listed.filter { !held.contains($0.id) } + discarded
         let asked = jobs.filter(\.status.isActive).map(\.createdAt).min() ?? jobs.map(\.createdAt).max()
         let began = asked?.rounded(.down)   // `madeAt` is in whole seconds
         let sorted = candidates.sorted { ($0.madeAt, $0.id) < ($1.madeAt, $1.id) }
@@ -186,6 +248,22 @@ struct NewVoiceList: Equatable {
     var rejectedTitle: String {
         if noneUsable { return rejected.count == 1 ? "The last one wasn't usable" : "None of the last \(rejected.count) were usable" }
         return rejected.count == 1 ? "1 wasn't usable" : "\(rejected.count) weren't usable"
+    }
+}
+
+extension AppState {
+    /// How many new voices of the last batch wait for you to keep or discard them (the sidebar's badge).
+    var newVoicesWaiting: Int {
+        NewVoiceList(voiceLibrary?.candidates ?? [], jobs: jobs.values.filter { $0.kind == .voices }).fresh.count
+    }
+}
+
+extension AppState {
+    /// A sample that isn't made yet, of a voice that another model reads than the default voice's (the 8-bit narrator's).
+    func sampleLoadsAnotherModel(_ voice: StudioVoice, in language: VoiceLanguage) -> Bool {
+        guard !voice.hasSample(in: language), let model = voices.first(where: { $0.id == voice.id })?.model,
+              let usual = voices.first(where: { $0.id == prefs?.defaultVoice })?.model else { return false }
+        return model != usual && status?.models.loaded.contains { $0.key == model } != true
     }
 }
 

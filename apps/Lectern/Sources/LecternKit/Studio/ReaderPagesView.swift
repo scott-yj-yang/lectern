@@ -23,11 +23,13 @@ struct ReaderPagesView: View {
     var body: some View {
         let place = state.readerPlace(bookID: book.id), textID = document.textID
         TimelineView(.animation(minimumInterval: 1.0 / 15, paused: !state.isReadAloud(document))) { _ in
+            let spoken = state.spokenPlace(for: document)
             PagedTextRepresentable(
                 content: PagedContent(documentID: textID, segments: document.segments, titleIndex: document.titleIndex,
                                       label: section.label, title: section.title, look: look, playable: document.isPlayable,
                                       columns: place.columns),
-                cursor: state.readerCursor(for: document),
+                cursor: spoken?.cursor,
+                offset: spoken?.offset,
                 playing: state.isReadAloud(document),
                 following: state.readerFollow.isFollowing,
                 startParagraph: state.readerMemory.opening(bookID: book.id, sectionID: section.id),
@@ -75,9 +77,10 @@ struct ReaderPagesView: View {
 
     @ViewBuilder private var note: some View {
         let problem = document.isLive ? state.readingProblem(document) : nil
-        if document.isLive, state.readerPlayingItem() != document.item {
-            Label(problem ?? "Not rendered: click a sentence to hear it read live",
-                  systemImage: problem == nil ? "waveform.badge.mic" : "exclamationmark.triangle")
+        let isUntimed = document.untimedLength != nil
+        if document.isLive || isUntimed, state.readerPlayingItem() != document.item {
+            Label(problem ?? (isUntimed ? PlaybackBarModel.untimed : "Not rendered: click a sentence to hear it read live"),
+                  systemImage: problem != nil ? "exclamationmark.triangle" : isUntimed ? "text.alignleft" : "waveform.badge.mic")
                 .font(.system(size: 11))
                 .foregroundStyle(look.secondaryInk)
                 .lineLimit(1)
@@ -169,6 +172,8 @@ struct PagedEvents {
 struct PagedTextRepresentable: NSViewRepresentable {
     var content: PagedContent
     var cursor: PlaybackCursor?
+    /// How far the voice is in the cursor's paragraph (`SpokenPlace`).
+    var offset: Int?
     /// The voice reads the chapter now (it isn't paused).
     var playing = false
     var following: Bool
@@ -200,6 +205,7 @@ final class PagedTextCanvas: NSView {
     private var turner = PageTurner(pageCount: 0, columns: 1)
     private var events: PagedEvents?
     private var cursor: PlaybackCursor?
+    private var offset: Int?
     private var playing = false
     /// What shows where the voice is, and the parts of the text its inks were put on.
     private var voice = PagedHighlight()
@@ -242,8 +248,8 @@ final class PagedTextCanvas: NSView {
         let wasFollowing = following
         following = view.following
         var laidOut = false
-        let moved = cursor != view.cursor || playing != view.playing
-        (cursor, playing) = (view.cursor, view.playing)
+        let moved = cursor != view.cursor || playing != view.playing, readOn = offset != view.offset
+        (cursor, offset, playing) = (view.cursor, view.offset, view.playing)
         if let content, content != view.content, content.hasSameLayout(as: view.content) {
             self.content = view.content
             showVoice(repaint: true)
@@ -262,6 +268,8 @@ final class PagedTextCanvas: NSView {
             showVoice()
             if following { followCursor(slides: slides && !laidOut) }
             needsDisplay = true
+        } else if readOn, following {
+            followCursor(slides: slides)   // in the same sentence, which may go on over the page's end
         }
     }
 
@@ -290,6 +298,7 @@ final class PagedTextCanvas: NSView {
         let look = content.look
         let attributed = NSMutableAttributedString(string: map.text)
         let body = look.nsFont(look.body, bold: false)
+        var lineHeights: [NSFont: CGFloat] = [:]   // as SwiftUI makes them, which rounds them by a rule of its own
         for (part, range) in map.parts {
             let style = NSMutableParagraphStyle()
             var font = body
@@ -314,6 +323,11 @@ final class PagedTextCanvas: NSView {
                 if kind != .text {
                     font = look.nsFont(look.body * 1.08, bold: true)
                     style.paragraphSpacingBefore = look.paragraphSpacing * 0.8
+                }
+                if kern != nil {   // with Chinese in it: its lines would be as high as the Chinese font, and aren't in Scroll
+                    let height = lineHeights[font] ?? NSHostingView(rootView: Text(verbatim: "国").font(Font(font))).fittingSize.height
+                    lineHeights[font] = height
+                    (style.minimumLineHeight, style.maximumLineHeight) = (height, height)
                 }
             }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: style]
@@ -470,7 +484,7 @@ final class PagedTextCanvas: NSView {
 
     private func spokenCharacter() -> Int? {
         guard let cursor, let map else { return nil }
-        return PageFollow.character(of: cursor, in: map)
+        return PageFollow.character(of: cursor, offset: offset, in: map)
     }
 
     private func followCursor(slides: Bool) {
@@ -695,7 +709,10 @@ final class PagedTextCanvas: NSView {
                 line.length -= 1
             }
             guard line.length > 0 else { return }
-            let box = layoutManager.boundingRect(forGlyphRange: line, in: container)
+            // Not `boundingRect`: Chinese is higher than its line, and then that has the font's widest glyph in it too.
+            var box = CGRect.null
+            layoutManager.enumerateEnclosingRects(forGlyphRange: line, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                                  in: container) { rect, _ in box = box.union(rect) }
             let index = layoutManager.characterIndexForGlyph(at: line.location)
             let font = storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont ?? NSFont.systemFont(ofSize: 17)
             let baseline = fragment.minY + layoutManager.location(forGlyphAt: line.location).y

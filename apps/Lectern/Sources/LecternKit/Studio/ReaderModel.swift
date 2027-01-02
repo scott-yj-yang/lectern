@@ -144,14 +144,16 @@ public final class ReaderMemory {
         }
     }
 
-    public func place(bookID: String) -> ReaderPlace {
-        if let data = value(Self.placePrefix + bookID) as? Data,
-           let place = try? JSONDecoder().decode(ReaderPlace.self, from: data) {
-            return place
-        }
-        guard let data = value(Self.lookKey) as? Data,
-              let last = try? JSONDecoder().decode(ReaderPlace.self, from: data) else { return ReaderPlace() }
-        return last.look
+    public func place(bookID: String) -> ReaderPlace { storedPlace(bookID: bookID) ?? lookOfNewBooks }
+
+    /// nil: the book was never opened.
+    func storedPlace(bookID: String) -> ReaderPlace? {
+        (value(Self.placePrefix + bookID) as? Data).flatMap { try? JSONDecoder().decode(ReaderPlace.self, from: $0) }
+    }
+
+    /// What a book opened for the first time starts with.
+    var lookOfNewBooks: ReaderPlace {
+        (value(Self.lookKey) as? Data).flatMap { try? JSONDecoder().decode(ReaderPlace.self, from: $0) }?.look ?? ReaderPlace()
     }
 
     public func save(_ place: ReaderPlace, bookID: String) {
@@ -160,14 +162,38 @@ public final class ReaderMemory {
         if let lookData = try? JSONEncoder().encode(place.look) { set(lookData, Self.lookKey) }
     }
 
-    /// Every book you have opened looks like this one, and so will new ones. Each keeps its own place (`dressing`).
-    func useLook(_ look: ReaderPlace) {
+    private var storedBookIDs: [String] {
         let stored = defaults.map { Array($0.dictionaryRepresentation().keys) } ?? Array(volatile.keys)
-        for key in stored where key.hasPrefix(Self.placePrefix) {
-            let bookID = String(key.dropFirst(Self.placePrefix.count))
-            save(look.dressing(place(bookID: bookID)), bookID: bookID)
+        return stored.filter { $0.hasPrefix(Self.placePrefix) }.map { String($0.dropFirst(Self.placePrefix.count)) }
+    }
+
+    /// Every book you have opened looks like this one, and so will new ones. Each keeps its own place (`dressing`). Returns the
+    /// looks they had.
+    @discardableResult
+    func useLook(_ look: ReaderPlace) -> ReaderLooksBefore {
+        var before = ReaderLooksBefore(given: look.look, places: [:], ofNewBooks: lookOfNewBooks)
+        for bookID in storedBookIDs {
+            let place = place(bookID: bookID)
+            before.places[bookID] = place
+            save(look.dressing(place), bookID: bookID)
         }
-        if let data = try? JSONEncoder().encode(look.look) { set(data, Self.lookKey) }   // the last one saved wrote its own Text or Original
+        setLookOfNewBooks(look.look)   // the last one saved wrote its own Text or Original
+        return before
+    }
+
+    /// The looks from before `useLook`. A book keeps the chapter it is at by now, and another look it was given since.
+    func takeBack(_ before: ReaderLooksBefore) {
+        let ofNewBooks = lookOfNewBooks
+        for bookID in storedBookIDs {
+            let place = place(bookID: bookID)
+            guard place.looksLike(before.given) else { continue }
+            save((before.places[bookID] ?? before.ofNewBooks).dressing(place), bookID: bookID)
+        }
+        setLookOfNewBooks(ofNewBooks.looksLike(before.given) ? before.ofNewBooks : ofNewBooks)
+    }
+
+    private func setLookOfNewBooks(_ look: ReaderPlace) {
+        if let data = try? JSONEncoder().encode(look) { set(data, Self.lookKey) }
     }
 
     /// The paragraph (`sNN.pNNN`) at the top of the page when you last read the book.
@@ -253,6 +279,9 @@ public struct ReaderDocument: Equatable, Sendable {
     public var aligning: Bool
     /// Nothing rendered: read live, piece by piece (`LivePlan`), sentence by sentence.
     public var isLive: Bool
+    /// Rendered, but its text can't be timed on the file (the narrated paragraphs are gone): the finished file plays, which
+    /// is this long, and a place in the text is found in it only roughly (`untimedStart`).
+    var untimedLength: Double?
 
     public init(bookID: String, reading: SectionReading) {
         self.bookID = bookID
@@ -265,8 +294,9 @@ public struct ReaderDocument: Equatable, Sendable {
     }
 
     /// A chapter that isn't rendered: its text, read live, its spoken `title` first ("": none), as
-    /// a render reads it. Its sentences can be selected like a rendered chapter's.
-    public init(bookID: String, text: SectionText, title: String) {
+    /// a render reads it. Its sentences can be selected like a rendered chapter's. `untimed`: how long its file is, when it
+    /// is rendered after all (`untimedLength`).
+    public init(bookID: String, text: SectionText, title: String, untimed: Double? = nil) {
         self.bookID = bookID
         sectionID = text.id
         let n = title.unicodeScalars.count
@@ -276,10 +306,16 @@ public struct ReaderDocument: Equatable, Sendable {
         audio = nil
         timing = .paragraphs
         aligning = false
-        isLive = true
+        isLive = untimed == nil
+        untimedLength = untimed
     }
 
-    public var isPlayable: Bool { (audio != nil || isLive) && !segments.isEmpty }
+    /// A rendered chapter whose file plays although its text couldn't be had.
+    init(withoutText sectionID: String, bookID: String) {
+        self.init(bookID: bookID, reading: SectionReading(sectionId: sectionID, rendered: false, audio: nil, timing: .paragraphs, segments: []))
+    }
+
+    public var isPlayable: Bool { (audio != nil || isLive || untimedLength != nil) && !segments.isEmpty }
 
     /// Played from its rendered file (times on it).
     var isRendered: Bool { audio != nil && !segments.isEmpty }
@@ -335,7 +371,7 @@ public struct ReaderDocument: Equatable, Sendable {
     /// Where a click reads from in a chapter read live: the sentence clicked, else its paragraph's
     /// first. nil when it isn't read live.
     public func liveStart(segment: Int, target: TextTarget?) -> SentenceRef? {
-        guard isLive, segments.indices.contains(segment), !segments[segment].sentences.isEmpty else { return nil }
+        guard audio == nil, segments.indices.contains(segment), !segments[segment].sentences.isEmpty else { return nil }
         if case .sentence(let s)? = target, segments[segment].sentences.indices.contains(s) {
             return SentenceRef(segment: segment, sentence: s)
         }
@@ -347,6 +383,15 @@ public struct ReaderDocument: Equatable, Sendable {
     public func liveStart(fromParagraph id: String?) -> SentenceRef {
         guard let i = index(ofParagraph: id), i > (titleIndex ?? -1) else { return SentenceRef(segment: 0, sentence: 0) }
         return SentenceRef(segment: i, sentence: 0)
+    }
+
+    /// About where a sentence is in a file the text isn't timed on: as far into it as into the text.
+    func untimedStart(_ ref: SentenceRef) -> Double {
+        let lengths = segments.map { $0.text.unicodeScalars.count }, whole = lengths.reduce(0, +)
+        guard let untimedLength, whole > 0, segments.indices.contains(ref.segment) else { return 0 }
+        let sentences = segments[ref.segment].sentences
+        let before = lengths[..<ref.segment].reduce(0, +) + (sentences.indices.contains(ref.sentence) ? sentences[ref.sentence].start : 0)
+        return untimedLength * Double(before) / Double(whole)
     }
 
     /// What the text highlights at a time in its rendered file (a live chapter's cursor comes
@@ -400,6 +445,9 @@ public struct ReaderDocument: Equatable, Sendable {
         let sentence = playing.sentencesAreTimed ? playing.sentences.lastIndex { $0.t0 <= seconds } : nil
         return startTime(segment: i, target: sentence.map { .sentence($0) }) ?? segments[i].startS
     }
+
+    /// The same when nothing is known of `old` but how much of it had played (0...1): the sentence as far into this one.
+    func resumeTime(share: Double) -> Double { resumeTime(after: self, at: share * (audio?.durationS ?? 0)) }
 }
 
 /// The sentences selected on the Read page's text: in one chapter's document (by its id: a new
@@ -472,11 +520,13 @@ public enum ReaderAdvance: Equatable, Sendable {
 /// How a chapter plays when you click in its text now.
 enum ChapterPlayback {
     case rendered, live, notDownloaded
+    /// Offline, and never rendered: there is nothing to download either.
+    case needsStudio
 
     /// `stored`: offline, the chapters that play (`AppState.playableOffline`), whatever the book says is rendered; nil online.
     init(_ section: BookSection, stored: Set<String>?) {
         if let stored {
-            self = stored.contains(section.id) ? .rendered : .notDownloaded
+            self = stored.contains(section.id) ? .rendered : section.rendered != nil ? .notDownloaded : .needsStudio
         } else {
             self = section.rendered != nil ? .rendered : .live
         }
@@ -489,9 +539,10 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
     public var title: String
     /// It has a rendered file to play.
     public var isRendered: Bool
-    /// Offline, and there is nothing of it to play.
-    var isMissing: Bool
-    /// "41:15" for a rendered chapter, "Rendering 22%" / "Queued" / "Paused" while one is under way.
+    /// Offline, why there is nothing of it to play; nil when there is.
+    var missing: String?
+    /// "41:15" for a rendered chapter, "Rendering 22%" / "Queued" / "Paused" while one is under way. Offline the stored book
+    /// says what was under way when it was downloaded: nothing now.
     public var detail: String?
     /// Not included in the audiobook (front matter, a table, one you switched off).
     public var isExcluded: Bool
@@ -503,18 +554,21 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
         id = section.id
         title = section.displayTitle
         let playback = ChapterPlayback(section, stored: stored)
-        (isRendered, isMissing) = (playback == .rendered, playback == .notDownloaded)
+        isRendered = playback == .rendered
+        missing = playback == .notDownloaded ? "isn't downloaded" : playback == .needsStudio ? "not rendered: needs the Studio" : nil
         switch playback {
         case .rendered: help = "\(title) · rendered: click a sentence to listen"
         case .live: help = "\(title) · not rendered: click a sentence to hear it read live"
-        case .notDownloaded: help = "\(title) · isn't downloaded"
+        case .notDownloaded, .needsStudio: help = "\(title) · \(missing ?? "")"
         }
         isExcluded = !section.include
         let state = ChapterState(section)
-        if isMissing {
+        if missing != nil {
             detail = nil   // its length is no use now
-        } else if let rendered = section.rendered, !state.isInProgress {
+        } else if let rendered = section.rendered, stored != nil || !state.isInProgress {
             detail = rendered.durationS > 0 ? Format.clock(rendered.durationS) : nil
+        } else if stored != nil {
+            detail = nil
         } else if case .queued = state {
             detail = "Queued"   // the contents are narrow: no queue position
         } else if state.isInProgress {

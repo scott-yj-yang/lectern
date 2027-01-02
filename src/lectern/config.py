@@ -81,6 +81,16 @@ def _load_toml(path: Path) -> dict:
         return tomllib.load(fh)
 
 
+def local_snapshot(repo: str, revision: str) -> Path | None:
+    """A pinned model's files on this Mac, never downloading; None when absent."""
+    from huggingface_hub import snapshot_download
+
+    try:
+        return Path(snapshot_download(repo, revision=revision, local_files_only=True))
+    except Exception:
+        return None
+
+
 @dataclass
 class ModelSpec:
     key: str
@@ -108,12 +118,7 @@ class ModelSpec:
         """The weights on disk, never downloading; None when absent."""
         if self.path is not None:
             return self.path if (self.path / "config.json").exists() else None
-        from huggingface_hub import snapshot_download
-
-        try:
-            return Path(snapshot_download(self.repo, revision=self.revision, local_files_only=True))
-        except Exception:
-            return None
+        return local_snapshot(self.repo, self.revision)
 
 
 @dataclass

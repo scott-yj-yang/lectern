@@ -42,6 +42,8 @@ package struct HomeView: View {
             HomeNotice(icon: nil, title: state.connection == .connecting ? "Connecting to the service…" : "Loading your library…",
                        text: state.isRemote ? "The Lectern service on the Studio keeps your books, takes and renders."
                                             : "The Lectern service on this Mac keeps your books, takes and renders.")
+        } else if state.connectionProblem != nil {
+            ServiceDownPage()   // it runs, and refuses: why, and what helps
         } else if !state.serviceUp {
             HomeNotice(icon: state.isRemote ? "network.slash" : "power.circle", title: state.serviceDownTitle,
                        text: state.serviceDownDetail(here: "The Studio talks to the Lectern service on this Mac; your books, takes and renders are kept there.")) {
@@ -52,7 +54,7 @@ package struct HomeView: View {
             }
         } else if state.status?.isLegacy == true {
             HomeNotice(icon: "arrow.triangle.2.circlepath", title: "The Studio needs Lectern 0.2",
-                       text: "The running service predates the Audiobook Studio. Update Lectern and restart the service from the menu bar.")
+                       text: state.outdatedServiceText)
         } else {
             FirstImport(importAction: importAction)
         }
@@ -94,7 +96,7 @@ private struct ServiceStrip: View {
     }
 
     private func pills(offersLog: Bool) -> some View {
-        HStack(spacing: 8) {
+        FlowLayout(spacing: 8, lineSpacing: 6) {   // a small window has no room for them in one line
             if let s = state.status, state.serviceUp {
                 pill(dot: s.models.loaded.isEmpty ? .gray : Tint.green, icon: "waveform",
                      s.models.loaded.isEmpty ? "Drama 3 not loaded" : "Drama 3 loaded · \(Format.gb(s.residentGb))",
@@ -105,7 +107,10 @@ private struct ServiceStrip: View {
                 pill(dot: s.zotero.active ? Tint.orange : Tint.green, icon: "book.pages",
                      "Zotero has priority · \(s.zotero.active ? "reading now" : zoteroIdle(s.zotero))",
                      help: "Book work pauses while you read in Zotero and resumes after a quiet minute")
-                if let job = state.currentJob, job.status.isActive {
+                if let job = state.currentJob, let stands = JobText.stands(job, held: state.liveQueue.held) {
+                    pill(dot: Tint.orange, icon: "pause.circle", "\(job.kind.shortTitle) \(Format.percent(job.progress)) · \(stands)",
+                         help: job.displayTitle)
+                } else if let job = state.currentJob, job.status.isActive {
                     pill(dot: Tint.blue, icon: job.kind == .take ? "text.badge.plus" : (job.kind == .align ? "text.word.spacing" : (job.kind == .voices ? "person.wave.2" : "books.vertical")),
                          "\(job.kind.shortTitle) \(Format.percent(job.progress))",
                          help: job.current ?? job.displayTitle)
@@ -117,7 +122,6 @@ private struct ServiceStrip: View {
                                           : "The Studio talks to the Lectern service on this Mac")
                 if !state.connection.isReachable { ServiceDownButton(offersLog: offersLog).buttonStyle(SecondaryActionStyle()) }
             }
-            Spacer(minLength: 0)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Service")
@@ -164,7 +168,7 @@ private struct ContinueCard: View {
                     .font(.system(size: 12.5))
                 }
                 progress
-                HStack(spacing: 8) {
+                FlowLayout(spacing: 8, lineSpacing: 8) {
                     Button { Task { await state.open(bookID: book.id, tab: .tune) } } label: {
                         Label("Tune", systemImage: "slider.horizontal.3")
                     }
@@ -182,7 +186,7 @@ private struct ContinueCard: View {
                             .help(abbreviateHome(url.path))
                     }
                 }
-                .controlSize(.regular)
+                .buttonStyle(SecondaryActionStyle(padding: 10))
                 .padding(.top, 4)
             }
             Spacer(minLength: 12)
@@ -224,9 +228,26 @@ private struct ContinueCard: View {
     @ViewBuilder private var progress: some View {
         if let job = state.renderJob(bookID: book.id), job.status.isActive {
             VStack(alignment: .leading, spacing: 4) {
+                let queue = state.liveQueue
                 ProgressBar(fraction: job.progress, color: job.status == .running ? Tint.blue : .gray, height: 6)
                     .frame(maxWidth: 420)
-                Text(renderLine(job)).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                let line = Text(HomeModel.renderLine(job, entry: queue.jobs.first { $0.id == job.id }, held: queue.held, rendered: book.renderedCount,
+                                                     of: book.includedSections.count, now: state.now))
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                if let resume = JobControl.resume(job, held: queue.held) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            line
+                            ResumeButton(control: resume)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            line.fixedSize(horizontal: false, vertical: true)
+                            ResumeButton(control: resume)
+                        }
+                    }
+                } else {
+                    line.lineLimit(2)
+                }
             }
         } else if !book.includedSections.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
@@ -236,18 +257,6 @@ private struct ContinueCard: View {
         } else {
             Text(wordsLine(book)).font(.system(size: 12)).foregroundStyle(.secondary)
         }
-    }
-
-    private func renderLine(_ job: JobSummary) -> String {
-        var parts = ["\(job.phase?.title ?? "Rendering") \(Format.percent(job.progress))"]
-        if job.status == .running {
-            if let current = job.current { parts.append(current) }
-            if let eta = job.etaS { parts.append(Format.eta(eta)) }
-        } else {
-            parts.append(PauseText.describe(job))
-        }
-        parts.append("\(book.renderedCount) of \(book.includedSections.count) chapters rendered")
-        return parts.joined(separator: " · ")
     }
 
     private var chaptersLine: String {
@@ -486,6 +495,15 @@ private struct RunningJob: View {
     var job: JobSummary
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            show
+            if let resume = JobControl.resume(job, held: state.liveQueue.held) { ResumeButton(control: resume) }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.05)))
+    }
+
+    private var show: some View {
         Button {
             if job.kind == .voices {
                 state.goVoices()
@@ -501,16 +519,15 @@ private struct RunningJob: View {
                 ProgressBar(fraction: job.progress, color: job.status == .running ? Tint.blue : .gray, height: 5)
                 Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
             }
-            .padding(10)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.primary.opacity(0.05)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help("Show it")
-        .accessibilityLabel("\(job.kind == .take || job.kind == .voices ? job.kind.title : "Render of \(job.displayTitle)"), \(Format.percent(job.progress)), \(detail)")
+        .accessibilityLabel("\(job.kind == .take || job.kind == .align || job.kind == .voices ? job.kind.title : "Render of \(job.displayTitle)"), \(Format.percent(job.progress)), \(detail)")
     }
 
     private var detail: String {
+        if let stands = JobText.stands(job, held: state.liveQueue.held) { return stands }
         if job.status != .running { return PauseText.describe(job) }
         return [job.current, job.etaS.map(Format.eta)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -594,7 +611,7 @@ private struct RenderRow: View {
         case .done: return ["finished \(job.finishedAt.map { Format.when($0, now: state.now) } ?? "")", count].filter { !$0.isEmpty }.joined(separator: " · ")
         case .failed: return "failed · \(job.message ?? "see Render")"
         case .cancelled: return "cancelled at \(Format.percent(job.progress))"
-        default: return ["\(Format.percent(job.progress))", count, Format.when(job.createdAt, now: state.now)].filter { !$0.isEmpty }.joined(separator: " · ")
+        default: return [JobText.stands(job, held: state.liveQueue.held) ?? "", Format.percent(job.progress), count, Format.when(job.createdAt, now: state.now)].filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }
 }

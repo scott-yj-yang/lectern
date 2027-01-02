@@ -19,6 +19,66 @@ extension EnvironmentValues {
     @Entry var dragPasteboard = NSPasteboard.Name.drag
 }
 
+/// The text view that edits whichever field has the cursor takes files, to write their paths into the text, and it lies
+/// over the drop target around the field: a book dropped there wasn't imported. So it gives up files as soon as one types,
+/// and everything while books are over the window (a file's name may come with it as text). AppKit registers it again each
+/// time it is given to a field. Of the window this view is in.
+private final class FieldEditorWatch: NSView {
+    private static let files: Set<String> = ["public.file-url", "public.url", "NSFilenamesPboardType", "Apple URL pasteboard type"]
+
+    private var watching: NSObjectProtocol?
+    private var given: (editor: NSTextView, types: [NSPasteboard.PasteboardType])?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        watching.map(NotificationCenter.default.removeObserver)
+        watching = window == nil ? nil : NotificationCenter.default.addObserver(
+            forName: NSTextView.didChangeSelectionNotification, object: nil, queue: nil) { [weak self] note in
+            let editor = note.object as? NSTextView
+            MainActor.assumeIsolated { if let self, let editor, editor === self.editor { self.giveUpFiles(editor) } }
+        }
+        if window == nil { takeBack() }
+    }
+
+    private var editor: NSTextView? {
+        (window?.firstResponder as? NSTextView).flatMap { $0.isFieldEditor ? $0 : nil }
+    }
+
+    private static func textOnly(_ types: [NSPasteboard.PasteboardType]) -> [NSPasteboard.PasteboardType] {
+        types.filter { !files.contains($0.rawValue) }
+    }
+
+    private func giveUpFiles(_ editor: NSTextView) {
+        let types = editor.registeredDraggedTypes, text = Self.textOnly(types)
+        guard text.count < types.count else { return }
+        editor.unregisterDraggedTypes()
+        editor.registerForDraggedTypes(text)
+    }
+
+    /// Books are over the window.
+    func letThrough() {
+        guard given == nil, let editor, !editor.registeredDraggedTypes.isEmpty else { return }
+        given = (editor, Self.textOnly(editor.registeredDraggedTypes))
+        editor.unregisterDraggedTypes()
+    }
+
+    /// They are gone, or dropped.
+    func takeBack() {
+        guard let given else { return }
+        self.given = nil
+        given.editor.registerForDraggedTypes(given.types)
+    }
+}
+
+private struct FieldEditorWatchView: NSViewRepresentable {
+    let watch: FieldEditorWatch
+
+    func makeNSView(context: Context) -> FieldEditorWatch { watch }
+    func updateNSView(_ view: FieldEditorWatch, context: Context) {}
+}
+
 /// One part of the window as a drop target for books and, in the queue, for its rows. A queue row has to take books
 /// itself: a drag goes to the innermost target only.
 private struct StudioDropDelegate: DropDelegate {
@@ -33,6 +93,7 @@ private struct StudioDropDelegate: DropDelegate {
     /// This target's key in `AppState.bookDrags`.
     var id: String
     var queue: QueuePlace?
+    var editor: FieldEditorWatch
 
     private var books: [URL] { BookDrop.books(on: NSPasteboard(name: pasteboard), offline: !state.canImport) }
 
@@ -41,12 +102,18 @@ private struct StudioDropDelegate: DropDelegate {
     }
 
     func dropEntered(info: DropInfo) {
-        if books.isEmpty { queue?.showsLine.wrappedValue = true } else { state.bookDrags.insert(id) }
+        if books.isEmpty { queue?.showsLine.wrappedValue = true } else {
+            state.bookDrags.insert(id)
+            editor.letThrough()
+        }
     }
 
     func dropExited(info: DropInfo) { leave() }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .copy) }
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        if state.bookDrags.contains(id) { editor.letThrough() }   // the part of the window they came from has just taken it back
+        return DropProposal(operation: .copy)
+    }
 
     func performDrop(info: DropInfo) -> Bool {
         let books = books
@@ -70,6 +137,7 @@ private struct StudioDropDelegate: DropDelegate {
 
     private func leave() {
         state.bookDrags.remove(id)
+        editor.takeBack()
         queue?.showsLine.wrappedValue = false
     }
 }
@@ -79,11 +147,13 @@ private struct StudioDrop: ViewModifier {
     var state: AppState
     var id: String
     var queue: StudioDropDelegate.QueuePlace?
+    @State private var editor = FieldEditorWatch()
 
     func body(content: Content) -> some View {
         content
             .onDrop(of: queue == nil ? [.fileURL] : [.fileURL, .utf8PlainText],
-                    delegate: StudioDropDelegate(state: state, pasteboard: pasteboard, id: id, queue: queue))
+                    delegate: StudioDropDelegate(state: state, pasteboard: pasteboard, id: id, queue: queue, editor: editor))
+            .background { if queue == nil { FieldEditorWatchView(watch: editor).accessibilityHidden(true) } }
             .onDisappear { state.bookDrags.remove(id) }   // a row that leaves mid-drag never hears the drag leave
     }
 }

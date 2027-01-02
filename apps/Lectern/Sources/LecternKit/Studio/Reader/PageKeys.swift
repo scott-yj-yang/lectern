@@ -41,11 +41,27 @@ enum PageFocus {
         }
     }
 
+    /// Back to the page after the contents had them. One that is still to come, with the chapter chosen there, takes them itself
+    /// when it finds them with nobody.
+    @MainActor static func giveBack(in window: NSWindow?) {
+        DispatchQueue.main.async { [weak window] in
+            guard let window, !SpaceBar.isTyping(in: window.firstResponder) else { return }
+            window.makeFirstResponder(window.contentView.flatMap(page(in:)))
+        }
+    }
+
+    @MainActor private static func page(in view: NSView) -> NSView? {
+        switch view {
+        case is PagedTextCanvas, is ScrollKeysView, is BookWebView: view
+        default: view.subviews.lazy.compactMap(page(in:)).first
+        }
+    }
+
     /// Not from text being typed, nor from what is used with the keyboard: the next ↓ is for the sidebar too when the last
     /// one there brought the page. `event`: the last one.
     @MainActor static func mayTake(from responder: NSResponder?, event: NSEvent?) -> Bool {
         switch responder {
-        case nil, is NSWindow, is PagedTextCanvas, is ScrollKeysView: return true
+        case nil, is NSWindow, is PagedTextCanvas, is ScrollKeysView, is BookWebView: return true
         default: break
         }
         if SpaceBar.isTyping(in: responder) { return false }

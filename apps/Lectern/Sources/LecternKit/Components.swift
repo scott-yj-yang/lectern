@@ -60,8 +60,7 @@ struct PanelButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 12, weight: .medium))
             .lineLimit(1)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 28)
             .foregroundStyle(prominent ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(prominent ? AnyShapeStyle(Tint.blue) : AnyShapeStyle(.primary.opacity(0.08))))
