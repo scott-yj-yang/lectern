@@ -577,7 +577,9 @@ extension AppState {
         let fetch = Task { try await file(request) }
         sampleRequest = fetch
         do {
-            try await load(.file(fetch.value), item: item, title: title, waveform: true, marksReading: false, request: request)
+            let file = try await fetch.value
+            defer { if player.source != .file(file) { AudioFiles.drop(file) } }   // something else was asked for meanwhile
+            try await load(.file(file), item: item, title: title, waveform: true, marksReading: false, request: request)
         } catch {
             if request == playbackRequest { report(error) }
         }

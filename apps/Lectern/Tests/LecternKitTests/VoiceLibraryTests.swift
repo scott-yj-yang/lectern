@@ -402,6 +402,34 @@ struct VoiceLibraryTests {
         #expect(state.voices.map(\.name) == ["Two"])
     }
 
+    /// A sample's file goes once the player has let go of it, whatever takes its place.
+    @Test func samplesAreClearedAwayOnceHeard() async throws {
+        let server = try await Self.studio()
+        let state = await Self.state(localClient(server))
+        defer { state.stopPlayback() }
+        func file() throws -> URL {
+            guard case .file(let url)? = state.player.source else { throw FixtureMissing(name: "a file in the player") }
+            return url
+        }
+        let voice = try Self.voice(state)
+        await state.playSample(voice: voice, language: .english)
+        let first = try file()
+        #expect(first.pathExtension == "wav" && FileManager.default.fileExists(atPath: first.path))
+        await state.playSample(voice: voice, language: .english)   // the same one again
+        let second = try file()
+        #expect(!FileManager.default.fileExists(atPath: first.path) && FileManager.default.fileExists(atPath: second.path))
+        await state.toggleCandidate(try Self.candidate(state))
+        let third = try file()
+        #expect(!FileManager.default.fileExists(atPath: second.path))
+        // Any other file stays: a chapter the Studio rendered.
+        let chapter = tempDir().appending(path: "chapter.wav")
+        try Self.wav.write(to: chapter)
+        try await state.hold(.file(chapter), item: .chapter(bookID: "b", sectionID: "s"))
+        #expect(!FileManager.default.fileExists(atPath: third.path))
+        state.stopPlayback()
+        #expect(FileManager.default.fileExists(atPath: chapter.path))
+    }
+
     // MARK: Keeping, naming, removing
 
     @Test func aKeptVoiceIsInThePageAndTheMenusAtOnce() async throws {

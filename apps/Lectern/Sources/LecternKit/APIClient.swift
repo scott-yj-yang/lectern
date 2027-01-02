@@ -518,12 +518,12 @@ public actor APIClient {
 
     /// A voice's sample in a temp file (404: not made yet).
     public func sampleAudio(voiceID: String, language: VoiceLanguage, short: Bool = false) async throws -> URL {
-        try await downloadAudio(path: "/studio/voices/\(voiceID)/sample", query: [URLQueryItem(name: "language", value: language.rawValue)]
-                                + (short ? [URLQueryItem(name: "short", value: "true")] : []))
+        try await downloadSample(path: "/studio/voices/\(voiceID)/sample", query: [URLQueryItem(name: "language", value: language.rawValue)]
+                                 + (short ? [URLQueryItem(name: "short", value: "true")] : []))
     }
 
     public func candidateAudio(id: String) async throws -> URL {
-        try await downloadAudio(path: "/studio/voices/candidates/\(id)/audio")
+        try await downloadSample(path: "/studio/voices/candidates/\(id)/audio")
     }
 
     public func keepCandidate(id: String, name: String) async throws -> StudioVoice {
@@ -591,19 +591,28 @@ public actor APIClient {
 
     // MARK: Audio
 
-    /// Downloads `/studio/takes/{id}/audio`, a chapter's audio or a voice's sample with the Authorization header into
-    /// a temp file and returns its URL (AVPlayer then plays the local file). It is named for what it holds: AVFoundation
-    /// goes by the extension.
-    public func downloadAudio(path: String, query: [URLQueryItem] = []) async throws -> URL {
-        let data = try await perform(request("GET", path, query: query, accept: "audio/*", timeout: 300))
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-audio", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let parts = path.split(separator: "/").map(String.init).filter { $0 != "studio" && $0 != "audio" }
-        let name = (parts + query.compactMap(\.value)).joined(separator: "-")
-        let isWAV = data.starts(with: Data("RIFF".utf8))
-        let file = dir.appendingPathComponent((name.isEmpty ? UUID().uuidString : name) + (isWAV ? ".wav" : ".m4a"))
+    /// Downloads `/studio/takes/{id}/audio` or a chapter's audio with the Authorization header into a temp file and returns
+    /// its URL (AVPlayer then plays the local file). It is named for what it holds: AVFoundation goes by the extension.
+    public func downloadAudio(path: String) async throws -> URL {
+        let (data, suffix) = try await audio(path)
+        try FileManager.default.createDirectory(at: AudioFiles.folder, withIntermediateDirectories: true)
+        let name = path.split(separator: "/").map(String.init).filter { $0 != "studio" && $0 != "audio" }.joined(separator: "-")
+        let file = AudioFiles.folder.appendingPathComponent(name.isEmpty ? UUID().uuidString : name).appendingPathExtension(suffix)
         try data.write(to: file, options: .atomic)
         return file
+    }
+
+    /// The same for a voice's sample, which goes once the player has let go of it (`AudioFiles.drop`).
+    private func downloadSample(path: String, query: [URLQueryItem] = []) async throws -> URL {
+        let (data, suffix) = try await audio(path, query: query)
+        let file = try AudioFiles.newSample().appendingPathExtension(suffix)
+        try data.write(to: file, options: .atomic)
+        return file
+    }
+
+    private func audio(_ path: String, query: [URLQueryItem] = []) async throws -> (Data, suffix: String) {
+        let (data, response) = try await performWithResponse(request("GET", path, query: query, accept: "audio/*", timeout: 300))
+        return (data, AudioFiles.suffix(type: response.value(forHTTPHeaderField: "Content-Type"), data: data))
     }
 
     /// The SSE request for `/studio/events` (used by `EventStream`).

@@ -265,6 +265,23 @@ struct APIClientTests {
         #expect(req.url?.absoluteString.contains("secret") == false)
     }
 
+    /// AVFoundation goes by a file's name: a voice's recording that somebody added may be an MP3 or a FLAC.
+    @Test func audioIsNamedForWhatTheServiceSaysItIs() async throws {
+        let server = StubServer(), route = "GET /studio/voices/v/sample"
+        func name(_ type: String, _ data: Data = Data("x".utf8)) async throws -> String {
+            await server.on(route, bytes: data, contentType: type)
+            let file = try await client(server).sampleAudio(voiceID: "v", language: .english)
+            defer { AudioFiles.drop(file) }
+            #expect(try Data(contentsOf: file) == data)
+            return file.pathExtension
+        }
+        for (type, suffix) in ["audio/wav": "wav", "audio/mpeg": "mp3", "audio/flac": "flac", "audio/mp4": "m4a", "Audio/X-WAV; rate=8": "wav"] {
+            #expect(try await name(type) == suffix, "\(type)")
+        }
+        #expect(try await name("application/octet-stream") == "m4a")   // an older service, of what it doesn't know
+        #expect(try await name("application/octet-stream", Data("RIFF....WAVE".utf8)) == "wav")
+    }
+
     @Test func statusFallsBackToTheLegacyAdminStatus() async throws {
         let server = StubServer()
         try await server.on("GET /admin/status", fixture: "admin_status_legacy")

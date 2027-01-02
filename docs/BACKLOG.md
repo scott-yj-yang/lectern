@@ -116,18 +116,6 @@ This is a sketch, not a plan.
   - Chinese is scored by character error rate.
 - **A short Chinese test book** that runs through ingest, then the render plan, then estimates, then sentence spans.
 
-## Voices page: loose ends
-
-*Noted on 2026-12-28, when the page was built.*
-
-- **No time left while voices are made.** The page shows "Voice 3 of 12" and a bar. The job never sets `eta_s`
-  (`src/lectern/studio/voice_job.py`), though the app shows it when it is there (`CandidateList.swift`). To settle: the time
-  per voice has to come from finished ones, and differs between the two methods.
-- **A reference recording that isn't a WAV may not play.** The service sends a voice's recording as it is
-  (`recording`, `src/lectern/studio/voices_api.py`), and the app saves whatever isn't a WAV as `.m4a` (`downloadAudio`,
-  `APIClient.swift`). An MP3 or FLAC added by hand would get the wrong name. Read in the code, not
-  tried. The work: name the file from the answer's `Content-Type`, with a test.
-
 ## Paper reading: narrate the main text of an academic paper
 
 *Requested on 2026-12-09.* The idea:

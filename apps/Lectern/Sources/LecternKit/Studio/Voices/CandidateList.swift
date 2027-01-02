@@ -145,7 +145,8 @@ private struct VoicesJobRow: View {
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Making voices")
-            .accessibilityValue("\(VoiceText.progress(job, isBehind: isBehind)), \(Format.percent(job.progress))")
+            .accessibilityValue([VoiceText.progress(job, isBehind: isBehind), Format.percent(job.progress),
+                                 job.status == .running ? Format.eta(job.etaS) : ""].filter { !$0.isEmpty }.joined(separator: ", "))
             if job.status == .paused {
                 Button("Resume") { Task { await state.resume(job) } }.buttonStyle(SecondaryActionStyle())
             }

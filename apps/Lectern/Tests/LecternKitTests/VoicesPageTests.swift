@@ -614,6 +614,8 @@ struct VoicesPageTests {
         state.jobs[job.id] = job
         let row = try #require(await tree.find("Making voices"))
         #expect(AccessibilityTree.value(row) == "Voice 3 of 12, 16%" && tree.element("Cancel making voices") != nil)
+        state.jobs[job.id]?.etaS = 190   // from the service, once a voice is made
+        #expect(await eventually { AccessibilityTree.value(row) == "Voice 3 of 12, 16%, ≈ 3 min left" })
     }
 
     /// The service keeps the numbers of a job that broke off, to go on with: it is there to resume until you are done with it.
