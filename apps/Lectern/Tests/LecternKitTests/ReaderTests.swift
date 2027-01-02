@@ -294,13 +294,14 @@ struct ReaderTests {
             let row = ReaderChapterRow.rows(for: book, stored: stored).first { $0.id == id }
             #expect(row?.isRendered == (id == "s05") && (row?.detail != nil) == (id == "s05"), "\(id)")
         }
-        #expect(help("s09", stored: stored) == "7 · The Big Trees · isn't downloaded")
+        #expect(help("s09", stored: stored) == "7 · The Big Trees · not rendered: needs the Studio")   // nothing to download
         #expect(help("s04", stored: stored)?.hasSuffix(" · isn't downloaded") == true)
         #expect(try next("s09", stored: nil) == "Not rendered · read live · plays next")
         #expect(try next("s05", stored: nil) == "Rendered · \(Format.clock(729)) · plays next")
         #expect(try next("s02", stored: nil) == "Left out of the audiobook · read live")
         #expect(try next("s05", stored: stored) == next("s05", stored: nil))
-        for id in ["s09", "s04", "s02"] { #expect(try next(id, stored: stored) == "Isn't downloaded") }
+        #expect(try next("s04", stored: stored) == "Isn't downloaded")
+        for id in ["s09", "s02"] { #expect(try next(id, stored: stored) == "Not rendered · needs the Studio") }
         // Stored once, and no longer rendered on the Studio: it plays.
         #expect(try next("s09", stored: ["s09"]) == "Rendered · plays next")
     }
@@ -324,11 +325,11 @@ struct ReaderTests {
         state.toggleReaderContents()
         let page = AccessibilityTree(ReaderView(book: book).environment(state), width: 1100, height: 700)
         let row = try #require(await page.first { $0.hasPrefix("7 · The Big Trees") })
-        #expect(AccessibilityTree.help(row) == "7 · The Big Trees · isn't downloaded")
-        #expect(AccessibilityTree.label(row).hasSuffix(", isn't downloaded"))
+        #expect(AccessibilityTree.help(row) == "7 · The Big Trees · not rendered: needs the Studio")
+        #expect(AccessibilityTree.label(row).hasSuffix(", not rendered: needs the Studio"))
         let section = try #require(book.sections.first { $0.id == "s08" })
         let next = AccessibilityTree(ReaderNextChapter(book: book, section: section, look: ReaderLook(theme: .white, size: 17)).environment(state))
-        #expect(await next.first { $0.contains("Isn't downloaded") } != nil)
+        #expect(await next.first { $0.contains("Not rendered · needs the Studio") } != nil)
         #expect(!next.says("read live"))
     }
 

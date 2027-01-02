@@ -439,6 +439,8 @@ struct ReaderNextChapter: View {
             what = next.include ? "Not rendered · read live" : "Left out of the audiobook · read live"
         case .notDownloaded:
             return "Isn't downloaded"   // the voice passes over it
+        case .needsStudio:
+            return "Not rendered · needs the Studio"   // and over this one
         }
         return continues && next.include && next.words > 0 ? what + " · plays next" : what
     }

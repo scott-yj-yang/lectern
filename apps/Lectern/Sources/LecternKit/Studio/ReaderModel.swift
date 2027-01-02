@@ -494,11 +494,13 @@ public enum ReaderAdvance: Equatable, Sendable {
 /// How a chapter plays when you click in its text now.
 enum ChapterPlayback {
     case rendered, live, notDownloaded
+    /// Offline, and never rendered: there is nothing to download either.
+    case needsStudio
 
     /// `stored`: offline, the chapters that play (`AppState.playableOffline`), whatever the book says is rendered; nil online.
     init(_ section: BookSection, stored: Set<String>?) {
         if let stored {
-            self = stored.contains(section.id) ? .rendered : .notDownloaded
+            self = stored.contains(section.id) ? .rendered : section.rendered != nil ? .notDownloaded : .needsStudio
         } else {
             self = section.rendered != nil ? .rendered : .live
         }
@@ -511,8 +513,8 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
     public var title: String
     /// It has a rendered file to play.
     public var isRendered: Bool
-    /// Offline, and there is nothing of it to play.
-    var isMissing: Bool
+    /// Offline, why there is nothing of it to play; nil when there is.
+    var missing: String?
     /// "41:15" for a rendered chapter, "Rendering 22%" / "Queued" / "Paused" while one is under way. Offline the stored book
     /// says what was under way when it was downloaded: nothing now.
     public var detail: String?
@@ -526,15 +528,16 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
         id = section.id
         title = section.displayTitle
         let playback = ChapterPlayback(section, stored: stored)
-        (isRendered, isMissing) = (playback == .rendered, playback == .notDownloaded)
+        isRendered = playback == .rendered
+        missing = playback == .notDownloaded ? "isn't downloaded" : playback == .needsStudio ? "not rendered: needs the Studio" : nil
         switch playback {
         case .rendered: help = "\(title) · rendered: click a sentence to listen"
         case .live: help = "\(title) · not rendered: click a sentence to hear it read live"
-        case .notDownloaded: help = "\(title) · isn't downloaded"
+        case .notDownloaded, .needsStudio: help = "\(title) · \(missing ?? "")"
         }
         isExcluded = !section.include
         let state = ChapterState(section)
-        if isMissing {
+        if missing != nil {
             detail = nil   // its length is no use now
         } else if let rendered = section.rendered, stored != nil || !state.isInProgress {
             detail = rendered.durationS > 0 ? Format.clock(rendered.durationS) : nil

@@ -85,6 +85,9 @@ import Testing
         let (s, _) = try offlineAppState(); s.setWorkOffline(true)
         await s.loadReading(bookID: "b_off1", sectionID: "s02")
         #expect(s.reading(bookID: "b_off1", sectionID: "s02")?.isPlayable == false)
+        #expect(s.readingProblems["b_off1/s02"] == "Not rendered: reading it needs the Studio.")   // there is nothing to download
+        s.books = [offlineBook(rendered: ["s01": "j_1", "s02": "j_1"])]
+        await s.loadReading(bookID: "b_off1", sectionID: "s02")
         #expect(s.readingProblems["b_off1/s02"] == "This chapter isn't downloaded.")
         await s.loadReading(bookID: "b_off1", sectionID: "s01")
         #expect(s.reading(bookID: "b_off1", sectionID: "s01")?.audio?.jobId == "j_1" && s.readingProblems["b_off1/s01"] == nil)
@@ -118,17 +121,19 @@ import Testing
         #expect(s.player.source == .file(store.chapterAudio(bookID: "b_off1", sectionID: "s01")!))
     }
 
-    /// With nothing playing, a click in the text of a chapter that isn't downloaded says so; no player opens over it.
-    @Test func offlineAClickInAChapterNotDownloadedOpensNothing() async throws {
+    /// With nothing playing, a click in the text of a chapter that isn't downloaded, or was never rendered, says so; no player
+    /// opens over it.
+    @Test(arguments: [true, false]) func offlineAClickInAChapterThatIsntHereOpensNothing(isRendered: Bool) async throws {
         let server = StubServer()
         let (s, store) = try offlineAppState(server); s.setWorkOffline(true)
+        if isRendered { s.books = [offlineBook(rendered: ["s01": "j_1", "s02": "j_1"])] }
         try store.write(Data(#"{"id":"s02","title":"s02","paragraphs":[{"id":"s02.p001","kind":"text","text":"One. Two."}]}"#.utf8),
                         "sections/s02.json", bookID: "b_off1")
         await s.loadReader(bookID: "b_off1", sectionID: "s02")
         let doc = try #require(s.readerDocument(bookID: "b_off1", sectionID: "s02"))
         #expect(doc.isLive)
         await s.playReader(doc, segment: 0, target: nil)
-        #expect(s.alert == "This chapter isn't downloaded.")
+        #expect(s.alert == (isRendered ? "This chapter isn't downloaded." : "Not rendered: reading it needs the Studio."))
         #expect(s.live == nil && s.player.item == nil && s.nowPlaying == nil)
         #expect(await server.requests.filter { $0.url?.path.hasSuffix("/live") == true }.isEmpty)
     }
@@ -170,7 +175,7 @@ import Testing
         #expect(s.player.item == playing && s.player.isPlaying)
         #expect(s.player.source == .file(store.chapterAudio(bookID: "b_off1", sectionID: "s01")!))
         #expect(s.live == nil && s.nowPlaying?.isLoading == false)
-        #expect(s.alert == "This chapter isn't downloaded.")
+        #expect(s.alert == "Not rendered: reading it needs the Studio.")
     }
 
     @Test func workOfflineIsOfflineWhileTheStudioAnswers() throws {

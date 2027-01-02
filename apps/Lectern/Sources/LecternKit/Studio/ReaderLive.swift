@@ -31,7 +31,8 @@ extension AppState {
         let plan = LivePlan(segments: document.segments)
         guard let index = plan.index(of: ref) ?? plan.firstIndex(atOrAfter: ref.segment) else { return }
         if isOffline, player.item != item || pendingPlayback != nil {
-            alert = Self.notDownloaded   // it can't be read now: what plays goes on, and with nothing playing nothing opens
+            // It can't be read now: what plays goes on, and with nothing playing nothing opens.
+            alert = offlineProblem(bookID: document.bookID, sectionID: document.sectionID)
             return
         }
         let here = live?.document == document ? live?.ready : nil

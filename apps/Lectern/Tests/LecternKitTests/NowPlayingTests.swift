@@ -1269,7 +1269,7 @@ struct NowPlayingTests {
         await gate.open()
         await goingOn.value
         #expect(state.player.item == Self.chapter("s01") && state.live == nil)
-        #expect(state.nowPlaying?.isLoading == false && state.alert == AppState.notDownloaded)
+        #expect(state.nowPlaying?.isLoading == false && state.alert == AppState.needsStudioToRead)
     }
 
     // MARK: A live chapter that ends with nothing to say
