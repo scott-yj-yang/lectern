@@ -165,7 +165,14 @@ public final class AppState {
     private var deletedJobs: Set<String> = []
     public var renderDetailsExpanded = false
     /// Render's style editor (nil: closed).
-    public var styleEdit: StyleEdit?
+    public var styleEdit: StyleEdit? {
+        didSet {
+            // A render of the book that started elsewhere meanwhile doesn't take the page you were setting one up on.
+            guard let id = oldValue?.bookID, styleEdit?.bookID != id, renderPage(bookID: id) == .automatic,
+                  renderJob(bookID: id)?.status.isActive == true else { return }
+            setRenderPage(.setup, bookID: id)
+        }
+    }
     /// Per book: the sections chosen on Render (defaults until you change them, and again after
     /// you start a render).
     public var renderSelections: [String: SectionSelection] = [:]
