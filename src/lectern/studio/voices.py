@@ -191,11 +191,12 @@ class VoiceLibrary:
                 listed = local_voices(self._local_toml)
             except ValueError:   # half edited: what is offered stays
                 return
-            for vid in listed.keys() - settings.voices.keys() - self._unusable:
+            for vid in listed.keys() - settings.voices.keys():
                 try:
                     voice = voice_spec(vid, listed[vid], settings.models, settings.voice_overrides.get(vid))
                 except Exception as exc:  # noqa: BLE001 - written by hand: the others are offered all the same
-                    log.warning("voices: %s can't be used as it is in the list (%s)", vid, type(exc).__name__)
+                    if vid not in self._unusable:
+                        log.warning("voices: %s can't be used as it is in the list (%s)", vid, type(exc).__name__)
                     self._unusable.add(vid)
                     continue
                 self._forget(voice)

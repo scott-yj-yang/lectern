@@ -606,7 +606,8 @@ class StudioServices:
         enrich = job.phases.get("enrich") or {}
         enrich_left = 1.0 if not enrich else (1 - enrich["done"] / enrich["total"] if enrich.get("total") else 0.0)
         total_words = sum(words.get(sid, 0) for sid in sids)
-        seconds = left * self.seconds_per_word(self.text_language(job.book_id)) + (enrich_left * (total_words / ENRICH_WORDS_PER_S + ENRICH_OVERHEAD_S) if enrich_left else 0)
+        spw = self.seconds_per_word(self.text_language(job.book_id))
+        seconds = left * spw + (enrich_left * (total_words / ENRICH_WORDS_PER_S + ENRICH_OVERHEAD_S) if enrich_left else 0)
         return round(left), seconds
 
     def _voices_first_s(self) -> float:

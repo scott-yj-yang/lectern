@@ -71,6 +71,8 @@ def test_a_list_with_a_voice_that_cant_be_read_offers_the_others(lib, settings):
            '[voices.c]\nmodel = "drama3-bf16"\nlabel = "C"\nodd = 1\n')
     _local_toml(settings).write_text(bad + good)
     assert {"a", "b", "c", "drama3-mine"} & {v["id"] for v in _all(lib)["voices"]} == {"drama3-mine"}
+    _local_toml(settings).write_text(good + bad.replace('model = "nope"', 'model = "drama3-bf16"'))
+    assert "a" in {v["id"] for v in _all(lib)["voices"]}              # corrected: no restart either
     _local_toml(settings).write_text("[voices.half")
     assert "drama3-mine" in {v["id"] for v in _all(lib)["voices"]}
 
