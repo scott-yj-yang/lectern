@@ -11,7 +11,7 @@ struct RenderingStateTests {
     private func stubState(_ server: StubServer) -> AppState {
         let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
                                transport: { try await server.handle($0) })
-        let state = AppState(client: client, gpuSource: FixedGPUSource(values: []))
+        let state = AppState(client: client, gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
         state.status = PreviewData.status
         state.connection = .live
         return state
@@ -131,7 +131,7 @@ struct RenderingStateTests {
                 return try await server.handle(request)
             })
         }
-        let state = AppState(client: client(first, holds: true), gpuSource: FixedGPUSource(values: []))
+        let state = AppState(client: client(first, holds: true), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
         (state.status, state.connection) = (PreviewData.status, .live)
         let list = Task {
             switch what {

@@ -68,7 +68,7 @@ struct PausedQueueTests {
         for id in ["y", "w", "q"] { try await server.on("POST /studio/jobs/\(id)/resume", fixture: "job") }
         let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
                                transport: { try await server.handle($0) })
-        let state = AppState(client: client)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         for j in [Self.job("w", status: .paused, reason: .user, created: 20, pos: 2),
                   Self.job("y", status: .paused, reason: .user, created: 10, pos: 1, progress: 0.56),
                   Self.job("q", status: .queued, created: 30, pos: 3),

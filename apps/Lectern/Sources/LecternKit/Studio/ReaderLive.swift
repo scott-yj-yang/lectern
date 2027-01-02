@@ -180,7 +180,7 @@ extension AppState {
         session.inFlight.remove(index)
         switch result {
         case .success(let piece):
-            let file = piece.audio.isEmpty ? nil : Self.writeLiveAudio(piece)
+            let file = piece.audio.isEmpty ? nil : Self.writeLiveAudio(piece, in: client.folder)
             session.ready[index] = LiveAudio(sentences: piece.sentences, durationS: piece.durationS, file: file)
             if !piece.voice.isEmpty { session.voice = piece.voice }
             live = session
@@ -256,7 +256,7 @@ extension AppState {
                                   startSentence: first.start, endSentence: first.end, voice: voice)
             }
             guard liveVoice(bookID: book.id) == voice else { return }   // another was chosen meanwhile
-            let file = piece.audio.isEmpty ? nil : Self.writeLiveAudio(piece)
+            let file = piece.audio.isEmpty ? nil : Self.writeLiveAudio(piece, in: client.folder)
             liveAhead = [key: LiveAudio(sentences: piece.sentences, durationS: piece.durationS, file: file)]
         } catch {
             // Quiet: going on asks for it again.
@@ -277,8 +277,8 @@ extension AppState {
     }
 
     /// The piece's audio in a temp file named by its cache key (no text in file names).
-    static func writeLiveAudio(_ piece: LivePiece) -> URL? {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-live", isDirectory: true)
+    static func writeLiveAudio(_ piece: LivePiece, in folder: URL) -> URL? {
+        let dir = folder.appendingPathComponent("lectern-live", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let name = piece.key.isEmpty ? UUID().uuidString : piece.key
         let file = dir.appendingPathComponent(name).appendingPathExtension(piece.fileExtension)

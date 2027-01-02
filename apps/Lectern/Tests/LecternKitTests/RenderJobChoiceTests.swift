@@ -61,7 +61,7 @@ struct RenderJobChoiceTests {
         try await server.on("POST /studio/books/b_ab12cd34/renders", fixture: "job")
         let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
                                transport: { try await server.handle($0) })
-        let state = AppState(client: client)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         state.status = PreviewData.status
         state.connection = .live
         let book = PreviewData.book

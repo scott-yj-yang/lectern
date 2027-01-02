@@ -41,7 +41,7 @@ struct BookStyleLoadingTests {
                                    if request.url?.path == path { await gate.wait() }
                                    return try await server.handle(request)
                                })
-        let state = AppState(client: client)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         state.status = PreviewData.status
         state.connection = .live
         return state

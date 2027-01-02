@@ -93,17 +93,22 @@ public actor APIClient {
     public nonisolated var tokenURL: URL { tokenProvider.fileURL }
     /// True when this client talks to another Mac with the remote key.
     public nonisolated var isRemote: Bool { tokenProvider.isRemoteKey }
+    /// Where fetched audio waits to be played: in `lectern-audio` there, and what is read live in `lectern-live`.
+    nonisolated let folder: URL
     private let transport: HTTPTransport
 
-    public init(baseURL: URL = APIClient.defaultBaseURL, token: TokenProvider, transport: HTTPTransport? = nil) {
+    /// `folder`: the temporary one, but for tests, which would otherwise write over each other's files and the app's.
+    public init(baseURL: URL = APIClient.defaultBaseURL, token: TokenProvider, folder: URL = FileManager.default.temporaryDirectory,
+                transport: HTTPTransport? = nil) {
         self.baseURL = baseURL
         self.tokenProvider = token
+        self.folder = folder
         self.transport = transport ?? Self.urlSessionTransport()
     }
 
     public init(baseURL: URL = APIClient.defaultBaseURL, tokenURL: URL = APIClient.defaultTokenURL,
-                transport: HTTPTransport? = nil) {
-        self.init(baseURL: baseURL, token: .apiToken(tokenURL), transport: transport)
+                folder: URL = FileManager.default.temporaryDirectory, transport: HTTPTransport? = nil) {
+        self.init(baseURL: baseURL, token: .apiToken(tokenURL), folder: folder, transport: transport)
     }
 
     private static func urlSessionTransport() -> HTTPTransport {
@@ -585,11 +590,11 @@ public actor APIClient {
     // MARK: Audio
 
     /// Downloads `/studio/takes/{id}/audio`, a chapter's audio or a voice's sample with the Authorization header into
-    /// a temp file and returns its URL (AVPlayer then plays the local file). It is named for what it holds: AVFoundation
+    /// a file in `folder` and returns its URL (AVPlayer then plays the local file). It is named for what it holds: AVFoundation
     /// goes by the extension.
     public func downloadAudio(path: String, query: [URLQueryItem] = []) async throws -> URL {
         let data = try await perform(request("GET", path, query: query, accept: "audio/*", timeout: 300))
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-audio", isDirectory: true)
+        let dir = folder.appendingPathComponent("lectern-audio", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let parts = path.split(separator: "/").map(String.init).filter { $0 != "studio" && $0 != "audio" }
         let name = (parts + query.compactMap(\.value)).joined(separator: "-")
