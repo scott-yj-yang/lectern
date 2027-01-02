@@ -786,6 +786,42 @@ struct VoicesPageTests {
         #expect(state.page == .voices && state.voicesPage.language == .chinese)
     }
 
+    /// A voice for the open book is what one comes for: it is heard in the book's language, until you choose the other one.
+    @Test func samplesStartInTheOpenBooksLanguage() throws {
+        let state = PreviewData.appState()
+        let chinese = try #require(state.books.firstIndex { $0.id == PreviewData.walkBook.id })
+        state.books[chinese].textLanguage = .chinese
+        state.goVoices()
+        #expect(state.voicesPage.language == .english)
+        state.selectedBookID = PreviewData.walkBook.id
+        state.goVoices()
+        #expect(state.voicesPage.language == .chinese)
+        state.chooseSamples(in: .english)
+        state.goHome()
+        state.goVoices()
+        #expect(state.voicesPage.language == .english)   // the same book: what you chose
+        state.selectedBookID = PreviewData.bookID
+        state.goVoices()
+        state.selectedBookID = PreviewData.walkBook.id
+        state.goVoices()
+        #expect(state.voicesPage.language == .chinese)
+    }
+
+    @Test func withNoBookOpenSamplesStartInTheLanguageChosenLast() {
+        withTestDefaults { defaults in
+            @MainActor func open() -> AppState {
+                let state = AppState(client: Self.client("http://127.0.0.1:8000"), gpuSource: FixedGPUSource(values: []),
+                                     readerMemory: ReaderMemory(defaults: nil), defaults: defaults)
+                state.goVoices()
+                return state
+            }
+            let state = open()
+            #expect(state.voicesPage.language == .english)
+            state.chooseSamples(in: .chinese)
+            #expect(open().voicesPage.language == .chinese)
+        }
+    }
+
     @Test func anotherStudioStartsThePageAfresh() {
         let state = PreviewData.appState()
         state.goVoices(making: .chinese)

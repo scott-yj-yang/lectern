@@ -945,7 +945,10 @@ public final class AppState {
 
     public func goHome() { go(.home) }
     public func goRendering() { go(.rendering) }
-    public func goVoices() { go(.voices) }
+    public func goVoices() {
+        startVoicesPage()
+        go(.voices)
+    }
     public func goLibrary() { go(.library) }
 
     private func go(_ page: StudioPage) {

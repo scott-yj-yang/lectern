@@ -76,7 +76,8 @@ package struct VoicesPage: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
                     Text("Samples in").font(.system(size: 12.5)).foregroundStyle(.secondary).accessibilityHidden(true)
-                    ChoiceBar("Samples in", selection: $state.voicesPage.language, items: VoiceLanguage.choices)
+                    ChoiceBar("Samples in", selection: Binding(get: { state.voicesPage.language }, set: { state.chooseSamples(in: $0) }),
+                              items: VoiceLanguage.choices)
                 }
                 if state.controls.voiceChanges { newVoices }
             }
@@ -295,9 +296,9 @@ extension VoiceLanguage {
 extension AppState {
     /// The Voices page with New voices… open for this language.
     func goVoices(making language: VoiceLanguage) {
+        goVoices()
         voicesPage.language = language
         voicesPage.sheet = .new(language)
-        goVoices()
     }
 
     /// The jobs making voices that aren't finished, the oldest first.

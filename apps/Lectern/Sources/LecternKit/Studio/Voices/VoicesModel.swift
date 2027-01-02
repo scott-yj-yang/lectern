@@ -4,8 +4,15 @@ import Foundation
 
 /// What the page keeps while you are elsewhere in the Studio.
 public struct VoicesPageState: Equatable, Sendable {
-    /// The language samples are played in.
-    public var language: VoiceLanguage = .english
+    /// The language samples are played in: as chosen for the open book, else what the page started with (`start`).
+    public var language: VoiceLanguage {
+        get { chosenLanguage ?? startLanguage }
+        set { chosenLanguage = newValue }
+    }
+    private var chosenLanguage: VoiceLanguage?
+    private var startLanguage = VoiceLanguage.english
+    /// The book that was open when the page was; nil: the page hasn't been open.
+    private var startedWith: String??
     package var ticks = VoiceTicks()
     /// What is typed in Find a voice; gone with the page.
     package var query = ""
@@ -16,6 +23,13 @@ public struct VoicesPageState: Equatable, Sendable {
     var discarded: [DiscardedVoices] = []
 
     public init() {}
+
+    /// The page opens, with this book open (or none), whose text is in `language`. What you chose holds for the same book.
+    mutating func start(with book: String?, in language: VoiceLanguage) {
+        if let startedWith, startedWith != book { chosenLanguage = nil }
+        startedWith = .some(book)
+        startLanguage = language
+    }
 }
 
 public enum VoiceSheet: Identifiable, Equatable, Sendable {
@@ -30,6 +44,21 @@ public enum VoiceSheet: Identifiable, Equatable, Sendable {
         case .keep(let candidate): "keep:\(candidate.id)"
         case .rename(let voice): "rename:\(voice.id)"
         }
+    }
+}
+
+extension AppState {
+    private static let samplesKey = "voices.samplesIn"
+
+    /// Samples in the open book's language: a voice for it is what one comes for. With no book open, in the one chosen last.
+    func startVoicesPage() {
+        let last = libraryDefaults?.string(forKey: Self.samplesKey).flatMap(VoiceLanguage.init(rawValue:)) ?? .english
+        voicesPage.start(with: selectedBookID, in: selectedBookID == nil ? last : textLanguage(selectedBookID))
+    }
+
+    func chooseSamples(in language: VoiceLanguage) {
+        voicesPage.language = language
+        libraryDefaults?.set(language.rawValue, forKey: Self.samplesKey)
     }
 }
 
