@@ -740,6 +740,69 @@ struct NowPlayingTests {
         #expect(state.readerPlace(bookID: "b_off1").sectionID == (isRead ? "s03" : "s02"))
     }
 
+    /// This Mac's own service, holding one chapter's audio (nil: none) while the app fetches it.
+    private static func slow(_ held: Locked<String?>, _ server: StubServer, _ gate: RequestGate) -> AppState {
+        state(APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: tempDir().appending(path: "api.token"),
+                        transport: { request in
+                            if let sid = held.value, request.url?.path == "/studio/books/b_off1/chapters/\(sid)/audio" { await gate.hold() }
+                            return try await server.handle(request)
+                        }))
+    }
+
+    /// Started on the Read page, and Next pressed before its audio is here: the page goes along, as it does once it plays.
+    @Test func pressingNextWhileTheChapterYouStartedLoadsTakesThePageAlong() async throws {
+        let server = StubServer()
+        for sid in ["s01", "s02"] {
+            await server.on("GET /studio/books/b_off1/sections/\(sid)/reading", json: try readingJSON(sid, "j_1", durationS: LongSilence.seconds))
+            await server.on("GET /studio/books/b_off1/chapters/\(sid)/audio", bytes: LongSilence.audio, contentType: "audio/mp4")
+        }
+        let gate = RequestGate()
+        let state = Self.slow(Locked("s01"), server, gate)
+        defer { state.stopPlayback() }
+        await state.loadReading(bookID: "b_off1", sectionID: "s01")
+        state.changeReaderPlace(bookID: "b_off1") { $0.sectionID = "s01" }
+        let document = try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01"))
+        let click = Task { await state.playReader(document, at: 0) }
+        try #require(await eventually { await gate.held == 1 })
+        await state.playNeighbor(1)
+        await gate.open()
+        await click.value
+        #expect(state.player.item == Self.chapter("s02"))
+        #expect(state.readerPlace(bookID: "b_off1").sectionID == "s02")
+    }
+
+    /// Play Chapter in a list, for the chapter you read along with (rendered again by now), or Next: when its audio doesn't
+    /// come, the old playback is still there, and your place still goes with it.
+    @Test(arguments: ["play chapter", "next"], ["cancelled", "failed"])
+    func aStartThatLoadsNothingLeavesYourPlaceWithTheVoice(_ start: String, _ how: String) async throws {
+        let server = StubServer()
+        for sid in ["s01", "s02"] {
+            await server.on("GET /studio/books/b_off1/sections/\(sid)/reading", json: try readingJSON(sid, "j_1", durationS: LongSilence.seconds))
+        }
+        await server.on("GET /studio/books/b_off1/chapters/s01/audio", bytes: LongSilence.audio, contentType: "audio/mp4")
+        let (gate, held) = (RequestGate(), Locked<String?>(nil))
+        let state = Self.slow(held, server, gate)
+        defer { state.stopPlayback() }
+        await state.loadReading(bookID: "b_off1", sectionID: "s01")
+        let book = try #require(state.book(id: "b_off1"))
+        state.changeReaderPlace(bookID: "b_off1") { $0.sectionID = "s01" }
+        await state.playReader(try #require(state.readerDocument(bookID: "b_off1", sectionID: "s01")), at: 0)
+        try #require(state.readPageGoesOn(from: "s01", in: book))
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: try readingJSON("s01", "j_2", durationS: LongSilence.seconds))
+        for sid in ["s01", "s02"] { await server.on("GET /studio/books/b_off1/chapters/\(sid)/audio", status: 404, json: "{}") }
+        held.withLock { $0 = start == "next" ? "s02" : "s01" }
+        let click = Task {
+            if start == "next" { await state.playNeighbor(1) } else { await state.playChapter(bookID: "b_off1", sectionID: "s01", title: "1") }
+        }
+        try #require(await eventually { await gate.held == 1 })
+        if how == "cancelled" { await state.togglePlayback() }
+        await gate.open()
+        await click.value
+        state.changeReaderPlace(bookID: "b_off1") { $0.sectionID = "s01" }
+        #expect(state.player.item == Self.chapter("s01") && state.pendingPlayback == nil)
+        #expect(state.readPageGoesOn(from: "s01", in: book))
+    }
+
     @Test(arguments: ["loads", "play pressed"])
     func theOfferedNextChapterShowsAsLoadingAndPlayDropsIt(_ how: String) async throws {
         let server = try await Self.studio()

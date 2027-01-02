@@ -58,6 +58,8 @@ struct PendingPlayback: Equatable {
     var bookID: String?
     var autoplay: Bool
     var marksReading: Bool
+    /// Once it plays, your place goes with the voice in it (`readAlongChapter`).
+    var readsAlong = false
 }
 
 /// The actions the player bar, the menus and the media keys call.
@@ -164,13 +166,16 @@ extension AppState {
         rememberReaderParagraph(document.segments[cursor.segment].paragraphId, bookID: bookID)
     }
 
-    /// `request` has to wait for the service: what plays pauses, and the player shows what is coming.
+    /// `request` has to wait for the service: what plays pauses, and the player shows what is coming. `readsAlong`: as
+    /// `startedPlaying`'s.
     func awaitPlayback(_ item: AudioPlayer.Item, title: String, bookID: String?, autoplay: Bool = true,
-                       marksReading: Bool, request: Int) {
+                       marksReading: Bool, readsAlong: Bool? = nil, request: Int) {
         guard request == playbackRequest else { return }
+        let along = readsAlong ?? pendingPlayback?.readsAlong
+            ?? (marksReading || item.chapter.map { readAlongChapter == Self.readingKey($0.bookID, $0.sectionID) } ?? false)
         player.pause()   // whatever it says of itself: just after Play that can be late
         pendingPlayback = PendingPlayback(item: item, title: title, bookID: bookID, autoplay: autoplay,
-                                          marksReading: marksReading)
+                                          marksReading: marksReading, readsAlong: along)
     }
 
     /// Whether what is playing (or coming) marks its book Reading: not a chapter started from a list, nor anything it
@@ -178,12 +183,15 @@ extension AppState {
     var playingMarksReading: Bool { pendingPlayback?.marksReading ?? readerMarksReading }
 
     /// The chapter now loaded, which goes on into the next one at its end. Only now is the one before it gone, with what
-    /// was left of its live reading: until something else starts, Play goes back to it.
-    func startedPlaying(_ item: AudioPlayer.Item, marksReading: Bool) {
+    /// was left of its live reading: until something else starts, Play goes back to it. `readsAlong`: whether your place goes
+    /// with the voice from here on (nil: as it did); always for one that marks its book Reading.
+    func startedPlaying(_ item: AudioPlayer.Item, marksReading: Bool, readsAlong along: Bool? = nil) {
         if !item.isLive { stopLive() }
         readerItem = item
         readerMarksReading = marksReading
-        if marksReading, let (bookID, sectionID) = item.chapter { readsAlong(true, bookID: bookID, sectionID: sectionID) }
+        if let (bookID, sectionID) = item.chapter, let along = marksReading ? true : along {
+            readsAlong(along, bookID: bookID, sectionID: sectionID)
+        }
         readerEnded = nil
     }
 
@@ -309,8 +317,10 @@ extension AppState {
             guard let next = ReaderNavigation.nextToPlay(after: sectionID, in: book, rendered: only) else { return }
             target = next
         }
-        let movePage = readPageGoesOn(from: sectionID, in: book)
-        let marksReading = playingMarksReading   // read before the request drops what is pending
+        // Both read before the request drops what is pending.
+        let movePage = pendingPlayback.map { $0.readsAlong && readerSection(of: book)?.id == sectionID }
+            ?? readPageGoesOn(from: sectionID, in: book)
+        let marksReading = playingMarksReading
         await playFromStart(target, bookID: bookID, movePage: movePage, marksReading: marksReading, request: newPlaybackRequest())
     }
 

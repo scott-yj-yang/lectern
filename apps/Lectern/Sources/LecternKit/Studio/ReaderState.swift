@@ -230,9 +230,10 @@ extension AppState {
         await startReader(document, at: seconds, follow: follow, autoplay: autoplay, marksReading: marksReading, request: request)
     }
 
-    /// `playReader` as part of `request`. `title`: shown when the book doesn't list the chapter.
+    /// `playReader` as part of `request`. `title`: shown when the book doesn't list the chapter. `readsAlong`: as
+    /// `startedPlaying`'s.
     func startReader(_ document: ReaderDocument, at seconds: Double, follow: Bool = true, autoplay: Bool = true,
-                     marksReading: Bool, title fallback: String? = nil, request: Int) async {
+                     marksReading: Bool, readsAlong along: Bool? = nil, title fallback: String? = nil, request: Int) async {
         guard request == playbackRequest, let item = document.item, let audio = document.audio else { return }
         if follow { readerFollow.follow() }
         if marksReading { Task { await markPlaybackStarted(bookID: document.bookID) } }   // no status / To read -> Reading
@@ -244,7 +245,7 @@ extension AppState {
         if player.item == item, let loaded = readerRender, loaded.item == item, loaded.audio.isSameRender(as: audio),
            isPreview || playerHolds(source) {
             finishPlayback(request)
-            startedPlaying(item, marksReading: marksReading)
+            startedPlaying(item, marksReading: marksReading, readsAlong: along)
             player.seek(to: seconds)
             if autoplay { player.play() }
             reloadToPlay()
@@ -254,7 +255,7 @@ extension AppState {
             ?? fallback ?? document.sectionID
         if isPreview {
             finishPlayback(request)
-            startedPlaying(item, marksReading: marksReading)
+            startedPlaying(item, marksReading: marksReading, readsAlong: along)
             player.showPreview(item: item, title: title, duration: audio.durationS, at: seconds, playing: autoplay)
             readerRender = (item, audio, document)
             return
@@ -281,7 +282,7 @@ extension AppState {
         do {
             if try await load(source, item: item, title: title, startAt: seconds, autoplay: autoplay, onChanged: onChanged,
                               confirm: confirm, marksReading: marksReading, request: request) {
-                startedPlaying(item, marksReading: marksReading)
+                startedPlaying(item, marksReading: marksReading, readsAlong: along)
                 readerRender = (item, audio, document)
             }
         } catch {
@@ -492,8 +493,7 @@ extension AppState {
         defer { finishPlayback(request) }
         awaitPlayback(section.rendered == nil ? .live(bookID: bookID, sectionID: sectionID)
                           : .chapter(bookID: bookID, sectionID: sectionID),
-                      title: section.shortTitle, bookID: bookID, marksReading: marksReading, request: request)
-        readsAlong(movePage, bookID: bookID, sectionID: sectionID)
+                      title: section.shortTitle, bookID: bookID, marksReading: marksReading, readsAlong: movePage, request: request)
         if movePage {
             changeReaderPlace(bookID: bookID) { $0.sectionID = sectionID }
             readerFollow.follow()
@@ -504,7 +504,7 @@ extension AppState {
             // Only a chapter that isn't rendered (as the book says now) is read live.
             if let now = book(id: bookID)?.sections.first(where: { $0.id == sectionID }), now.rendered != nil {
                 await playChapterFile(bookID: bookID, sectionID: sectionID, title: now.shortTitle, follow: movePage,
-                                      marksReading: marksReading, request: request)
+                                      marksReading: marksReading, readsAlong: movePage, request: request)
                 if movePage { await loadSection(bookID: bookID, sectionID: sectionID) }   // the page's text
                 return
             }
@@ -514,9 +514,10 @@ extension AppState {
         guard let document = readerDocument(bookID: bookID, sectionID: sectionID), document.isPlayable else { return }
         if movePage, let first = document.segments.first { rememberReaderParagraph(first.paragraphId, bookID: bookID) }
         if document.isLive {
-            await playLive(document, from: SentenceRef(segment: 0, sentence: 0), follow: movePage, marksReading: marksReading)
+            await playLive(document, from: SentenceRef(segment: 0, sentence: 0), follow: movePage, marksReading: marksReading,
+                           readsAlong: movePage)
         } else {
-            await startReader(document, at: 0, follow: movePage, marksReading: marksReading, request: request)
+            await startReader(document, at: 0, follow: movePage, marksReading: marksReading, readsAlong: movePage, request: request)
         }
     }
 

@@ -20,9 +20,9 @@ extension AppState {
     /// Reads a chapter live from a sentence: plays at once what is already here, else asks for its
     /// piece first (and returns once that is here, or failed), then keeps the next ones coming.
     /// `marksReading`: as `playReader`'s. `plays` false: it only stands there, paused, and nothing is asked for until Play
-    /// (`retryLivePiece`).
+    /// (`retryLivePiece`). `readsAlong`: as `startedPlaying`'s.
     public func playLive(_ document: ReaderDocument, from ref: SentenceRef, follow: Bool = true,
-                         marksReading: Bool = true, plays: Bool = true) async {
+                         marksReading: Bool = true, readsAlong along: Bool? = nil, plays: Bool = true) async {
         guard document.isLive, let item = document.item else { return }
         let plan = LivePlan(segments: document.segments)
         guard let index = plan.index(of: ref) ?? plan.firstIndex(atOrAfter: ref.segment) else { return }
@@ -33,7 +33,7 @@ extension AppState {
         supersedePlayback()   // a click: whatever was still loading is dropped
         if follow { readerFollow.follow() }
         let ended = readerEnded
-        startedPlaying(item, marksReading: marksReading)
+        startedPlaying(item, marksReading: marksReading, readsAlong: along)
         if !plays { readerEnded = ended }   // over it stays over: Play starts the chapter again
         if marksReading, plays { Task { await markPlaybackStarted(bookID: document.bookID) } }   // no status / To read -> Reading
         let sentence = plan.pieces[index].contains(ref) ? ref.sentence : nil

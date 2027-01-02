@@ -1821,23 +1821,23 @@ public final class AppState {
         let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
-        readsAlong(false, bookID: bookID, sectionID: sectionID)
         let shown = book(id: bookID)?.sections.first { $0.id == sectionID }?.shortTitle ?? title
-        awaitPlayback(item, title: shown, bookID: bookID, marksReading: false, request: request)
+        awaitPlayback(item, title: shown, bookID: bookID, marksReading: false, readsAlong: false, request: request)
         await loadReading(bookID: bookID, sectionID: sectionID, quiet: true)   // the file plays without it
         guard request == playbackRequest else { return }
         if let reading = reading(bookID: bookID, sectionID: sectionID), reading.isPlayable {
             await startReader(ReaderDocument(bookID: bookID, reading: reading), at: 0, marksReading: false,
-                              title: title, request: request)
+                              readsAlong: false, title: title, request: request)
         } else {
             await playChapterFile(bookID: bookID, sectionID: sectionID, title: shown, follow: true, marksReading: false,
-                                  request: request)
+                                  readsAlong: false, request: request)
         }
     }
 
     /// A chapter's audio without its text: streamed from another Mac, downloaded on this one; offline, its stored copy.
+    /// `readsAlong`: as `startedPlaying`'s.
     func playChapterFile(bookID: String, sectionID: String, title: String, follow: Bool, marksReading: Bool,
-                         request: Int) async {
+                         readsAlong along: Bool? = nil, request: Int) async {
         let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
         let route = "/studio/books/\(bookID)/chapters/\(sectionID)/audio"
         let source: AudioSource
@@ -1854,13 +1854,13 @@ public final class AppState {
         if follow { readerFollow.follow() }
         if marksReading { Task { await markPlaybackStarted(bookID: bookID) } }
         if isPreview {
-            startedPlaying(item, marksReading: marksReading)
+            startedPlaying(item, marksReading: marksReading, readsAlong: along)
             player.showPreview(item: item, title: title, duration: 0, at: 0, playing: true)
             return
         }
         do {
             if try await load(source, item: item, title: title, marksReading: marksReading, request: request) {
-                startedPlaying(item, marksReading: marksReading)
+                startedPlaying(item, marksReading: marksReading, readsAlong: along)
             }
         } catch {
             if request == playbackRequest { report(error) }
