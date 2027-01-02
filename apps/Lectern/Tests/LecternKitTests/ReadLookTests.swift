@@ -201,6 +201,34 @@ struct ReadLookTests {
         #expect(try page.line(of: top) == line && page.offset() == y)
     }
 
+    /// On the Grey theme the chosen one of Text and Original was fainter on its raised half than the other one beside it.
+    @Test(arguments: ReaderTheme.allCases, ReaderViewMode.allCases)
+    func theChosenViewIsReadable(_ theme: ReaderTheme, _ view: ReaderViewMode) async throws {
+        let (_, page) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { ($0.theme, $0.view) = (theme, view) } }
+        let (colors, fill) = try page.drawing(of: try #require(await page.find(view.rawValue)))
+        let best = Set(colors).map { contrast($0, over: fill) }.max() ?? 0
+        #expect(best >= 4.5, "\(best)")
+    }
+
+    // MARK: The end of a chapter
+
+    /// The voice stopped there. What goes on listening says so, and isn't the card in the text once more, which only opens the
+    /// next chapter.
+    @Test(arguments: ReaderLayout.allCases) func theChaptersEndOffersTwoThings(_ layout: ReaderLayout) async throws {
+        let (state, page) = try await page { state in
+            state.setReaderContinues(false)
+            state.changeReaderPlace(bookID: Self.bookID) { $0.layout = layout }
+            let chapter = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05"))
+            await state.playReader(chapter, at: 0, autoplay: false)
+            await state.continueReading(after: try #require(chapter.item))
+        }
+        let next = try #require(state.nextOffered(over: PreviewData.sections[3], in: PreviewData.book))
+        let play = try #require(await page.first { $0 == "Play next: \(next.shortTitle)" })
+        #expect(AccessibilityTree.frame(play).height >= 28)
+        press(play)
+        #expect(await eventually { state.readerPlace(bookID: Self.bookID).sectionID == next.id && state.nowPlaying != nil })
+    }
+
     // MARK: Keys
 
     private func key(_ characters: String, _ code: UInt16, in window: NSWindow) throws -> NSEvent {
@@ -252,5 +280,22 @@ struct ReadLookTests {
         #expect(await eventually { !pageHasTheKeys() })
         window.sendEvent(try key("\u{1B}", 53, in: window))
         #expect(await eventually { !state.readerShowsContents && pageHasTheKeys() })
+    }
+
+    // MARK: What a greyed choice says
+
+    /// Beside the control, not only in its tooltip.
+    @Test func aGreyedChoiceSaysWhy() async throws {
+        let (state, _) = try await page()
+        let scroll = try menu(state)
+        #expect(await eventually { scroll.says("Only in Pages") && !scroll.says("Fills the window") })
+        state.changeReaderPlace(bookID: Self.bookID) { ($0.advance, $0.highlight) = (.pagesAtOnce, .off) }
+        let pages = try menu(state, pageSize: CGSize(width: 1240, height: 556))   // two of them, no wider for any width
+        #expect(await eventually { pages.says("Fills the window") && !pages.says("Only in Pages") })
+        #expect(pages.says("Off marks nothing, so there is no colour to choose"))
+        state.changeReaderPlace(bookID: Self.bookID) { $0.highlight = .spotlight }
+        #expect(await eventually { pages.says("Spotlight has its colour only while paused") })
+        state.changeReaderPlace(bookID: Self.bookID) { $0.highlight = .marker }
+        #expect(await eventually { !pages.says("no colour to choose") && !pages.says("only while paused") })
     }
 }

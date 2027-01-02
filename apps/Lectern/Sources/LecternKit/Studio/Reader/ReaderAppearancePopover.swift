@@ -163,7 +163,7 @@ package struct ReaderAppearancePopover: View {
 
     private func width(_ place: ReaderPlace, isOriginal: Bool) -> some View {
         let filling = isOriginal || place.layout != .pages ? nil : PageGeometry.pagesFilling(pageSize, textSize: place.textSize, columns: place.columns)
-        return row("Width") { bar("Width", \.width, ReaderWidth.allCases.map { ($0, $0.title) }) }
+        return row("Width", why: filling == nil ? nil : "Fills the window") { bar("Width", \.width, ReaderWidth.allCases.map { ($0, $0.title) }) }
             .disabled(filling != nil)
             .help(Self.widthHelp(filling: filling))
     }
@@ -195,7 +195,7 @@ package struct ReaderAppearancePopover: View {
             if isOriginal {
                 note("Original always scrolls. Choose Text to change it.")
             }
-            row("Columns") { bar("Columns", \.columns, [(.one, "One"), (.two, "Two")]) }
+            row("Columns", why: isOriginal || place.layout == .pages ? nil : "Only in Pages") { bar("Columns", \.columns, [(.one, "One"), (.two, "Two")]) }
                 .disabled(isOriginal || place.layout != .pages)
                 .help(!isOriginal && place.layout != .pages ? "Choose Pages that slide or Pages that change at once to set the columns"
                       : "Pages side by side, where the window is wide enough for two")
@@ -224,9 +224,14 @@ package struct ReaderAppearancePopover: View {
                 }
             }
             .disabled(place.highlight == .off)
-            .help(place.highlight == .spotlight ? "Spotlight has its colour only while paused" : "The highlight's colour")
+            .help("The highlight's colour")
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Highlight colour")
+            switch place.highlight {
+            case .off: note("Off marks nothing, so there is no colour to choose.")
+            case .spotlight: note("Spotlight has its colour only while paused.")
+            default: EmptyView()
+            }
         }
     }
 
@@ -299,9 +304,13 @@ package struct ReaderAppearancePopover: View {
         Text(text).font(.system(size: 11.5)).foregroundStyle(.secondary)
     }
 
-    private func row(_ title: String, @ViewBuilder control: () -> some View) -> some View {
+    /// `why` the control is off: under the title, so that nothing moves for it.
+    private func row(_ title: String, why: String? = nil, @ViewBuilder control: () -> some View) -> some View {
         HStack(spacing: 6) {
-            Text(title).accessibilityHidden(true)   // the control says it
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).accessibilityHidden(true)   // the control says it
+                if let why { Text(why).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize() }
+            }
             Spacer(minLength: 0)
             control()
         }

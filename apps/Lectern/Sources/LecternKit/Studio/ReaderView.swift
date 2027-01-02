@@ -103,13 +103,14 @@ package struct ReaderView: View {
         }
     }
 
-    /// Playback stopped at this chapter's end (going on is off): the next chapter, one click away.
+    /// Playback stopped at this chapter's end (going on is off): on with the next one, which plays. The card at the text's end,
+    /// and the link under Pages, only open it.
     @ViewBuilder private func chapterEnded(section: BookSection, look: ReaderLook, inset: CGFloat) -> some View {
         if let next = state.nextOffered(over: section, in: book) {
             Button {
                 Task { await state.playOffered(next.id, bookID: book.id) }
             } label: {
-                Label("Next: \(next.shortTitle)", systemImage: "arrow.right.circle.fill")
+                Label("Play next: \(next.shortTitle)", systemImage: "play.circle.fill")
                     .font(.system(size: 12.5, weight: .medium))
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .background(Capsule().fill(look.chrome).shadow(color: .black.opacity(0.18), radius: 6, y: 2))
@@ -118,7 +119,7 @@ package struct ReaderView: View {
             }
             .buttonStyle(.plain)
             .padding(.bottom, inset)
-            .help("Play the next chapter (⌘] opens it)")
+            .help("Go on listening with the next chapter (⌘] only opens it)")
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }

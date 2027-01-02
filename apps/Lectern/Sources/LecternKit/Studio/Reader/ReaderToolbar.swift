@@ -143,7 +143,7 @@ struct ReaderToolbar: View {
         ChoiceBar("View", selection: Binding(get: { place.view }, set: { view in state.changeReaderPlace(bookID: book.id) { $0.view = view } }),
                   items: [ChoiceItem(value: .text, title: "Text", help: "The words the narrator reads"),
                           ChoiceItem(value: .original, title: "Original", help: "The book's own pages")], size: .compact)
-            .foregroundStyle(look.ink, look.quietInk)   // else the other one is in half the ink
+            .foregroundStyle(look.strongInk, look.quietInk)   // else the other one is in half the ink
     }
 
     private var appearanceButton: some View {

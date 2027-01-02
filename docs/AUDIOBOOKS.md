@@ -195,7 +195,7 @@ time starts with the look you chose last.
 | **Chinese font** | in a book with Chinese text: Songti, Kaiti, PingFang, Hiragino Sans, or *Automatic*, the one macOS sets beside the font above |
 | **Size** | 13 to 30 pt, also with ⌘+ and ⌘− |
 | **Line spacing** | Tight, Normal, Loose |
-| **Width** | Narrow, Normal, Wide: how wide the column of text gets, or each page. Greyed out while one or two pages fill the window and none of them changes anything |
+| **Width** | Narrow, Normal, Wide: how wide the column of text gets, or each page. Greyed out, and it says so, while one or two pages fill the window and none of them changes anything |
 | **Advance** | how the page goes on: four ways, below |
 | **Highlight** | how what is being read is marked: seven styles in six colours, or not at all, below |
 
@@ -216,7 +216,7 @@ Text. Another size or width keeps your place, or the sentence being read, in bot
   so that the line being read is near the top, with the line before still in view.
 * *Pages that slide* and *Pages that change at once* — pages the size of the window, like Books.
   With *Columns* on Two they stand two side by side when the window is wide enough (each at least about
-  21 characters' width of the text size, so larger text shows one page sooner).
+  21 characters' width of the text size, so larger text shows one page sooner). *Columns* is *Only in Pages*.
 
 Scrolling, ↑ ↓ move two lines and Page Up / Page Down a window, without a click in the text first. Turn
 pages with ← / → (also ↑ / ↓, Page Up / Down, Space), a swipe on the trackpad, the mouse wheel, or a
@@ -252,8 +252,8 @@ listening to one you played from a list, it stays there; *Back to playing* takes
 as loading: **▶** then stops there, and pressed again it plays the chapter that ended from its
 start. Near a chapter's end the player shows *Next: …*; the end of every chapter has a *Next*
 button; **⌘]** / **⌘[** open the next / previous chapter.
-To stop at the end of each chapter instead, turn off **⋯ › Continue to next chapter** (then *Next: …*
-shows over the page when the chapter ends).
+To stop at the end of each chapter instead, turn off **⋯ › Continue to next chapter** (then *Play next: …*
+shows over the page when the chapter ends; the *Next* button in the text only opens the chapter).
 
 **Tune this passage.** In the Text view, drag across sentences or ⇧-click one to select whole
 sentences (a plain click still plays, live in a chapter that isn't rendered, and clears the
@@ -323,12 +323,12 @@ Studio there.
 
 | Command | Key |
 |---|---|
-| Play / Pause (Cancel Loading) | ⌘P, Space |
-| Back / Ahead 15 Seconds (Previous / Next Sentence) | ⌥⌘← / ⌥⌘→ |
-| Play Previous / Next Chapter | ⌃⌘← / ⌃⌘→ |
+| Play / Pause (Cancel loading) | ⌘P, Space |
+| Back / Ahead 15 seconds (Previous / Next sentence) | ⌥⌘← / ⌥⌘→ |
+| Play previous / next chapter | ⌃⌘← / ⌃⌘→ |
 | Slower / Faster | ⌥⌘↓ / ⌥⌘↑ |
 | Switch A and B | ⌘B |
-| Go to What's Playing | ⌘L |
+| Go to what's playing | ⌘L |
 | Stop | ⌘. |
 
 (*Go* › Previous / Next chapter, ⌘[ / ⌘], turn the Read page; they don't play.)
