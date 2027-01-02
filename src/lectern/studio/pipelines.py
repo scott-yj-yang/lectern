@@ -41,6 +41,7 @@ from .jobs import TERMINAL, JobContext, JobRecord, Step, StepInterrupted
 from .synth import Turn
 from .textmodel import HAN_PER_MINUTE, WORDS_PER_MINUTE, Paragraph, Section, measured_pace
 from .textmodel import sentence_spans as _sentence_spans
+from .voice_job import seconds_left
 from .voices import book_language, default_voice_for
 
 log = logging.getLogger("lectern.studio.pipelines")
@@ -608,9 +609,15 @@ class StudioServices:
         seconds = left * self.seconds_per_word(self.text_language(job.book_id)) + (enrich_left * (total_words / ENRICH_WORDS_PER_S + ENRICH_OVERHEAD_S) if enrich_left else 0)
         return round(left), seconds
 
+    def _voices_first_s(self) -> float:
+        """Seconds of making voices that go before every render: not those paused by hand, or for want of memory."""
+        jobs = self.manager.jobs()
+        return sum(seconds_left(j, jobs) for j in jobs if j.kind == "voices" and j.status not in TERMINAL
+                   and not (j.status == "paused" and j.pause_reason != "take"))
+
     def queue_view(self) -> dict:
         """The render queue in run order with estimates (Zotero pauses not included)."""
-        t, jobs = time.time(), []
+        t, jobs = time.time() + self._voices_first_s(), []
         for i, job in enumerate(self.manager.queue_order()):
             words, seconds = self._job_estimate(job)
             scheduled = not (job.status == "paused" and job.pause_reason != "take")

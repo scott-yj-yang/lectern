@@ -128,7 +128,7 @@ class VoiceLibrary:
             self.store.path(sub).mkdir(parents=True, exist_ok=True)
             os.chmod(self.store.path(sub), 0o700)
         self._change = threading.Lock()                     # one change at a time, from what is on disk by then
-        self._installed: dict[str, bool] = {}
+        self._installed: set[str] = set()
         self._fingerprints: dict[str, str] = {}
         self._pitch: dict[str, float | None] = dict(self.store.read_json("voices/samples/pitch.json", default={}) or {})
         self._pitch_lock = threading.Lock()
@@ -139,10 +139,13 @@ class VoiceLibrary:
     # -- voices ---------------------------------------------------------------------------
 
     def installed(self, model: str) -> bool:
+        """Asked again while it is missing: it may be downloaded meanwhile."""
         if model not in self._installed:
             spec = self.settings.models.get(model)
-            self._installed[model] = spec is not None and spec.local_path() is not None
-        return self._installed[model]
+            if spec is None or spec.local_path() is None:
+                return False
+            self._installed.add(model)
+        return True
 
     def offered(self) -> list[VoiceSpec]:
         return [v for v in self.settings.voices.values() if self.installed(v.model)]

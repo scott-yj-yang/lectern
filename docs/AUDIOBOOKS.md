@@ -711,7 +711,7 @@ All under `/studio`. Listing and hearing voices work from another Mac; the rows 
 | `GET /voices` | `{voices, candidates, defaults: {english, chinese}, languages, can_design: {drama, qwen}}` |
 | `GET /voices/{id}/sample?language=english\|chinese&short=true` | the audio: the reference recording itself in the voice's own language, else its stored sample; 404 `sample_missing`. `short` (optional): the stored two sentences in the voice's own language too, so that two voices can be compared saying the same words |
 | `POST /voices/{id}/sample` `{language, short?}` | makes that sample unless it is there → the voice. Two short sentences, on the same lane as Zotero's requests, one sample at a time. It never unloads a model that is read with: 409 `model_in_use` when the voice's own model has no room beside it |
-| `POST /voices/make` `{language, method: "drama"\|"qwen", count, descriptions?}` | *this Mac*: queues a job that makes candidates → its summary (below); 409 `model_missing` when a model of that method isn't installed |
+| `POST /voices/make` `{language, method: "drama"\|"qwen", count, descriptions?}` | *this Mac*: queues a job that makes candidates → its summary (below); 409 `model_missing` when a model of that method, or Whisper, which checks every voice, isn't installed (one that is downloaded later is found without a restart) |
 | `GET /voices/candidates/{id}/audio` | a candidate take |
 | `POST /voices/candidates/{id}/keep` `{name}` | *this Mac*: makes it a voice → the voice; 409 `already_kept`, `candidate_not_usable` |
 | `POST /voices/candidates/{id}/discard` | *this Mac*: marks it → the candidate (its file stays in the candidates folder) |
@@ -737,7 +737,8 @@ for each seed and takes no description (400 `description_not_used`). `qwen`: 1�
 of Qwen's voices again at 44.1 kHz. The first seeds that no take, voice or other job in that language has are chosen when
 the job is made. The numbers of described voices are also written to `candidates.json` then (`reserved`), as
 `lectern voices design` does before each one: a job and the command never make two voices under one number, and a number
-isn't used again when its voice was never made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3 of 12".
+isn't used again when its voice was never made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3 of 12". `eta_s` comes
+from the voices this job has made and is null before the first one.
 
 * A render that waits behind it is `queued`. Its `phase` is "extract" from the start, so `started_at` (null) says that nothing
   of it has begun.
@@ -748,7 +749,9 @@ isn't used again when its voice was never made. Its phase is `voices` (`{done, t
 * When Zotero asks for speech, the take under way stops before its next frame and is made again after the hold-off.
 * Every take is checked with the Studio's Whisper, also when the check of rendered paragraphs is off. One that can't be a
   reference is listed with its `reason`: "said a word wrong", "too slow", "too fast", "clipped".
-* Pause, cancel and a restart keep the finished candidates. After a restart it goes on by itself. While it runs or waits
+* The start and finish times of the render queue count the voices that are made first.
+* Pause, cancel and a restart keep the finished candidates. Pause and Cancel don't wait for a model that loads or a take that
+  Whisper hears, and Whisper's memory is freed as at the end. After a restart it goes on by itself. While it runs or waits
   to run, `lectern voices design` refuses: both would make the same Drama 3 seeds. Pause it to use the command first, and
   give the command another `--first-seed`, or it makes the seeds the job has left.
 

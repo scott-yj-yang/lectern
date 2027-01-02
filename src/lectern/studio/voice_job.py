@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from concurrent.futures import wait
 from itertools import count as count_from
 from itertools import cycle, islice
+from statistics import median
 from typing import Iterator, Sequence
 
 import numpy as np
 
 from .. import audio as audiolib
 from ..runtime import DESIGN_PRIORITY, Job
-from ..voicemaking import (FIRST_SEED, MODELS, QWEN, TAKE_PAD_MS, CandidateStore, candidate_id, make_drama, make_qwen,
+from ..voicemaking import (FIRST_SEED, MODELS, NO_WHISPER, QWEN, TAKE_PAD_MS, CandidateStore, candidate_id, make_drama, make_qwen,
                            passage, voice_id)
 from .jobs import JobContext, JobRecord, Step, StepInterrupted
 from .voices import VoiceError
@@ -26,6 +28,8 @@ from .voices import VoiceError
 log = logging.getLogger("lectern.studio.voices")
 
 _choosing = threading.Lock()   # two jobs asked for at once must not choose the same ids
+_clock = time.monotonic
+USUAL_S = {"drama": 15, "qwen": 24}   # seconds a voice, before any was made here: what the app's New voices sheet says
 
 
 def make_voices(services, language: str, method: str, count: int, descriptions: Sequence[str] | None = None) -> JobRecord:
@@ -41,6 +45,8 @@ def make_voices(services, language: str, method: str, count: int, descriptions: 
     if missing:
         name = "Qwen VoiceDesign, which makes a voice from a description," if QWEN in missing else "Drama 3"
         raise VoiceError(409, "model_missing", f"{name} isn't installed on this Mac. Run `lectern doctor` to see what is.")
+    if services.checker is None or not services.checker.installed():
+        raise VoiceError(409, "model_missing", NO_WHISPER)
 
     def choose(taken: set[str]) -> list[int]:
         return list(islice(_unused(services, language, method, taken), count))
@@ -52,6 +58,17 @@ def make_voices(services, language: str, method: str, count: int, descriptions: 
             take["description"] = description
         return services.manager.submit("voices", None, {"language": language, "method": method, "takes": takes},
                                        phases={"voices": count})
+
+
+def seconds_left(job: JobRecord, jobs: Sequence[JobRecord]) -> float:
+    """What a voices job still takes: as long a voice as its own took, else those of the last job of its method (`jobs`, the
+    newest first), else the usual."""
+    if job.status == "running" and job.eta_s is not None:
+        return max(0.0, job.eta_s - (time.time() - job.eta_at))
+    method, left = job.payload["method"], len(job.payload["takes"]) - sum(key.startswith("voice:") for key in job.done)
+    took = next((j.stats["voice_s"] for j in (job, *jobs) if j.kind == "voices" and j.payload["method"] == method
+                 and j.stats.get("voice_s")), [USUAL_S[method]])
+    return max(0, left) * median(took)
 
 
 def _unused(services, language: str, method: str, taken: set[str]) -> Iterator[int]:
@@ -73,6 +90,7 @@ class _Here:
 
     def __init__(self, services, ctx: JobContext, store: CandidateStore):
         self.services, self.ctx, self.store = services, ctx, store
+        self.queued_s = 0.0      # how long its work waited for the GPU: nothing that the next voice will take
 
     def post_wav(self, path: str, body: dict) -> bytes:
         """A take as a WAV. Preempted when OpenReader needs the GPU, or the job is paused or cancelled meanwhile;
@@ -100,9 +118,13 @@ class _Here:
 
     def _answer(self, job: Job):
         """What the GPU worker answers. While somebody reads in Zotero the work isn't begun, for a minute or for an hour:
-        a job that is to stop takes it back then."""
+        a job that is to stop takes it back then. Work that has begun (a model that loads, a take that Whisper hears) is
+        left to end by itself when the job is paused or cancelled: nobody needs its answer."""
+        record = self.ctx.job
         while not wait([job.future], timeout=0.2).done:
-            if self.ctx.should_stop() and job.future.cancel():
+            if not job.future.running():
+                self.queued_s += 0.2
+            if self.ctx.should_stop() and (job.future.cancel() or record.cancel_requested or record.user_paused):
                 raise StepInterrupted("the job stops here")
         return job.future.result()
 
@@ -118,19 +140,27 @@ class VoicePipeline:
 
     def steps(self, ctx: JobContext) -> Iterator[Step]:
         takes = ctx.job.payload["takes"]
-        for i, take in enumerate(takes, 1):
-            def make(c: JobContext, take=take, i=i):
-                c.set_current(f"Voice {i} of {len(takes)}")
-                c.save()
-                self._make(c, take)
-            yield Step("voices", f"voice:{take['id']}", make, "tts")
-
-        def finish(c: JobContext):   # Whisper's memory; nobody waits for it, also while OpenReader is reading
+        try:
+            for i, take in enumerate(takes, 1):
+                def make(c: JobContext, take=take, i=i):
+                    c.set_current(f"Voice {i} of {len(takes)}")
+                    self._set_eta(c, len(takes) - i + 1)   # again: it may have been paused since the last one
+                    c.save()
+                    self._make(c, take)
+                    self._set_eta(c, len(takes) - i)
+                yield Step("voices", f"voice:{take['id']}", make, "tts")
+        finally:
+            # Whisper's memory. Also when the job is paused, cancelled or fails: the worker then lets go of these steps.
+            # Nobody waits for it, also while OpenReader is reading.
             self.s.runtime.submit("studio:asr-unload", self.s.checker.unload, lane="batch", priority=DESIGN_PRIORITY)
-        yield Step("voices", "voices:unload", finish, "none")
+
+    def _set_eta(self, c: JobContext, left: int) -> None:
+        """Nothing until this job has made a voice."""
+        if took := c.job.stats.get("voice_s"):
+            c.set_eta(left * median(took))
 
     def _make(self, c: JobContext, take: dict) -> None:
-        language, store = c.job.payload["language"], self.s.voice_library.candidates()
+        language, store, started = c.job.payload["language"], self.s.voice_library.candidates(), _clock()
         if take["id"] in store.records:
             return
         store.ensure()
@@ -139,4 +169,5 @@ class VoicePipeline:
             rec = make_drama(here, store, here.transcribe, text, take["seed"], language)
         else:
             rec = make_qwen(here, store, here.transcribe, text, take["description"], take["seed"], language)
+        c.job.stats.setdefault("voice_s", []).append(round(max(0.0, _clock() - started - here.queued_s), 1))
         log.info("voices: made %s (%s)", rec["id"], rec["status"])
