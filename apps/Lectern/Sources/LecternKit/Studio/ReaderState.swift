@@ -154,8 +154,9 @@ extension AppState {
 
     /// Reads a chapter's reading again. When the Studio has another render of it than the file in the player, that one
     /// goes on in its place: now if it plays, else once it is to play. A stream finds out for itself (`onChanged`).
-    private func refreshReading(bookID: String, sectionID: String) async {
-        await loadReading(bookID: bookID, sectionID: sectionID)
+    /// `quiet`: as `loadReading`'s.
+    private func refreshReading(bookID: String, sectionID: String, quiet: Bool = false) async {
+        await loadReading(bookID: bookID, sectionID: sectionID, quiet: quiet)
         guard !isOffline, let loaded = readerRender, player.item == loaded.item,
               loaded.item == .chapter(bookID: bookID, sectionID: sectionID) else { return }
         if staleRender != nil { return reloadToPlay() }   // known already
@@ -169,7 +170,7 @@ extension AppState {
     /// new one couldn't be loaded.
     func refreshLoadedReading() {
         guard let (bookID, sectionID) = readerRender?.item.chapter else { return }
-        Task { await refreshReading(bookID: bookID, sectionID: sectionID) }
+        Task { await refreshReading(bookID: bookID, sectionID: sectionID, quiet: true) }
     }
 
     // MARK: Selecting a passage
