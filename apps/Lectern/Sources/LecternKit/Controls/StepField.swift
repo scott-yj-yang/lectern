@@ -132,22 +132,30 @@ struct HoldRepeat {
     }
 }
 
+/// What is half typed in a field, for those who need it before the field hands it over by itself.
+@MainActor
+final class HalfTyped {
+    private var field: UUID?
+    private var commit: () -> Void = {}
+
+    func take() { commit() }
+
+    /// One at a time: there is one focus.
+    func isTyped(in id: UUID, commit: @escaping () -> Void) { (field, self.commit) = (id, commit) }
+
+    func isDone(in id: UUID) {
+        guard field == id else { return }
+        (field, commit) = (nil, {})
+    }
+}
+
 /// The number half typed in a `StepField`, which takes it when it loses the focus. A click on a button, or its shortcut,
 /// leaves the focus where it is: a button that uses such a value takes the number first.
 @MainActor
 enum TypedNumber {
-    private static var field: UUID?
-    private static var commit: () -> Void = {}
+    fileprivate static let half = HalfTyped()
 
-    static func take() { commit() }
-
-    /// One at a time: there is one focus.
-    fileprivate static func isTyped(in id: UUID, commit: @escaping () -> Void) { (field, self.commit) = (id, commit) }
-
-    fileprivate static func isDone(in id: UUID) {
-        guard field == id else { return }
-        (field, commit) = (nil, {})
-    }
+    static func take() { half.take() }
 }
 
 /// What is half typed is taken when the field goes. Give it an `.id` where the same field goes on to show another thing's
@@ -191,10 +199,10 @@ public struct StepField: View {
         .fixedSize()
         .onChange(of: isEditing) { if !isEditing { commit() } }
         .onChange(of: value) { draft = nil }
-        .onChange(of: draft) { if draft == nil { TypedNumber.isDone(in: id) } else { TypedNumber.isTyped(in: id, commit: commit) } }
+        .onChange(of: draft) { if draft == nil { TypedNumber.half.isDone(in: id) } else { TypedNumber.half.isTyped(in: id, commit: commit) } }
         .onDisappear {
             commit()
-            TypedNumber.isDone(in: id)
+            TypedNumber.half.isDone(in: id)
         }
         .accessibilityElement()
         .accessibilityLabel(label)
