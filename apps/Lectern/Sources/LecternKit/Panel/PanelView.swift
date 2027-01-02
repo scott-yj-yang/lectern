@@ -161,7 +161,7 @@ struct PanelHeader: View {
         guard let s = state.status else { return state.isRemote ? "Connecting to the Studio…" : "Connecting to the service…" }
         if s.isLoadingModel { return "Loading Drama 3… (about 15 s)" }
         if s.zotero.active { return "Reading for Zotero" }
-        if let doing = s.job.flatMap(Self.doing) { return doing }
+        if let doing = state.currentJob.flatMap(Self.doing) { return doing }
         if s.models.loaded.isEmpty { return "Ready · loads on the next request" }
         let pinned = s.models.loaded.contains(where: \.pinned) ? " (kept loaded)" : ""
         return "Ready · Drama 3 in memory" + pinned
