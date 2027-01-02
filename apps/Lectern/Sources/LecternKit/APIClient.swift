@@ -534,6 +534,13 @@ public actor APIClient {
         try await sendIgnoringBody("POST", "/studio/voices/candidates/\(id)/discard", json: Empty())
     }
 
+    /// Undoes `discardCandidate`. Without the route the service's 404 has no words of its own.
+    public func restoreCandidate(id: String) async throws {
+        do { try await sendIgnoringBody("POST", "/studio/voices/candidates/\(id)/restore", json: Empty()) } catch APIClientError.http(404, "Not Found") {
+            throw APIClientError.http(status: 404, message: VoiceUndo.needsUpdate)
+        }
+    }
+
     public func renameVoice(id: String, name: String) async throws {
         try await sendIgnoringBody("PATCH", "/studio/voices/\(id)", json: VoiceNameBody(name))
     }

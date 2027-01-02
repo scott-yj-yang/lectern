@@ -574,19 +574,26 @@ extension AppState {
 
     @discardableResult
     public func discardCandidate(_ candidate: VoiceCandidate) async -> Bool {
-        await changeVoices(gone: candidate.id) { try await $0.discardCandidate(id: candidate.id) } != nil
+        let done = DiscardedVoices(candidates: [candidate], isAll: false)
+        return await changeVoices(gone: candidate.id, apply: { voicesPage.discarded.append(done) }) {
+            try await $0.discardCandidate(id: candidate.id)
+        } != nil
     }
 
     /// Discards several, then reads the list once. It stops at the first the Studio refuses (an alert says why).
     func discardCandidates(_ candidates: [VoiceCandidate]) async {
+        let generation = connectionGeneration
+        var done: [VoiceCandidate] = []
         do {
             for candidate in candidates {
                 try await fromService { try await $0.discardCandidate(id: candidate.id) }
+                done.append(candidate)
                 stopListening(to: candidate.id)
             }
         } catch {
             report(error)
         }
+        if !done.isEmpty, generation == connectionGeneration { voicesPage.discarded.append(DiscardedVoices(candidates: done, isAll: true)) }
         await loadVoiceLibrary()
     }
 

@@ -12,6 +12,8 @@ public struct VoicesPageState: Equatable, Sendable {
     /// Jobs that broke off and that you are done with (`DismissedJobs`).
     var dismissedJobs: Set<String> = []
     public var sheet: VoiceSheet?
+    /// Just discarded, each with its Undo.
+    var discarded: [DiscardedVoices] = []
 
     public init() {}
 }
@@ -158,8 +160,10 @@ struct NewVoiceList: Equatable {
     private var noneUsable: Bool
 
     /// `jobs`: those that make voices. The last batch is what came since the first of the unfinished ones was asked for, or
-    /// since the newest; voices made with the command line have no job.
-    init(_ candidates: [VoiceCandidate], jobs: [JobSummary]) {
+    /// since the newest; voices made with the command line have no job. `keeping`: just discarded, they keep their places.
+    init(_ listed: [VoiceCandidate], jobs: [JobSummary], keeping discarded: [VoiceCandidate] = []) {
+        let held = Set(discarded.map(\.id))
+        let candidates = held.isEmpty ? listed : listed.filter { !held.contains($0.id) } + discarded
         let asked = jobs.filter(\.status.isActive).map(\.createdAt).min() ?? jobs.map(\.createdAt).max()
         let began = asked?.rounded(.down)   // `madeAt` is in whole seconds
         let sorted = candidates.sorted { ($0.madeAt, $0.id) < ($1.madeAt, $1.id) }

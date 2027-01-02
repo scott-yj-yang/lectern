@@ -96,7 +96,7 @@ struct VoiceLibraryTests {
     }
 
     /// As the service refuses: `more` are the fields a code brings along.
-    static func refusal(_ code: String, _ message: String, more: String = "") -> String {
+    nonisolated static func refusal(_ code: String, _ message: String, more: String = "") -> String {
         #"{"error":{"message":"\#(message)","type":"invalid_request_error","param":null,"code":"\#(code)"\#(more)}}"#
     }
 

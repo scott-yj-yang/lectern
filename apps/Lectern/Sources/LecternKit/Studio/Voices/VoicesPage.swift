@@ -6,14 +6,17 @@ package struct VoicesPage: View {
     @FocusState private var isFiltering: Bool
     @State private var filterBox = DirectionBox()
     @State private var removing: StudioVoice?
+    /// How long Undo is offered after Discard.
+    private let undoFor: Duration
 
-    package init() {}
+    package init(undoFor: Duration = .seconds(20)) { self.undoFor = undoFor }
 
     package var body: some View {
         @Bindable var state = state
         Group {
             if let library = state.voiceLibrary {
-                let new = NewVoiceList(library.candidates, jobs: state.jobs.values.filter { $0.kind == .voices })
+                let new = NewVoiceList(library.candidates, jobs: state.jobs.values.filter { $0.kind == .voices },
+                                      keeping: state.voicesPage.discardedInPlace)
                 let hasFilter = max(library.voices.count, new.earlier.count) > VoiceSearch.above
                 VStack(spacing: 0) {
                     header(library, hasFilter: hasFilter)
@@ -33,6 +36,7 @@ package struct VoicesPage: View {
         .onDisappear {
             state.voicesPage.sheet = nil
             state.voicesPage.query = ""
+            state.voicesPage.discarded = []
         }
         .sheet(item: $state.voicesPage.sheet) { VoicesPageSheet(sheet: $0).environment(state) }
         .confirmationDialog("Remove \(removing.map(name) ?? "this voice")?", isPresented: Binding(
@@ -154,11 +158,13 @@ package struct VoicesPage: View {
                 } else if !isSearching, !new.earlier.isEmpty {
                     EarlierVoices(candidates: new.earlier, opens: new.opensEarlier, first: first)
                 }
+                ForEach(state.voicesPage.discarded.filter(\.isAll)) { DiscardedLine($0).padding(.bottom, 20) }
             }
             .padding(.horizontal, Self.margin)
             .padding(.top, 16)
             .onPage()
         }
+        .modifier(DiscardedLinesGo(after: undoFor))
     }
 
     // MARK: Nothing to list

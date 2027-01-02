@@ -383,14 +383,16 @@ wait at the next paragraph; Zotero still goes first. Each one is listed at the t
 pitch and pace:
 
 * **Keep…** gives it a name and adds it to your voices. It can read at once, in Zotero too.
-* **Discard** takes it off the list.
+* **Discard** takes it off the list. In its place a line says so for 20 seconds, with **Undo**; it stays while the pointer is
+  over the list, and goes with the page.
 * One that said a word wrong, was too slow or too fast, or was clipped can't be kept. It is under *3 weren't usable*, with the
   reason.
 * **Cancel** stops the job; the voices made so far stay.
 * If making them breaks off, the page says how many were made. **Resume** makes the rest, **Dismiss** leaves it for good.
 
 New voices from before the last batch, and those made with `lectern voices`, stand under your voices as *New voices made
-earlier*, by language and pitch. **Discard all…** takes them off the list together; their recordings stay on the Studio.
+earlier*, by language and pitch, the first 100 until you ask for more. **Discard all…** takes them off the list together, with
+one **Undo** for all of them; their recordings stay on the Studio.
 
 From another Mac you can listen, compare and choose voices and defaults. Making, keeping, discarding, renaming and removing
 voices is done on the Studio; offline the page says **Needs the Studio**. `lectern voices` makes voices from a terminal

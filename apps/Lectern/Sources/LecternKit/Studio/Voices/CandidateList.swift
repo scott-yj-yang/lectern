@@ -18,7 +18,7 @@ struct CandidateList: View {
                 }
                 if let failed { FailedVoicesRow(job: failed) }
                 ForEach(running) { VoicesJobRow(job: $0, isBehind: $0.id != running.first?.id) }
-                if !list.fresh.isEmpty { VoicesCard(list.fresh) { CandidateRow(candidate: $0) } }
+                if !list.fresh.isEmpty { VoicesCard(list.fresh) { CandidateOrUndo(candidate: $0) } }
                 if !list.rejected.isEmpty {
                     DisclosureRow(list.rejectedTitle, isOpen: $showsRejected)
                     if showsRejected { reasons(list.rejected) }
@@ -57,18 +57,19 @@ struct EarlierVoices: View {
 
     var body: some View {
         let shown = isOpen ?? opens
+        let waiting = candidates.filter { state.voicesPage.discard(of: $0.id) == nil }
         HStack(spacing: 8) {
-            DisclosureRow("New voices made earlier", count: candidates.count, isOpen: Binding(get: { shown }, set: { isOpen = $0 }))
+            DisclosureRow("New voices made earlier", count: waiting.count, isOpen: Binding(get: { shown }, set: { isOpen = $0 }))
             if shown {
                 ChangedOnTheStudio()
-                if state.controls.voiceChanges, candidates.count > 1 { discardAll }
+                if state.controls.voiceChanges, waiting.count > 1 { discardAll(waiting) }
             }
         }
         .padding(.bottom, 8)
         if shown { CandidateGroups(candidates: candidates, first: first) }
     }
 
-    private var discardAll: some View {
+    private func discardAll(_ candidates: [VoiceCandidate]) -> some View {
         Button("Discard all…") { isAsking = true }
             .buttonStyle(SecondaryActionStyle())
             .disabled(isGoing)
@@ -102,7 +103,7 @@ struct CandidateGroups: View {
         ForEach(VoiceGroups.first(shown, of: VoiceGroups.make(candidates, first: first))) { group in
             VStack(alignment: .leading, spacing: 8) {
                 VoicesHeading("\(group.language.title), \(group.title.lowercased())")
-                VoicesCard(group.candidates) { CandidateRow(candidate: $0) }
+                VoicesCard(group.candidates) { CandidateOrUndo(candidate: $0) }
             }
             .padding(.bottom, 20)
         }
@@ -175,6 +176,16 @@ private struct FailedVoicesRow: View {
                 .buttonStyle(SecondaryActionStyle())
         }
         .styleCardSurface()
+    }
+}
+
+/// Its row or, just discarded, the line that says so, as high: nothing moves.
+private struct CandidateOrUndo: View {
+    @Environment(AppState.self) private var state
+    var candidate: VoiceCandidate
+
+    var body: some View {
+        if let discarded = state.voicesPage.discard(of: candidate.id) { DiscardedLine(discarded) } else { CandidateRow(candidate: candidate) }
     }
 }
 
