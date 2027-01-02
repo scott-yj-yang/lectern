@@ -230,6 +230,73 @@ struct HighlightStyleTests {
         #expect(look.highlight == .readSoFar && look.tint == .green && look.textStyle.highlight == .readSoFar)
     }
 
+    // MARK: Emoji, and the end of a line
+
+    /// An emoji has colours of its own: the ink of the style, which was laid over all of it, left a patch.
+    @Test(arguments: [HighlightStyle.colour, .marker], [ReaderTheme.white, .night]) func anEmojiKeepsItsColours(_ style: HighlightStyle, _ theme: ReaderTheme) throws {
+        let text = "One 🍎 pear.", word = TextTiming(start: 4, end: 5, t0: 1, t1: 2)
+        let segments = [TakeSegment(paragraphId: "p", startS: 0, endS: 3, text: text, cues: [],
+                                    words: [TextTiming(start: 0, end: 3, t0: 0, t1: 1), word, TextTiming(start: 6, end: 10, t0: 2, t1: 3)],
+                                    sentences: [TextTiming(start: 0, end: 11, t0: 0, t1: 3)])]
+        func red(_ picture: Picture) -> Int { picture.rows.joined().filter { $0.r > 0.7 && $0.g < 0.4 && $0.b < 0.4 }.count }
+        func look(_ style: HighlightStyle) -> ReaderLook { ReaderLook(theme: theme, size: 24, highlight: style, tint: .blue) }
+        let cursor = PlaybackCursor(segments: segments, time: 1.5)
+        #expect(cursor?.highlight == .word(1, sentence: 0))
+        for (name, drawn, plain) in [("Scroll", try Self.scroll(look(style), segments, cursor: cursor), try Self.scroll(look(.off), segments, cursor: cursor)),
+                                     ("Pages", try Self.picture(Self.canvas(look(style), segments, cursor: cursor)),
+                                      try Self.picture(Self.canvas(look(.off), segments, cursor: cursor)))] {
+            #expect(red(plain) > 60, "\(name): there is no apple")
+            #expect(Double(red(drawn)) > Double(red(plain)) * 0.9, "\(name): \(red(drawn)) of \(red(plain))")
+        }
+    }
+
+    /// Where a sentence goes on over a line's end, its line under the words stops with the last word, not a space further.
+    @Test func theHighlightEndsWithTheLinesLastWord() throws {
+        let text = "Plum apple fig banana lemon cherry orange mango quince melon pear and another plum."
+        let sentence = TextTiming(start: 0, end: text.count, t0: 0, t1: 9)
+        let segments = [TakeSegment(paragraphId: "p", startS: 0, endS: 9, text: text, cues: [], words: [], sentences: [sentence])]
+        for style in [HighlightStyle.underline, .colour] {
+            let look = ReaderLook(theme: .white, size: 24, highlight: style, tint: .blue), tint = Self.over((1, 1, 1), look.palette.tint)
+            let rows = try Self.scroll(look, segments, cursor: PlaybackCursor(segments: segments, time: 1)).rows
+            func isTint(_ c: RGB) -> Bool { abs(c.r - tint.r) + abs(c.g - tint.g) + abs(c.b - tint.b) < 0.12 }
+            var seen = 0
+            for (y, row) in rows.enumerated() where y > 24 {
+                let run = row.split(omittingEmptySubsequences: true) { !isTint($0) }.max { $0.count < $1.count }
+                guard let run, run.count >= 60, !isTint(rows[y - 1][run.startIndex]) else { continue }
+                seen += 1
+                // The last column with a letter in it, above the line.
+                let last = try #require(row.indices.last { x in rows[(y - 20)..<(y - 2)].contains { $0[x].g < 0.6 } })
+                #expect(run.endIndex - 1 - last <= 2, "\(style), line \(seen): \(run.endIndex - 1 - last) too far")
+            }
+            #expect(seen >= 3, "\(style): \(seen) lines")
+        }
+    }
+
+    // MARK: Chinese lines
+
+    /// As far apart in Pages as in Scroll, whichever font: TextKit gave them the height of the Chinese font.
+    @Test(arguments: [17.0, 24]) func chineseLinesAreAsFarApartInPages(_ size: Double) throws {
+        let text = String(repeating: "天还没有亮湖面上起了一层薄雾", count: 9)   // a line is full of them
+        let segments = [TakeSegment(paragraphId: "p", startS: 0, endS: 9, text: text, cues: [], words: [], sentences: [])]
+        /// From the first line of text to the last, and how many there are.
+        func lines(_ picture: Picture, scale: Double) -> (span: Double, count: Int) {
+            let inked = picture.rows.map { row in row.filter { $0.g < 0.5 }.count > 20 }
+            let starts = inked.indices.filter { inked[$0] && ($0 == 0 || !inked[($0 - 1)...($0 - 1)].contains(true)) }
+            // A character can have a gap in it: the next line begins at least a size further.
+            let lines = starts.reduce(into: [Int]()) { found, y in if found.last.map({ Double(y - $0) > size * scale }) ?? true { found.append(y) } }
+            return (Double((lines.last ?? 0) - (lines.first ?? 0)) / scale, lines.count)
+        }
+        for font in ReaderFont.installed {
+            for chinese in [ChineseFont.automatic, .songti] where ChineseFont.installed.contains(chinese) {
+                let look = ReaderLook(theme: .white, size: size, font: font, chineseFont: chinese)
+                let scroll = lines(try Self.scroll(look, segments, cursor: nil), scale: 1)
+                let picture = try Self.picture(Self.canvas(look, segments, cursor: nil)), pages = lines(picture, scale: Double(picture.width) / 400)
+                let (a, b) = (scroll.span / Double(scroll.count - 1), pages.span / Double(pages.count - 1))
+                #expect(scroll.count > 3 && pages.count > 3 && abs(a - b) < 0.3, "\(font), \(chinese): \(a) in Scroll, \(b) in Pages")
+            }
+        }
+    }
+
     // MARK: Drawn again when it changes, and not laid out again
 
     @Test func anotherStyleIsDrawnAgain() {

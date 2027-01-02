@@ -290,6 +290,7 @@ final class PagedTextCanvas: NSView {
         let look = content.look
         let attributed = NSMutableAttributedString(string: map.text)
         let body = look.nsFont(look.body, bold: false)
+        var lineHeights: [NSFont: CGFloat] = [:]   // as SwiftUI makes them, which rounds them by a rule of its own
         for (part, range) in map.parts {
             let style = NSMutableParagraphStyle()
             var font = body
@@ -314,6 +315,11 @@ final class PagedTextCanvas: NSView {
                 if kind != .text {
                     font = look.nsFont(look.body * 1.08, bold: true)
                     style.paragraphSpacingBefore = look.paragraphSpacing * 0.8
+                }
+                if kern != nil {   // with Chinese in it: its lines would be as high as the Chinese font, and aren't in Scroll
+                    let height = lineHeights[font] ?? NSHostingView(rootView: Text(verbatim: "国").font(Font(font))).fittingSize.height
+                    lineHeights[font] = height
+                    (style.minimumLineHeight, style.maximumLineHeight) = (height, height)
                 }
             }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: style]

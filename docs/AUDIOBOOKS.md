@@ -241,8 +241,9 @@ the text or moves a word.
 | Sentence | the sentence with a light tint |
 | Off | nothing; the page still follows the voice |
 
-In Chinese the word is one character. Where words aren't timed (a chapter read live, or not timed yet) and
-in Original, the style marks the whole sentence, or the paragraph when only that is timed.
+Emoji keep their own colours. In Chinese the word is one character. Where words aren't timed (a chapter read live, or not timed yet) and
+in Original, the style marks the whole sentence, or the paragraph when only that is timed. In a dark box of
+the book's own (Original in White) the lines, frames and coloured text are the bright shade of the colour.
 
 **Chapter to chapter.** At the end of a chapter the voice goes on into the next one: its rendered
 audio, or read live when it isn't rendered (sections left out of the audiobook, like front matter
