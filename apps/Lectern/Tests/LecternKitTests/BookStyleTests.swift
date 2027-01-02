@@ -72,6 +72,29 @@ struct BookStyleTests {
         #expect(BookStyle.initial(bookID: "b", jobs: [], takes: [], prefs: nil).settings == .defaults())
     }
 
+    /// An old render may not say which voice it had: the book's next one gets the default voice, as a book without a render.
+    @Test func aRenderThatDoesNotSayItsVoiceGivesTheDefaultOne() {
+        var job = Self.job("j", created: 1, settings: .defaults())
+        job.unsaid = [.voice]
+        let style = BookStyle.initial(bookID: "b", jobs: [job], takes: [], prefs: Self.prefs)
+        #expect(style.source == .lastRender(jobID: "j") && style.settings.voice == "my-voice")
+        let state = AppState(preview: true)
+        (state.jobs, state.jobsLoaded) = (["j": job], true)
+        #expect(!state.styleIsKnown("b") && !state.tuneDraftIsKnown("b"))   // its voice comes with the settings
+        state.prefs = Self.prefs
+        #expect(state.styleIsKnown("b") && state.tuneDraft("b").voice == "my-voice")
+    }
+
+    @Test func aChapterThatDoesNotSayItsVoiceShowsNone() async throws {
+        let rendered = try StudioJSON.decoder().decode(RenderedChapter.self, from: Data(#"{"file": "/x.m4a", "duration_s": 60, "settings": {"expressiveness": 50, "direction": "Calm."}}"#.utf8))
+        #expect(rendered.unsaid.contains(.voice) && !rendered.unsaid.contains(.expressiveness))
+        var section = try #require(PreviewData.walkBook.sections.first)
+        section.rendered = rendered
+        let info = AccessibilityTree(ChapterInfoView(book: PreviewData.walkBook, section: section).environment(PreviewData.appState()), width: 400, height: 400)
+        #expect(await info.first { $0.contains("50") } != nil || info.says("50"))
+        #expect(!info.says("Narrator"))
+    }
+
     // MARK: Per book
 
     @Test func twoBooksKeepDifferentDirections() {

@@ -28,18 +28,20 @@ public struct BookStyle: Equatable, Sendable {
 
     /// The style of a book you haven't changed: the newest render's settings (whatever became of it; calibrations
     /// don't count), else the newest starred take's, else the default voice for the language of its text and
-    /// expressiveness 35.
+    /// expressiveness 35. A render that doesn't say its voice (an old one) gives that default voice too.
     public static func initial(bookID: String, jobs: [JobSummary], takes: [Take], prefs: StudioPrefs?,
                                language: VoiceLanguage = .english) -> BookStyle {
         let newest = jobs.filter { $0.kind == .render && $0.bookId == bookID && $0.settings != nil }
             .max { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
-        if let newest, let settings = newest.settings {
+        let defaultVoice = prefs?.defaultVoice(for: language) ?? StyleSettings.defaultVoice
+        if let newest, var settings = newest.settings {
+            if newest.unsaid.contains(.voice) { settings.voice = defaultVoice }
             return BookStyle(source: .lastRender(jobID: newest.id), settings: settings)
         }
         if let take = LibraryQueuePlan.defaultTake(takes.filter { $0.bookId == bookID }) {
             return BookStyle(source: .take(id: take.id), settings: take.settings)
         }
-        return BookStyle(source: .standard, settings: .defaults(voice: prefs?.defaultVoice(for: language) ?? StyleSettings.defaultVoice))
+        return BookStyle(source: .standard, settings: .defaults(voice: defaultVoice))
     }
 
     /// What switching a book to Custom shows: the settings you last set for it, else its last render's (or, with no

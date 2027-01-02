@@ -1718,10 +1718,11 @@ public final class AppState {
     }
 
     /// The jobs have been read, and a render of the book has settings or its takes have been read too. The default
-    /// style also needs the Studio's settings (its voice). Reads that fail leave it unknown: nothing is guessed.
+    /// style, and a render that doesn't say its voice, also need the Studio's settings (the default voice). Reads that
+    /// fail leave it unknown: nothing is guessed.
     private func initialIsKnown(_ bookID: String, _ initial: BookStyle) -> Bool {
         guard jobsLoaded else { return false }
-        if case .lastRender = initial.source { return true }
+        if case .lastRender(let id) = initial.source { return prefs != nil || jobs[id]?.unsaid.contains(.voice) != true }
         return takes[bookID] != nil && (initial.source != .standard || prefs != nil)
     }
 

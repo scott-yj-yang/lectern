@@ -512,9 +512,7 @@ public struct JobSummary: Codable, Sendable, Equatable, Identifiable {
         etaAt = (try? c.decodeIfPresent(Double.self, forKey: .etaAt)) ?? nil
         stats = (try? c.decodeIfPresent(JobStats.self, forKey: .stats)) ?? nil
         fromTake = (try? c.decodeIfPresent(JobTake.self, forKey: .fromTake)) ?? nil
-        // A job of ours that was encoded says it itself: its `settings` were written out whole.
-        unsaid = (try? c.decodeIfPresent(Set<StyleField>.self, forKey: .unsaid))
-            ?? (try? c.nestedContainer(keyedBy: StyleSettings.CodingKeys.self, forKey: .settings)).map(StyleField.unsaid) ?? []
+        unsaid = StyleField.unsaid(in: c, .settings, said: .unsaid)
     }
 
     /// Phases in pipeline order (extract, enrich, narrate, package), unknown names last.
@@ -560,6 +558,13 @@ public struct JobTake: Codable, Sendable, Equatable {
 /// A part of a style that a job may leave out (an older client's, or the `lectern` command's).
 public enum StyleField: String, Codable, Sendable, CaseIterable {
     case voice, expressiveness, paragraphPause, sentencePause, readTitles, cueTypes
+
+    /// The parts a job's or a chapter's settings don't say. One of ours that was encoded says them itself: its settings
+    /// were written out whole.
+    static func unsaid<Key>(in job: KeyedDecodingContainer<Key>, _ settings: Key, said: Key) -> Set<StyleField> {
+        (try? job.decodeIfPresent(Set<StyleField>.self, forKey: said))
+            ?? (try? job.nestedContainer(keyedBy: StyleSettings.CodingKeys.self, forKey: settings)).map(unsaid) ?? []
+    }
 
     /// The parts these settings don't say, where `StyleSettings` puts its default.
     static func unsaid(in style: KeyedDecodingContainer<StyleSettings.CodingKeys>) -> Set<StyleField> {
@@ -945,6 +950,8 @@ public struct RenderedChapter: Codable, Sendable, Equatable, Hashable {
     public var settings: StyleSettings?
     /// The take whose style it used (nil: a custom style).
     public var fromTake: String?
+    /// What its file doesn't say of its style: `settings` has the defaults there.
+    public var unsaid: Set<StyleField> = []
 
     public init(file: String, durationS: Double, finishedAt: Double, jobId: String? = nil, failedUnits: Int = 0,
                 wer: Double? = nil, issues: [UnitIssue] = [], settings: StyleSettings? = nil, fromTake: String? = nil) {
@@ -970,6 +977,7 @@ public struct RenderedChapter: Codable, Sendable, Equatable, Hashable {
         issues = c.lenientList(UnitIssue.self, forKey: .issues)
         settings = (try? c.decodeIfPresent(StyleSettings.self, forKey: .settings)) ?? nil
         fromTake = (try? c.decodeIfPresent(String.self, forKey: .fromTake)) ?? nil
+        unsaid = StyleField.unsaid(in: c, .settings, said: .unsaid)
     }
 }
 

@@ -137,7 +137,7 @@ private struct JobContent: View {
         if job.kind == .calibrate { return "Testing which cues Drama 3 follows on this Mac" }
         if let author = job.author, !author.isEmpty { parts.append(author) }
         if let s = job.settings {
-            parts.append(state.voiceName(s.voice))
+            if !job.unsaid.contains(.voice) { parts.append(state.voiceName(s.voice)) }   // an old render may not say it
             parts.append(StyleText.level(s))
         }
         return parts.joined(separator: " · ")
