@@ -715,6 +715,7 @@ All under `/studio`. Listing and hearing voices work from another Mac; the rows 
 | `GET /voices/candidates/{id}/audio` | a candidate take |
 | `POST /voices/candidates/{id}/keep` `{name}` | *this Mac*: makes it a voice → the voice; 409 `already_kept`, `candidate_not_usable` |
 | `POST /voices/candidates/{id}/discard` | *this Mac*: marks it → the candidate (its file stays in the candidates folder) |
+| `POST /voices/candidates/{id}/restore` | *this Mac*: undoes that → the candidate as it was; 409 `candidate_not_discarded` |
 | `PATCH /voices/{id}` `{name}` | *this Mac*: 1–60 characters; `GET /v1/audio/voices` shows the name too |
 | `DELETE /voices/{id}` | *this Mac*: only a voice made here (409 `voice_not_removable`), and not while a default or a render uses it: an unfinished one, or a failed one with chapters left to read that no later render has made (409 `voice_in_use`, with `used_by` in the error) |
 

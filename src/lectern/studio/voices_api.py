@@ -105,6 +105,10 @@ def build_voices_router(services, api_error, local_only) -> APIRouter:
     async def discard(candidate_id: str):
         return await call(library().discard, candidate_id)
 
+    @router.post("/candidates/{candidate_id}/restore", dependencies=here)
+    async def restore(candidate_id: str):
+        return await call(library().restore, candidate_id)
+
     @router.patch("/{voice_id}", dependencies=here)
     async def rename(voice_id: str, body: NameBody):
         return await call(library().rename, voice_id, body.name)

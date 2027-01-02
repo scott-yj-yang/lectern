@@ -90,6 +90,11 @@ def clean_name(name: str) -> str:
     return name
 
 
+def _discarded(rec: dict) -> dict:
+    """A take's record once it is discarded; it remembers what the take was before."""
+    return rec if rec.get("status") == "discarded" else {**rec, "status": "discarded", "discarded_from": rec.get("status")}
+
+
 def _used_by(reasons: list[str]) -> list[str]:
     """As the API says it: a failed render is a render."""
     return list(dict.fromkeys("render" if why == "failed" else why for why in reasons))
@@ -371,8 +376,21 @@ class VoiceLibrary:
             now = self._now()
             if voice_id(cid) in now.local:
                 raise VoiceError(409, "already_kept", "This new voice is kept already. Remove the voice instead.")
-            store.put(rec := {**rec, "status": "discarded"})
+            store.put(rec := _discarded(rec))
         log.info("voices: discarded %s", cid)
+        return self._candidate_json(cid, rec, now)
+
+    def restore(self, cid: str) -> dict:
+        """Undo `discard`: the candidate as it was."""
+        with self._change:
+            store, rec = self._candidate(cid)
+            now = self._now()
+            if rec.get("status") != "discarded" or voice_id(cid) in now.local:
+                raise VoiceError(409, "candidate_not_discarded", "This new voice isn't discarded: there is nothing to undo.")
+            was = rec.get("discarded_from") or (   # discarded before that was remembered: its checks still say
+                "candidate" if rec.get("usable", True) else "revoice_failed" if "revoice_tries" in rec else "rejected")
+            store.put(rec := {**{k: v for k, v in rec.items() if k != "discarded_from"}, "status": was})
+        log.info("voices: restored %s", cid)
         return self._candidate_json(cid, rec, now)
 
     # -- changes to the voices ------------------------------------------------------------------
@@ -430,7 +448,7 @@ class VoiceLibrary:
                 with suppress(VoiceError):     # a candidates file that can't be read: the voice is gone all the same
                     store = self.candidates()
                     if kept[1] in store.records:
-                        store.put({**store.records[kept[1]], "status": "discarded"})
+                        store.put(_discarded(store.records[kept[1]]))
 
     @property
     def _designed(self) -> Path:
