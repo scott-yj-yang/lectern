@@ -81,6 +81,13 @@ struct ReloadTests {
         return true
     }
 
+    /// It plays, or with `playing` false is paused. The app knows at once which it is meant to do. Paused and played again,
+    /// AVPlayer can read a rate of 0 for a moment (seen in GitHub's logs), and a tick of the clock just then says paused.
+    private func plays(_ state: AppState, _ playing: Bool = true) async -> Bool {
+        guard state.player.isMeantToPlay == playing else { return false }
+        return await eventually { state.player.isPlaying == playing }
+    }
+
     @Test(arguments: ["the player", "the chapter's row"])
     func pausedMeanwhileItStaysPaused(_ button: String) async throws {
         let gate = RequestGate()
@@ -111,7 +118,7 @@ struct ReloadTests {
         #expect(asked.value == 2)   // one reload is enough
         await gate.open()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying)
+        #expect(await plays(state))
     }
 
     /// Moved to its second sentence, it goes on there, not where the change was seen.
@@ -124,7 +131,7 @@ struct ReloadTests {
         await gate.open()
         #expect(await reloaded(state))
         #expect((150..<300).contains(state.player.currentTime))
-        #expect(state.player.isPlaying == !paused)
+        #expect(await plays(state, !paused))
     }
 
     @Test(arguments: [false, true])
@@ -135,7 +142,8 @@ struct ReloadTests {
         state.player.rate = 1.5
         await gate.open()
         #expect(await reloaded(state))
-        #expect(state.player.rate == 1.5 && state.player.isPlaying == !paused)
+        #expect(await plays(state, !paused))
+        #expect(state.player.rate == 1.5)
     }
 
     /// The old audio comes to its end meanwhile and the next chapter is on its way: that one plays.
@@ -166,7 +174,8 @@ struct ReloadTests {
         #expect(!state.player.isPlaying && state.player.currentTime >= 600)
         await state.togglePlayback()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && state.player.currentTime < 150 && state.readerEnded == nil)
+        #expect(await plays(state))
+        #expect(state.player.currentTime < 150 && state.readerEnded == nil)
     }
 
     /// Well into the chapter, and back to its start: the new render from its start.
@@ -181,7 +190,8 @@ struct ReloadTests {
         }
         await gate.open()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && state.player.currentTime < 150)
+        #expect(await plays(state))
+        #expect(state.player.currentTime < 150)
     }
 
     /// AVPlayer stops without a pause, as it may when the output device goes: the new render doesn't start to talk.
@@ -226,7 +236,7 @@ struct ReloadTests {
             await state.togglePlayback()
         }
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying)
+        #expect(await plays(state))
         let place = state.player.currentTime
         #expect((button == "previous, then play" ? 0..<150 : 150..<300).contains(place), "at \(place)")
     }
@@ -299,7 +309,8 @@ struct ReloadTests {
         state.handle(.connection(.live))
         await state.togglePlayback()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
+        #expect(await plays(state))
+        #expect((150..<300).contains(state.player.currentTime))
     }
 
     /// The Studio is gone as the change is seen: the old audio plays on, or stays paused, where it is, and nobody says that
@@ -322,7 +333,8 @@ struct ReloadTests {
         if !paused { await state.togglePlayback() }
         await state.togglePlayback()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
+        #expect(await plays(state))
+        #expect((150..<300).contains(state.player.currentTime))
     }
 
     /// The Studio is back after that: the chapter's page has its new reading by itself, also when it was opened again
@@ -351,7 +363,8 @@ struct ReloadTests {
             await state.togglePlayback()
         }
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
+        #expect(await plays(state))
+        #expect((150..<300).contains(state.player.currentTime))
     }
 
     /// Moved while paused to where nothing of the old stream has come: it says nothing until it is played, and then stays
@@ -387,7 +400,8 @@ struct ReloadTests {
         await state.playReader(ReaderDocument(bookID: "b_1", reading: Self.new), at: 200)
         await gate.open()
         try #require(await answered(state))
-        #expect(state.player.item == Self.item && state.player.isPlaying)
+        #expect(await plays(state))
+        #expect(state.player.item == Self.item)
         #expect((200..<300).contains(state.player.currentTime))
     }
 
@@ -449,7 +463,7 @@ struct ReloadTests {
             }
         }
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying)
+        #expect(await plays(state))
         #expect((150..<300).contains(state.player.currentTime))
     }
 
@@ -488,7 +502,8 @@ struct ReloadTests {
         try await served(Self.new)
         await state.togglePlayback()
         #expect(await reloaded(state))
-        #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
+        #expect(await plays(state))
+        #expect((150..<300).contains(state.player.currentTime))
     }
 
     private func served(_ reading: SectionReading) async throws {
