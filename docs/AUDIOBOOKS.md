@@ -374,7 +374,7 @@ here (a click on one of them plays it, a click further on says what it needs).
 the language of the speech they were made from and by pitch (*lower*, *middle*, *higher*), the open book's language first.
 The pitch is measured from the voice's recording and says nothing else about it: listen.
 
-* **Hearing a voice.** ▶ plays its sample in the player. *Samples in* (**English** / **中文**) sets the language for every row:
+* **Hearing a voice.** ▶, or a click on the voice's name, plays its sample in the player. *Samples in* (**English** / **中文**) sets the language for every row:
   the open book's to begin with, and with no book open the one you chose last. In its own language a voice plays the
   recording it was made from. In the other one it reads two short sentences; the Studio makes that sample the first time you
   ask, which takes a moment, and keeps it. For a voice that another model reads (the 8-bit narrator) it loads that model
