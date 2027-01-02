@@ -769,6 +769,49 @@ struct VoicesPageTests {
         #expect(tree.element("▶ Play") == nil)
     }
 
+    /// The 8-bit narrator has a model of its own: what playing it costs is said before, until its sample is made.
+    @Test func aSampleThatLoadsAnotherModelSaysSo() async throws {
+        let state = PreviewData.appState()
+        state.goVoices()
+        let about = "About Narrator (8-bit, faster)'s sample"
+        let index = try #require(state.voiceLibrary?.voices.firstIndex { $0.id == "drama3-narrator-int8" })
+        state.voiceLibrary?.voices[index].samples = ["english": .missing, "chinese": .ready]
+        state.voicesPage.language = .english
+        let tree = AccessibilityTree(VoicesPage().environment(state), width: 800, height: 900)
+        #expect(await eventually { tree.element(about) != nil })
+        #expect(tree.leaves.map(AccessibilityTree.label).filter { $0.hasPrefix("About ") && $0.hasSuffix("'s sample") } == [about])   // the others share the default's model
+        state.voiceLibrary?.voices[index].samples["english"] = .ready
+        #expect(await eventually { tree.element(about) == nil })
+        state.voicesPage.language = .chinese
+        state.voiceLibrary?.voices[index].samples["chinese"] = .missing
+        #expect(await eventually { tree.element(about) != nil })
+        state.status?.models.loaded.append(LoadedModel(key: "drama3-int8", residentGb: 1, idleS: 0, unloadsInS: nil, pinned: false))
+        #expect(await eventually { tree.element(about) == nil })
+    }
+
+    /// The panel's heading says what goes on, in the sidebar's words.
+    @Test func thePanelsHeadingIsNotReadyWhileItWorks() async throws {
+        let state = PreviewData.appState()
+        state.jobs = [PreviewData.voicesJob.id: PreviewData.voicesJob]
+        state.status?.job = PreviewData.voicesJob
+        state.status?.zotero.active = false
+        let tree = AccessibilityTree(PanelHeader().environment(state), width: 340)
+        #expect(await eventually { tree.says("Making voices") } && !tree.says("Ready"))
+        #expect(state.serviceSummary.text == "Making voices")
+        state.status?.job?.status = .paused
+        #expect(await eventually { tree.says("Ready") })
+        func doing(_ kind: JobKind) -> String? {
+            var job = PreviewData.voicesJob
+            job.kind = kind
+            return PanelHeader.doing(job)
+        }
+        #expect([.render, .take, .align, .calibrate, .unknown].map(doing)
+                == ["Rendering", "Making a sample take", "Timing a chapter for the reader", "Calibrating cues", nil])
+        state.status?.job?.status = .running
+        state.status?.zotero.active = true   // goes first
+        #expect(await eventually { tree.says("Reading for Zotero") })
+    }
+
     // MARK: Ways to it
 
     @Test func theSidebarAndThePlayerLeadThere() async {

@@ -158,6 +158,10 @@ enum VoiceText {
     static let removal = "What it has read stays. Its recording is set aside on the Studio, not deleted. "
         + "If Zotero reads with this voice, choose another one there first."
 
+    /// Said of a voice whose sample isn't made yet, and which another model reads than the one in use.
+    static let anotherModel = "To make this sample, the Studio loads another model first. If Zotero asks for speech in those seconds, it waits. "
+        + "Once made, the sample is kept."
+
     /// Said of a voice made from speech in another language than the book's text. That it sounds accented isn't known.
     static func languageNote(voice: VoiceLanguage, book: VoiceLanguage) -> String? {
         guard voice != book, voice != .unknown, book != .unknown else { return nil }
@@ -251,6 +255,15 @@ extension AppState {
     /// How many new voices of the last batch wait for you to keep or discard them (the sidebar's badge).
     var newVoicesWaiting: Int {
         NewVoiceList(voiceLibrary?.candidates ?? [], jobs: jobs.values.filter { $0.kind == .voices }).fresh.count
+    }
+}
+
+extension AppState {
+    /// A sample that isn't made yet, of a voice that another model reads than the default voice's (the 8-bit narrator's).
+    func sampleLoadsAnotherModel(_ voice: StudioVoice, in language: VoiceLanguage) -> Bool {
+        guard !voice.hasSample(in: language), let model = voices.first(where: { $0.id == voice.id })?.model,
+              let usual = voices.first(where: { $0.id == prefs?.defaultVoice })?.model else { return false }
+        return model != usual && status?.models.loaded.contains { $0.key == model } != true
     }
 }
 

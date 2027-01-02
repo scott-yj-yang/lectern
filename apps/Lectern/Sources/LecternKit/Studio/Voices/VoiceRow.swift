@@ -35,6 +35,7 @@ struct VoiceRow: View {
             }
             .lineLimit(1)
             .accessibilityElement(children: .combine)
+            if state.sampleLoadsAnotherModel(voice, in: language) { InfoButton(text: VoiceText.anotherModel, about: "\(name)'s sample") }
             Spacer(minLength: 8)
             if isPlaying { VoiceLevel() }
             Menu { VoiceActions(voice: voice, remove: remove) } label: { Label("More for \(name)", systemImage: "ellipsis") }
