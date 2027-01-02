@@ -96,6 +96,16 @@ import Testing
         #expect(await settings.find("Work Offline") != nil)
     }
 
+    /// The Read page says so itself, for the sidebar is away there. From another Mac you can work offline instead.
+    @Test(arguments: [false, true]) func theReadPageSaysSoToo(remote: Bool) async {
+        let state = remote ? PreviewData.appState(status: nil, connection: .live, remote: true) : down()
+        if remote { state.handle(.problem(APIClientError.unauthorized.localizedDescription)) }   // unreachable, it is offline by itself
+        state.changeReaderPlace(bookID: PreviewData.bookID) { $0.sectionID = "s11" }   // not loaded yet
+        let tree = AccessibilityTree(ReaderView(book: PreviewData.book).environment(state), height: 600)
+        #expect(await tree.find(remote ? "Connection settings…" : "Start Service") != nil)
+        #expect((tree.element("Work Offline") != nil) == remote)
+    }
+
     @Test func theStudioWindowsButtonsAreEasyToHit() async {
         for state in [down(), down(installed: false), down(remote: true)] {
             for (name, tree) in places(state) where name != "panel" {

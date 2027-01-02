@@ -408,6 +408,34 @@ struct HighlightStyleTests {
         return try Picture(#require(image.cgImage))
     }
 
+    /// The player goes on in the old audio for a moment: each style marks the same word in the new render's text, in both layouts.
+    @Test func aChapterRenderedAgainIsMarkedAsBefore() async throws {
+        let state = PreviewData.appState(tab: .read), key = AppState.readingKey(PreviewData.bookID, "s05")
+        await state.openReaderSection("s05", bookID: PreviewData.bookID)
+        func marked() throws -> (segments: [TakeSegment], cursor: PlaybackCursor) {
+            let document = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s05"))
+            var cursor = try #require(state.readerCursor(for: document))
+            let segment = document.segments[cursor.segment]
+            cursor.segment = 0   // only the paragraph the voice is in
+            return ([segment], cursor)
+        }
+        let document = try #require(state.readerDocument(bookID: PreviewData.bookID, sectionID: "s05"))
+        await state.playReader(document, at: document.segments[1].words[3].t0 + 0.01)
+        let before = try marked()
+        state.readings[key] = RenderedAgainTests.again(try #require(state.readings[key]))
+        let after = try marked()
+        #expect(before.cursor == after.cursor && before.cursor.highlight.word == 3 && before.segments != after.segments)
+        for style in HighlightStyle.allCases {
+            let look = ReaderLook(theme: .white, highlight: style)
+            let scroll = try Self.scroll(look, before.segments, cursor: before.cursor)
+            #expect(try Self.scroll(look, after.segments, cursor: after.cursor) == scroll, "\(style), Scroll")
+            #expect(try (Self.scroll(look, after.segments, cursor: nil) != scroll) == (style != .off), "\(style), Scroll")
+            let pages = try Self.picture(Self.canvas(look, before.segments, cursor: before.cursor))
+            #expect(try Self.picture(Self.canvas(look, after.segments, cursor: after.cursor)) == pages, "\(style), Pages")
+            #expect(try (Self.picture(Self.canvas(look, after.segments, cursor: nil)) != pages) == (style != .off), "\(style), Pages")
+        }
+    }
+
     /// However finely the chapter is timed, each style but Off shows where the voice is, in both layouts.
     @Test(arguments: [ReaderTheme.white, .night], [0, 1, 2])
     func everyStyleShowsWhereTheVoiceIs(_ theme: ReaderTheme, timing: Int) throws {
