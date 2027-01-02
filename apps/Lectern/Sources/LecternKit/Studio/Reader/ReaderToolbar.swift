@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The one row over the text: contents, ‹ the chapter ›, Text or Original, Aa and ⋯, on the page's own colour. *Play this
 /// chapter* (something else plays) and *Tune this passage* (sentences are selected) come into it when they apply. While the
-/// voice reads and nothing needs it, it fades (`ReaderChrome`); its place stays, so the text doesn't move.
+/// voice reads and nothing needs it, it fades (`ReaderChrome`); its place stays, so the text doesn't move, and the text softens
+/// out under it (`SoftEdge`).
 struct ReaderToolbar: View {
     static let height: CGFloat = 44
 
@@ -23,6 +24,8 @@ struct ReaderToolbar: View {
     var pageSize: CGSize
     /// The Aa menu is open.
     @Binding var isAppearanceOpen: Bool
+    /// It has faded.
+    @Binding var isAway: Bool
 
     @State private var isPointerInside = false
     @State private var isMenuOpen = false
@@ -55,6 +58,7 @@ struct ReaderToolbar: View {
         .onHover { isPointerInside = $0 }
         .opacity(shows ? 1 : 0.001)   // at 0 it is gone for the keyboard and for Voice Control too
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: shows)
+        .onChange(of: shows, initial: true) { isAway = !shows }
         .task(id: pointer.isIdle) { await pointer.rests() }
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in isMenuOpen = true }
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
@@ -174,5 +178,27 @@ struct ReaderToolbar: View {
         .buttonStyle(IconActionStyle())
         .fixedSize()
         .help("Reading options")
+    }
+}
+
+/// The top of the text while the toolbar over it is away: no line is cut through at an edge nobody sees, it goes out softly.
+/// Only colour over the text, so nothing moves.
+struct SoftEdge: View {
+    /// The line that scrolling by screen goes on at, with its highlight, is under it (`ScreenAdvance.margin`).
+    static let height: CGFloat = 24
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var page: Color
+    var isShown: Bool
+
+    var body: some View {
+        // All page at the very edge, so nothing shows there where the text begins.
+        LinearGradient(stops: [(1, 0), (1, 0.15), (0.75, 0.45), (0.25, 0.8), (0, 1)].map { .init(color: page.opacity($0.0), location: $0.1) },
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: Self.height)
+            .opacity(isShown ? 1 : 0)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: isShown)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

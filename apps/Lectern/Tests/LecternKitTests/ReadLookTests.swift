@@ -149,4 +149,55 @@ struct ReadLookTests {
         #expect(await eventually { menu.says("1 other book has its own look") })
         #expect(AccessibilityTree.isEnabled(try #require(menu.element("Use for all books"))))
     }
+
+    // MARK: The toolbar that fades
+
+    /// How much ink there is in a strip of the page, from nothing (0) to its full ink (1). `y`: from the window's top down.
+    private func ink(_ y: Range<CGFloat>, of tree: AccessibilityTree, in look: ReaderLook) throws -> Double {
+        let host = try #require(tree.views.first)
+        let strip = NSRect(x: 0, y: host.isFlipped ? y.lowerBound : host.bounds.height - y.upperBound, width: host.bounds.width, height: y.upperBound - y.lowerBound)
+        let image = try #require(host.bitmapImageRepForCachingDisplay(in: strip))
+        host.cacheDisplay(in: strip, to: image)
+        func green(_ hex: UInt32) -> Double { Double(hex >> 8 & 0xFF) / 255 }
+        let (page, full) = (green(look.colors.page), green(look.colors.ink))
+        var most = 0.0
+        for x in 0..<image.pixelsWide {
+            for y in 0..<image.pixelsHigh {
+                guard let c = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                most = max(most, abs(Double(c.greenComponent) - page) / abs(full - page))
+            }
+        }
+        return most
+    }
+
+    /// Where the toolbar was there is no edge to see, so no line of text is cut off at one: it softens out. No line moves for
+    /// the toolbar, when it goes or when it comes back.
+    @Test(arguments: [ReaderTheme.paper, .night], [AdvanceMode.scrollWithVoice, .scrollByScreen])
+    func theTextSoftensOutWhereTheToolbarWas(_ theme: ReaderTheme, _ advance: AdvanceMode) async throws {
+        let page = try await ScrollPage { start in
+            start.state.setReaderFadesToolbar(false)
+            start.state.changeReaderPlace(bookID: Self.bookID) { ($0.theme, $0.advance) = (theme, advance) }
+            await start.reads(.init(segment: 1, word: 5), autoplay: true)
+        }
+        let state = page.state, look = ReaderLook(theme: theme)
+        #expect(try await page.opens { true })
+        state.readerFollow.userScrolled()
+        // A line is cut through at the toolbar's lower edge.
+        let edge: Range<CGFloat> = 45..<48, below: Range<CGFloat> = 70..<110
+        var y: CGFloat = 200
+        while try ink(edge, of: page.tree, in: look) < 0.7, y < 300 {
+            y += 4
+            try await page.scroll(to: y)
+        }
+        #expect(try ink(edge, of: page.tree, in: look) > 0.7 && ink(below, of: page.tree, in: look) > 0.7)
+        let top = try page.top(), line = try page.line(of: top)
+        state.setReaderFadesToolbar(true)
+        #expect(await eventually { (try? ink(0..<44, of: page.tree, in: look)).map { $0 < 0.05 } == true }, "the toolbar goes")
+        #expect(await eventually { (try? ink(edge, of: page.tree, in: look)).map { $0 < 0.3 } == true }, "the line is still cut off")
+        #expect(try ink(below, of: page.tree, in: look) > 0.7)
+        #expect(try page.line(of: top) == line && page.offset() == y)
+        state.setReaderFadesToolbar(false)
+        #expect(await eventually { (try? ink(edge, of: page.tree, in: look)).map { $0 > 0.7 } == true }, "the toolbar is back")
+        #expect(try page.line(of: top) == line && page.offset() == y)
+    }
 }

@@ -12,6 +12,8 @@ package struct ReaderView: View {
     /// The room for the text, under the toolbar.
     @State private var pageSize = CGSize(width: 1000, height: 556)
     @State private var isAppearanceOpen = false
+    /// The toolbar has faded.
+    @State private var isToolbarAway = false
 
     package init(book: Book) { self.book = book }
 
@@ -28,10 +30,11 @@ package struct ReaderView: View {
             }
             VStack(spacing: 0) {
                 ReaderToolbar(book: book, section: section, document: document, place: place, look: look, appScheme: appScheme,
-                              pointer: pointer, pageSize: pageSize, isAppearanceOpen: $isAppearanceOpen)
+                              pointer: pointer, pageSize: pageSize, isAppearanceOpen: $isAppearanceOpen, isAway: $isToolbarAway)
                 ZStack(alignment: .bottom) {
                     if let section {
                         content(section: section, document: document, place: place, look: look)
+                            .overlay(alignment: .top) { SoftEdge(page: look.background, isShown: isToolbarAway) }
                     }
                     // Over Pages, above the page numbers.
                     let inset: CGFloat = showsPages(place) ? PageGeometry.bottom : 16

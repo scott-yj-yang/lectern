@@ -63,7 +63,9 @@ extension Snapshot {
             await write(hosted(missing(PreviewData.appState(tab: .read), .sepia, .original), size: smallest).window, within: 6, to: original)
         }
         // Left alone while the voice reads.
-        await readerShot(PreviewData.appState(tab: .read), "read-faded", size: smallest, fades: true, to: dir) { $0.theme = .paper }
+        for (name, theme) in [("read-faded", ReaderTheme.paper), ("read-faded-night", .night)] {
+            await readerShot(PreviewData.appState(tab: .read), name, size: smallest, fades: true, to: dir) { $0.theme = theme }
+        }
     }
 
     /// The Aa menu, all of it; in the light run also with a Chinese book's own pages showing, in a short window.

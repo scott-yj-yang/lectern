@@ -165,7 +165,7 @@ button in the title bar shows it meanwhile). Over the text is one slim toolbar i
   open* and *Fade the toolbar while playing*.
 
 While something plays, the toolbar fades once the pointer has rested for 2.5 seconds; move the pointer
-and it is back. The text doesn't move for it. It stays while you use it, while the contents or a menu
+and it is back. The text doesn't move for it; where the toolbar was, its top line softens out. It stays while you use it, while the contents or a menu
 are open and while it offers *Play this chapter* or *Tune this passage*; with Reduce Motion or VoiceOver
 on it never fades.
 
