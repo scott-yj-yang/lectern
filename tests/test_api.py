@@ -150,6 +150,13 @@ def test_admin_status(client):
     assert st["worker_alive"] and "memory" in st and "cache" in st
 
 
+def test_the_api_description_needs_the_key_like_the_rest(client):
+    assert client.get("/openapi.json", headers={"Authorization": ""}).status_code == 401
+    assert client.get("/openapi.json", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    described = client.get("/openapi.json")
+    assert described.status_code == 200 and "/v1/audio/speech" in described.json()["paths"]
+
+
 def test_health_reports_readiness(client):
     body = client.get("/health").json()
     # nothing is preloaded any more: the model loads on the first request

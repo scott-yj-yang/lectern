@@ -178,7 +178,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
             await asyncio.to_thread(runtime.stop, 30)
             log.info("Lectern stopped")
 
-    app = FastAPI(title="Lectern", version="0.2.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Lectern", version="0.2.0", lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None)
     app.state.settings, app.state.runtime, app.state.cache, app.state.studio = settings, runtime, cache, studio
 
     @app.exception_handler(APIError)
@@ -271,6 +271,10 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
         if pending:
             body["loading" if (runtime.busy or "").startswith("load:") else "not_loaded"] = pending
         return JSONResponse(body, status_code=200 if ok else 503)
+
+    @app.get("/openapi.json", dependencies=[Depends(authorize)], include_in_schema=False)
+    async def api_description():   # a route of ours, as FastAPI's own asks for no key
+        return app.openapi()
 
     # The model id, then the ids it had before the rename (OpenReader may still be configured with one).
     model_ids = list(dict.fromkeys([settings.server["virtual_model"], *legacy.MODEL_ALIASES]))
