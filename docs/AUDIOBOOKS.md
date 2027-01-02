@@ -154,8 +154,8 @@ nothing beside it. The library's sidebar goes away while you read and comes back
 button in the title bar shows it meanwhile). Over the text is one slim toolbar in the page's own colour:
 
 * **Contents** (⌘T) — the chapters, over the left of the page. A waveform marks those that are
-  rendered; others say *Rendering*, *Queued*… Choosing a chapter closes them, as do a click on the page
-  beside them and esc.
+  rendered; others say *Rendering*, *Queued*… ↑ and ↓ go through them and ⏎ opens one. Choosing a chapter
+  closes them, as do a click on the page beside them and esc; then the keys are the page's again.
 * **‹** and **›** — the previous and next chapter (⌘[ / ⌘]).
 * **Text / Original** (EPUB books; a PDF has Text only) — *Text* is the words Lectern extracted, which
   are exactly the words the narrator reads. *Original* is the EPUB's own pages, with their styles and

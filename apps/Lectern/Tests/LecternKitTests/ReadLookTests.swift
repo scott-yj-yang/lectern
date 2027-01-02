@@ -200,4 +200,57 @@ struct ReadLookTests {
         #expect(await eventually { (try? ink(edge, of: page.tree, in: look)).map { $0 > 0.7 } == true }, "the toolbar is back")
         #expect(try page.line(of: top) == line && page.offset() == y)
     }
+
+    // MARK: Keys
+
+    private func key(_ characters: String, _ code: UInt16, in window: NSWindow) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, characters: characters,
+                                      charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+    }
+
+    /// The book's own page has the keys as soon as it shows, as the text has, also in the next chapter.
+    @Test func theKeysWorkInOriginalAtOnce() async throws {
+        let (state, page) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { $0.view = .original } }
+        let window = try #require(page.views.first?.window)
+        var web: BookWebView? { page.views.lazy.compactMap { $0 as? BookWebView }.first }
+        #expect(await eventually { web != nil && window.firstResponder === web })
+        #expect(await eventually { web?.isLoadingPage == false })
+        func y() async throws -> Double {
+            let y = try await web?.callAsyncJavaScript("return window.scrollY", arguments: [:], in: nil, contentWorld: .world(name: ReaderPageScript.worldName))
+            return try #require(y as? NSNumber).doubleValue
+        }
+        let before = try await y()
+        window.sendEvent(try key("\u{F72D}", 121, in: window))   // Page Down
+        #expect(await eventually { (try? await y()).map { $0 > before } == true })
+        let first = web
+        await state.openReaderSection("s06", bookID: Self.bookID)
+        #expect(await eventually { web != nil && web !== first && window.firstResponder === web })
+    }
+
+    /// The contents have the keyboard while they lie over the page, and VoiceOver nothing under them; then the page has both again.
+    @Test(arguments: ReaderLayout.allCases) func theContentsAreWalkedWithTheKeys(_ layout: ReaderLayout) async throws {
+        let (state, page) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { $0.layout = layout } }
+        let window = try #require(page.views.first?.window)
+        func pageHasTheKeys() -> Bool { _ = page.count; return window.firstResponder is ScrollKeysView || window.firstResponder is PagedTextCanvas }
+        func showsText() -> Bool { page.element { $0.contains("solemnly swirling") } != nil || page.says("solemnly swirling") }
+        #expect(await eventually { pageHasTheKeys() && showsText() })
+
+        state.toggleReaderContents()
+        #expect(await page.first { $0.contains("The Approach") } != nil)
+        #expect(await eventually { !pageHasTheKeys() && !showsText() })
+        // Chapter 3 is open: three up is what comes before chapter 1, one down from there chapter 1.
+        for (characters, code) in [("\u{F700}", 126), ("\u{F700}", 126), ("\u{F700}", 126), ("\u{F701}", 125), ("\r", 36)] as [(String, UInt16)] {
+            window.sendEvent(try key(characters, code, in: window))
+            _ = page.count
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(await eventually { !state.readerShowsContents && state.readerPlace(bookID: Self.bookID).sectionID == "s03" })
+        #expect(await eventually { pageHasTheKeys() })
+
+        state.toggleReaderContents()
+        #expect(await eventually { !pageHasTheKeys() })
+        window.sendEvent(try key("\u{1B}", 53, in: window))
+        #expect(await eventually { !state.readerShowsContents && pageHasTheKeys() })
+    }
 }

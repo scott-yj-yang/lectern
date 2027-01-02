@@ -35,6 +35,7 @@ package struct ReaderView: View {
                     if let section {
                         content(section: section, document: document, place: place, look: look)
                             .overlay(alignment: .top) { SoftEdge(page: look.background, isShown: isToolbarAway) }
+                            .accessibilityHidden(state.readerShowsContents && !state.readerKeepsContents)   // they lie over it
                     }
                     // Over Pages, above the page numbers.
                     let inset: CGFloat = showsPages(place) ? PageGeometry.bottom : 16
