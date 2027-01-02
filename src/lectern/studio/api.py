@@ -27,6 +27,7 @@ from .library_api import build_library_router
 from .pages import epub_resource, section_page
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, QueueFull
 from .pipelines import NotRendered, StudioServices
+from .textmodel import measured_pace
 from .voices import book_language
 from .voices_api import build_voices_router
 
@@ -153,12 +154,14 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         rendered, states = services.section_states(book.id)
         sections = [{**s.to_json(with_text=False), "rendered": rendered.get(s.id), "render_state": states.get(s.id)}
                     for s in book.sections]
-        words = book.words_included
+        pace = measured_pace(book.sections, {sid: r.get("duration_s") for sid, r in rendered.items()})
+        for s in sections:
+            s["est_audio_s"] = round(s["est_audio_s"] * pace, 1)
         return {"id": book.id, "title": book.title, "author": book.author, "language": book.language,
                 "text_language": book_language(book), "source": book.source, "added_at": meta.get("added_at", 0.0),
                 "updated_at": services.book_updated_at(book.id), "has_cover": store.cover(book.id) is not None,
-                "status": meta.get("status", "new"), "words_included": words,
-                "est_audio_s": round(words / 155 * 60, 1), "sections": sections,
+                "status": meta.get("status", "new"), "words_included": book.words_included,
+                "est_audio_s": round(sum(s["est_audio_s"] for s in sections if s["include"]), 1), "sections": sections,
                 "output": meta.get("output") or {"folder": None, "m4b": None}}
 
     def get_book(book_id: str):

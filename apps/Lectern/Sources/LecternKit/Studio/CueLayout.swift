@@ -305,22 +305,28 @@ public enum ABMapping {
     }
 }
 
-/// Time estimates (plan Task 15): audio = words × 0.39 s; synthesis at RTF 0.58; enrichment
-/// ≈ words / 3,600 minutes (none when the level allows no cues).
+/// Time estimates: audio at the pace of the text's language, pauses included, as measured on 19 finished renders
+/// (`results/NARRATION_PACE.md`); synthesis at RTF 0.58; enrichment ≈ words / 3,600 minutes (none when the level allows no
+/// cues). The service's own estimates go first wherever there are any.
 public struct RenderEstimate: Sendable, Equatable {
-    public static let secondsPerWord = 0.39
+    public static let wordsPerMinute = 117.0
+    /// In Chinese, where a character counts as a word.
+    public static let charactersPerMinute = 183.0
+    public static let secondsPerWord = 60 / wordsPerMinute
     public static let realTimeFactor = 0.58
     public static let enrichWordsPerMinute = 3_600.0
 
     public var words: Int
+    public var language: VoiceLanguage
     public var enrich: Bool
 
-    public init(words: Int, enrich: Bool = true) {
+    public init(words: Int, language: VoiceLanguage = .english, enrich: Bool = true) {
         self.words = words
+        self.language = language
         self.enrich = enrich
     }
 
-    public var audioS: Double { Double(words) * Self.secondsPerWord }
+    public var audioS: Double { Double(words) * 60 / (language == .chinese ? Self.charactersPerMinute : Self.wordsPerMinute) }
     public var narrateS: Double { audioS * Self.realTimeFactor }
     public var enrichS: Double { enrich ? Double(words) / Self.enrichWordsPerMinute * 60 : 0 }
     public var renderS: Double { narrateS + enrichS }

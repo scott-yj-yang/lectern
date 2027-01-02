@@ -143,7 +143,7 @@ public struct InspectorView: View {
         guard let passage = state.passages[book.id] else { return "Choose a passage first" }
         if voiceIsGone { return "Choose a voice first" }
         let cues = state.tuneDraft(book.id).usesLLM(palette: state.palette)
-        let e = RenderEstimate(words: passage.words, enrich: cues)
+        let e = RenderEstimate(words: passage.words, language: book.textLanguage, enrich: cues)
         return "Ready in about \(Format.duration(e.renderS.rounded()))"
     }
 }

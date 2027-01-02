@@ -39,7 +39,7 @@ from .enrich import Enricher, cue_density, make_windows
 from .packaging import PackagePool
 from .jobs import TERMINAL, JobContext, JobRecord, Step, StepInterrupted
 from .synth import Turn
-from .textmodel import WORDS_PER_MINUTE, Paragraph, Section
+from .textmodel import HAN_PER_MINUTE, WORDS_PER_MINUTE, Paragraph, Section, measured_pace
 from .textmodel import sentence_spans as _sentence_spans
 from .voices import book_language, default_voice_for
 
@@ -60,7 +60,9 @@ GAP_CHAPTER_END = 2.5
 # 2: the pauses above, the chapter's end included, recorded per unit in jobs/<job>/package/<sid>.json.
 PAUSE_LAYOUT = 2
 MAX_UNIT_BYTES = 1200
-SECONDS_PER_WORD_GUESS = 0.26   # GPU seconds per narrated word before measurements exist (RTF 0.58, 155 wpm, + checks)
+# GPU seconds per narrated word (Chinese: character) before measurements exist: 0.58 of real time (results/BENCHMARKS.md).
+# That counts the pauses, which cost nothing, for about what the checks cost: 0.30 a word, measured 0.275-0.292.
+SECONDS_PER_WORD_GUESS = {"english": 0.58 * 60 / WORDS_PER_MINUTE, "chinese": 0.58 * 60 / HAN_PER_MINUTE}
 NARRATE_OVERHEAD = 1.07         # wall time / synthesis time with checks and packaging: 1.06-1.07 on four
                                 # uninterrupted jobs (2026-12-04, e.g. Chapter 5: 0.275 -> 0.292 s/word)
 ENRICH_WORDS_PER_S = 60.0       # ~3,600 words/min with 4 parallel windows (measured 2026-12-04)
@@ -260,6 +262,7 @@ class StudioServices:
     _palette: Palette | None = None
     _take_lock: threading.Lock = field(default_factory=threading.Lock)
     _checks_cache: dict = field(default_factory=dict)
+    _text_languages: dict[str, str] = field(default_factory=dict)
     _package_pool: object = None
     _package_lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -550,12 +553,23 @@ class StudioServices:
 
     # the render queue -----------------------------------------------------------------
 
-    def seconds_per_word(self) -> float:
-        """Wall seconds per narrated word, from the last jobs that narrated at least 100 words."""
-        recent = [j for j in self.manager.jobs() if j.stats.get("narrate_words", 0) >= 100][:10]
+    def text_language(self, book_id: str | None) -> str:
+        """What a book's text is in, kept by its id: the queue's estimates ask it of every recent job."""
+        if book_id not in self._text_languages:
+            try:
+                self._text_languages[book_id] = book_language(self.store.book(book_id))
+            except (KeyError, TypeError):   # deleted since, or a job without a book
+                return "english"
+        return self._text_languages[book_id]
+
+    def seconds_per_word(self, language: str | None = None) -> float:
+        """Wall seconds per narrated word (Chinese: character), from the last jobs that narrated at least 100 of them: in
+        books in `language`, or (None) in any."""
+        recent = [j for j in self.manager.jobs() if j.stats.get("narrate_words", 0) >= 100
+                  and (language is None or self.text_language(j.book_id) == language)][:10]
         words = sum(j.stats["narrate_words"] for j in recent)
         if not words:
-            return SECONDS_PER_WORD_GUESS
+            return SECONDS_PER_WORD_GUESS[language or "english"]
         return sum(j.stats.get("narrate_s", 0.0) for j in recent) / words * NARRATE_OVERHEAD
 
     def job_sections(self, job: JobRecord) -> list[str]:
@@ -572,7 +586,7 @@ class StudioServices:
         wanted = job.payload.get("sections")
         return [s.id for s in book.sections if (s.id in wanted if wanted else s.include)]
 
-    def _job_estimate(self, job: JobRecord, spw: float) -> tuple[int, float]:
+    def _job_estimate(self, job: JobRecord) -> tuple[int, float]:
         """(words still to narrate, seconds still to go) for a queued or running render."""
         if job.kind == "calibrate":
             return 0, float(job.eta_s if job.eta_s is not None else CALIBRATE_EST_S)
@@ -591,22 +605,21 @@ class StudioServices:
         enrich = job.phases.get("enrich") or {}
         enrich_left = 1.0 if not enrich else (1 - enrich["done"] / enrich["total"] if enrich.get("total") else 0.0)
         total_words = sum(words.get(sid, 0) for sid in sids)
-        seconds = left * spw + (enrich_left * (total_words / ENRICH_WORDS_PER_S + ENRICH_OVERHEAD_S) if enrich_left else 0)
+        seconds = left * self.seconds_per_word(self.text_language(job.book_id)) + (enrich_left * (total_words / ENRICH_WORDS_PER_S + ENRICH_OVERHEAD_S) if enrich_left else 0)
         return round(left), seconds
 
     def queue_view(self) -> dict:
         """The render queue in run order with estimates (Zotero pauses not included)."""
-        now, spw = time.time(), self.seconds_per_word()
-        t, jobs = now, []
+        t, jobs = time.time(), []
         for i, job in enumerate(self.manager.queue_order()):
-            words, seconds = self._job_estimate(job, spw)
+            words, seconds = self._job_estimate(job)
             scheduled = not (job.status == "paused" and job.pause_reason != "take")
             start = t if scheduled else None
             if scheduled:
                 t += seconds
             jobs.append({**self.manager.summary(job), "position": i + 1, "words": words, "est_remaining_s": round(seconds),
                          "est_start_at": start, "est_finish_at": t if scheduled else None})
-        return {"held": self.manager.held, "seconds_per_word": round(spw, 3),
+        return {"held": self.manager.held, "seconds_per_word": round(self.seconds_per_word(), 3),
                 "est_finish_at": t if any(j["est_finish_at"] for j in jobs) else None, "jobs": jobs}
 
     def section_states(self, book_id: str) -> tuple[dict, dict]:
@@ -1005,9 +1018,9 @@ def narrate_unit(services: StudioServices, ctx: JobContext, units: list[Unit], i
     return meta
 
 
-def _seconds_per_word(job: JobRecord) -> float:
+def _seconds_per_word(job: JobRecord, language: str) -> float:
     words = job.stats.get("narrate_words", 0)
-    return job.stats["narrate_s"] / words if words >= 50 else SECONDS_PER_WORD_GUESS
+    return job.stats["narrate_s"] / words if words >= 50 else SECONDS_PER_WORD_GUESS[language]
 
 
 def _gaps(units: list[Unit], gaps: list[float] | None) -> list[float]:
@@ -1273,13 +1286,18 @@ class RenderPipeline:
         jdir = store.job_dir(job.id)
         rel = jdir.relative_to(store.root)
         parallel = max(1, int(self.s.studio.get("llm_parallel", 4)))
+        language = self.s.text_language(job.book_id)
+
+        def audio_s() -> float:
+            finished = {sid: r["duration_s"] for sid, r in self.s.section_states(job.book_id)[0].items()}
+            return round(sum(s.est_audio_s for s in sections) * measured_pace(book.sections, finished), 1)
 
         def extract(c: JobContext):
             words = sum(s.words for s in sections)
-            c.job.audio_total_s = round(words / WORDS_PER_MINUTE * 60, 1)
+            c.job.audio_total_s = audio_s()
             c.job.chapters = [{"section_id": s.id, "title": s.spoken_title.rstrip(".") or s.title, "status": "pending",
                                "progress": 0.0, "duration_s": None} for s in sections]
-            c.set_eta(words * SECONDS_PER_WORD_GUESS + words / 3600 * 60)
+            c.set_eta(words * SECONDS_PER_WORD_GUESS[language] + words / 3600 * 60)
             store.write_json(rel / "plan.json", {"sections": [s.id for s in sections]})
 
         yield Step("extract", "extract", extract, "none")
@@ -1297,7 +1315,7 @@ class RenderPipeline:
                 job.phases["enrich"] = {"done": len(batches), "total": len(batches)}
                 batches = []
             else:
-                job.audio_total_s = round(total_words / WORDS_PER_MINUTE * 60, 1)
+                job.audio_total_s = audio_s()
                 job.phases["enrich"] = {"done": sum(k.startswith(prefix) for k in job.done), "total": len(batches)}
         for bi, batch in enumerate(batches):
             def enrich(c: JobContext, bi=bi, batch=batch):
@@ -1312,7 +1330,7 @@ class RenderPipeline:
                 store.write_json(rel / "cues.json", saved)
                 # windows of a batch run concurrently, so a batch takes about one window's time
                 per_batch = max(enricher.stats["seconds"] / max(1, enricher.stats["windows"]), 5.0)
-                c.set_eta((len(batches) - bi - 1) * per_batch + total_words * SECONDS_PER_WORD_GUESS)
+                c.set_eta((len(batches) - bi - 1) * per_batch + total_words * SECONDS_PER_WORD_GUESS[language])
             yield Step("enrich", f"{prefix}{bi}", enrich, "llm" if enricher.pending(batch, settings) else "none")
 
         cues = saved_cues(store, rel / "cues.json")
@@ -1447,7 +1465,7 @@ class RenderPipeline:
                     chapter["progress"] = round((i + 1) / len(units), 3)
                     c.job.audio_done_s += meta["duration_s"] + units[i].gap_after_s
                     done_words = c.job.stats.get("narrate_words", 0)
-                    c.set_eta(max(0, total_words - done_words) * _seconds_per_word(c.job))
+                    c.set_eta(max(0, total_words - done_words) * _seconds_per_word(c.job, language))
                 yield Step("narrate", f"narrate:{section.id}:{unit.key}", narrate, "tts")
 
             # Packaged as soon as it is narrated, so it can be played right away, but in the background: the

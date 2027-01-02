@@ -10,7 +10,7 @@ struct RenderPlanTests {
     static func section(_ id: String, _ label: String, _ title: String, _ kind: SectionKind, words: Int,
                         include: Bool = true, rendered: Double? = nil) -> BookSection {
         BookSection(id: id, index: Int(id.dropFirst())!, label: label, title: title, kind: kind, include: include,
-                    reason: include ? nil : "front matter", words: words, estAudioS: Double(words) / 155 * 60,
+                    reason: include ? nil : "front matter", words: words, estAudioS: Double(words) / 117 * 60,
                     rendered: rendered.map { RenderedChapter(file: "/out/\(id).m4a", durationS: $0, finishedAt: 1) })
     }
 
@@ -165,7 +165,7 @@ struct RenderPlanTests {
         let plan = RenderPlan(book: Self.book, selection: sel, settings: .defaults(), enrich: true)
         #expect(plan.sections.map(\.id) == ["s2", "s3", "s4"])
         #expect(plan.words == 14_995)
-        #expect(abs(plan.audioS - 14_995.0 / 155 * 60) < 0.01)                          // 155 words a minute
+        #expect(abs(plan.audioS - 14_995.0 / 117 * 60) < 0.01)                          // 117 words a minute
         #expect(abs(plan.enrichS - 14_995.0 / RenderEstimate.enrichWordsPerMinute * 60) < 0.01)
         #expect(plan.replaced.map(\.id) == ["s2", "s4"])
         let noCues = RenderPlan(book: Self.book, selection: sel, settings: .defaults(), enrich: false)
@@ -205,7 +205,7 @@ struct RenderPlanTests {
         #expect(Self.section("s8", "Prologue", "Before", .front, words: 10).number == "—")
         var zero = Self.book.sections[2]
         zero.estAudioS = 0
-        #expect(abs(zero.estimatedAudioS - 2_181.0 / 155 * 60) < 0.01)
+        #expect(abs(zero.estimatedAudioS - 2_181.0 / 117 * 60) < 0.01)
         #expect(Format.minutes(522) == "8.7 min")
         #expect(Format.minutes(4_262) == "1 h 11 min")
         #expect(Format.minutes(30) == "0.5 min")

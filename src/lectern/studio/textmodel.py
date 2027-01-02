@@ -9,12 +9,15 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Literal
 
-from ..text_units import reading_units
+from ..text_units import han_and_words
 from .sentences import split_sentences
 
 log = logging.getLogger("lectern.studio.textmodel")
 
-WORDS_PER_MINUTE = 155  # narration pace used for estimates (Drama 3 narrator, measured on samples)
+# The narration paces behind every estimate, pauses included, as measured on finished renders (results/NARRATION_PACE.md).
+WORDS_PER_MINUTE = 117         # English; every language but Chinese
+HAN_PER_MINUTE = 183           # Chinese: characters
+MIN_MEASURED_S = 600           # finished chapters shorter than this together say little about a book's own pace
 
 
 def sentence_spans(text: str, sentences: list[str]) -> list[tuple[int, int]]:
@@ -37,9 +40,14 @@ class Paragraph:
     def sentences(self) -> list[str]:
         return split_sentences(self.text)
 
+    @cached_property
+    def units(self) -> tuple[int, int]:
+        """(Han characters, other words)"""
+        return han_and_words(self.text)
+
     @property
     def words(self) -> int:
-        return reading_units(self.text)
+        return sum(self.units)
 
     @cached_property
     def sentence_spans(self) -> list[tuple[int, int]]:
@@ -115,7 +123,8 @@ class Section:
 
     @property
     def est_audio_s(self) -> float:
-        return round(self.words / WORDS_PER_MINUTE * 60, 1)
+        units = [p.units for p in self.paragraphs if p.kind == "text"]
+        return round(sum(han / HAN_PER_MINUTE + words / WORDS_PER_MINUTE for han, words in units) * 60, 1)
 
     @property
     def display_title(self) -> str:
@@ -140,6 +149,14 @@ class Section:
         return cls(id=d["id"], index=d["index"], label=d["label"], title=d["title"], kind=d["kind"],
                    include=d["include"], reason=d["reason"],
                    paragraphs=[Paragraph(p["id"], p["kind"], p["text"]) for p in d.get("paragraphs", [])])
+
+
+def measured_pace(sections: list[Section], finished: dict[str, float | None]) -> float:
+    """A book's own pace against the usual one, from its finished chapters (section id: seconds): 1.1 when they came out a
+    tenth longer than estimated. 1 until there is enough of them."""
+    done = [(s.est_audio_s, seconds) for s in sections if (seconds := finished.get(s.id))]
+    estimated = sum(est for est, _ in done)
+    return sum(seconds for _, seconds in done) / estimated if estimated >= MIN_MEASURED_S else 1.0
 
 
 @dataclass

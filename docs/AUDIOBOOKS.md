@@ -141,9 +141,11 @@ renders go first, between two paragraphs. The **Rendering** page (sidebar, with 
 The panel in the menu bar shows the same: the running render, GPU %, and *Then 2 more · all
 done ≈ 5:20 PM*.
 
-**Estimates.** Narration time is measured: the service keeps the seconds per narrated word of
-the last 10 renders (≥ 100 words each) and adds 7 % for paragraph handling (measured 6–7 % on
-four uninterrupted renders); enrichment counts 60 words a second plus a minute to load the LLM.
+**Estimates.** The length of the audio is counted at 117 words a minute, or 183 characters in Chinese, pauses included:
+measured on 19 finished renders ([results/NARRATION_PACE.md](../results/NARRATION_PACE.md)). Once ten minutes of a book are
+finished, the rest of it is estimated at that book's own pace. Narration time is measured too: the service keeps the seconds
+per narrated word of the last 10 renders (≥ 100 words each) in the book's language and adds 7 % for paragraph handling
+(measured 6–7 % on four uninterrupted renders); enrichment counts 60 words a second plus a minute to load the LLM.
 Times assume Zotero doesn't interrupt; reading a paper pushes everything back by as long as you
 read (plus the 60 s hold-off).
 
@@ -840,7 +842,7 @@ numbers and telephone numbers stay as they are. Greek letters, units, abbreviati
 Whisper checks Mandarin by character, ignoring punctuation and spaces. Word timing is by
 character too: the Studio highlights Chinese one character at a time (embedded Latin words
 whole). Chinese chapters rendered before this version are timed when first opened.
-The duration estimate still uses the default narration pace, so treat it as approximate.
+The length of the audio is estimated at 183 characters a minute.
 Which voice reads: [Voices for Chinese books](#voices-for-chinese-books).
 
 If an earlier Chinese render paused during enrichment with a context-length error, use

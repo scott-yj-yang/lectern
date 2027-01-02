@@ -190,9 +190,10 @@ struct CueLayoutTests {
     }
 
     @Test func renderEstimateUsesThePlanConstants() {
-        // words × 0.39 s/word of audio; synthesis at RTF 0.58; enrichment ≈ words / 3,600 min.
-        let e = RenderEstimate(words: 60_584)
-        #expect(abs(e.audioS - 23_627.76) < 0.01)
-        #expect(abs(e.renderS - (23_627.76 * 0.58 + 60_584.0 / 3_600 * 60)) < 0.01)
+        // 117 words a minute of audio, 183 characters in Chinese; synthesis at RTF 0.58; enrichment ≈ words / 3,600 min.
+        let e = RenderEstimate(words: 58_500)
+        #expect(abs(e.audioS - 30_000) < 0.01)
+        #expect(abs(e.renderS - (30_000 * 0.58 + 58_500.0 / 3_600 * 60)) < 0.01)
+        #expect(abs(RenderEstimate(words: 183, language: .chinese).audioS - 60) < 0.01)
     }
 }

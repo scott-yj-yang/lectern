@@ -360,7 +360,7 @@ struct PassagePicker: View {
             return "Click a sentence to select it · drag across the text or ⇧-click to select more"
         }
         let sentences = range.count(in: text.paragraphs.map(\.sentences.count))
-        let audio = RenderEstimate(words: passage.words).audioS
+        let audio = RenderEstimate(words: passage.words, language: book.textLanguage).audioS
         return "\(sentences) sentence\(sentences == 1 ? "" : "s") · \(Format.count(passage.words)) words · ≈ \(Format.duration(audio)) of audio"
     }
 }

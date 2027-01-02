@@ -11,12 +11,17 @@ _MIXED_WORD = re.compile(r"[^\W_]+(?:[.'’\-][^\W_]+)*")
 _LETTER = re.compile(r"[^\W\d_]")
 
 
+def han_and_words(text: str) -> tuple[int, int]:
+    """(Han characters, other words), counted apart: they are read at different paces."""
+    if not HAN.search(text):
+        return 0, len(text.split())
+    other, count = HAN.subn(" ", text)
+    return count, len(_MIXED_WORD.findall(other))
+
+
 def reading_units(text: str) -> int:
     """One per Han character or embedded word. Preserve existing counts for spaced prose."""
-    if not HAN.search(text):
-        return len(text.split())
-    other, count = HAN.subn(" ", text)
-    return count + len(_MIXED_WORD.findall(other))
+    return sum(han_and_words(text))
 
 
 def mostly_chinese(text: str) -> bool:
