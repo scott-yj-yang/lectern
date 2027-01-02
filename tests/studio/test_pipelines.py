@@ -684,6 +684,37 @@ def test_align_take_leaves_a_unit_the_aligner_fails_on_untimed(studio, caplog):
     assert any("ImportError" in m and "s01.p001#0" in m for m in ours) and not any("月亮" in m for m in ours)
 
 
+def test_a_take_needs_timing_until_every_part_of_it_was_timed(studio):
+    """By the service's own rule for each narrated part: not by the words in the answer, where one part left out of a long
+    paragraph is hard to see, and one that this mapper found little in looks untimed."""
+    services, manager, tmp_path = studio
+    services.aligner = FakeAligner()
+    book = services.store.import_book(make_epub(tmp_path, [("Chapter 1<br/>Snow", [" ".join([P1] * 12)])]))
+    take, job = services.create_take(book.id, {"section_id": "s01", "start": 0, "end": 1}, PLAIN)
+    assert services.takes(book.id, untimed=True) == []                          # not while it is made
+    assert wait_done(manager, job.id).status == "done"
+    paths = sorted((services.store.take_dir(take["id"]) / "units").glob("*.json"))
+    assert len(paths) == 2 and services.takes(book.id, untimed=True) == []
+
+    def rewrite(path, **timing):
+        meta = json.loads(path.read_text())
+        meta.pop("timing_rev", None)
+        path.write_text(json.dumps({**meta, **timing}))
+    rewrite(paths[-1], word_times=None)
+    assert [t["id"] for t in services.takes(book.id, untimed=True)] == [take["id"]]
+    services.aligner = BrokenAligner(ImportError("no aligner"))
+    assert services.align_take(take["id"])["untimed"] == 1
+    assert [t["id"] for t in services.takes(book.id, untimed=True)] == [take["id"]]
+    services.aligner = FakeAligner()
+    assert services.align_take(take["id"])["untimed"] == 0 and len(services.aligner.calls) == 1
+    rewrite(paths[0], word_times=[], timing_rev=TIMING_REV)                     # tried by this mapper: nothing more to get
+    assert services.takes(book.id, untimed=True) == []
+    rewrite(paths[0], word_times=[])                                            # left empty by the old one
+    assert [t["id"] for t in services.takes(book.id, untimed=True)] == [take["id"]]
+    services.store.delete_book(book.id)                                         # nothing to time it with
+    assert services.takes(book.id, untimed=True) == []
+
+
 def test_align_take_lets_runtime_control_errors_through(studio):
     services = studio[0]
     take_id, _path = _untimed_chinese_take(studio)

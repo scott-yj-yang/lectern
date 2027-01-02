@@ -631,29 +631,17 @@ def cmd_mcp(a) -> int:
     return serve(sys.stdin, sys.stdout)
 
 
-def takes_missing_words(takes: list[dict]) -> list[dict]:
-    """Finished takes with a segment that needs word timings (made before they existed, or Chinese
-    the old mapper left empty), by the service's own rule. The answer doesn't say which mapper timed
-    a segment, so one under half timed by the current one is listed again (the service skips it)."""
-    from .studio.align import needs_timing
-
-    def untimed(seg: dict) -> bool:
-        words = [[w["start"], w["end"]] for w in seg.get("words") or []]
-        return needs_timing(seg.get("text") or "", {"word_times": words})
-
-    return [t for t in takes if t.get("status") == "done" and any(map(untimed, t.get("segments") or []))]
-
-
 def studio_align_takes(a) -> int:
-    """Word timings for existing takes, one at a time on the service's batch lane."""
+    """Word timings for existing takes, one at a time on the service's batch lane. The service says which takes have a
+    part that needs timing (made before word timings existed, or Chinese that the old mapper left empty)."""
     code, body = api("GET", "/studio/books")
     if code != 200:
         return studio_cli.fail(a, f"service unreachable: {_err(body)}")
     books = [b for b in body["books"] if not a.book or b["id"] == a.book]
     todo = []
     for b in books:
-        code, takes = api("GET", f"/studio/books/{b['id']}/takes")
-        todo += takes_missing_words(takes.get("takes", [])) if code == 200 else []
+        code, takes = api("GET", f"/studio/books/{b['id']}/takes?untimed=true")
+        todo += takes.get("takes", []) if code == 200 else []
     say = (lambda msg: print(msg, file=sys.stderr, flush=True)) if a.json else print
     result = {"aligned": [], "failed": []}
     if not todo:
@@ -663,8 +651,10 @@ def studio_align_takes(a) -> int:
         code, out = api("POST", f"/studio/takes/{take['id']}/align", {}, timeout=900)
         ok = code == 200
         words = sum(len(seg.get("words") or []) for seg in out.get("segments", [])) if ok else 0
-        # The service answers even when the aligner couldn't run; a take with nothing timed has failed.
-        error = _err(out) if not ok else None if words else "no words could be timed (see `lectern logs`)"
+        # The service answers even when the aligner couldn't run, or not on every part.
+        left = out.get("untimed", 0) if ok else 0
+        error = _err(out) if not ok else None if not left else (
+            f"{left} part{'' if left == 1 else 's'} could not be timed (see `lectern logs`)")
         if error is None:
             result["aligned"].append({"take_id": take["id"], "words": words})
         else:

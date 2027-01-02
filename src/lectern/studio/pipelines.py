@@ -413,14 +413,38 @@ class StudioServices:
                 pass
         return take
 
-    def takes(self, book_id: str) -> list[dict]:
+    def takes(self, book_id: str, untimed: bool = False) -> list[dict]:
+        """A book's takes, the newest first. `untimed`: only finished ones that `align_take` has something to do in."""
         out = []
         root = self.store.path("takes")
         for d in sorted(root.iterdir()) if root.exists() else []:
             t = self.store.read_json(f"takes/{d.name}/take.json")
             if t and t.get("book_id") == book_id:
                 out.append(self.take(t["id"]))
+        if untimed:
+            out = [t for t in out if t.get("status") == "done" and self._untimed(t)]
         return sorted(out, key=lambda t: t["number"], reverse=True)
+
+    def _take_plan(self, take: dict) -> tuple[object, list[Paragraph], list[Unit], dict[str, list[Cue]], Path]:
+        """A finished take's (book, paragraphs, units, cues, folder of its units), planned again as it was made."""
+        book = self.store.book(take["book_id"])
+        section = book.section(take["passage"]["section_id"])
+        paras = passage_paragraphs(section, take["passage"])
+        cues = saved_cues(self.store, f"takes/{take['id']}/cues.json")
+        advanced = take.get("settings", {}).get("advanced") or {}
+        units = plan_units(section, cues, read_titles=False,
+                           paragraph_pause_s=float(advanced.get("paragraph_pause_s", 0.75)), paragraphs=paras)
+        return book, paras, units, cues, self.store.path(f"takes/{take['id']}/units")
+
+    def _untimed(self, take: dict) -> bool:
+        """Whether a narrated part of the take needs timing (`align.needs_timing`). Not when the book has lost the
+        passage: there is nothing to time it with."""
+        try:
+            _book, _paras, units, _cues, units_dir = self._take_plan(take)
+        except (KeyError, ValueError):
+            return False
+        rel = units_dir.relative_to(self.store.root)
+        return any(needs_timing(u.plain_text, self.store.read_json(rel / f"{u.file_stem}.json")) for u in units)
 
     def set_favorite(self, take_id: str, favorite: bool) -> dict:
         return self.update_take(take_id, favorite=favorite)
@@ -461,22 +485,13 @@ class StudioServices:
     def align_take(self, take_id: str) -> dict:
         """Word timings for a finished take's units that need them (takes made before word
         timing existed, or whose alignment failed or was left empty); then rebuild its segments.
-        A unit the aligner fails on stays untimed."""
+        A unit the aligner fails on stays untimed: the answer's `untimed` counts those."""
         take = self.take(take_id)
         if take.get("status") != "done":
             raise ValueError("This take isn't finished yet.")
         if self.aligner is None:
             raise ValueError("Word timing is turned off (studio.align_words).")
-        book = self.store.book(take["book_id"])
-        section = book.section(take["passage"]["section_id"])
-        paras = passage_paragraphs(section, take["passage"])
-        tdir = self.store.take_dir(take_id)
-        saved = self.store.read_json(tdir.relative_to(self.store.root) / "cues.json", default={"cues": {}}) or {"cues": {}}
-        cues = {pid: [Cue.from_json(x) for x in v] for pid, v in saved.get("cues", {}).items()}
-        advanced = take.get("settings", {}).get("advanced") or {}
-        units = plan_units(section, cues, read_titles=False,
-                           paragraph_pause_s=float(advanced.get("paragraph_pause_s", 0.75)), paragraphs=paras)
-        units_dir = tdir / "units"
+        book, paras, units, cues, units_dir = self._take_plan(take)
         metas = []
         try:
             for u in units:
@@ -506,7 +521,7 @@ class StudioServices:
             current = self.store.read_json(f"takes/{take_id}/take.json") or {}
             current["segments"] = segments
             self.store.write_json(f"takes/{take_id}/take.json", current)
-        return self.take(take_id)
+        return {**self.take(take_id), "untimed": sum(needs_timing(u.plain_text, m) for u, m in zip(units, metas))}
 
     # renders ---------------------------------------------------------------------------
 

@@ -144,7 +144,10 @@ class FakeStudio:
             case ["books", bid, "takes"]:
                 if bid not in self.books:
                     return self._missing(f"book '{bid}'")
-                return 200, {"takes": [copy.deepcopy(t) for t in self.takes.values() if t["book_id"] == bid]}
+                takes = [t for t in self.takes.values() if t["book_id"] == bid]
+                if query.get("untimed") == "true":
+                    takes = [t for t in takes if t["status"] == "done" and not all(s["words"] for s in t["segments"])]
+                return 200, {"takes": copy.deepcopy(takes)}
             case ["books", bid, "transcripts"]:
                 if bid not in self.books:
                     return self._missing(f"book '{bid}'")
@@ -232,7 +235,7 @@ class FakeStudio:
                     return self._missing(f"take '{tid}'")
                 for seg in take["segments"]:
                     seg["words"] = [{"start": 0, "end": 3, "t0": 0.0, "t1": 0.2}]
-                return 200, copy.deepcopy(take)
+                return 200, {**copy.deepcopy(take), "untimed": 0}
             case ["calibrate"]:
                 self.jobs["j_cal"] = _job("j_cal", "calibrate", None, "", "queued")
                 return 200, copy.deepcopy(self.jobs["j_cal"])

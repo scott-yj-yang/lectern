@@ -824,6 +824,8 @@ yet (`""`: the default voice). What a book is in is worked out from its text, no
   120 ms of a silence. If alignment fails, the take is still made and highlights by sentence.
   Takes made before word timings existed, and Chinese takes made before 27 December 2026:
   `lectern studio align-takes` (reads their stored audio). Opening a take in Tune does not time it.
+  It times the takes of `GET /studio/books/{id}/takes?untimed=true`, those with a narrated part that has no
+  timing, one by one with `POST /studio/takes/{id}/align`, whose answer counts the parts left without (`untimed`).
 
 ## How the cues are made (and why the text cannot change)
 

@@ -411,12 +411,15 @@ def test_align_endpoint_backfills_word_timings(api, monkeypatch):
     services = c.app.state.studio
     services.aligner = None
     assert take["segments"][0]["words"] == []
+    listed = f"/studio/books/{take['book_id']}/takes?untimed=true"
+    assert [t["id"] for t in c.get(listed).json()["takes"]] == [take["id"]]
     services.aligner = FakeAligner()
     r = c.post(f"/studio/takes/{take['id']}/align")
     assert r.status_code == 200, r.text
     seg = r.json()["segments"][0]
     assert [seg["text"][w["start"]:w["end"]] for w in seg["words"]] == seg["text"].split()
     assert len(services.aligner.calls) == 2
+    assert r.json()["untimed"] == 0 and c.get(listed).json()["takes"] == []
     c.post(f"/studio/takes/{take['id']}/align")          # already aligned: nothing to do
     assert len(services.aligner.calls) == 2
 
