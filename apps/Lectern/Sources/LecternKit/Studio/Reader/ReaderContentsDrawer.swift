@@ -41,7 +41,7 @@ struct ReaderContentsDrawer: View {
         .clipped()   // where it slides out, and its shadow
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: isOpen)
         .onChange(of: isOpen) { if isOpen { hasKeys = true } }   // opened again while they slid out: they don't appear anew
-        .background(WindowReader { [place] in place.window = $0 })
+        .background(WindowReader { [place] in place.window = $0 }.frame(width: 0, height: 0))   // as large as the page it took its clicks
     }
 }
 

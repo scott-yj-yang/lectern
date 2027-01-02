@@ -351,15 +351,18 @@ struct ReaderAndTheRestTests {
 
     /// The voices of a chapter read live open over the page from the player. The click that closes them neither plays from the
     /// sentence it falls on nor turns the page, as with the Aa menu.
-    @Test func theClickThatClosesTheVoiceListIsNotForThePage() async throws {
+    @Test(arguments: [(ReaderLayout.pages, ReaderViewMode.text), (.scroll, .text), (.scroll, .original)])
+    func theClickThatClosesTheVoiceListIsNotForThePage(_ layout: ReaderLayout, _ view: ReaderViewMode) async throws {
         let state = PreviewData.appState(tab: .read)
-        state.changeReaderPlace(bookID: Self.bookID) { $0.layout = .pages }
+        state.changeReaderPlace(bookID: Self.bookID) { ($0.layout, $0.view) = (layout, view) }
         await state.openReaderSection("s05", bookID: Self.bookID)
         let tree = AccessibilityTree(ReaderView(book: PreviewData.book).environment(state), height: 600)
         let host = try #require(tree.views.first)
         func reachesThePage() -> Bool {
             host.layoutSubtreeIfNeeded()
-            return host.hitTest(NSPoint(x: host.bounds.midX, y: host.bounds.midY)) is PagedTextCanvas
+            let hit = host.hitTest(NSPoint(x: host.bounds.midX, y: host.bounds.midY))
+            if view == .original { return Self.web(tree).map { hit?.isDescendant(of: $0) == true } ?? false }
+            return layout == .pages ? hit is PagedTextCanvas : hit?.enclosingScrollView != nil
         }
         #expect(await eventually { reachesThePage() })
         state.choosingLiveVoice = LiveVoiceChoice(bookID: Self.bookID)
