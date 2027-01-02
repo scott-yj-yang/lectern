@@ -34,9 +34,6 @@ struct ReaderTextView: View {
     @State private var opened = false
     /// You scrolled while the page was still going to its place: it stays where you are.
     @State private var scrolled = false
-    /// How high the note under the heading is, or was.
-    @State private var noteRoom: CGFloat = 0
-    @State private var isHeadingInView = true
 
     /// The room over the chapter in the scrolled content.
     private static let margin: CGFloat = 28
@@ -292,20 +289,12 @@ struct ReaderTextView: View {
         return ChapterTextLayout.Line(segment: i, fraction: spot.fraction)
     }
 
-    /// Under the heading, the note. The lines stay where they are when it changes: one that goes leaves its room, and one that
-    /// comes waits until the heading is in the window.
-    private var notes: some View {
-        let note = note
-        return VStack(spacing: 0) {
-            if noteRoom > 0 || note != nil && (!opened || isHeadingInView) {
-                ZStack { if let note { label(note) } }
-                    .frame(maxWidth: .infinity, minHeight: noteRoom, alignment: .top)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noteRoom = max(noteRoom, $0) }
-                    .padding(.top, look.paragraphSpacing)
-            }
+    /// The note, in the room between the heading and the text: it takes none of its own, so no line moves when it comes or goes.
+    @ViewBuilder private var notes: some View {
+        if let note {
+            Color.clear.frame(height: 0)
+                .overlay { label(note).fixedSize(horizontal: false, vertical: true).offset(y: (look.paragraphSpacing - ReaderChapterHeader.below) / 2) }
         }
-        .frame(maxWidth: .infinity)
-        .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY > 0 } action: { isHeadingInView = $0 }
     }
 
     private typealias Note = (symbol: String, text: String, help: String)
@@ -329,10 +318,11 @@ struct ReaderTextView: View {
         Label(note.text, systemImage: note.symbol)
             .font(.system(size: 12))
             .foregroundStyle(look.secondaryInk)
+            .lineLimit(1)   // there is room for one
+            .minimumScaleFactor(0.85)
             .frame(maxWidth: .infinity)
             .padding(.leading, ReaderLook.gutter)
-            .padding(.bottom, 6)
-            .help(note.help)
+            .help(note.help.isEmpty ? note.text : note.help)
     }
 
     /// The end of the chapter: on to the next section.

@@ -74,8 +74,8 @@ struct ReaderNoteTests {
         }
     }
 
-    /// The chapter's audio can't be had any more, say, and the note says so. It waits for you under the heading.
-    @Test(arguments: [200, 1700]) func theLinesStayWhenOneComes(_ y: Double) async throws {
+    /// The chapter's audio can't be had any more, say, and the note says so. It is under the heading, in room that was there.
+    @Test(arguments: [0, 40, 200, 1700]) func theLinesStayWhenOneComes(_ y: Double) async throws {
         let page = try await ScrollPage(still: true), state = page.state
         #expect(try await page.opens { true })
         try await page.scroll(to: y)
