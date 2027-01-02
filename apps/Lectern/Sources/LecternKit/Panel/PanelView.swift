@@ -170,8 +170,8 @@ struct ServiceMenu<Label: View>: View {
                 Divider()
             }
             if state.controls.serviceControls, up || hasCommands {
-                Button("Copy API Key") { ServiceControl.copyAPIKey(tokenURL: state.client.tokenURL) }
-                Button("Open Log") { ServiceControl.openLog() }
+                Button("Copy API Key") { state.copyAPIKey() }
+                Button("Open Log") { state.openServiceLog() }
                 Divider()
             }
             if state.isRemote {
@@ -227,7 +227,7 @@ struct ServiceDownCard: View {
                         Button(state.actionNote ?? ServiceCommand.restart.title) { Task { await state.runService(.restart) } }
                             .buttonStyle(PanelButtonStyle(prominent: true))
                             .disabled(state.actionNote != nil)
-                        Button("Open Log") { ServiceControl.openLog() }
+                        Button("Open Log") { state.openServiceLog() }
                             .buttonStyle(PanelButtonStyle())
                     } else {
                         Button("Retry") { Task { await state.refreshStatus() } }
@@ -254,7 +254,7 @@ struct ServiceDownCard: View {
                 HStack(spacing: 7) {
                     ServiceDownButton(offersLog: false).buttonStyle(PanelButtonStyle(prominent: true))
                     if !state.serviceCommands.isEmpty {
-                        Button("Open Log") { ServiceControl.openLog() }
+                        Button("Open Log") { state.openServiceLog() }
                             .buttonStyle(PanelButtonStyle())
                     }
                 }

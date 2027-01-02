@@ -28,6 +28,26 @@ struct StudioLaunchTests {
         #expect(!LaunchIntent.usesDemoData(arguments: ["/x/Lectern", "--login"]))
     }
 
+    // MARK: Options
+
+    @Test(arguments: [[], ["--login"], ["--open-studio"], ["--demo"], ["--demo", "--snapshot", "/tmp/s", "--only", "read,settings", "--appearance", "dark"],
+                      ["--demo", "--snapshot", "--list", "--appearance", "light", "--half"], ["--dump-status-item", "/tmp/s"],
+                      ["-NSDocumentRevisionsDebugMode", "YES"], ["-AppleLanguages", "(de)", "--demo"], ["-ApplePersistenceIgnoreState", "YES", "--login"],
+                      ["-psn_0_12345"]])
+    func theseOptionsAreKnown(_ options: [String]) {
+        #expect(LaunchIntent.mistake(in: ["/x/Lectern"] + options) == nil)
+    }
+
+    /// With a typing mistake it would open as the real app, on your own books and service.
+    @Test(arguments: [(["--demoo"], "--demoo"), (["-demo"], "-demo"), (["--help"], "--help"), (["demo"], "demo"), (["--demo", "--snapshots", "/tmp/s"], "--snapshots"),
+                      (["--only", "read"], "--only"), (["--list"], "--list"), (["--appearance", "dark", "--demo"], "--appearance"),
+                      (["--dump-status-item"], "--dump-status-item"), (["--demo", "--dump-status-item", "--login"], "--dump-status-item"),
+                      (["--login", "/tmp/s"], "/tmp/s")])
+    func anythingElseStartsNothing(_ options: [String], _ wrong: String) throws {
+        let mistake = try #require(LaunchIntent.mistake(in: ["/x/Lectern"] + options))
+        #expect(mistake.contains("“\(wrong)”") && mistake.contains("--demo"))
+    }
+
     @MainActor
     @Test func reopeningRequestsTheStudio() async {
         let center = NotificationCenter()

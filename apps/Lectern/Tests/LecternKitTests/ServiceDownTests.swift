@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import Testing
 @testable import LecternKit
@@ -154,6 +155,35 @@ import Testing
         let elsewhere = PreviewData.appState()   // it answers, though this Mac can't start or stop it
         elsewhere.serviceInstalled = false
         await foot(elsewhere, "Service \(version): running")
+    }
+
+    /// `--demo` shows the same buttons, and none of them reaches the service, its key or its log.
+    @Test func aDemoLeavesTheServiceAlone() async throws {
+        let state = down(), board = NSPasteboard.general, copied = board.changeCount
+        (state.books, state.serviceStartTime) = (PreviewData.books, 0.001)
+        let card = AccessibilityTree(ServiceDownCard {}.environment(state), width: 348)
+        #expect(await state.runService(.start) == AppState.demoLeavesServiceAlone)
+        #expect(await eventually { card.says(AppState.demoLeavesServiceAlone) })
+        let running = PreviewData.appState()
+        for command in [ServiceCommand.restart, .stop] {
+            running.alert = nil
+            #expect(await running.runService(command) == AppState.demoLeavesServiceAlone)
+            #expect(running.alert == AppState.demoLeavesServiceAlone && running.serviceUp)
+        }
+        for action in [state.copyAPIKey, state.openServiceLog] {
+            state.alert = nil
+            action()
+            #expect(state.alert == AppState.demoLeavesServiceAlone)
+        }
+        #expect(board.changeCount == copied)
+        #expect(!FileManager.default.fileExists(atPath: state.client.tokenURL.path))
+        // Settings › Connection, to a service that is there.
+        let server = StubServer()
+        try await server.on("GET /studio/status", fixture: "status")
+        state.connect(client: localClient(server))
+        await state.refreshStatus()
+        #expect(state.status == nil && state.connectionGeneration == 1)
+        #expect(await server.requests.isEmpty)
     }
 
     /// An answer nobody understands, from something that isn't this Mac's service.

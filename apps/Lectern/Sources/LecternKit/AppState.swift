@@ -421,6 +421,7 @@ public final class AppState {
         self.client = client
         self.givenKeyStore = remoteKeyStore
         self.isPreview = preview
+        if preview { serviceCommand = { _ in throw ServiceControlError(message: Self.demoLeavesServiceAlone) } }
         self.offlineBase = offlineBase
         self.gpu = GPUMonitor(source: gpuSource ?? (preview ? FixedGPUSource(values: []) : Self.gpuSource(for: client, statusGPU: statusGPU)),
                               history: gpuHistory)
@@ -443,6 +444,9 @@ public final class AppState {
         player.onFailed = { [weak self] item, error in self?.playbackFailed(item, error: error) }
         installOffline(for: client)
     }
+
+    /// Said of a button that would touch the real service, its key or its log, from a demo.
+    nonisolated static let demoLeavesServiceAlone = "This is a demo: it leaves the service on this Mac alone."
 
     // MARK: - Live updates
 
@@ -2188,7 +2192,9 @@ public final class AppState {
         }
         guard generation == connectionGeneration else { return nil }
         let why = refusal.map(message) ?? (isAwaited && !answers ? ConnectionCopy.stillNotAnswering : nil)
-        if let refusal, command == .stop || serviceUp { report(refusal) }
+        if let refusal, command == .stop || serviceUp {
+            if isPreview { alert = message(refusal) } else { report(refusal) }   // `report` has nothing to say in a demo
+        }
         if command != .stop, !isServing { serviceFailure = why }
         return why
     }

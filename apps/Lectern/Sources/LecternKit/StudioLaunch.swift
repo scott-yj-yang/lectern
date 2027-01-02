@@ -17,6 +17,32 @@ public enum LaunchIntent {
         arguments.contains("--demo") || (arguments.contains("--snapshot") && arguments.contains("--list"))
     }
 
+    /// The options, each with whether a value comes after it. `--half` is for a snapshot run's own second half.
+    private static let options = [loginFlag: false, "--open-studio": false, "--demo": false, "--snapshot": true, "--only": true,
+                                  "--appearance": true, "--list": false, "--half": false, "--dump-status-item": true]
+    /// What only says how a snapshot run draws.
+    private static let snapshotOptions = ["--only", "--appearance", "--list", "--half"]
+    /// The system's own, which AppKit and Xcode pass on, with a value after them.
+    private static let systemPrefixes = ["-NS", "-Apple", "-com.apple", "-psn"]
+
+    /// Why the app doesn't start: an option it doesn't know, or one that does nothing as it stands. It would open as the real
+    /// app, on your own books and service, where a demo was meant.
+    public static func mistake(in arguments: [String]) -> String? {
+        var rest = arguments.dropFirst()
+        func wrong(_ argument: String, _ why: String) -> String {
+            "“\(argument)” \(why). Lectern knows --login, --open-studio, --demo, --snapshot FOLDER (with --only NAMES, "
+                + "--appearance light or dark, --list) and --dump-status-item FOLDER."
+        }
+        while let argument = rest.popFirst() {
+            let isSystems = systemPrefixes.contains(where: argument.hasPrefix)
+            guard let takesValue = isSystems ? true : options[argument] else { return wrong(argument, "isn't an option") }
+            if snapshotOptions.contains(argument), !arguments.contains("--snapshot") { return wrong(argument, "goes with --snapshot") }
+            let hasValue = takesValue && rest.first?.hasPrefix("-") == false
+            if hasValue { rest.removeFirst() } else if argument == "--dump-status-item" { return wrong(argument, "needs a folder") }
+        }
+        return nil
+    }
+
     /// Whether this run may have the Mac's media keys and Control Centre: not a development run or Xcode's canvas, as
     /// the app itself may be playing on this Mac.
     public static func takesMediaKeys(arguments: [String], environment: [String: String]) -> Bool {

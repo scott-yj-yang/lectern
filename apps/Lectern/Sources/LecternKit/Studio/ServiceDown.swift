@@ -29,6 +29,16 @@ extension AppState {
     /// What to do about a service from before the Studio.
     var outdatedServiceText: String { ConnectionCopy.outdated(remote: isRemote, restarts: serviceCommands.contains(.restart)) }
 
+    /// The service's log, in Console.
+    func openServiceLog() {
+        if isPreview { alert = Self.demoLeavesServiceAlone } else { ServiceControl.openLog() }
+    }
+
+    /// For OpenReader's settings.
+    func copyAPIKey() {
+        if isPreview { alert = Self.demoLeavesServiceAlone } else { ServiceControl.copyAPIKey(tokenURL: client.tokenURL) }
+    }
+
     /// The line under it. `here`: what the place says of a service that only has to be started.
     func serviceDownDetail(here: String) -> String {
         if isRemote { return ConnectionCopy.serviceDownDetail(remote: true, host: client.baseURL.host) }
@@ -80,7 +90,7 @@ struct ServiceButton: View {
         if offersLog {
             HStack(spacing: 8) {
                 button
-                if state.serviceFailure != nil { Button("Open Log") { ServiceControl.openLog() }.buttonStyle(SecondaryActionStyle()) }
+                if state.serviceFailure != nil { Button("Open Log") { state.openServiceLog() }.buttonStyle(SecondaryActionStyle()) }
             }
             .fixedSize()   // what stands beside them wraps
         } else {

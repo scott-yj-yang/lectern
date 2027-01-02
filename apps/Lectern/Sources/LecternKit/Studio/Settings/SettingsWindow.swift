@@ -12,8 +12,11 @@ public struct SettingsWindow: View {
     @State private var connection: ConnectionDraft
     @State private var actions: SettingsActions
 
+    /// In a demo it is a preview's: what Connect saves there is none of the app's own.
     public init(state: AppState) {
-        self.init(state: state, editor: SettingsEditor(state: state), defaults: .standard, hasSavedKey: false, posesFocused: false)
+        if state.isPreview { self.init(previewing: state) } else {
+            self.init(state: state, editor: SettingsEditor(state: state), defaults: .standard, hasSavedKey: false, posesFocused: false)
+        }
     }
 
     /// For snapshots, previews and tests: it reads neither this Mac's connection settings nor its remote key; `hasSavedKey` is
