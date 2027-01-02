@@ -355,10 +355,11 @@ stream plays until it fails by itself.
 the language of the speech they were made from and by pitch (*lower*, *middle*, *higher*), the open book's language first.
 The pitch is measured from the voice's recording and says nothing else about it: listen.
 
-* **Hearing a voice.** ▶ plays its sample in the player. *Samples in* (**English** / **中文**) sets the language for every
-  row: the open book's to begin with, and with no book open the one you chose last. In its own language a voice plays the recording it was made from. In the other one it reads two short sentences; the
-  Studio makes that sample the first time you ask, which takes a moment, and keeps it. For a voice that another model reads (the
-  8-bit narrator) it loads that model first, and Zotero would wait as long; an ⓘ beside the voice says so.
+* **Hearing a voice.** ▶ plays its sample in the player. *Samples in* (**English** / **中文**) sets the language for every row:
+  the open book's to begin with, and with no book open the one you chose last. In its own language a voice plays the
+  recording it was made from. In the other one it reads two short sentences; the Studio makes that sample the first time you
+  ask, which takes a moment, and keeps it. For a voice that another model reads (the 8-bit narrator) it loads that model
+  first, and Zotero would wait as long; an ⓘ beside the voice says so.
 * **Comparing two.** Tick them and press **Play both**: one and then the other, saying the same two sentences. **Stop** ends it.
 * **⋯** (or a right-click) has *Use for "…"* (the open book: its next render, its next take, and reading it live, where a paused
   chapter stays paused), *Use as the default for English* or *Mandarin*, *Rename…* and *Remove…*. A default reads the books
