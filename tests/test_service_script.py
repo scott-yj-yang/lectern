@@ -38,6 +38,18 @@ def test_no_test_selected_is_not_a_pass(script):
     assert script("-k", "test_one").returncode == 0          # a process without a test is fine, as long as one has some
 
 
+@pytest.mark.parametrize("jobs", ["0", "-1", "two", "1.5"])
+def test_a_number_of_processes_it_cannot_start_is_said(script, jobs):
+    r = script(LECTERN_TEST_JOBS=jobs)
+    assert r.returncode == 4 and r.stderr == f"LECTERN_TEST_JOBS is {jobs}: it takes a whole number, 1 or more\n"
+
+
+@pytest.mark.parametrize("jobs", ["", "1", "9"])
+def test_any_other_number_of_processes_runs_every_test(script, jobs):
+    r = script(LECTERN_TEST_JOBS=jobs, BROKEN="1")
+    assert r.returncode == 1 and "test_one" in r.stdout and "test_two" in r.stdout
+
+
 def test_last_failed_after_it_leaves_no_failure_out(script):
     pytest_itself = (sys.executable, "-m", "pytest")
     assert script("tests/test_one.py", command=pytest_itself, BROKEN="1").returncode == 1        # which keeps a list
