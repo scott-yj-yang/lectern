@@ -8,6 +8,8 @@ _KANA = re.compile(r"[ぁ-ゖァ-ヺ]")
 # Latin names, hyphenated words and decimal numbers embedded in Chinese prose.
 _MIXED_WORD = re.compile(r"[^\W_]+(?:[.'’\-][^\W_]+)*")
 
+_LETTER = re.compile(r"[^\W\d_]")
+
 
 def reading_units(text: str) -> int:
     """One per Han character or embedded word. Preserve existing counts for spaced prose."""
@@ -18,7 +20,10 @@ def reading_units(text: str) -> int:
 
 
 def mostly_chinese(text: str) -> bool:
-    """At least half of the text's reading units are Han characters. Japanese, which has many of them, isn't Chinese: it is
-    full of kana, where Chinese has one at most in a name."""
-    han = len(HAN.findall(text))
-    return han > 0 and 2 * han >= reading_units(text) and 5 * len(_KANA.findall(text)) < han
+    """At least half of the text's Han characters and words are Han characters. Numbers are in no language: 3.5–4.5米 is
+    Chinese. Japanese, which has many Han characters, isn't Chinese: it is full of kana, where Chinese has one at most in a
+    name."""
+    other, han = HAN.subn(" ", text)
+    if not han or 5 * len(_KANA.findall(text)) >= han:
+        return False
+    return han >= sum(1 for word in _MIXED_WORD.findall(other) if _LETTER.search(word))
