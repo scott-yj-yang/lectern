@@ -201,9 +201,10 @@ struct ReaderAndTheRestTests {
         #expect(state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p004")
     }
 
-    /// The Read page can't keep your place when it isn't there: another page shows, or the window was closed on it and you
-    /// listen from the menu bar.
-    @Test(arguments: [false, true], ["a sample", "Pause", "quit"]) func thePlaceIsKeptWithoutTheReadPage(isClosed: Bool, _ how: String) async throws {
+    /// The Read page can't keep your place when it isn't there, or nobody sees it (it stands still then): another page shows, or
+    /// the window was closed on it, minimized or covered, and you listen from the menu bar.
+    @Test(arguments: ["another page", "closed", "out of sight"], ["a sample", "Pause", "quit"])
+    func thePlaceIsKeptWithoutTheReadPage(_ left: String, _ how: String) async throws {
         let state = PreviewData.appState(tab: .read)
         state.studioOpened()
         await state.open(bookID: Self.bookID, tab: .read)
@@ -211,7 +212,12 @@ struct ReaderAndTheRestTests {
         let document = try #require(state.readerDocument(bookID: Self.bookID, sectionID: "s05"))
         await state.playReader(document, at: 0)
         state.rememberReaderParagraph("s05.p001", bookID: Self.bookID)
-        if isClosed { state.studioClosed() } else { state.goLibrary() }
+        let window = CoverableWindow()   // not on the screen: macOS says so, as of a minimized one
+        switch left {
+        case "closed": state.studioClosed()
+        case "out of sight": state.studioWindow = window
+        default: state.goLibrary()
+        }
         state.player.seek(to: document.segments[6].startS + 1)
         switch how {
         case "Pause": await state.playOrPause()
@@ -219,6 +225,17 @@ struct ReaderAndTheRestTests {
         default: try await Self.end(state, .sample)
         }
         #expect(state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p006")
+    }
+
+    /// In sight, the page itself knows your line, and nothing else writes over it.
+    @Test func aPageInSightKeepsItsOwnPlace() async throws {
+        let (state, document) = try await Self.atParagraphFour(tab: .read)
+        let window = CoverableWindow()
+        window.shows = true
+        state.studioWindow = window
+        await state.playReader(document, at: document.segments[6].startS + 1)
+        await state.playOrPause()
+        #expect(state.readerMemory.paragraph(bookID: Self.bookID) == "s05.p004")
     }
 
     /// Read live, too.

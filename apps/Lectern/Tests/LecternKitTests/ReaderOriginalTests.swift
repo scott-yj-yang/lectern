@@ -215,6 +215,24 @@ struct ReaderOriginalTests {
         #expect(heights.count == 2 && heights[0] > 50 && heights[1] < 30, "\(heights)")
     }
 
+    /// A lowered figure makes its line taller, and a small raised one after it is on that line all the same.
+    @Test func aLoweredAndARaisedFigureAreOnOneLine() async throws {
+        let box = ReaderLook(theme: .white, highlight: .box)
+        let page = try await Page("<p data-pid=\"p\">Take H<sub>2</sub> and x<sup>2</sup> here.</p>",
+                                  style: "p { font-size: 17px; line-height: 30px; } sub, sup { position: relative; vertical-align: baseline; } "
+                                      + "sub { font-size: 13px; top: 7px; } sup { font-size: 10px; top: -5px; }",
+                                  paragraphs: ["p": ["Take H2 and x2 here."]], box)
+        try await page.read("p", 0, box)
+        let frames = try #require(try await page.run("""
+            return [...document.querySelectorAll("lectern-frame")].map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom]);
+            """) as? [[Double]])
+        #expect(frames.count == 1, "\(frames)")
+        let figures = try #require(try await page.run("""
+            return [...document.querySelectorAll("sub, sup")].map((e) => e.getBoundingClientRect()).map((r) => [r.top, r.bottom]);
+            """) as? [[Double]])
+        #expect(figures.allSatisfy { $0[0] >= frames[0][0] && $0[1] <= frames[0][1] })
+    }
+
     /// A link in the sentence read has the ink while a wash is under it, and a line that says it is one.
     @Test(arguments: ReaderTheme.allCases)
     func aLinkIsReadableOnTheWash(_ theme: ReaderTheme) async throws {
@@ -500,6 +518,21 @@ struct ReaderOriginalTests {
         #expect(page.scrolledAway == 0)
         try await page.run("await step(0.9, 62_000)")
         #expect(await eventually { page.scrolledAway == 1 })
+    }
+
+    /// You scrolled away while the page glided to the voice: hidden and shown again, it stays with you. Otherwise it goes on to
+    /// where it was going, as the glide stops in a hidden page.
+    @Test(arguments: [true, false]) func scrolledAwayFromAGlideThePageStaysThere(_ scrolls: Bool) async throws {
+        let page = try await Page(Self.long, paragraphs: ["p100": [Self.text(100)]], onScreen: true, ReaderLook(theme: .white))
+        try await page.run("window.goals = []; window.scrollTo = (to) => { goals.push(to.top); };")
+        page.change { ($0.highlight, $0.following) = (.init(pid: "p100", sentence: 0), true) }
+        #expect(await eventually { (try? await page.number("return goals.length")) == 1 })
+        if scrolls {
+            try await page.run("dispatchEvent(new WheelEvent('wheel', { deltaY: -40 }))")
+            #expect(await eventually { page.scrolledAway == 1 })
+        }
+        try await page.run("document.dispatchEvent(new Event('visibilitychange'))")
+        #expect(try await page.number("return goals.length") == (scrolls ? 1 : 2))
     }
 
     /// At another text size a glide ends up to 4 px off its goal, for WebKit cuts places to whole numbers. Having been at the

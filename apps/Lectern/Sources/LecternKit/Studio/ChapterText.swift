@@ -78,8 +78,10 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
                 }
                 .equatable()
                 .foregroundStyle(look.ink)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(chapterTextSpace)) } action: { frame in
-                    layout.frames[i] = frame
+                .onGeometryChange(for: ChapterTextLayout.Placed.self) {
+                    .init(frame: $0.frame(in: .named(chapterTextSpace)), column: $0.bounds(of: .named(chapterTextSpace))?.width)
+                } action: { placed in
+                    layout.place(i, placed)
                     layout.findLine(in: look)
                 }
                 .onAppear {
@@ -141,6 +143,33 @@ final class ChapterTextLayout {
     /// The window's height.
     var viewport: CGFloat = 0
 
+    /// Where a paragraph is, and how wide the column is there: in another one its lines are others.
+    struct Placed: Equatable {
+        var frame: CGRect
+        var column: CGFloat?
+    }
+
+    /// How wide it was for each paragraph, and the last time that the lines moved for it. (The column itself isn't asked: it
+    /// told of a width it had only for a moment.)
+    private var columns: [Int: CGFloat] = [:]
+    private var column: CGFloat?
+    /// How often another width has moved the lines.
+    private(set) var wraps = 0
+    /// Told `wraps` when that happens.
+    var wrapped: ((Int) -> Void)?
+
+    func place(_ segment: Int, _ placed: Placed) {
+        // A paragraph far off may say so later than the others: once is enough.
+        let isMoved = frames[segment] != nil && columns[segment] != nil && columns[segment] != placed.column && placed.column != column
+        (frames[segment], columns[segment]) = (placed.frame, placed.column)
+        if isMoved || column == nil { column = placed.column }
+        guard isMoved else { return }
+        gone = [:]
+        settled = nil
+        wraps += 1
+        wrapped?(wraps)
+    }
+
     func disappeared(_ segment: Int) { gone[segment] = frames.removeValue(forKey: segment) }
 
     func appeared(_ segment: Int) {
@@ -155,8 +184,8 @@ final class ChapterTextLayout {
 
     /// The line at the top of the window, or was when the text was laid out anew.
     private(set) var line: Line?
-    /// The look the page is at its place in: until then (it opens, or another size or font moved the lines) what shows on
-    /// top isn't where you were reading, and isn't remembered.
+    /// The look the page is at its place in: until then (it opens, or another size, font or width moved the lines) what shows
+    /// on top isn't where you were reading, and isn't remembered.
     var settled: ReaderLook.LayoutKey?
 
     /// Where the page went to when it opened or its look changed: while it stays there, you are where you were.
@@ -185,9 +214,13 @@ final class ChapterTextLayout {
     /// The first word on a line; nil: its paragraph's words aren't timed, or not drawn yet. `map`: its paragraph's.
     func firstWord(on line: Line, map: TextHitMap?) -> Int? {
         guard let map, let frame = frames[line.segment] else { return nil }
-        let below = map.boxes.filter { $0.word != nil && $0.rect.midY > frame.height * line.fraction }
-        guard let first = below.map(\.line).min() else { return nil }
-        return below.filter { $0.line == first }.compactMap(\.word).min()
+        return TextHitMap(boxes: map.boxes.filter { $0.word != nil }).line(at: frame.height * line.fraction).compactMap(\.word).min()
+    }
+
+    /// The first character on a line, in the paragraph's text (UTF-16); nil: its paragraph isn't drawn yet.
+    func firstCharacter(on line: Line, map: TextHitMap?) -> Int? {
+        guard let map, let frame = frames[line.segment] else { return nil }
+        return map.line(at: frame.height * line.fraction).first?.offset
     }
 
     /// Whether the window's top is at a line, or as near as it gets: `end` is how far down it goes.

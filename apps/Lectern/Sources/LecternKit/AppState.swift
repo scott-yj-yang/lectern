@@ -297,7 +297,8 @@ public final class AppState {
     var readAlongChapter: String?
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
     /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking, and the
-    /// highlight there is found through `document`, whose times are the audio's.
+    /// highlight there is found through `document`, whose times are the audio's. One whose file plays without its text has
+    /// no segments there, and its `audio` is what the book lists (`isLoaded`).
     @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio, document: ReaderDocument)? { didSet { staleRender = nil } }
     /// The chapter loaded, once the Studio was seen to have another render of it: a stream then has no more than its buffer,
     /// and a file is the old one. Its reload is on its way, or comes when it is to play again (`reloadToPlay`): it was
@@ -404,6 +405,8 @@ public final class AppState {
     @ObservationIgnored private var awaitingLanding = false
     /// The Studio window is open.
     private(set) var studioIsOpen = false
+    /// That window, once it is there (`studioIsSeen`).
+    @ObservationIgnored weak var studioWindow: NSWindow?
     /// The window about to open shows what is playing, not its landing page.
     @ObservationIgnored private var opensAtPlaying = false
     @ObservationIgnored private var queueRefreshTask: Task<Void, Never>?
@@ -643,7 +646,9 @@ public final class AppState {
                 failedReads = [:]
                 prefsFailed = false
             }
+            let isBack = !connection.isReachable && state.isReachable
             connection = state
+            if isBack, !offlineShown { refreshLoadedReading() }   // else `leftOffline` does
             if case .unreachable = state {
                 status = nil
                 connectionProblem = nil
@@ -1862,23 +1867,24 @@ public final class AppState {
         let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
         let request = newPlaybackRequest()
         defer { finishPlayback(request) }
-        readsAlong(false, bookID: bookID, sectionID: sectionID)
         let shown = book(id: bookID)?.sections.first { $0.id == sectionID }?.shortTitle ?? title
-        awaitPlayback(item, title: shown, bookID: bookID, marksReading: false, request: request)
+        awaitPlayback(item, title: shown, bookID: bookID, marksReading: false, readsAlong: false, request: request)
         await loadReading(bookID: bookID, sectionID: sectionID, quiet: true)   // the file plays without it
         guard request == playbackRequest else { return }
         if let reading = reading(bookID: bookID, sectionID: sectionID), reading.isPlayable {
             await startReader(ReaderDocument(bookID: bookID, reading: reading), at: 0, marksReading: false,
-                              title: title, request: request)
+                              readsAlong: false, title: title, request: request)
         } else {
             await playChapterFile(bookID: bookID, sectionID: sectionID, title: shown, follow: true, marksReading: false,
-                                  request: request)
+                                  readsAlong: false, request: request)
         }
     }
 
-    /// A chapter's audio without its text: streamed from another Mac, downloaded on this one; offline, its stored copy.
-    func playChapterFile(bookID: String, sectionID: String, title: String, follow: Bool, marksReading: Bool,
-                         request: Int) async {
+    /// A chapter's audio without its text: streamed from another Mac, downloaded on this one; offline, its stored copy. One
+    /// that plays this way already is moved in.
+    /// `readsAlong`: as `startedPlaying`'s.
+    func playChapterFile(bookID: String, sectionID: String, title: String, at seconds: Double = 0, follow: Bool, marksReading: Bool,
+                         readsAlong along: Bool? = nil, request: Int) async {
         let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
         let route = "/studio/books/\(bookID)/chapters/\(sectionID)/audio"
         let source: AudioSource
@@ -1895,13 +1901,26 @@ public final class AppState {
         if follow { readerFollow.follow() }
         if marksReading { Task { await markPlaybackStarted(bookID: bookID) } }
         if isPreview {
-            startedPlaying(item, marksReading: marksReading)
-            player.showPreview(item: item, title: title, duration: 0, at: 0, playing: true)
+            startedPlaying(item, marksReading: marksReading, readsAlong: along)
+            player.showPreview(item: item, title: title, duration: 0, at: seconds, playing: true)
             return
         }
+        // The render it is now: one that comes while it plays is another.
+        let render = isOffline ? nil : book(id: bookID)?.sections.first { $0.id == sectionID }?.rendered
+        if let render, player.item == item, staleRender == nil, let loaded = readerRender, loaded.item == item,
+           loaded.document.segments.isEmpty, loaded.audio.jobId == render.jobId {
+            finishPlayback(request)
+            startedPlaying(item, marksReading: marksReading, readsAlong: along)
+            player.seek(to: seconds)
+            return player.play()
+        }
         do {
-            if try await load(source, item: item, title: title, marksReading: marksReading, request: request) {
-                startedPlaying(item, marksReading: marksReading)
+            if try await load(source, item: item, title: title, startAt: seconds, marksReading: marksReading, request: request) {
+                startedPlaying(item, marksReading: marksReading, readsAlong: along)
+                if let render {
+                    readerRender = (item, ReadingAudio(file: render.file, durationS: render.durationS, jobId: render.jobId),
+                                    ReaderDocument(withoutText: sectionID, bookID: bookID))
+                }
             }
         } catch {
             if request == playbackRequest { report(error) }

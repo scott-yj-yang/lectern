@@ -136,12 +136,15 @@ public struct TextHitMap: Equatable, Sendable {
         public var word: Int?
         public var sentence: Int?
         public var line: Int
+        /// The first piece of a line: how far into the text it is (UTF-16).
+        public var offset: Int?
 
-        public init(rect: CGRect, word: Int?, sentence: Int?, line: Int) {
+        public init(rect: CGRect, word: Int?, sentence: Int?, line: Int, offset: Int? = nil) {
             self.rect = rect
             self.word = word
             self.sentence = sentence
             self.line = line
+            self.offset = offset
         }
     }
 
@@ -176,6 +179,13 @@ public struct TextHitMap: Equatable, Sendable {
     /// page puts its ▶ beside it).
     public func firstBox(ofSentence sentence: Int) -> Box? {
         boxes.filter { $0.sentence == sentence }.min { ($0.line, $0.rect.minX) < ($1.line, $1.rect.minX) }
+    }
+
+    /// The pieces of the first line that is not over `y` by more than half.
+    func line(at y: CGFloat) -> [Box] {
+        let below = boxes.filter { $0.rect.midY > y }
+        guard let first = below.map(\.line).min() else { return [] }
+        return below.filter { $0.line == first }
     }
 
     private func distance(_ rect: CGRect, _ x: CGFloat) -> CGFloat {

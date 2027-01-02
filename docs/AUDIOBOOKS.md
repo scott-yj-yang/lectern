@@ -183,7 +183,7 @@ chapter's `.m4a` from there. The sentence being read is highlighted — and the 
 is timed (Chinese character by character) — and the page follows the voice; scroll away and it stops
 following until you click *Back to playing*. It remembers, per book, the chapter and paragraph you
 were at, Text or Original, and everything in the Aa menu. Listen on from another page, or with the
-window closed, and it is the paragraph where the voice stopped. A chapter you play from a list (a book's
+window closed or minimized, and it is the paragraph where the voice stopped. A chapter you play from a list (a book's
 Render page, Rendering, the menu bar panel) leaves your place alone, and so do the chapters it goes on to,
 until the Read page shows the chapter that plays and follows the voice: from then on your place goes with it.
 
@@ -216,7 +216,7 @@ again. It gives the books their own looks back (but for a book you gave another 
 
 In **Original** the theme, size, width and highlight apply too. The page keeps the book's own line spacing,
 its fonts until you pick one, and its colours in White. It always scrolls, and opens where you were in
-Text. Another size or width keeps your place, or the sentence being read, in both views.
+Text. Another size or width, also of the window, keeps your place, or the sentence being read, in both views.
 
 **Advance: scroll or turn pages.** How the Text view goes on; changing it keeps the line you were on.
 
@@ -232,8 +232,8 @@ pages with ← / → (also ↑ / ↓, Page Up / Down, Space), a swipe on the tra
 click in the margin left or right of the pages; past the last page comes the next chapter, before the
 first the previous chapter's end. The page numbers are under the pages, and on the last spread a *Next*
 link. While the voice reads, the page turns with the word being read, also in the middle of a sentence
-(where words aren't timed, with the sentence); turn pages yourself and it stays where you are until *Back
-to playing*. Selecting sentences for *Tune this passage* is done while scrolling, not in pages. With
+(where words aren't timed, about there: once as much of the sentence's time is over as of its text stands on
+the page); turn pages yourself and it stays where you are until *Back to playing*. Selecting sentences for *Tune this passage* is done while scrolling, not in pages. With
 Reduce Motion on, nothing slides or glides, in Text or in Original: the page changes at once.
 
 **Highlight.** Yellow, green, blue, pink, orange or purple, in one of these styles. None of them changes
@@ -277,7 +277,8 @@ runs the forced aligner over that chapter's stored paragraph audio (nothing is r
 batch lane — Zotero still goes first. It goes before renders, so a running render pauses at its
 next paragraph while it runs (*Paused while a chapter is timed; goes on by itself*). Until a chapter is
 timed, a click plays from the start of its paragraph. A timing that you paused goes on when you open its
-chapter again.
+chapter again. When that stored audio is gone, the words can't be timed: Play and a click then play the
+finished file from about there, and nothing is highlighted. Render the chapter again to read along.
 
 **Reading live.** A chapter that isn't rendered plays too: click a sentence (or the title, or ▶)
 and Drama 3 reads it now, the way OpenReader reads a paper in Zotero: the book's words with no
@@ -303,13 +304,15 @@ with the take (off while its book isn't listed: the Studio can't be reached and 
 downloaded). A voice's sample plays here too; its title goes to the Voices page. While something else
 plays, the Read page's toolbar has **Play this chapter**.
 
-A chapter rendered again while it is in the player goes on in the new render, from the same sentence. If
-the Studio doesn't answer then, the old one stays, at its place, and the next play asks again.
+A chapter rendered again while it is in the player goes on in the new render, from the same sentence (one
+that played without its text, from as far into it). If the Studio doesn't answer then, the old one stays,
+at its place, and the next play asks again, as does the app once the Studio is back.
 
 * **Previous / next chapter** move through the book that is playing and pass over left-out sections;
   a chapter that isn't rendered is read live. Previous starts the chapter again when you are more
   than 3 s into it, or nothing comes before it. A take has no previous or next.
-* **15 s back and ahead** (read live: the sentence before or after).
+* **15 s back and ahead** (read live: the sentence before or after; paused, it stays paused, and Play goes on from
+  there).
 * **The position bar:** click or drag it. A stream from another Mac moves when you let go. Drag to
   the end and the next chapter waits until you let go. A click on the time at the right shows the
   whole length instead of the time left. A chapter read live has no bar to drag: a line says what
@@ -354,14 +357,16 @@ when neither is.
 
 **Media keys, headphones and Control Centre** act on what is playing or loading: play and pause,
 previous and next chapter (read live: sentence), 15 s back and ahead, and moving to a position (not
-read live). They don't start anything while the player is empty.
+read live). Their clock stands still while a stream waits for the Studio. They don't start anything while
+the player is empty.
 
 **Offline** (another Mac without its Studio, or *Work Offline*) only downloaded chapters play.
 Previous, next and going on pass over the others, and on the Read page of a chapter that isn't
-downloaded the play button is off and the player says so, as do the contents, a *Next* button that
-leads to one, and a click in its text. *Work Offline* stops live reading and
+downloaded, or was never rendered, the play button is off and the player says which, as do the contents,
+a *Next* button that leads to one, and a click in its text. *Work Offline* stops live reading and
 audio streamed from the Studio; a downloaded file plays on. When the Studio just stops answering, a
-stream plays until it fails by itself.
+stream plays until it fails by itself, and a chapter read live as far as its sentences are already
+here (a click on one of them plays it, a click further on says what it needs).
 
 ## Voices
 

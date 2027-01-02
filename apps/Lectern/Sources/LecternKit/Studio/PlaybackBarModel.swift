@@ -11,11 +11,13 @@ enum PlaybackBarModel {
 
     static let notRendered = "Read live by Drama 3: not rendered yet"
     static let nothingToRead = "Nothing to read in this section"
+    /// On the page of a chapter that plays its finished file without its text's times.
+    static let untimed = "Its words can't be timed: a click plays from about there"
 
     /// A click can play it now. Offline only stored chapters play: one that isn't downloaded has its text, but it is the
     /// Studio that would read it aloud.
     static func canPlay(_ document: ReaderDocument, isOffline: Bool) -> Bool {
-        document.isPlayable && !(isOffline && document.isLive)
+        document.isPlayable && !(isOffline && document.audio == nil)
     }
 
     /// What plays (or loads) shows on every page; with nothing playing, the Read page's own chapter. `sectionID` and

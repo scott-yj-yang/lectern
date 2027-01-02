@@ -45,6 +45,23 @@ private let fileTypes: Set<NSPasteboard.PasteboardType> = [.fileURL, .URL, .init
         #expect(hosted.views(NSView.self).flatMap(\.registeredDraggedTypes).isEmpty)
     }
 
+    /// The Read page's own text, in both layouts, with its words on the page. It has no text view, the kind that registers by
+    /// itself and only later.
+    @Test(arguments: ReaderLayout.allCases) func theReadPageTakesNoDrags(_ layout: ReaderLayout) async throws {
+        let state = PreviewData.appState(tab: .read), bookID = PreviewData.bookID
+        state.changeReaderPlace(bookID: bookID) { $0.layout = layout }
+        await state.openReaderSection("s05", bookID: bookID)
+        let hosted = Hosted(ReaderView(book: PreviewData.book).environment(state))
+        let tree = try AccessibilityTree(of: hosted.window)
+        #expect(await tree.find("Contents") != nil)
+        if layout == .pages { #expect(await hosted.first(PagedTextCanvas.self) != nil) } else {
+            #expect(await eventually { hosted.views(NSScrollView.self).contains { ($0.documentView?.frame.height ?? 0) > 2000 } })
+        }
+        // Not of any kind: SwiftUI registers what takes files for "public.item".
+        #expect(hosted.views(NSView.self).flatMap(\.registeredDraggedTypes).isEmpty)
+        #expect(hosted.views(NSTextView.self).isEmpty)
+    }
+
     /// Once it has settled: a text view that is there from the start registers its file types again half a second after
     /// it appears, so nothing earlier than that counts. And again once it has had the focus and lost it: the text view that
     /// edits it goes with the focus, and the other tests that type don't wait for the rest.

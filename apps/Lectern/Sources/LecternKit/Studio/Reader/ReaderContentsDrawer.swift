@@ -164,7 +164,7 @@ struct ReaderContentsRow: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .help(row.help)
-        .accessibilityLabel("\(row.title)\(row.isRendered ? ", rendered" : row.isMissing ? ", isn't downloaded" : "")\(row.detail.map { ", \($0)" } ?? "")")
+        .accessibilityLabel("\(row.title)\(row.isRendered ? ", rendered" : row.missing.map { ", \($0)" } ?? "")\(row.detail.map { ", \($0)" } ?? "")")
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 }

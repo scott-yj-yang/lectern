@@ -45,7 +45,7 @@ final class MediaCenter: NowPlayingCenter {
     }
 
     static func dictionary(_ info: SystemNowPlaying) -> [String: Any] {
-        let rate: Double = info.isPlaying ? info.rate : 0   // else the system would count on
+        let rate: Double = info.isPlaying && !info.isWaiting ? info.rate : 0   // else the system would count on
         var fields: [String: Any] = [
             MPMediaItemPropertyTitle: info.title,
             MPMediaItemPropertyArtist: info.book,

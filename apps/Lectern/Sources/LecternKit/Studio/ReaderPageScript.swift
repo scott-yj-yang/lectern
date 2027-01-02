@@ -231,15 +231,16 @@ enum ReaderPageScript {
           if (r.width < 0.5) continue;   // the space a line ends with
           const last = lines[lines.length - 1], h = r.bottom - r.top;
           if (last) {
-            const both = Math.min(last.bottom, r.bottom) - Math.max(last.top, r.top), [low, high] = [h, last.bottom - last.top].sort((a, b) => a - b);
-            // A raised figure is on the line; a first letter two lines high isn't.
+            const both = Math.min(last.bottom, r.bottom) - Math.max(last.top, r.top), [low, high] = [h, last.tall].sort((a, b) => a - b);
+            // A raised figure is on the line, also after a lowered one; a first letter two lines high isn't.
             if (both > low / 2 && high <= low * 2) {
               last.left = Math.min(last.left, r.left); last.right = Math.max(last.right, r.right);
               last.top = Math.min(last.top, r.top); last.bottom = Math.max(last.bottom, r.bottom);
+              last.tall = Math.max(last.tall, h);
               continue;
             }
           }
-          lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+          lines.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, tall: h });   // tall: its tallest piece
         }
         return lines;
       }
@@ -409,7 +410,12 @@ enum ReaderPageScript {
       document.addEventListener("load", relaid, true);
       if (document.body) new ResizeObserver(relaid).observe(document.body);
 
-      const scrolled = () => { if (following) { following = false; post({ type: "scrolled" }); } };
+      const scrolled = () => {
+        if (!following) return;
+        following = false;
+        glide = null;   // hidden and shown again, the page would still go there
+        post({ type: "scrolled" });
+      };
       addEventListener("wheel", scrolled, { passive: true });
       addEventListener("keydown", (e) => {
         if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) scrolled();

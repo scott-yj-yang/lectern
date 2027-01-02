@@ -476,7 +476,8 @@ struct CueTextRenderer: TextRenderer, Equatable {
             for run in line {
                 var rect = run.typographicBounds.rect
                 let mark = run[TimingMark.self], look = look(of: mark)
-                boxes.append(TextHitMap.Box(rect: rect, word: mark?.word, sentence: mark?.sentence, line: n))
+                let offset = boxes.last?.line == n ? nil : run.characterIndices.first.flatMap { first?.distance(to: $0) }
+                boxes.append(TextHitMap.Box(rect: rect, word: mark?.word, sentence: mark?.sentence, line: n, offset: offset))
                 if isSelected(mark) { selectionBand = selectionBand.map { $0.union(rect) } ?? rect }   // like selected text, the space too
                 rect.size.width = min(rect.maxX, end) - rect.minX
                 guard rect.width > 0 else { continue }

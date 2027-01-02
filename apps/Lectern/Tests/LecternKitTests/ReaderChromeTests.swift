@@ -616,6 +616,7 @@ struct ReaderChromeTests {
             await eventually(within: 10) { split(in: window)?.splitViewItems.first?.isCollapsed == hidden }
         }
         #expect(await isHidden(false))
+        #expect(state.studioWindow === window)
         state.tab = .read
         #expect(await isHidden(true))
         state.goHome()
