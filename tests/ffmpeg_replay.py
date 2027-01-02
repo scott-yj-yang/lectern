@@ -9,8 +9,8 @@ too; `pytest --cache-clear` forgets them, `-p no:cacheprovider` keeps none.
 "The same" means the installed program, every argument, and the contents of every file the command reads (those an
 ffmpeg listing names, too) or of what is piped to it; only the names of the files don't count. Failures, and answers
 that name a file, are never remembered, and whatever this module doesn't recognize goes to ffmpeg: a listing written in
-another way than Lectern's, a pattern (`s%03d.wav`), a file written over one that is read. Tests about ffmpeg itself
-(how it is started, stopped, streamed to) carry `@pytest.mark.real_ffmpeg` and always run it.
+another way than Lectern's, a pattern (`s%03d.wav`), a file named inside a filter, one written over one that is read.
+Tests about ffmpeg itself (how it is started, stopped, streamed to) carry `@pytest.mark.real_ffmpeg` and always run it.
 """
 
 from __future__ import annotations
@@ -140,7 +140,7 @@ def _question(cmd: list[str], data: bytes | None) -> Question | None:
                 parts.append(f"file {_file(arg, i in listings, files)}")
             elif target and i == len(cmd) - 1:
                 parts.append(f"writes {target.suffix}")
-            elif "/" in arg or os.path.exists(arg):
+            elif _may_name_a_file(arg):
                 return None
             else:
                 parts.append(f"arg {arg}")
@@ -153,7 +153,16 @@ def _question(cmd: list[str], data: bytes | None) -> Question | None:
 
 
 _MORE_THAN_A_NAME = re.compile(r"%|^[\w+.-]+:")            # to ffmpeg: a pattern (s%03d.wav), a protocol (file:, concat:)
+_IN_A_FILTER = re.compile(r"/|\.[^\W\d]|file=")            # a path, b.wav, file=log
+_AROUND_A_NAME = re.compile(r"[][=:,;|'\\\s]+")
 _LISTED = re.compile(rb"file '(/(?:[^'\r\n\0]|'\\'')*)'")   # a line of a listing as Lectern writes it
+
+
+def _may_name_a_file(arg: str) -> bool:
+    """Whether an argument that is no input and no output may name a file all the same: by itself, or inside a filter,
+    which may read it (`amovie=b.wav`) or write it (`ametadata=print:file=log`). Too often is only slow."""
+    pieces = [arg, *_AROUND_A_NAME.split(arg)]
+    return bool(_IN_A_FILTER.search(arg)) or any(piece and os.path.exists(piece) for piece in pieces)
 
 
 def _pairs(cmd: list[str]) -> list[tuple[str, str]]:

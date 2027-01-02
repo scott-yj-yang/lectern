@@ -292,6 +292,30 @@ def test_a_pattern_or_a_protocol_is_no_files_name(tmp_path, replay, monkeypatch)
     assert (tmp_path / "p%03d.wav").read_bytes() == b"not ffmpeg's"
 
 
+@pytest.mark.parametrize("name", ["b.flac", "b"])
+def test_a_file_read_by_a_filter_is_read_every_time(tmp_path, replay, monkeypatch, name):
+    monkeypatch.chdir(tmp_path)
+    write_flac(tmp_path / "a.flac", tone(0.4), SR)
+    heard = set()
+    for hz in (330, 440):
+        write_flac(tmp_path / "other.flac", tone(0.4, hz), SR)
+        (tmp_path / "other.flac").rename(tmp_path / name)
+        heard.add(subprocess.run(["ffmpeg", "-v", "error", "-i", "a.flac", "-filter_complex", f"amovie={name}[b];[0][b]amix",
+                                  "-f", "s16le", "pipe:1"], capture_output=True, check=True).stdout)
+    assert len(heard) == 2
+
+
+@pytest.mark.parametrize("log", ["log.txt", "log"])
+def test_a_file_written_by_a_filter_is_written_every_time(tmp_path, replay, monkeypatch, log):
+    monkeypatch.chdir(tmp_path)
+    write_flac(tmp_path / "a.flac", tone(0.4), SR)
+    for _ in range(2):
+        subprocess.run(["ffmpeg", "-v", "error", "-i", "a.flac", "-af", f"astats=metadata=1,ametadata=print:file={log}",
+                        "-f", "s16le", "pipe:1"], capture_output=True, check=True)
+        assert (tmp_path / log).stat().st_size > 100
+        (tmp_path / log).unlink()
+
+
 @pytest.mark.parametrize("last", [["-nostdin"], ["-loglevel", "error"]])
 @pytest.mark.parametrize("named", ["with its folder", "alone"])
 def test_a_file_written_before_the_last_argument_is_written_every_time(tmp_path, replay, monkeypatch, named, last):
