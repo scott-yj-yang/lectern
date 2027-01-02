@@ -194,8 +194,8 @@ struct QueueModelTests {
         let p = QueuePlacement.estimate(queue: RenderQueue(), words: 4_000, extraS: 0, now: Self.now)
         #expect(p.ahead == 0)
         #expect(p.startAt == Self.now)
-        // No measured speed yet: the default estimate (0.39 s of audio a word at 0.58× real time).
-        #expect(abs(p.finishAt - (Self.now + 4_000 * 0.39 * 0.58)) < 0.001)
+        // No measured speed yet: the default estimate (117 words of audio a minute at 0.58× real time).
+        #expect(abs(p.finishAt - (Self.now + 4_000 * 60 / 117 * 0.58)) < 0.001)
         #expect(QueuePlacement.estimate(queue: nil, words: 1, extraS: 0, now: Self.now).ahead == 0)
     }
 

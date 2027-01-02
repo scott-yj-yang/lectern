@@ -18,7 +18,7 @@ from urllib.parse import unquote
 
 from lxml import etree, html
 
-from ..text_units import reading_units
+from ..text_units import mostly_chinese, reading_units
 from .textmodel import Book, Paragraph, Section
 
 
@@ -589,6 +589,8 @@ def ingest_pdf(path: Path) -> Book:
         sections.append(section)
     meta = doc.metadata or {}
     digest = _sha256(path)
+    read = [s for s in sections if s.include] or sections
+    chinese = mostly_chinese("\n".join(p.text for s in read for p in s.paragraphs))   # a PDF has no tag that says it
     return Book(id="b_" + digest[:8], title=_norm(meta.get("title") or "") or path.stem,
-                author=_norm(meta.get("author") or "") or "Unknown author", language="en", source="pdf",
+                author=_norm(meta.get("author") or "") or "Unknown author", language="zh" if chinese else "en", source="pdf",
                 source_sha256=digest, sections=sections)

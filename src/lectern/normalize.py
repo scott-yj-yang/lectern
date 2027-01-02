@@ -52,6 +52,26 @@ MATH_CHINESE = str.maketrans({
     "÷": "除以", "∞": "无穷大", "→": "到",
 })
 _DASH = "[–~～∼〜]"
+
+# 20%-30%: a hyphen (or a dash) between two numbers, one of which has a sign or a unit, means a range. Not in a formula
+# (8%-3%=5%), a date or a longer row of numbers; without any sign or unit it stays as it is: 2019-2020, pp. 20-30, 555-1234.
+_MONEY = r"(?:[A-Z]{1,2})?[$€£¥￥₹]\s?"
+_RANGE_NUMBER = r"\d++(?:[.,]\d++)*+"
+_RANGE_UNIT = r"(?:\s*°(?:\s*[CFK]\b)?|\s*[%％‰℃℉]|\s*[µμ](?:mol|[mMslLgAVW])\b|\s*[kM]?Ω|[$€£¥￥₹])"
+
+
+def _range(unit: str, not_after: str, thousands: str = "") -> re.Pattern:
+    one = (r"(?P<minus{0}>[-−])?(?P<value{0}>(?P<money{0}>" + _MONEY + r")?(?P<number{0}>" + _RANGE_NUMBER
+           + ")" + thousands + "(?P<unit{0}>" + unit + ")?+)")
+    return re.compile(rf"(?<![{not_after}.,/^+×*÷)\]）%％‰°℃℉$€£¥￥₹\-−–]){one.replace('{0}', '1')}[-–]{one.replace('{0}', '2')}"
+                      r"(?!\s*[=＝+×*÷^]|[-–−]\d)")
+
+
+_HYPHEN_RANGE = _range(_RANGE_UNIT, r"\w")
+_CHINESE_UNIT = (r"(?:\s*°(?:\s*[CF](?![A-Za-z]))?|\s*[%％‰℃℉]|\s*(?:(?:[摄华]氏)?度|分贝|[毫厘千]?米|[毫微千]?伏|元|块)"
+                 r"|[$€£¥￥])")
+_CHINESE_HYPHEN_RANGE = _range(_CHINESE_UNIT, r"A-Za-z\d", "[百千万亿]*+")
+_CHINESE_UNIT_RANGE = re.compile(rf"(\d{_CHINESE_UNIT})\s*{_DASH}\s*(?=[-−]?\d)")
 _CHINESE_RANGE = re.compile(rf"(?:(?<=[\d%％°℃℉])|(?<=°[CF]))\s*{_DASH}\s*(?=[-−]?\d)")
 # -10～-5, whose hyphen is a minus. After a word (歼-20～30架, 图-3～5) only when the range ends below zero, has a unit that
 # can be, or follows a place or time where it is cold (夜里-10～5, but 下午-3～5点), or a word that a value follows (在-5～5以内).
@@ -62,6 +82,12 @@ _RANGE_AFTER_HYPHEN = re.compile(
 _BEFORE_A_SIGN = re.compile(
     r"(?:[夜晚晨午]|(?<!公)里|[室屋舱车箱洞]内|[室户屋窗舱]外|[早晚山海地]上|[山地水冰]下|[夜日]间|[白今明昨冬春夏秋]天|"
     r"[冬春夏秋]季|山[顶区]|[南北]方|当地|气温|温度|[高低]温|海拔|[在从自]|(?<![合条公])约|最[高低])$")
+# 最低-3度: one number after a word. Below zero when its unit says so (degrees, percent, decibels), or when such a place, time or
+# word stands before it and metres, volts or nothing follow: 海拔-3米, 最低-3，but 宽-3米, 在-3楼, 歼-20.
+_VALUE_AFTER_HYPHEN = re.compile(
+    r"\d++(?:\.\d++)?\s*(?:(?P<unit>°|(?:[摄华]氏)?度|[℃℉%％‰]|分贝|dB(?![A-Za-z]))|(?:[毫厘]?米|[毫微千]?伏|(?:[mkμµ]?V|[mc]?m)(?![A-Za-z])"
+    r"|左右|上下|以[上下内]|之[间下上]|[到至](?!\s*\d+\s*[点时日号月年])|[，。；、！？）,;)]|\.(?!\d)|$))")
+_VOLTS_BEFORE = re.compile(r"电[位压势]$")
 # Beside a number, a letter or a bracket, or between measures and Chinese numerals (长×宽×高, 两×三, 三米×四米). Else it is a
 # cross, or stands for a name left out, as ×× does. 个 is no unit here: a cross follows it (打了三个×两个√).
 _CHINESE_TIMES = re.compile(r"(?<!×)×(?!×)(?:(?<=[\dA-Za-z)）\]]×)|(?<=[\dA-Za-z)）\]]\s×)|(?=\s?[\dA-Za-z(（\[]))")
@@ -165,6 +191,21 @@ def _abbreviations(t: str) -> str:
     return t
 
 
+def _say_range(m: re.Match, minus: str, to: str) -> str:
+    """A range as it is said, or as it was written when it may be anything else."""
+    marked = [m[f"money{i}"] or m[f"unit{i}"] for i in (1, 2)]
+    if not any(marked) or (not marked[1] and re.match(r"-?[A-Za-z]", m.string[m.end():])):   # 10-20 Hz, a 5%-10-year bond
+        return m.group()
+    if not m["minus1"] and re.search(r"[=＝]\s*$", m.string[:m.start()]) and _amount(m["number1"]) > _amount(m["number2"]):
+        return m.group()                                                                       # margin = 8%-3%
+    return (minus if m["minus1"] else "") + m["value1"] + to + (minus if m["minus2"] else "") + m["value2"]
+
+
+def _amount(number: str) -> float:
+    whole, _, rest = number.replace(",", "").partition(".")
+    return float(f"{whole}.{rest.replace('.', '')}")
+
+
 def _math(t: str) -> str:
     t = re.sub(r"(\d)\s*–\s*(?=\d)", r"\1 to ", t)  # numeric ranges (en dash only): 10–20 Hz
     t = re.sub(r"(?<![\w)])[−-](?=\d)", "minus ", t)   # sign: −3 dB, (-0.5)
@@ -187,9 +228,15 @@ def _chinese_range_sign(m: re.Match) -> str:
     return "负" if _BEFORE_A_SIGN.search(before) and not m["clock"] else "-"
 
 
+def _below_zero(t: str, start: int, end: int) -> bool:
+    """Whether the hyphen t[start:end], right after a word, is the sign of the number that follows."""
+    value, before = _VALUE_AFTER_HYPHEN.match(t, end), t[max(0, start - 3): start]
+    return value is not None and bool(value["unit"] or _BEFORE_A_SIGN.search(before) or _VOLTS_BEFORE.search(before))
+
+
 def _chinese_minus(m: re.Match) -> str:
-    """负 for a sign, 减 for a subtraction. A hyphen is a sign only where nothing stands before it: 歼-20, 10-20 and
-    2019-2020 keep theirs."""
+    """负 for a sign, 减 for a subtraction. A hyphen is a sign where nothing stands before it, or where the word before and
+    what follows the number say so: 歼-20, 10-20 and 2019-2020 keep theirs."""
     t, start, end = m.string, m.start(), m.end()
     if _EXPONENT_BEFORE.search(t, max(0, start - 2), start):
         return m.group()
@@ -199,14 +246,15 @@ def _chinese_minus(m: re.Match) -> str:
     if before in _SIGN_FOLLOWS:
         return "负"
     if m.group() == "-":
-        return "-" if word or value else "负"
+        return "-" if value or (word and not _below_zero(t, start, end)) else "负"
     if word:                                     # 气温是−3度, but 收入−成本
         return "负" if after.isdigit() or after == "∞" else "减"
     return "减" if value or after.isspace() else "负"
 
 
 def _chinese_math(t: str) -> str:
-    t = _CHINESE_RANGE.sub("到", _RANGE_AFTER_HYPHEN.sub(_chinese_range_sign, t))
+    t = _CHINESE_HYPHEN_RANGE.sub(lambda m: _say_range(m, "负", "到"), t)
+    t = _CHINESE_RANGE.sub("到", _CHINESE_UNIT_RANGE.sub(r"\1到", _RANGE_AFTER_HYPHEN.sub(_chinese_range_sign, t)))
     t = _MINUS_OR_HYPHEN.sub(_chinese_minus, t)
     t = re.sub(r"(?<=[\w)\]）%％])(\s*)[=＝](?=\s*[\w(（.])", r"\1等于", t)
     number_or_letter = r"(?=\s*(?:负?[\d.(（]|[A-Za-z](?![A-Za-z>＞])))"
@@ -267,6 +315,8 @@ def normalize(text: str, options: dict, dictionary_path: Path | None = None, *, 
         if options.get("units", True):
             t = _chinese_degrees(t)
     else:
+        if options.get("math_symbols", True):   # before the units are written out
+            t = _HYPHEN_RANGE.sub(lambda m: _say_range(m, "minus ", " to "), t)
         if options.get("scientific_notation", True):
             t = _scientific_notation(t)
         if options.get("units", True):

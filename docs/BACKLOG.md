@@ -23,8 +23,9 @@ words or characters correctly.
   - word timing: the aligner's result is mapped by character, and the reader highlights one Han character at a time.
 - **Done since (28 December 2026):** voices made from Mandarin speech, a default voice for Chinese books, and symbols
   read in Chinese inside Chinese text (see *Voices for Chinese books* in `docs/AUDIOBOOKS.md`).
+- **Done since (1 January 2027):** a measured narration pace for Han characters, 183 a minute, and for English words, 117
+  (`results/NARRATION_PACE.md`); the language of a PDF, told from its text when it is imported.
 - **Still open:**
-  - a measured narration pace for Han characters (estimates still use 155 a minute);
   - whether Drama 3's Mandarin is good enough for the ear. The words are right: 72 of 72 takes in 12 voices
     (`results/MANDARIN_VOICES.md`, 29 December 2026);
   - whether the voice's language matters. The words, the pace and the pitch don't tell the two kinds apart (same file).
@@ -33,7 +34,8 @@ words or characters correctly.
     that `bench/mandarin_voices.py` wrote (`voices/candidates/mandarin-check/index.html`: 4 English and 8 Mandarin voices,
     the same texts and seeds). Two voices differ in more than their language, so one pair can't settle it;
   - Japanese and Korean;
-  - setting the book's language for PDFs.
+  - Chinese PDFs: each line break becomes a space inside the sentence (`_join_lines`, `studio/ingest.py`). Read in the code;
+    whether it is heard as a pause hasn't been tried.
 
 ### Why it happens
 
@@ -42,10 +44,8 @@ The Studio assumes text where words are separated by spaces, as in English.
 **Word counts.** `Paragraph.words` is `len(text.split())` (`src/lectern/studio/textmodel.py:41`).
 Chinese has no spaces between words, so a whole paragraph counts as one "word", or a few.
 
-**Estimates.** Every estimate is built on that count:
-- Audio length is words ÷ 155 words a minute (`WORDS_PER_MINUTE`, `textmodel.py:16`; `est_audio_s`, `textmodel.py:117`).
-- Queue times use `SECONDS_PER_WORD_GUESS = 0.26` (`studio/pipelines.py:61`), then measured seconds per word (`_job_estimate`, `pipelines.py:555`).
-- The app falls back to 155 words a minute (`RenderPlan.wordsPerMinute`, `apps/Lectern/Sources/LecternKit/Studio/RenderPlan.swift:115`) and derives its pace from job stats (`QueueModel.wordsPerMinute`, `Studio/QueueModel.swift:181`).
+**Estimates.** Every estimate is built on that count. (Since 1 January 2027 at a measured pace for each language, and the queue's
+times by what was measured in the book's language.)
 
 **Sentences.** `split_sentences` (`studio/sentences.py`) only splits after `.`, `!`, `?` or `…` when a space and a
 capital letter or digit follow. It never splits after `。`, `！` or `？`, so each Chinese paragraph is one sentence. Two
@@ -78,8 +78,8 @@ These come from reading the code. None has been tested on a Chinese book.
 1. **Can Drama 3 narrate Mandarin well enough?** This is unverified. Test a short passage before anything else; if
    it can't, choose a model (and downloading one needs the owner's OK).
 2. **The unit to count.** Chinese, Japanese and Korean (CJK) text would count characters; other languages keep
-   counting words. The reading pace for characters has to be measured on samples, the way 155 words a minute was;
-   there's no number yet.
+   counting words. Measured since: 183 characters a minute (`results/NARRATION_PACE.md`). Japanese and Korean have no number
+   yet.
 3. **Where a book's language comes from.** Options:
    - the EPUB's `dc:language`, or the PDF's metadata;
    - detecting it from the text;
@@ -98,9 +98,8 @@ These come from reading the code. None has been tested on a Chinese book.
 This is a sketch, not a plan.
 
 - **Use the book's `language` field.**
-  - Book records already have one: EPUB import reads it from `dc:language` (`ingest.py:437`), and PDF import always
-    sets `"en"` (`ingest.py:591`). Nothing uses it yet for counting or splitting.
-  - Fill it in properly for PDFs.
+  - Book records already have one: EPUB import reads it from `dc:language`, and PDF import tells Chinese from the text.
+    Nothing uses it yet for counting or splitting.
   - Let the Studio override it. If that changes the `/studio` contract, change both sides: the Python side with a
     pytest test, and the Swift model with lenient decoding and a decoding test.
   - Add a line to `docs/AUDIOBOOKS.md`.
@@ -109,7 +108,6 @@ This is a sketch, not a plan.
 - **CJK sentence splitting.**
   - Split after `。！？；…`, keeping any closing `」』”）` with the sentence.
   - Sentence spans still map exactly back to the paragraph's offsets.
-- **A reading pace per language** for estimates, on both the service and the app.
 - **Language-aware thresholds** for the ingest, calibration and enrichment steps.
 - **Checks in the book's language:**
   - Whisper is told the book's language;
@@ -120,13 +118,9 @@ This is a sketch, not a plan.
 
 *Noted on 2026-12-28, when the page was built.*
 
-- **No time left while voices are made.** The page shows "Voice 3 of 12" and a bar. The job never sets `eta_s`
-  (`src/lectern/studio/voice_job.py`), though the app shows it when it is there (`CandidateList.swift`). To settle: the time
-  per voice has to come from finished ones, and differs between the two methods.
-- **A reference recording that isn't a WAV may not play.** The service sends a voice's recording as it is
-  (`recording`, `src/lectern/studio/voices_api.py`), and the app saves whatever isn't a WAV as `.m4a` (`downloadAudio`,
-  `APIClient.swift`). An MP3 or FLAC added by hand would get the wrong name. Read in the code, not
-  tried. The work: name the file from the answer's `Content-Type`, with a test.
+- **A reference recording that isn't a WAV may not play.** The service says what a recording is (`Content-Type`), but the app
+  saves whatever isn't a WAV as `.m4a` (`downloadAudio`, `APIClient.swift`). An MP3 or FLAC added by hand would get the wrong
+  name. Read in the code, not tried. The work: name the file from the answer's `Content-Type`, with a test.
 
 ## Paper reading: narrate the main text of an academic paper
 

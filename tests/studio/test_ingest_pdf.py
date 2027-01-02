@@ -87,3 +87,21 @@ def test_a_pdf_that_will_not_open_says_so_without_its_path_or_name(tmp_path):
     with pytest.raises(IngestError) as caught:
         ingest(broken)
     assert str(caught.value) == "Could not open the PDF." and caught.value.__cause__ is not None
+
+
+HAN = "落日映在水面。山间微风吹过松林，小船慢慢靠岸。"
+
+
+def test_a_pdfs_language_is_what_its_text_is_in(tmp_path):
+    """A PDF has no tag that says it. The word timing and the speech check go by it."""
+    doc = pymupdf.open()
+    for title in ("第一章 山谷", "第二章 河流"):
+        page = doc.new_page(width=420, height=600)
+        page.insert_text((40, 70), title, fontsize=18, fontname="china-s")
+        for i in range(12):
+            page.insert_text((40, 110 + 26 * i), HAN, fontsize=11, fontname="china-s")
+    doc.save(tmp_path / "zh.pdf")
+    book = ingest(tmp_path / "zh.pdf")
+    assert "松林" in book.sections[0].paragraphs[0].text and book.words_included > 200
+    assert book.language == "zh"
+    assert ingest(make_pdf(tmp_path / "en.pdf")).language == "en"

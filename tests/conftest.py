@@ -206,11 +206,17 @@ def _no_real_apple_books(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_live_service(monkeypatch):
-    """`lectern.cli.api` (the CLI and the MCP server) never reaches the service running on this Mac:
-    nothing listens on port 9. Tests replace `cli.api` with a fake."""
-    from lectern import cli
+    """`lectern.cli.api` (the CLI and the MCP server) and `lectern voices` never reach the service running on this Mac:
+    nothing listens on port 9. Tests replace `cli.api` with a fake, or give `voices_cli.run` one."""
+    from lectern import cli, voices_cli
 
     monkeypatch.setattr(cli, "_base", lambda: "http://127.0.0.1:9")
+    init = voices_cli.HttpService.__init__
+
+    def nowhere(self, settings):
+        init(self, settings)
+        self.base = "http://127.0.0.1:9"
+    monkeypatch.setattr(voices_cli.HttpService, "__init__", nowhere)
 
 
 @pytest.fixture

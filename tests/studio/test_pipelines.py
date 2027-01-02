@@ -64,6 +64,9 @@ class FakeChecker:
         self.answers = list(answers or [])
         self.calls = 0
 
+    def installed(self):
+        return True
+
     def transcribe(self, audio, sr):
         self.calls += 1
         return self.answers.pop(0) if self.answers else ""

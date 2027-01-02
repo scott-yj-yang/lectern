@@ -113,8 +113,6 @@ public struct SectionSelection: Equatable, Sendable {
 /// What Start will do: the selected sections, their words and audio, a rough time, and the
 /// chapters whose files will be replaced.
 public struct RenderPlan: Equatable, Sendable {
-    public static let wordsPerMinute = 155.0
-
     public var sections: [BookSection]
     public var settings: StyleSettings
     /// The level allows cues, so the LLM runs first.
@@ -159,8 +157,8 @@ extension BookSection {
         return "—"
     }
 
-    /// Estimated audio (the service's estimate, else 155 words a minute).
+    /// Estimated audio (the service's estimate, else the usual pace).
     public var estimatedAudioS: Double {
-        estAudioS > 0 ? estAudioS : Double(words) / RenderPlan.wordsPerMinute * 60
+        estAudioS > 0 ? estAudioS : Double(words) * RenderEstimate.secondsPerWord
     }
 }

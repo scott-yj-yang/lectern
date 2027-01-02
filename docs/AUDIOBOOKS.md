@@ -141,9 +141,11 @@ renders go first, between two paragraphs. The **Rendering** page (sidebar, with 
 The panel in the menu bar shows the same: the running render, GPU %, and *Then 2 more · all
 done ≈ 5:20 PM*.
 
-**Estimates.** Narration time is measured: the service keeps the seconds per narrated word of
-the last 10 renders (≥ 100 words each) and adds 7 % for paragraph handling (measured 6–7 % on
-four uninterrupted renders); enrichment counts 60 words a second plus a minute to load the LLM.
+**Estimates.** The length of the audio is counted at 117 words a minute, or 183 characters in Chinese, pauses included:
+measured on 19 finished renders ([results/NARRATION_PACE.md](../results/NARRATION_PACE.md)). Once ten minutes of a book are
+finished, the rest of it is estimated at that book's own pace. Narration time is measured too: the service keeps the seconds
+per narrated word of the last 10 renders (≥ 100 words each) in the book's language and adds 7 % for paragraph handling
+(measured 6–7 % on four uninterrupted renders); enrichment counts 60 words a second plus a minute to load the LLM.
 Times assume Zotero doesn't interrupt; reading a paper pushes everything back by as long as you
 read (plus the 60 s hold-off).
 
@@ -709,17 +711,20 @@ ahead) counts as made now, so the change still applies. `GET/PATCH /settings` al
 ### The voices API
 
 All under `/studio`. Listing and hearing voices work from another Mac; the rows marked *this Mac* answer 403
-`local_only` there. Nothing needs `lectern restart`: a kept voice reads at once, also for Zotero.
+`local_only` there. Nothing needs `lectern restart`: a kept voice reads at once, also for Zotero,
+and so does one that `lectern voices add` put in the list. A recording's `Content-Type` is `audio/wav`, `audio/mpeg`,
+`audio/flac` or `audio/mp4` (M4A), by its file.
 
 | Method and path | Does |
 |---|---|
 | `GET /voices` | `{voices, candidates, defaults: {english, chinese}, languages, can_design: {drama, qwen}}` |
 | `GET /voices/{id}/sample?language=english\|chinese&short=true` | the audio: the reference recording itself in the voice's own language, else its stored sample; 404 `sample_missing`. `short` (optional): the stored two sentences in the voice's own language too, so that two voices can be compared saying the same words |
 | `POST /voices/{id}/sample` `{language, short?}` | makes that sample unless it is there → the voice. Two short sentences, on the same lane as Zotero's requests, one sample at a time. It never unloads a model that is read with: 409 `model_in_use` when the voice's own model has no room beside it |
-| `POST /voices/make` `{language, method: "drama"\|"qwen", count, descriptions?}` | *this Mac*: queues a job that makes candidates → its summary (below); 409 `model_missing` when a model of that method isn't installed |
+| `POST /voices/make` `{language, method: "drama"\|"qwen", count, descriptions?}` | *this Mac*: queues a job that makes candidates → its summary (below); 409 `model_missing` when a model of that method, or Whisper, which checks every voice, isn't installed (one that is downloaded later is found without a restart) |
 | `GET /voices/candidates/{id}/audio` | a candidate take |
 | `POST /voices/candidates/{id}/keep` `{name}` | *this Mac*: makes it a voice → the voice; 409 `already_kept`, `candidate_not_usable` |
 | `POST /voices/candidates/{id}/discard` | *this Mac*: marks it → the candidate (its file stays in the candidates folder) |
+| `POST /voices/candidates/{id}/restore` | *this Mac*: undoes that → the candidate as it was; 409 `candidate_not_discarded` |
 | `PATCH /voices/{id}` `{name}` | *this Mac*: 1–60 characters; `GET /v1/audio/voices` shows the name too |
 | `DELETE /voices/{id}` | *this Mac*: only a voice made here (409 `voice_not_removable`), and not while a default or a render uses it: an unfinished one, or a failed one with chapters left to read that no later render has made (409 `voice_in_use`, with `used_by` in the error) |
 
@@ -728,10 +733,12 @@ Other refusals: 404 `voice_not_found`, `candidate_not_found`, `candidate_audio_m
 read, for example after an edit by hand (it is left as it is); 503 `sample_failed`, `queue_full` or `insufficient_memory`: try
 again.
 
-A voice is `{id, name, language, band: "lower"|"middle"|"higher"|"unknown", f0_hz, made: "builtin"|"drama"|"qwen",
-description, default_for: [language], removable, used_by: ["render"|"default"], samples: {english, chinese:
+A voice is `{id, name, language, band: "lower"|"middle"|"higher"|"unknown", f0_hz, made: "builtin"|"drama"|"qwen"|"hand",
+description, default_for: [language], removable, used_by: ["render"|"default"], used_by_books: [title], samples: {english, chinese:
 "ready"|"missing"}, short_sample: "ready"|"missing"}`; `short_sample` is about the two short sentences in the voice's own
-language, where its sample is the whole recording it was made from. The pitch is measured once, in the background: until then `f0_hz` is null and the band `unknown`.
+language, where its sample is the whole recording it was made from. `used_by_books` names the books whose unfinished or failed
+renders and takes need the voice. `made` is "hand" for a voice put into `config/voices.toml` by hand, and "builtin" with
+`removable` for one written into `config/voices.local.toml` by hand. The pitch is measured once, in the background: until then `f0_hz` is null and the band `unknown`.
 A candidate is `{id, language, method, seed, description, band, f0_hz, pace, pace_unit: "wpm"|"cpm", seconds, status:
 "candidate"|"rejected"|"revoice_failed"|"kept"|"discarded", reason, made_at}`.
 
@@ -741,7 +748,8 @@ for each seed and takes no description (400 `description_not_used`). `qwen`: 1�
 of Qwen's voices again at 44.1 kHz. The first seeds that no take, voice or other job in that language has are chosen when
 the job is made. The numbers of described voices are also written to `candidates.json` then (`reserved`), as
 `lectern voices design` does before each one: a job and the command never make two voices under one number, and a number
-isn't used again when its voice was never made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3 of 12".
+isn't used again when its voice was never made. Its phase is `voices` (`{done, total}`), its `current` "Voice 3 of 12". `eta_s` comes
+from the voices this job has made and is null before the first one.
 
 * A render that waits behind it is `queued`. Its `phase` is "extract" from the start, so `started_at` (null) says that nothing
   of it has begun.
@@ -752,7 +760,9 @@ isn't used again when its voice was never made. Its phase is `voices` (`{done, t
 * When Zotero asks for speech, the take under way stops before its next frame and is made again after the hold-off.
 * Every take is checked with the Studio's Whisper, also when the check of rendered paragraphs is off. One that can't be a
   reference is listed with its `reason`: "said a word wrong", "too slow", "too fast", "clipped".
-* Pause, cancel and a restart keep the finished candidates. After a restart it goes on by itself. While it runs or waits
+* The start and finish times of the render queue count the voices that are made first.
+* Pause, cancel and a restart keep the finished candidates. Pause and Cancel don't wait for a model that loads or a take that
+  Whisper hears, and Whisper's memory is freed as at the end. After a restart it goes on by itself. While it runs or waits
   to run, `lectern voices design` refuses: both would make the same Drama 3 seeds. Pause it to use the command first, and
   give the command another `--first-seed`, or it makes the seeds the job has left.
 
@@ -841,13 +851,15 @@ a paragraph above 12 % is regenerated once.
 the Studio's word counts and cue budget. Chinese sentences can touch without a space.
 The LLM receives the original text, including its punctuation. A request that would exceed
 the model context loses its read-only lead-in first, then splits into smaller requests.
-Symbols are read in Chinese in a paragraph that is at least half Chinese (`±3` as 正负3, `37°C` as 37摄氏度, `10–20` as
-10到20, 长×宽 as 长乘以宽). The hyphen of `-10～5` is read as a minus before a unit such as 度 or after a word such as 夜里,
-not in names like 歼-20～30. Greek letters, units, abbreviations and exponents are given to the voice as they are written.
+Symbols are read in Chinese in a paragraph that is at least half Chinese, numbers left out of the count (`±3` as 正负3,
+`37°C` as 37摄氏度, `10–20` as 10到20, 长×宽 as 长乘以宽). The hyphen of `-10～5` or `-3` is read as a minus before a unit such
+as 度 or after a word such as 夜里, not in names like 歼-20～30. In both languages a plain hyphen is a range between two
+numbers when one of them has a sign or a unit (`20%-30%`, `$5-$10`, `3-5米`), but not in a formula (`8%-3%=5%`); dates, page
+numbers and telephone numbers stay as they are. Greek letters, units, abbreviations and exponents are given to the voice as they are written.
 Whisper checks Mandarin by character, ignoring punctuation and spaces. Word timing is by
 character too: the Studio highlights Chinese one character at a time (embedded Latin words
 whole). Chinese chapters rendered before this version are timed when first opened.
-The duration estimate still uses the default narration pace, so treat it as approximate.
+The length of the audio is estimated at 183 characters a minute.
 Which voice reads: [Voices for Chinese books](#voices-for-chinese-books).
 
 If an earlier Chinese render paused during enrichment with a context-length error, use
