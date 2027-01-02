@@ -289,8 +289,9 @@ with the take (off while its book isn't listed: the Studio can't be reached and 
 downloaded). A voice's sample plays here too; its title goes to the Voices page. While something else
 plays, the Read page's toolbar has **Play this chapter**.
 
-A chapter rendered again while it is in the player goes on in the new render, from the same sentence. If
-the Studio doesn't answer then, the old one stays, at its place, and the next play asks again.
+A chapter rendered again while it is in the player goes on in the new render, from the same sentence (one
+that played without its text, from as far into it). If the Studio doesn't answer then, the old one stays,
+at its place, and the next play asks again.
 
 * **Previous / next chapter** move through the book that is playing and pass over left-out sections;
   a chapter that isn't rendered is read live. Previous starts the chapter again when you are more

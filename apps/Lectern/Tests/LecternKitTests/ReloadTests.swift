@@ -466,6 +466,32 @@ struct ReloadTests {
         #expect(state.readerCursor(for: page)?.sentence == SentenceRef(segment: 0, sentence: 1))   // now by its own times
     }
 
+    /// Its text couldn't be had, so its file plays alone. Rendered again, the new one comes all the same: now, or with the
+    /// next Play, at the sentence as far into it as the old one had come (half of it: the second one).
+    @Test(arguments: [false, true], ["its paragraphs are gone", "an error"])
+    func aFileWithoutItsTextMakesWayToo(paused: Bool, _ why: String) async throws {
+        let state = try await renderedAgainHere(paused: paused, without: why)
+        defer { state.stopPlayback() }
+        if paused {
+            try #require(await eventually { state.readings["b_1/s01"]?.audio?.jobId == "j_2" })
+            #expect(!state.player.isPlaying && state.player.currentTime == LongSilence.half)
+            await state.togglePlayback()
+        }
+        #expect(await reloaded(state))
+        #expect(state.player.isPlaying && state.alert == nil)
+        #expect((150..<300).contains(state.player.currentTime))
+    }
+
+    /// Until then its times say nothing of the file that plays: the page marks no sentence rather than a wrong one. Those of
+    /// the render that plays do, once the text is there.
+    @Test func aFileWithoutItsTextMarksOnlyItsOwnSentences() async throws {
+        let state = try await renderedAgainHere(paused: true, without: "its paragraphs are gone")
+        defer { state.stopPlayback() }
+        try #require(await eventually { state.readings["b_1/s01"]?.audio?.jobId == "j_2" })
+        #expect(state.readerCursor(for: ReaderDocument(bookID: "b_1", reading: Self.new)) == nil)
+        #expect(state.readerCursor(for: ReaderDocument(bookID: "b_1", reading: Self.old))?.sentence == SentenceRef(segment: 0, sentence: 2))
+    }
+
     /// Nobody answers as ▶ is pressed: the old file plays, and the next ▶ asks again.
     @Test(arguments: ["no answer", "an error"])
     func unansweredHereTheOldOnePlays(_ what: String) async throws {
@@ -498,7 +524,8 @@ struct ReloadTests {
     }
 
     /// The chapter plays from its file on this Mac, or is paused, at 120 s, in its second sentence, and is rendered again.
-    private func renderedAgainHere(paused: Bool) async throws -> AppState {
+    /// `without`: why its reading can't be had; its file plays alone then, half of it.
+    private func renderedAgainHere(paused: Bool, without why: String? = nil) async throws -> AppState {
         try LongSilence.audio.write(to: file)
         func job(_ status: JobStatus, _ chapter: ChapterStatus) -> JobSummary {
             JobSummary(id: "j_2", kind: .render, bookId: "b_1", bookTitle: "B", author: nil, status: status, phase: .narrate, phases: [:],
@@ -507,10 +534,16 @@ struct ReloadTests {
         let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
         state.books = [offlineBook(id: "b_1", rendered: ["s01": "j_1"])]
         await server.on("GET /studio/books/b_1", json: try jsonText(state.books[0]))   // read again at a render's end
-        try await served(Self.old)
+        if let why {
+            await server.on("GET \(Self.readingPath)", status: why == "an error" ? 500 : 409, json: #"{"error": {"message": "Gone."}}"#)
+            await server.on("GET \(Self.route)", bytes: LongSilence.audio, contentType: "audio/mp4")
+        } else { try await served(Self.old) }
         await state.playChapter(bookID: "b_1", sectionID: "s01", title: "1")
-        try #require(state.readerRender?.audio.jobId == "j_1" && state.player.source == .file(URL(fileURLWithPath: file.path)))
-        state.player.seek(to: 120)
+        if why == nil {
+            try #require(state.readerRender?.audio.jobId == "j_1" && state.player.source == .file(URL(fileURLWithPath: file.path)))
+        }
+        try #require(await eventually { state.player.duration > 0 && state.player.isPlaying })
+        state.player.seek(to: why == nil ? 120 : LongSilence.half)
         if paused { state.player.pause() }
 
         state.merge(job(.running, .running))

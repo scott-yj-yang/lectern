@@ -279,6 +279,11 @@ public struct ReaderDocument: Equatable, Sendable {
         isLive = true
     }
 
+    /// A rendered chapter whose file plays although its text couldn't be had.
+    init(withoutText sectionID: String, bookID: String) {
+        self.init(bookID: bookID, reading: SectionReading(sectionId: sectionID, rendered: false, audio: nil, timing: .paragraphs, segments: []))
+    }
+
     public var isPlayable: Bool { (audio != nil || isLive) && !segments.isEmpty }
 
     /// Played from its rendered file (times on it).
@@ -400,6 +405,9 @@ public struct ReaderDocument: Equatable, Sendable {
         let sentence = playing.sentencesAreTimed ? playing.sentences.lastIndex { $0.t0 <= seconds } : nil
         return startTime(segment: i, target: sentence.map { .sentence($0) }) ?? segments[i].startS
     }
+
+    /// The same when nothing is known of `old` but how much of it had played (0...1): the sentence as far into this one.
+    func resumeTime(share: Double) -> Double { resumeTime(after: self, at: share * (audio?.durationS ?? 0)) }
 }
 
 /// The sentences selected on the Read page's text: in one chapter's document (by its id: a new

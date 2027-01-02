@@ -148,7 +148,7 @@ extension AppState {
             return document.spokenPlace(place, of: session.document)
         }
         let time = player.isPlaying ? player.playbackTime() : player.currentTime   // as `TimedText.cursor`'s
-        if let loaded = readerRender, loaded.item == player.item, document.audio?.isSameRender(as: loaded.audio) != true {
+        if let loaded = readerRender, loaded.item == player.item, !isLoaded(document.audio) {
             return loaded.document.spokenPlace(at: time).flatMap { document.spokenPlace($0, of: loaded.document) }
         }
         return document.spokenPlace(at: time)

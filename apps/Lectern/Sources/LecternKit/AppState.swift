@@ -286,7 +286,8 @@ public final class AppState {
     var readAlongChapter: String?
     /// The render the Read page loaded into the player (nil once anything else is loaded): a click in another render of
     /// the same chapter (its reading refreshed while the old one played) loads that render instead of seeking, and the
-    /// highlight there is found through `document`, whose times are the audio's.
+    /// highlight there is found through `document`, whose times are the audio's. One whose file plays without its text has
+    /// no segments there, and its `audio` is what the book lists (`isLoaded`).
     @ObservationIgnored var readerRender: (item: AudioPlayer.Item, audio: ReadingAudio, document: ReaderDocument)? { didSet { staleRender = nil } }
     /// The chapter loaded, once the Studio was seen to have another render of it: a stream then has no more than its buffer,
     /// and a file is the old one. Its reload is on its way, or comes when it is to play again (`reloadToPlay`): it was
@@ -1860,9 +1861,15 @@ public final class AppState {
             player.showPreview(item: item, title: title, duration: 0, at: 0, playing: true)
             return
         }
+        // The render it is now: one that comes while it plays is another.
+        let render = isOffline ? nil : book(id: bookID)?.sections.first { $0.id == sectionID }?.rendered
         do {
             if try await load(source, item: item, title: title, marksReading: marksReading, request: request) {
                 startedPlaying(item, marksReading: marksReading, readsAlong: along)
+                if let render {
+                    readerRender = (item, ReadingAudio(file: render.file, durationS: render.durationS, jobId: render.jobId),
+                                    ReaderDocument(withoutText: sectionID, bookID: bookID))
+                }
             }
         } catch {
             if request == playbackRequest { report(error) }

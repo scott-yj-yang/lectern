@@ -141,10 +141,11 @@ extension AppState {
         }
     }
 
-    /// A render finished these chapters: their readings (if the page read them) change.
+    /// A render finished these chapters: their readings (if the page read them, or one plays without) change.
     func refreshReadings(bookID: String, sectionIDs: [String]) {
         guard !isPreview else { return }
-        for sectionID in sectionIDs where readings[Self.readingKey(bookID, sectionID)] != nil {
+        for sectionID in sectionIDs where readings[Self.readingKey(bookID, sectionID)] != nil
+            || player.item == .chapter(bookID: bookID, sectionID: sectionID) {
             Task { await refreshReading(bookID: bookID, sectionID: sectionID) }
         }
     }
@@ -155,8 +156,7 @@ extension AppState {
         await loadReading(bookID: bookID, sectionID: sectionID)
         guard !isOffline, staleRender == nil, let loaded = readerRender, player.item == loaded.item,
               loaded.item == .chapter(bookID: bookID, sectionID: sectionID),
-              let fresh = reading(bookID: bookID, sectionID: sectionID), fresh.isPlayable,
-              fresh.audio?.isSameRender(as: loaded.audio) == false else { return }
+              let fresh = reading(bookID: bookID, sectionID: sectionID), fresh.isPlayable, !isLoaded(fresh.audio) else { return }
         if case .stream? = player.source { return }
         staleRender = (loaded.document, isReloading: false)
         reloadToPlay()
@@ -242,7 +242,7 @@ extension AppState {
             : AudioSourcing.chapter(localFile: audio.file, route: audio.url, remote: isRemote, downloaded: downloaded)
         // The render loaded, from where it would load now: a seek. Another render's times would land elsewhere in this
         // one's audio; the same render from another source (streamed, now downloaded) loads that source.
-        if player.item == item, let loaded = readerRender, loaded.item == item, loaded.audio.isSameRender(as: audio),
+        if player.item == item, let loaded = readerRender, loaded.item == item, loaded.document.item != nil, loaded.audio.isSameRender(as: audio),
            isPreview || playerHolds(source) {
             finishPlayback(request)
             startedPlaying(item, marksReading: marksReading, readsAlong: along)
@@ -288,6 +288,13 @@ extension AppState {
         } catch {
             if request == playbackRequest { report(error) }
         }
+    }
+
+    /// `audio` is the render the player was given. One whose file plays without its text is known by its job alone: its
+    /// length is the book's own of it, which needn't be to the same digit.
+    func isLoaded(_ audio: ReadingAudio?) -> Bool {
+        guard let audio, let loaded = readerRender else { return false }
+        return loaded.document.segments.isEmpty ? audio.jobId == loaded.audio.jobId : audio.isSameRender(as: loaded.audio)
     }
 
     /// The player holds `source`. A route downloaded first plays from a temp file that only that render can be.
@@ -346,7 +353,7 @@ extension AppState {
             }
             return nil
         }
-        let place = player.jumps == jumps ? seconds : player.playbackTime()
+        let place = player.jumps == jumps ? seconds : player.playbackTime(), length = player.duration
         let autoplay = playing == nil || player.goesOn
         player.stop()   // so `playReader` loads the new file rather than seeking in the one that failed
         guard let reading = readings[key], reading.isPlayable else {
@@ -354,7 +361,7 @@ extension AppState {
             return nil
         }
         let new = ReaderDocument(bookID: bookID, reading: reading)
-        let time = new.resumeTime(after: old, at: place)
+        let time = old.segments.isEmpty ? new.resumeTime(share: length > 0 ? min(place / length, 1) : 0) : new.resumeTime(after: old, at: place)
         // Following the voice or not, as you were; the same listening, so it marks as it did.
         await playReader(new, at: time, follow: false, autoplay: autoplay, marksReading: playingMarksReading)
         return player.item == new.item ? time : nil
@@ -367,7 +374,7 @@ extension AppState {
         var place = player.playbackTime()
         while true {
             try? await Task.sleep(for: .seconds(2))
-            guard player.isMeantToPlay, let (stale, isReloading) = staleRender, !isReloading, player.item == stale.item else { return }
+            guard player.isMeantToPlay, let (stale, isReloading) = staleRender, !isReloading, holdsFile(of: stale) else { return }
             let now = player.playbackTime()
             if now == place {
                 await reloadChangedChapter(bookID: stale.bookID, sectionID: stale.sectionID, at: now, from: stale, standsStill: true)
@@ -377,9 +384,13 @@ extension AppState {
         }
     }
 
+    private func holdsFile(of document: ReaderDocument) -> Bool {
+        player.item == .chapter(bookID: document.bookID, sectionID: document.sectionID)
+    }
+
     /// After Play: a stale chapter whose reload was called off, or got no answer, is loaded again, from where it plays.
     func reloadToPlay() {
-        guard player.isMeantToPlay, let (stale, isReloading) = staleRender, !isReloading, player.item == stale.item else { return }
+        guard player.isMeantToPlay, let (stale, isReloading) = staleRender, !isReloading, holdsFile(of: stale) else { return }
         Task.immediate {
             await reloadChangedChapter(bookID: stale.bookID, sectionID: stale.sectionID, at: player.playbackTime(), from: stale)
         }
