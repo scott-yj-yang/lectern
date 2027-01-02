@@ -22,6 +22,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Iterator, Protocol
 
+from ..logs import safe_error
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
 from .llm import LLMError
 
@@ -150,8 +151,8 @@ class JobContext:
     def should_stop(self) -> bool:
         return self.manager._should_stop(self.job)
 
-    def emit(self, text: str) -> None:
-        self.manager._event(self.job, text)
+    def emit(self, text: str, *, log_it: bool = True) -> None:
+        self.manager._event(self.job, text, log_it=log_it)
 
     def set_progress(self, phase: str, done: int, total: int) -> None:
         self.job.phase = phase
@@ -415,14 +416,16 @@ class JobManager:
                     except queue.Full:
                         pass
 
-    def _event(self, job: JobRecord, text: str) -> None:
+    def _event(self, job: JobRecord, text: str, *, log_it: bool = True) -> None:
+        """`log_it=False`: the text holds an error's, which the log must not (invariant 4); the caller logged its kind."""
         entry = {"at": time.time(), "text": text}
         job.events.append(entry)
         del job.events[:-200]
         path = self.store.job_dir(job.id) / "events.jsonl"
         with open(path, "a") as fh:
             fh.write(json.dumps(entry) + "\n")
-        log.info("job %s: %s", job.id, text)
+        if log_it:
+            log.info("job %s: %s", job.id, text)
         self._save(job)
 
     def _runnable(self) -> list[JobRecord]:
@@ -635,6 +638,11 @@ class JobManager:
     def _run_job(self, job: JobRecord) -> None:
         pipeline = self.pipelines[job.kind]
         ctx = JobContext(job, self, self.store, self.runtime, self.settings, self.llm)
+        at = None   # the step it is at
+
+        def log_stop(level: int, how: str, exc: Exception) -> None:
+            log.log(level, "job %s %s in %s, step %s: %s", job.id, how, at.phase if at else job.phase,
+                    at.key if at else "none", safe_error(exc))
         job.status, job.pause_reason, job.message = "running", None, None
         job.started_at = job.started_at or time.time()
         self._save(job)
@@ -643,6 +651,7 @@ class JobManager:
                 job.phases[phase] = {"done": job.phases.get(phase, {}).get("done", 0), "total": int(total)}
             done = set(job.done)
             for step in pipeline.steps(ctx):
+                at = step
                 if step.key in done:
                     continue
                 while True:
@@ -678,20 +687,22 @@ class JobManager:
             job.status = "paused"
             job.pause_reason = "memory" if exc.reason == "memory" else "llm_unavailable"
             job.message = str(exc)
-            self._event(job, f"Paused: {exc}")
+            log_stop(logging.WARNING, "paused", exc)
+            self._event(job, f"Paused: {exc}", log_it=False)
             self._release_llm()
         except (MemoryBudgetExceeded, ModelUnavailable) as exc:
             job.status, job.pause_reason, job.message = "paused", "memory", str(exc)
-            self._event(job, f"Paused: {exc}")
+            log_stop(logging.WARNING, "paused", exc)
+            self._event(job, f"Paused: {exc}", log_it=False)
             self._release_llm()
         except JobCancelled:
             self._suspend(job, "stop" if self._stop.is_set() else "user")  # service stopping: resumable
             self._release_llm()
         except Exception as exc:  # noqa: BLE001 - reported on the job; Resume continues it
-            log.exception("job %s failed", job.id)
+            log_stop(logging.ERROR, "failed", exc)
             job.status, job.finished_at = "failed", time.time()
             job.message = f"{type(exc).__name__}: {exc}"
-            self._event(job, f"Failed: {job.message}")
+            self._event(job, f"Failed: {job.message}", log_it=False)
             self._release_llm()
         finally:
             self._save(job)

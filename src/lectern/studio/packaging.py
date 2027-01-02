@@ -20,6 +20,8 @@ from concurrent.futures import Future, wait as _wait
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
+from ..logs import safe_error
+
 log = logging.getLogger("lectern.studio.packaging")
 
 T = TypeVar("T")
@@ -55,8 +57,8 @@ class PackagePool:
                     fut.set_exception(exc)
                 else:
                     fut.set_result(result)
-            except BaseException:
-                log.exception("packaging worker error")
+            except BaseException as exc:
+                log.error("packaging worker error: %s", safe_error(exc))
 
     def submit(self, job_id: str, key: str, fn: Callable[[], Any]) -> Future:
         """Queue `fn` for (job_id, key); while that task is not done, return its future instead."""
@@ -116,8 +118,8 @@ class PackagePool:
                 fn = st.fn
             try:
                 fn()
-            except BaseException:
-                log.exception("rebuild %s failed", hashlib.sha1(key.encode()).hexdigest()[:10])
+            except BaseException as exc:
+                log.error("rebuild %s failed: %s", hashlib.sha1(key.encode()).hexdigest()[:10], safe_error(exc))
             with self._cond:
                 if not st.again:
                     st.busy = False

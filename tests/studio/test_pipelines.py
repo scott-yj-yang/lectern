@@ -894,12 +894,12 @@ def test_a_chapter_failing_after_the_last_check_fails_the_render_and_resume_fini
             gate.set()                  # chapter 2's packaging fails now ...
             _waited(stored, "chapter 2's failure is kept", missed)     # ... before the step hands chapter 2 out
 
-    def event(job, text):
+    def event(job, text, **kw):
         if text.startswith("Packaging chapter 2") and not handed.is_set():
             stored.set()
             # its task is still running while package:m4b hands chapter 2 out
             _waited(handed, "package:m4b hands chapter 2 out", missed)
-        return real_event(job, text)
+        return real_event(job, text, **kw)
 
     def wait(job_id, timeout=None):
         handed.set()
@@ -936,12 +936,12 @@ def test_a_chapter_left_unpackaged_fails_the_render_and_resume_finishes_it(studi
             pausing.append(job_id)
             manager.pause(job_id)                   # the job pauses after this step
 
-    def event(job, text):
+    def event(job, text, **kw):
         if text.startswith("Packaging chapter 1") and not released.is_set():
             stored.set()
             # still being reported when Resume hands chapter 1 out again
             _waited(released, "Resume hands chapter 1 out again", missed)
-        return real_event(job, text)
+        return real_event(job, text, **kw)
 
     def wait(job_id, timeout=None):
         released.set()

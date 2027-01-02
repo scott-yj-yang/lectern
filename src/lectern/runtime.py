@@ -33,6 +33,7 @@ import psutil
 
 from .config import Settings, VoiceSpec
 from .engines import Engine, make_engine
+from .logs import safe_error
 
 log = logging.getLogger("lectern.runtime")
 DESIGN_PRIORITY = -1   # making voices: batch work, ahead of Studio units (`lectern voices` refuses while the Studio works)
@@ -234,10 +235,10 @@ class Runtime:
                 if isinstance(exc, Preempted):
                     self.stats["batch_preempted"] += 1
                 elif isinstance(exc, (ModelUnavailable, MemoryBudgetExceeded, ValueError)):
-                    log.warning("job %s refused: %s", job.label, exc)
+                    log.warning("job %s refused: %s", job.label, safe_error(exc))
                     self.stats["job_errors"] += 1
                 else:
-                    log.exception("job %s failed", job.label)
+                    log.error("job %s failed: %s", job.label, safe_error(exc))
                     self.stats["job_errors"] += 1
                 job.future.set_exception(exc)
             finally:
@@ -300,8 +301,8 @@ class Runtime:
                     if hook(need - now_available):
                         released = True
                         log.info("a memory-yield hook released memory for %s", key)
-                except Exception:
-                    log.exception("memory-yield hook failed")
+                except Exception as exc:
+                    log.error("memory-yield hook failed: %s", safe_error(exc))
         # A sample doesn't hold up whoever reads with those: it waits only for what was freed for it just now, and briefly.
         wait_s = 15.0 if not spared else 2.0 if released else 0.0
         while self._available_after_release(need, wait_s) < need and victims:
@@ -309,6 +310,7 @@ class Runtime:
             wait_s = max(wait_s, 2.0)
         available = self._available_after_release(need, wait_s)
         if available < need:
+            log.warning("no room for %s: %.0f GB needed, %.0f GB available", key, need, available)
             raise MemoryBudgetExceeded(
                 f"{key} needs ~{spec.est_memory_gb:.0f} GB plus {self.settings.runtime['min_free_system_gb']} GB headroom; "
                 f"only {available:.0f} GB is available. Close other applications or unload models."

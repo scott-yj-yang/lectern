@@ -30,6 +30,7 @@ from . import audio as audiolib
 from . import legacy
 from .cache import AudioCache, cache_key
 from .config import Settings, VoiceSpec, expand_path, load_settings
+from .logs import safe_error
 from .normalize import NORMALIZER_VERSION, normalize
 from .remote import KeyFile, is_remote, log_refusal
 from .runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, QueueFull, Runtime
@@ -139,8 +140,8 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
             await asyncio.sleep(float(settings.runtime["idle_check_interval_s"]))
             try:
                 runtime.idle_sweep()  # also retries preloads that failed (e.g. memory tight right after login)
-            except Exception:
-                log.exception("idle sweep failed")
+            except Exception as exc:
+                log.error("idle sweep failed: %s", safe_error(exc))
 
     async def watchdog():
         """Exit non-zero if the GPU worker died or a job hangs, so launchd restarts the

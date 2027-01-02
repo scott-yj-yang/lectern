@@ -27,6 +27,7 @@ from concurrent.futures import CancelledError, Future
 
 from .. import audio as audiolib
 from ..config import PROJECT_ROOT, expand_path
+from ..logs import safe_error
 from ..normalize import normalize
 from ..runtime import JobCancelled, MemoryBudgetExceeded, ModelUnavailable, Preempted
 from ..text_units import HAN, mostly_chinese, reading_units
@@ -79,7 +80,7 @@ class PackagingFailed(RuntimeError):
 
 
 def _failure(exc: BaseException) -> str:
-    """How a background packaging failure reads on the job and in the log: an OSError by its type, errno and
+    """How a background packaging failure reads on the job: an OSError by its type, errno and
     reason, without its file names (the book's folder and files carry its author and titles: invariant 4);
     any other as `Type: message` (ffmpeg's messages hide the files, `assemble._hide`)."""
     if isinstance(exc, OSError):
@@ -1227,16 +1228,16 @@ class RenderPipeline:
         self._failures: dict[str, dict[str, str]] = {}
         self._failures_lock = threading.Lock()
 
-    def _report(self, c: JobContext, key: str, message: str) -> None:
-        """A background failure (`message` names its exception with `_failure`): logged with ids and that text
-        only (no traceback: its last line would name the file), kept for the job's next step and shown on the
-        job at once; only logged for a job the manager no longer knows (book deleted)."""
-        log.error("job %s: background packaging (%s) failed: %s", c.job.id, key, message)
+    def _report(self, c: JobContext, key: str, what: str, exc: Exception) -> None:
+        """A background failure: logged with ids, its kind and place, kept for the job's next step and shown on
+        the job at once; only logged for a job the manager no longer knows (book deleted)."""
+        log.error("job %s: background packaging (%s) failed: %s", c.job.id, key, safe_error(exc))
+        message = f"{what} failed: {_failure(exc)}"
         if not _known(self.s.manager, c.job.id):
             return
         with self._failures_lock:
             self._failures.setdefault(c.job.id, {})[key] = message
-        c.emit(message)
+        c.emit(message, log_it=False)
 
     def _raise_failures(self, job_id: str) -> None:
         with self._failures_lock:
@@ -1391,7 +1392,7 @@ class RenderPipeline:
             try:
                 rebuild_m4b(c, final=False)
             except Exception as exc:  # noqa: BLE001 - reported on the job, raised by its next step
-                self._report(c, "m4b", f"Updating the audiobook (.m4b) failed: {_failure(exc)}")
+                self._report(c, "m4b", "Updating the audiobook (.m4b)", exc)
 
         def package_task(c: JobContext, section: Section) -> None:
             # A pool thread, while the job thread narrates: never change the record's dicts in place (the job
@@ -1424,7 +1425,7 @@ class RenderPipeline:
                 save(c)
                 pool.rebuild(str(m4b), lambda: background_rebuild(c))
             except Exception as exc:  # noqa: BLE001 - reported on the job, raised by its next step
-                self._report(c, sid, f"Packaging chapter {n + 1} ({sid}) failed: {_failure(exc)}")
+                self._report(c, sid, f"Packaging chapter {n + 1} ({sid})", exc)
 
         def hand_out(c: JobContext, section: Section) -> None:
             # A failure kept for the chapter stays: this may return its still-running task, not a new one.
