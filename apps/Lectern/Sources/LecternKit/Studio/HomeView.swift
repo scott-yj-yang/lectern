@@ -52,7 +52,7 @@ package struct HomeView: View {
             }
         } else if state.status?.isLegacy == true {
             HomeNotice(icon: "arrow.triangle.2.circlepath", title: "The Studio needs Lectern 0.2",
-                       text: "The running service predates the Audiobook Studio. Update Lectern and restart the service from the menu bar.")
+                       text: state.outdatedServiceText)
         } else {
             FirstImport(importAction: importAction)
         }

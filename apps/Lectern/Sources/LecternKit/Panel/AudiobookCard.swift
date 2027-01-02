@@ -29,7 +29,7 @@ struct AudiobookCard: View {
 
     private var emptyText: String {
         if state.status?.isLegacy == true {
-            return "The running service predates the Audiobook Studio. Restart it after updating Lectern to use the Studio."
+            return state.outdatedServiceText
         }
         return "No audiobook in progress. Import a book in the Studio, tune a sample, then render it."
     }

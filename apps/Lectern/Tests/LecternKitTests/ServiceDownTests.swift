@@ -84,6 +84,39 @@ import Testing
         }
     }
 
+    /// Where it was never installed it isn't "not running": the panel's head, the sidebar's line, and above the buttons that
+    /// would render.
+    @Test(arguments: [true, false]) func nothingIsCalledNotRunningThatIsNotInstalled(_ installed: Bool) async {
+        let state = down(installed: installed)
+        let words = installed ? "Service not running" : "Service not installed"
+        let head = AccessibilityTree(PanelHeader().environment(state), width: 348)
+        #expect(await eventually { head.says(words) })
+        #expect(state.serviceSummary == (words, .warning))
+        state.books = PreviewData.books
+        let places = [AccessibilityTree(RenderView(book: PreviewData.walkBook).environment(state), width: 1000, height: 900),
+                      AccessibilityTree(AddToQueueSheet(bookIDs: [PreviewData.walkBook.id]).environment(state), width: 640, height: 700)]
+        for tree in places {
+            #expect(await eventually { tree.says(installed ? "Service not running." : "Lectern's service isn't installed on this Mac.") })
+        }
+    }
+
+    /// Only this Mac's service has a Restart in the menu bar.
+    @Test func anOutdatedServiceIsRestartedWhereItRuns() async {
+        for (remote, installed) in [(false, true), (false, false), (true, false)] {
+            let state = PreviewData.appState(remote: remote)
+            state.serviceInstalled = installed
+            state.status?.service.version = ServiceInfo.legacyVersion
+            state.status?.job = nil
+            (state.books, state.jobs, state.selectedBookID) = ([], [:], nil)
+            for (name, tree) in [("Home", AccessibilityTree(HomeView(importAction: {}).environment(state), height: 700)),
+                                 ("panel", AccessibilityTree(AudiobookCard {}.environment(state), width: 348))] {
+                #expect(await eventually { tree.says("from before the Audiobook Studio") }, "\(name)")
+                #expect(tree.says("from the menu bar") == installed, "\(name)")
+                #expect(tree.says("on the Studio") == remote, "\(name)")
+            }
+        }
+    }
+
     @Test func fromAnotherMacTheStudioIsAskedAgain() async {
         let state = down(remote: true)
         for (name, tree) in places(state) {

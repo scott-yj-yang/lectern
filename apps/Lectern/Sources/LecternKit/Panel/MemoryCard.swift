@@ -75,7 +75,7 @@ struct MemoryCard: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .controlSize(.small)
+                .controlSize(.large)   // 28 pt
                 .fixedSize()
             }
         }

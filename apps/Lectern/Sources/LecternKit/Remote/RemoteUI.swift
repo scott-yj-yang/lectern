@@ -36,7 +36,16 @@ public enum ConnectionCopy {
     }
 
     static let notInstalled = "Lectern's service isn't installed on this Mac"
+    /// The same where there is room for a few words.
+    static let notInstalledLine = "Service not installed"
     static let notInstalledDetail = "Connect to the Mac that runs it, or run “lectern install” in Terminal."
+
+    /// A service from before the Studio. `restarts`: this app can restart it.
+    static func outdated(remote: Bool, restarts: Bool) -> String {
+        "The running service is from before the Audiobook Studio. "
+            + (remote ? "Update Lectern on the Studio and restart its service there."
+               : "Update Lectern and restart the service\(restarts ? " from the menu bar" : "").")
+    }
 
     /// The service answers, but refuses. Why stands under it.
     static let refusedTitle = "The connection isn't working"

@@ -21,6 +21,14 @@ extension AppState {
         isRemote || canRunService ? ConnectionCopy.serviceDownTitle(remote: isRemote) : ConnectionCopy.notInstalled
     }
 
+    /// The same in a few words, for the panel's head and the line under the sidebar.
+    var serviceDownLine: String {
+        isRemote || canRunService ? ConnectionCopy.serviceDownTitle(remote: isRemote) : ConnectionCopy.notInstalledLine
+    }
+
+    /// What to do about a service from before the Studio.
+    var outdatedServiceText: String { ConnectionCopy.outdated(remote: isRemote, restarts: serviceCommands.contains(.restart)) }
+
     /// The line under it. `here`: what the place says of a service that only has to be started.
     func serviceDownDetail(here: String) -> String {
         if isRemote { return ConnectionCopy.serviceDownDetail(remote: true, host: client.baseURL.host) }

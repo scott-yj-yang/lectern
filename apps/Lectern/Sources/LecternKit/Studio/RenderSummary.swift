@@ -136,7 +136,7 @@ struct RenderSummary: View {
             RenderSentenceView(lines: RenderSentence.lines(chapters: plan.sections.count, audioS: plan.audioS,
                                                            placement: canStart ? placement : nil, now: state.now))
             if let replaces = RenderSentence.replaces(plan.replaced) { WarningLine(replaces) }
-            if !state.serviceUp { WarningLine("\(ConnectionCopy.serviceDownTitle(remote: state.isRemote)).") }
+            if !state.serviceUp { WarningLine("\(state.serviceDownTitle).") }
             Button {
                 if action == .chooseVoice { changeVoice() } else { Task { await state.startRender(book: book) } }
             } label: { Text(isStarting ? action.busyTitle : action.title).frame(maxWidth: .infinity) }

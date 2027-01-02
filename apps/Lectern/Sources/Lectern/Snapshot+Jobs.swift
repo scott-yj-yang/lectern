@@ -27,6 +27,12 @@ extension Snapshot {
             (timing.audioDoneS, timing.audioTotalS, timing.etaS) = (nil, nil, 20)
             return timing
         }
+        // The service refuses, and something else went wrong before.
+        let refused = PreviewData.appState(status: nil, connection: .polling)
+        refused.handle(.problem("The API key isn't the service's. Restart the service."))
+        refused.alert = "The chapter couldn't be played."
+        host(PanelView().environment(refused), to: dir.appendingPathComponent("panel-refused-\(suffix).png"))
+
         // Renders that failed: the book's Render page, its report, and Rendering's history in the smallest window.
         let failed = PreviewData.appState(status: PreviewData.idleStatus, tab: .render), id = PreviewData.bookID
         let book = failed.books.first { $0.id == id } ?? PreviewData.book
