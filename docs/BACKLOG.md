@@ -118,10 +118,9 @@ This is a sketch, not a plan.
 
 *Noted on 2026-12-28, when the page was built.*
 
-- **A reference recording that isn't a WAV may not play.** The service sends a voice's recording as it is
-  (`recording`, `src/lectern/studio/voices_api.py`), and the app saves whatever isn't a WAV as `.m4a` (`downloadAudio`,
-  `APIClient.swift`). An MP3 or FLAC added by hand would get the wrong name. Read in the code, not
-  tried. The work: name the file from the answer's `Content-Type`, with a test.
+- **A reference recording that isn't a WAV may not play.** The service says what a recording is (`Content-Type`), but the app
+  saves whatever isn't a WAV as `.m4a` (`downloadAudio`, `APIClient.swift`). An MP3 or FLAC added by hand would get the wrong
+  name. Read in the code, not tried. The work: name the file from the answer's `Content-Type`, with a test.
 
 ## Paper reading: narrate the main text of an academic paper
 

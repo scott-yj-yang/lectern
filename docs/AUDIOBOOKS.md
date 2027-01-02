@@ -704,7 +704,9 @@ ahead) counts as made now, so the change still applies. `GET/PATCH /settings` al
 ### The voices API
 
 All under `/studio`. Listing and hearing voices work from another Mac; the rows marked *this Mac* answer 403
-`local_only` there. Nothing needs `lectern restart`: a kept voice reads at once, also for Zotero.
+`local_only` there. Nothing needs `lectern restart`: a kept voice reads at once, also for Zotero,
+and so does one that `lectern voices add` put in the list. A recording's `Content-Type` is `audio/wav`, `audio/mpeg`,
+`audio/flac` or `audio/mp4` (M4A), by its file.
 
 | Method and path | Does |
 |---|---|
@@ -724,10 +726,12 @@ Other refusals: 404 `voice_not_found`, `candidate_not_found`, `candidate_audio_m
 read, for example after an edit by hand (it is left as it is); 503 `sample_failed`, `queue_full` or `insufficient_memory`: try
 again.
 
-A voice is `{id, name, language, band: "lower"|"middle"|"higher"|"unknown", f0_hz, made: "builtin"|"drama"|"qwen",
-description, default_for: [language], removable, used_by: ["render"|"default"], samples: {english, chinese:
+A voice is `{id, name, language, band: "lower"|"middle"|"higher"|"unknown", f0_hz, made: "builtin"|"drama"|"qwen"|"hand",
+description, default_for: [language], removable, used_by: ["render"|"default"], used_by_books: [title], samples: {english, chinese:
 "ready"|"missing"}, short_sample: "ready"|"missing"}`; `short_sample` is about the two short sentences in the voice's own
-language, where its sample is the whole recording it was made from. The pitch is measured once, in the background: until then `f0_hz` is null and the band `unknown`.
+language, where its sample is the whole recording it was made from. `used_by_books` names the books whose unfinished or failed
+renders and takes need the voice. `made` is "hand" for a voice put into `config/voices.toml` by hand, and "builtin" with
+`removable` for one written into `config/voices.local.toml` by hand. The pitch is measured once, in the background: until then `f0_hz` is null and the band `unknown`.
 A candidate is `{id, language, method, seed, description, band, f0_hz, pace, pace_unit: "wpm"|"cpm", seconds, status:
 "candidate"|"rejected"|"revoice_failed"|"kept"|"discarded", reason, made_at}`.
 

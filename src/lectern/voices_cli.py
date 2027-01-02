@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from .config import PROJECT_ROOT, Settings, expand_path, load_settings
-from .voicemaking import (FIRST_SEED, GROUPS, PASSAGE_FILES, CandidateStore, Service, ServiceError, Transcribe,
+from .voicemaking import (FIRST_SEED, GROUPS, NO_WHISPER, PASSAGE_FILES, CandidateStore, Service, ServiceError, Transcribe,
                           add_voice, candidate_id, candidate_line, decode_wav, design_drama, design_qwen, measured, pace,
                           passage, write_private)
 
@@ -64,11 +64,15 @@ class HttpService:
 
 
 def make_transcriber(settings: Settings) -> Transcribe:
-    """The Studio's Whisper (pinned `asr_repo` @ `asr_revision`), loaded offline in this process."""
+    """The Studio's Whisper (pinned `asr_repo` @ `asr_revision`), loaded offline in this process. ValueError when it isn't
+    installed."""
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     from .studio.checks import Checker
 
-    return Checker(settings.studio["asr_repo"], settings.studio["asr_revision"]).transcribe
+    checker = Checker(settings.studio["asr_repo"], settings.studio["asr_revision"])
+    if not checker.installed():
+        raise ValueError(NO_WHISPER)
+    return checker.transcribe
 
 
 def import_old(store: CandidateStore, transcribe: Transcribe, folder: Path, text: str,
@@ -135,8 +139,8 @@ def render_page(store: CandidateStore) -> str:
              "code{font-size:13px}</style></head><body>",
              "<h1>Voice candidates</h1>",
              f"<p>{len(usable)} usable takes of the reference passage, grouped by measured pitch. The groups are only a "
-             "guide: listen, then keep a voice with <code>lectern voices add ID --group male|female|non-binary</code> "
-             "and <code>lectern restart</code>.</p>"]
+             "guide: listen, then keep a voice with <code>lectern voices add ID --group male|female|non-binary</code>. "
+             "It can read at once.</p>"]
     for band, title in BAND_TITLES:
         rows = sorted((r for r in usable if r.get("band", "unknown") == band), key=lambda r: r.get("f0_hz") or 0)
         if not rows:
@@ -188,6 +192,15 @@ def _err(message: str) -> int:
     return 1
 
 
+def _offered(service: Service, vid: str) -> bool:
+    """Whether the running service offers the voice. Asking makes it look at the voice list again; one from before it did
+    that, or none that answers, needs `lectern restart`."""
+    try:
+        return vid in {v.get("id") for v in service.get_json("/studio/voices").get("voices", [])}
+    except (ServiceError, ValueError):
+        return False
+
+
 def _descriptions(a) -> list[str]:
     if a.describe:
         return [a.describe]
@@ -224,11 +237,17 @@ def run(a, *, settings: Settings | None = None, service: Service | None = None,
                             local_toml=settings.config_dir / "voices.local.toml", in_use=settings.voices)
         except ValueError as e:
             return _err(str(e))
-        print(f"added {vid}: `lectern restart` to use it")
+        print(f"added {vid}: " + ("it can read now" if _offered(service or HttpService(settings), vid)
+                                  else "`lectern restart` to use it"))
         return 0
+    if cmd in ("import", "design") and transcribe is None:
+        try:   # before anything is made: every take is checked by it
+            transcribe = make_transcriber(settings)
+        except ValueError as e:
+            return _err(str(e))
     out = (lambda s: None) if getattr(a, "json", False) else print
     if cmd == "import":
-        made = import_old(store, transcribe or make_transcriber(settings), a.folder, passage("english"), out=out,
+        made = import_old(store, transcribe, a.folder, passage("english"), out=out,
                           in_use=settings.voices)
         print(json.dumps({"imported": made}) if a.json else f"{len(made)} imported -> {store.folder}")
         return 0
@@ -240,7 +259,6 @@ def run(a, *, settings: Settings | None = None, service: Service | None = None,
                             "(`lectern studio jobs`), then make voices.")
         except ServiceError as e:
             return _err(f"The Lectern service isn't answering ({e.message}): `lectern status`, `lectern start`.")
-        transcribe = transcribe or make_transcriber(settings)
         text = passage(a.language)
         try:
             if a.method == "drama":

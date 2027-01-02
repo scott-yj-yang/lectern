@@ -7,7 +7,6 @@ The router has no prefix: `build_router` includes it, so it inherits `/studio` a
 from __future__ import annotations
 
 import asyncio
-import mimetypes
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -20,6 +19,7 @@ from .voice_job import make_voices
 from .voices import VoiceError
 
 Language = Literal["english", "chinese"]
+AUDIO = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".flac": "audio/flac", ".m4a": "audio/mp4"}   # the app names a download by it
 
 
 class SampleBody(BaseModel):
@@ -61,8 +61,8 @@ def build_voices_router(services, api_error, local_only) -> APIRouter:
             raise refused(exc)
 
     def recording(path: Path) -> FileResponse:
-        kind = "audio/wav" if path.suffix.lower() == ".wav" else mimetypes.guess_type(path.name)[0]
-        return FileResponse(path, media_type=kind or "application/octet-stream", headers={"Cache-Control": "no-cache"})
+        return FileResponse(path, media_type=AUDIO.get(path.suffix.lower(), "application/octet-stream"),
+                            headers={"Cache-Control": "no-cache"})
 
     @router.get("")
     async def voices():

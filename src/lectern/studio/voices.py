@@ -45,6 +45,8 @@ IN_USE = {"render": "A render or take that isn't finished uses this voice: let i
           "failed": "A render that stopped with an error still has chapters to read in this voice: resume it, or render "
                     "those chapters again, first.",
           "default": "This is a default voice: choose another default first."}
+# The voices of config/voices.toml as it comes. Any other one in it was put there by hand.
+BUILTIN = {"drama3-narrator", "drama3-narrator-int8", "drama3-2005", "drama3-2008", "drama3-2009"}
 _KEPT = re.compile(r"drama3-((?:zh-)?([dq])\d+)")   # `voicemaking.voice_id` of a candidate
 
 
@@ -108,6 +110,7 @@ class _Now:
     records: dict[str, dict]
     defaults: dict[str, str]
     used: dict[str, list[str]]       # reasons: keys of IN_USE
+    books: dict[str, list[str]]      # the titles of the books whose renders and takes are among them
 
 
 @dataclass
@@ -129,6 +132,7 @@ class VoiceLibrary:
             os.chmod(self.store.path(sub), 0o700)
         self._change = threading.Lock()                     # one change at a time, from what is on disk by then
         self._installed: set[str] = set()
+        self._unusable: set[str] = set()                    # in the list, but not readable: said once in the log
         self._fingerprints: dict[str, str] = {}
         self._pitch: dict[str, float | None] = dict(self.store.read_json("voices/samples/pitch.json", default={}) or {})
         self._pitch_lock = threading.Lock()
@@ -170,6 +174,7 @@ class VoiceLibrary:
 
     def view(self) -> dict:
         """`GET /studio/voices`. A pitch that isn't known yet is measured afterwards, never waited for."""
+        self.take_in()
         now, voices = self._now(), self.offered()
         listed = [self._voice_json(v, now) for v in voices]
         self._measure_pitch(voices)
@@ -177,6 +182,25 @@ class VoiceLibrary:
         return {"voices": listed, "candidates": [self._candidate_json(cid, rec, now) for cid, rec in candidates],
                 "defaults": now.defaults, "languages": list(LANGUAGES),
                 "can_design": {method: all(map(self.installed, models)) for method, models in MODELS.items()}}
+
+    def take_in(self) -> None:
+        """Offer the voices that were added to voices.local.toml since (`lectern voices add`, or by hand)."""
+        settings = self.settings
+        with self._change:
+            try:
+                listed = local_voices(self._local_toml)
+            except ValueError:   # half edited: what is offered stays
+                return
+            for vid in listed.keys() - settings.voices.keys() - self._unusable:
+                try:
+                    voice = voice_spec(vid, listed[vid], settings.models, settings.voice_overrides.get(vid))
+                except Exception as exc:  # noqa: BLE001 - written by hand: the others are offered all the same
+                    log.warning("voices: %s can't be used as it is in the list (%s)", vid, type(exc).__name__)
+                    self._unusable.add(vid)
+                    continue
+                self._forget(voice)
+                settings.voices = {**settings.voices, vid: voice}
+                log.info("voices: %s was added to the list", vid)
 
     def voice_json(self, vid: str) -> dict:
         return self._voice_json(self.voice(vid), self._now())
@@ -192,19 +216,26 @@ class VoiceLibrary:
         except ValueError:
             local = set()
         defaults = {lang: default_voice_for(self.settings, lang) for lang in LANGUAGES}
-        return _Now(self.names(), local, records, defaults, self._used(set(defaults.values())))
+        return _Now(self.names(), local, records, defaults, *self._used(set(defaults.values())))
 
-    def _used(self, defaults: set[str]) -> dict[str, list[str]]:
+    def _used(self, defaults: set[str]) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
         """Which voices can't go, and why: those of an unfinished render or sample, those of a failed render that
-        Resume would read on with, and the defaults (OpenReader's too)."""
+        Resume would read on with, and the defaults (OpenReader's too). And for which books."""
         ids: dict[str, set] = {"render": set(), "failed": set(), "default": {*defaults, self.settings.server["default_voice"]}}
+        books: dict[str, dict[str, None]] = {}               # titles, each once, the newest job's first
         for job in self.services.manager.jobs():
             voice = ((job.payload or {}).get("settings") or {}).get("voice")
+            known = voice in ids["failed"] and job.book_title in books.get(voice, ())
             if job.status not in TERMINAL:
                 ids["render"].add(voice)
-            elif voice not in ids["failed"] and self._left_to_read(job):
+            elif not known and self._left_to_read(job):
                 ids["failed"].add(voice)
-        return {vid: [why for why in IN_USE if vid in ids[why]] for vid in set().union(*ids.values()) - {None}}
+            else:
+                continue
+            if job.book_title:
+                books.setdefault(voice, {})[job.book_title] = None
+        return ({vid: [why for why in IN_USE if vid in ids[why]] for vid in set().union(*ids.values()) - {None}},
+                {vid: list(titles) for vid, titles in books.items()})
 
     def _left_to_read(self, job) -> bool:
         """A failed render with a chapter that it hasn't read to its end and that no later render has made."""
@@ -219,10 +250,12 @@ class VoiceLibrary:
         kept = _KEPT.fullmatch(voice.id)
         return {"id": voice.id, "name": now.names.get(voice.id, voice.label), "language": voice.language,
                 "band": pitch_band(f0), "f0_hz": f0,
-                "made": {"d": "drama", "q": "qwen"}[kept[2]] if kept else "builtin",
+                "made": {"d": "drama", "q": "qwen"}[kept[2]] if kept else (
+                    "builtin" if voice.id in BUILTIN or voice.id in now.local else "hand"),
                 "description": (now.records.get(kept[1]) or {}).get("description") or "" if kept else "",
                 "default_for": [lang for lang, vid in now.defaults.items() if vid == voice.id],
                 "removable": voice.id in now.local, "used_by": _used_by(now.used.get(voice.id, [])),
+                "used_by_books": now.books.get(voice.id, []),
                 "samples": {lang: "ready" if self._sample(voice, lang) else "missing" for lang in LANGUAGES},
                 "short_sample": "ready" if self._sample(voice, voice.language, short=True) else "missing"}
 
@@ -436,7 +469,9 @@ class VoiceLibrary:
             voice = self.voice(vid)
             try:
                 if vid not in local_voices(self._local_toml):
-                    raise VoiceError(409, "voice_not_removable", "This voice comes with Lectern and can't be removed.")
+                    raise VoiceError(409, "voice_not_removable", "This voice comes with Lectern and can't be removed."
+                                     if vid in BUILTIN else "This voice was put into config/voices.toml by hand: take it out "
+                                     "there, then run `lectern restart`.")
                 if used := self._now().used.get(vid):
                     raise VoiceError(409, "voice_in_use", " ".join(IN_USE[why] for why in used), used_by=_used_by(used))
                 remove_voice(vid, designed_dir=self._designed, local_toml=self._local_toml)

@@ -50,7 +50,7 @@ Then `lectern voices page` writes `candidates/index.html`: the usable takes grou
 higher — only a guide; voice 2005, heard as male, measures about 159 Hz). Keep one with
 `lectern voices add d3012 --group female` (or `male`, `non-binary`; `--label "…"` to name it): its take goes to
 `designed/` and a `[voices.drama3-d3012]` block to `config/voices.local.toml`, which is git-ignored, so new voices stay on
-this Mac. `lectern restart`, and it is in the voice menus and on the Voices page. `lectern voices import` brings in the first round's takes (not the ones already kept as voices).
+this Mac. It can read at once (`lectern restart` if the command says so). `lectern voices import` brings in the first round's takes (not the ones already kept as voices).
 
 To remove a voice, use its ⋯ on the Voices page: its block leaves `config/voices.local.toml` and its files move to
 `designed/_removed/`.
@@ -70,7 +70,7 @@ consent; your own voice is fine.
    ref_text_file = "voices/me.txt"
    ```
    If you read a Mandarin text, add `language = "chinese"`: the voice is then listed with the Mandarin ones.
-4. `lectern restart`. The new id appears in OpenReader's voice list (or add it to the manual list) and on the Studio's
-   Voices page.
+4. Open the Studio's Voices page: the service then takes the voice in, without a restart. The new id is in OpenReader's
+   voice list too (or add it to the manual list).
 
 Audio files here are git-ignored and kept private (directory 0700, files 0600).

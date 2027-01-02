@@ -282,6 +282,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None,
 
     @app.get("/v1/audio/voices", dependencies=[Depends(authorize)])
     async def list_voices():
+        await asyncio.to_thread(studio.voice_library.take_in)   # also those `lectern voices add` has added since
         names = studio.voice_library.names()
         return {"voices": [{"id": v.id, "name": names.get(v.id, v.label), "model": v.model} for v in offered_voices()]}
 

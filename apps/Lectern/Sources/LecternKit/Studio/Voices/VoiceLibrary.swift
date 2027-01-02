@@ -66,6 +66,8 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
     public var defaultFor: [VoiceLanguage]
     public var removable: Bool
     public var usedBy: [VoiceUse]
+    /// The titles of the books whose renders and takes need it. Empty from a service that doesn't say.
+    public var usedByBooks: [String] = []
     /// By language (`VoiceLanguage`'s raw value).
     public var samples: [String: VoiceSampleState]
     /// The short sentences in its own language, where its sample is the whole recording it was made from (in the other
@@ -93,7 +95,7 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, language, band, f0Hz, made, description, defaultFor, removable, usedBy, samples, shortSample
+        case id, name, language, band, f0Hz, made, description, defaultFor, removable, usedBy, usedByBooks, samples, shortSample
     }
 
     public init(from decoder: any Decoder) throws {
@@ -108,6 +110,7 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
         defaultFor = c.lenientList(VoiceLanguage.self, forKey: .defaultFor)
         removable = c.readable(Bool.self, forKey: .removable) ?? false
         usedBy = c.lenientList(VoiceUse.self, forKey: .usedBy)
+        usedByBooks = c.readable([String].self, forKey: .usedByBooks) ?? []
         samples = c.readable([String: VoiceSampleState].self, forKey: .samples) ?? [:]
         shortSample = c.readable(VoiceSampleState.self, forKey: .shortSample)
     }
