@@ -1,14 +1,15 @@
 import SwiftUI
 
 /// A render's chapters in two columns, on Rendering and on a book's Render page: finished (▶, failed paragraphs), being
-/// read, still to come.
+/// read, still to come. A long title goes on in the next line.
 struct JobChapterGrid: View {
     /// nil: there is no book to play from.
     var bookID: String?
     var chapters: [ChapterProgress]
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 0) {
+        let column = GridItem(.flexible(), spacing: 12, alignment: .top)
+        LazyVGrid(columns: [column, column], alignment: .leading, spacing: 0) {
             ForEach(chapters) { JobChapterRow(bookID: bookID, chapter: $0) }
         }
     }
@@ -26,15 +27,17 @@ private struct JobChapterRow: View {
         }
         .font(.system(size: 12))
         .monospacedDigit()
-        .frame(height: 28)
+        .frame(minHeight: 28)
         .accessibilityElement(children: .contain)
     }
 
     private var words: some View {
         HStack(spacing: 7) {
             symbol.font(.system(size: 11)).frame(width: 14)
-            Text(chapter.listTitle).lineLimit(1).foregroundStyle(chapter.status == .pending ? .secondary : .primary)
-                .help(chapter.listTitle)   // it may be cut off
+            Text(chapter.listTitle).lineLimit(3).foregroundStyle(chapter.status == .pending ? .secondary : .primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
+                .help(chapter.listTitle)   // it may still be cut off
             if chapter.failedUnits > 0 {
                 let failed = "\(chapter.failedUnits) paragraph\(chapter.failedUnits == 1 ? "" : "s") failed the speech check"
                 Label("\(chapter.failedUnits)", systemImage: "exclamationmark.triangle.fill")

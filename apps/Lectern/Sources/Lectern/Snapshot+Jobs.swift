@@ -38,5 +38,14 @@ extension Snapshot {
         }
         host(RenderingView().environment(failed), size: CGSize(width: 700, height: 1100),
              to: dir.appendingPathComponent("rendering-history-\(suffix).png"))
+
+        // Long names in the smallest window: a render's chapters, and the line over a take.
+        let long = PreviewData.appState(tab: .render)
+        for i in 0..<4 {
+            long.jobs[PreviewData.renderJob.id]?.chapters[i].title += " and What Nobody in the Village Would Say About It Afterwards"
+        }
+        long.takes[id]?[2].name = "Warm, slower, and a little further from the microphone"
+        host(RenderView(book: book).environment(long), size: size, to: dir.appendingPathComponent("render-long-titles-\(suffix).png"))
+        host(TuneView(book: book).environment(long), size: CGSize(width: 700, height: 400), to: dir.appendingPathComponent("tune-long-name-\(suffix).png"))
     }
 }
