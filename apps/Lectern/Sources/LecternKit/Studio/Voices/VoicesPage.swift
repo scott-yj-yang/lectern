@@ -225,11 +225,17 @@ private struct CompareLine: View {
         let names = voices.map(name)
         HStack(spacing: 10) {
             if voices.count == 2 {
-                Button { Task { await state.compareVoices(voices[0], voices[1], language: state.voicesPage.language) } } label: {
-                    Label("Play both", systemImage: "play.fill")
+                let language = state.voicesPage.language, isPlaying = state.isComparing(voices, language: language)
+                Button {
+                    if isPlaying { state.stopPlayback() } else { Task { await state.compareVoices(voices[0], voices[1], language: language) } }
+                } label: {
+                    ZStack {   // as wide as the wider one: nothing beside it moves
+                        Label("Play both", systemImage: "play.fill").opacity(isPlaying ? 0 : 1)
+                        Label("Stop", systemImage: "stop.fill").opacity(isPlaying ? 1 : 0)
+                    }
                 }
                 .buttonStyle(SecondaryActionStyle())
-                .accessibilityLabel("Play \(names[0]), then \(names[1])")
+                .accessibilityLabel(isPlaying ? "Stop comparing \(names[0]) and \(names[1])" : "Play \(names[0]), then \(names[1])")
                 VStack(alignment: .leading, spacing: 0) {
                     Text("\(names[0]), then \(names[1])").truncationMode(.middle)
                     if let note = VoiceCompare.note(voices, in: state.voicesPage.language, name: name) {

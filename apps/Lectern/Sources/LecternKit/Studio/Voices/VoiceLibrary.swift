@@ -457,8 +457,8 @@ extension AppState {
     /// it is ready unless something else was started, or the player stopped, since.
     public func playSample(voice: StudioVoice, language: VoiceLanguage) async { await play(VoiceSample(voice, language)) }
 
-    private func play(_ sample: VoiceSample) async {
-        await listen(to: sample.item, title: sample.voice.name, seconds: 9) { try await self.sampleFile(sample, $0) }
+    private func play(_ sample: VoiceSample, comparing: [AudioPlayer.Item] = []) async {
+        await listen(to: sample.item, title: sample.voice.name, seconds: 9, comparing: comparing) { try await self.sampleFile(sample, $0) }
     }
 
     /// Compare: plays one voice's sample, then the other's once that has come to its end, unless something else was asked for
@@ -467,7 +467,8 @@ extension AppState {
     public func compareVoices(_ first: StudioVoice, _ second: StudioVoice, language: VoiceLanguage) async {
         let short = VoiceCompare.sameWords([first, second].map(asListed), in: language)
         let one = VoiceSample(first, language, short: short), other = VoiceSample(second, language, short: short)
-        await listen(to: one.item, title: first.name, seconds: 9) { request in
+        await listen(to: one.item, title: first.name, seconds: 9, comparing: [one.item, other.item]) { request in
+            guard request == self.playbackRequest else { throw CancellationError() }   // stopped before this began
             self.sampleToFollow = (one.item, other)
             if !self.isListed(other) { try await self.makeSample(other) }
             guard request == self.playbackRequest else { throw CancellationError() }
@@ -478,7 +479,21 @@ extension AppState {
     /// The sample `item` came to its end.
     func playSampleToFollow(_ item: AudioPlayer.Item) {
         guard let next = sampleToFollow, next.after == item, pendingPlayback == nil else { return }
-        Task { await play(next.sample) }
+        let compared = comparedSamples
+        Task { await play(next.sample, comparing: compared) }
+    }
+
+    /// Stopped, or something else is asked for. A pause ends nothing.
+    func endComparison() {
+        sampleToFollow = nil
+        if !comparedSamples.isEmpty { comparedSamples = [] }
+    }
+
+    /// Play both is at it with these two: one of them loads or plays. Paused, it can be started again.
+    func isComparing(_ voices: [StudioVoice], language: VoiceLanguage) -> Bool {
+        guard !comparedSamples.isEmpty, comparedSamples.map(\.asInItsRow) == voices.map({ VoiceSample($0, language).item }) else { return false }
+        if let pending = pendingPlayback { return comparedSamples.contains(pending.item) }
+        return player.isPlaying && player.item.map(comparedSamples.contains) == true
     }
 
     private func sampleFile(_ sample: VoiceSample, _ request: Int) async throws -> URL {
@@ -549,9 +564,10 @@ extension AppState {
     }
 
     /// Always downloaded, also from another Mac: it is a few seconds long. `seconds`: how long a preview says it is.
-    private func listen(to item: AudioPlayer.Item, title: String, seconds: Double,
+    private func listen(to item: AudioPlayer.Item, title: String, seconds: Double, comparing: [AudioPlayer.Item] = [],
                         _ file: @escaping (_ request: Int) async throws -> URL) async {
         let request = newPlaybackRequest()
+        if !comparing.isEmpty { comparedSamples = comparing }
         defer { finishPlayback(request) }
         if isPreview {
             player.showPreview(item: item, title: title, duration: seconds, at: 0, playing: true)

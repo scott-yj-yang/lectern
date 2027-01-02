@@ -136,6 +136,8 @@ public final class AppState {
     var choosingLiveVoice: LiveVoiceChoice?
     /// Compare: what plays once the first voice's sample has come to its end, until something else is asked for.
     @ObservationIgnored var sampleToFollow: (after: AudioPlayer.Item, sample: VoiceSample)?
+    /// Compare: the two samples, the one that plays and the one that follows or went before; empty once something else is asked for.
+    var comparedSamples: [AudioPlayer.Item] = []
     /// The Studio's voices and the new ones to choose from; nil until read.
     public var voiceLibrary: VoiceLibrary?
     /// Why they couldn't be read last (`voicesNeedUpdate`: a service from before the page).

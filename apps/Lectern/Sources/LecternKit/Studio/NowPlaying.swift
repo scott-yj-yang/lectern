@@ -147,7 +147,7 @@ extension AppState {
     func newPlaybackRequest() -> Int {
         keepPlaceOfVoice()
         supersedePlayback()
-        sampleToFollow = nil
+        endComparison()
         stopLive()
         if player.item?.isLive == true { player.stop() }
         return playbackRequest
@@ -365,6 +365,7 @@ extension AppState {
     public func stopPlayback() {
         keepPlaceOfVoice()
         supersedePlayback()
+        endComparison()
         unloadPlayer()
     }
 

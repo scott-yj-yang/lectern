@@ -358,7 +358,7 @@ The pitch is measured from the voice's recording and says nothing else about it:
 * **Hearing a voice.** ▶ plays its sample in the player. *Samples in* (**English** / **中文**) sets the language for every
   row. In its own language a voice plays the recording it was made from. In the other one it reads two short sentences; the
   Studio makes that sample the first time you ask, which takes a moment, and keeps it.
-* **Comparing two.** Tick them and press **Play both**: one and then the other, saying the same two sentences.
+* **Comparing two.** Tick them and press **Play both**: one and then the other, saying the same two sentences. **Stop** ends it.
 * **⋯** (or a right-click) has *Use for "…"* (the open book: its next render, its next take, and reading it live, where a paused
   chapter stays paused), *Use as the default for English* or *Mandarin*, *Rename…* and *Remove…*. A default reads the books
   in its language that have no voice yet. Lectern tells the language from a book's text, not from its tag; every text

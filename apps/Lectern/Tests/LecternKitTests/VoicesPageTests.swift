@@ -401,6 +401,36 @@ struct VoicesPageTests {
         #expect(state.sampleToFollow == nil && state.player.item == Self.first)
     }
 
+    /// The button shows that it plays, from the first click to the second voice's end, and stops it.
+    @Test func playBothIsStoppedByASecondPress() async throws {
+        let (_, state) = try await Self.comparing()
+        defer { state.stopPlayback() }
+        let pair = [try VoiceLibraryTests.voice(state), try VoiceLibraryTests.voice(state, "drama3-q0001")]
+        #expect(state.isComparing(pair, language: .chinese))
+        #expect(!state.isComparing(pair, language: .english) && !state.isComparing(pair.reversed(), language: .chinese))
+        state.playbackFinished(Self.first)
+        #expect(await eventually { state.player.item == Self.second && state.player.isPlaying } && state.isComparing(pair, language: .chinese))
+        await state.playSample(voice: pair[1], language: .chinese)   // the same sample, asked for on its own
+        #expect(!state.isComparing(pair, language: .chinese))
+
+        state.voicesPage.language = .chinese
+        for voice in pair { state.voicesPage.ticks.toggle(voice.id) }
+        let tree = page(state)
+        try press(await tree.find("Play Voice 2008, then Harbour"))
+        try press(await tree.find("Stop comparing Voice 2008 and Harbour"))
+        #expect(await tree.find("Play Voice 2008, then Harbour") != nil)
+        #expect(state.nowPlaying == nil && state.sampleToFollow == nil)
+
+        // Stopped once the fetch is under way, and before it has begun: nothing of it is left either way.
+        for isUnderWay in [true, false] {
+            let playing = Task { await state.compareVoices(pair[0], pair[1], language: .chinese) }
+            #expect(await eventually { isUnderWay ? state.sampleToFollow != nil : state.pendingPlayback != nil || state.player.isPlaying })
+            state.stopPlayback()
+            await playing.value
+            #expect(state.sampleToFollow == nil && state.comparedSamples.isEmpty && state.nowPlaying == nil, "\(isUnderWay)")
+        }
+    }
+
     private static let mandarin = "/studio/voices/drama3-zh-d3000/sample"
 
     /// The fixture's Mandarin voice beside an English one, in Mandarin. `reads`: what its short sentences there are.
