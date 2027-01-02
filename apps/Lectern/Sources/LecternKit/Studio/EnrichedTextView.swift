@@ -453,6 +453,7 @@ struct CueTextRenderer: TextRenderer, Equatable {
         // The selection, then the sentence (or paragraph) wash: one band per line each. The
         // selection's bands meet between lines, like selected text.
         let lineRects = layout.map { $0.typographicBounds.rect }
+        let textStart = layout.first?.first?.characterIndices.first
         for (n, line) in layout.enumerated() {
             var band: CGRect?
             var bandEnd: CGFloat = 3   // how far the wash reaches past its last word: as a word's box where it ends at the word
@@ -462,7 +463,8 @@ struct CueTextRenderer: TextRenderer, Equatable {
             for run in line {
                 let rect = run.typographicBounds.rect
                 let mark = run[TimingMark.self], look = look(of: mark)
-                boxes.append(TextHitMap.Box(rect: rect, word: mark?.word, sentence: mark?.sentence, line: n))
+                let offset = boxes.last?.line == n ? nil : run.characterIndices.first.flatMap { textStart?.distance(to: $0) }
+                boxes.append(TextHitMap.Box(rect: rect, word: mark?.word, sentence: mark?.sentence, line: n, offset: offset))
                 if look.wash {
                     band = band.map { $0.union(rect) } ?? rect
                     if style == .readSoFar, highlight.word != nil, let mark { bandEnd = mark.paddingAfter }

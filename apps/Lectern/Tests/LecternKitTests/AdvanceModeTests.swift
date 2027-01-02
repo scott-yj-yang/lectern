@@ -290,6 +290,27 @@ struct AdvanceModeTests {
         #expect(try await page.staysPut())
     }
 
+    /// A pointer left on the text lights nothing that the keys bring under it, until it moves.
+    @Test func theKeysLetGoOfAPointerThatRests() async throws {
+        let state = PreviewData.appState(tab: .read), book = PreviewData.book
+        await state.loadReader(bookID: book.id, sectionID: "s05")
+        let document = try #require(state.readerDocument(bookID: book.id, sectionID: "s05")), section = try #require(book.sections.first { $0.id == "s05" })
+        var place = CGPoint(x: 100, y: 100)
+        let pointer = PointerRest { place }
+        let tree = AccessibilityTree(ReaderTextView(book: book, section: section, document: document, look: ReaderLook(theme: .white), pointer: pointer)
+            .environment(state).environment(\._accessibilityReduceMotion, true).frame(height: 520), width: 760, height: 520)
+        #expect(pointer.isPointing())
+        let keys = try #require(tree.views.lazy.compactMap { $0 as? ScrollKeysView }.first)
+        #expect(await eventually {
+            _ = tree.views   // the page is laid out first: before that there is nowhere to go
+            NSEvent.key(125, [.function, .numericPad]).map(keys.keyDown)
+            return !state.readerFollow.isFollowing
+        })
+        #expect(!pointer.isPointing())
+        place.x += 1
+        #expect(pointer.isPointing())
+    }
+
     /// The app is busy between two keys, so the page doesn't know yet where the first one took it: the second goes on from
     /// there all the same, and the ones back undo them.
     @Test func aKeyGoesOnFromTheOneBeforeInABusyApp() async throws {

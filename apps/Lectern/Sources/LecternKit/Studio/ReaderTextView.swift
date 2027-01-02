@@ -21,6 +21,8 @@ struct ReaderTextView: View {
     var section: BookSection
     var document: ReaderDocument
     var look: ReaderLook
+    /// The mouse; a test has its own.
+    var pointer = PointerRest.mouse
 
     @State private var recorders = TextHitRecorders()
     /// Each laid-out paragraph's frame and height, for selecting by dragging and following the
@@ -28,6 +30,8 @@ struct ReaderTextView: View {
     /// redraw the page).
     @State private var layout = ChapterTextLayout()
     @State private var contentHeight: CGFloat = 0
+    /// How often the window or what is beside the text made the column another width (`ChapterTextLayout.wraps`).
+    @State private var wraps = 0
     @State private var course = ScrollCourse()
     @State private var goingToVoice: Task<Void, Never>?
     /// The page has been at its place: from then on, that is what shows on top.
@@ -96,8 +100,14 @@ struct ReaderTextView: View {
                 }
             }
             .onChange(of: document, initial: true) { _, document in rememberPlace(in: document) }   // its words can be timed later
-            .task(id: look.layoutKey) { await open(proxy: proxy) }   // another size or font moves every line
+            .task(id: Lines(look: look.layoutKey, wraps: wraps)) { await open(proxy: proxy) }
         }
+    }
+
+    /// What decides where the lines are: another size, font or width moves every one.
+    private struct Lines: Equatable {
+        var look: ReaderLook.LayoutKey
+        var wraps: Int
     }
 
     /// A click plays from its sentence (and lets go of a selection); ⇧-click selects from the
@@ -209,6 +219,7 @@ struct ReaderTextView: View {
         guard abs(top - now) >= 1 else { return }   // at the text's start or end
         scrolled = true
         state.readerFollow.userScrolled()
+        pointer.letGo()   // it was left where it is: what comes under it isn't pointed at
         scroll(toTop: top, duration: held ? 0 : step.duration, proxy: proxy)
     }
 
@@ -227,16 +238,19 @@ struct ReaderTextView: View {
 
     /// Your place is the line on top, from when the page has opened.
     private func rememberPlace(in document: ReaderDocument) {
+        layout.wrapped = { wraps = $0 }
         layout.moved = { [state, recorders, weak layout] line, reading in
-            let word = layout?.firstWord(on: line, map: recorders.existing(line.segment)?.map)
-            guard let (spot, paragraph) = document.place(at: line, word: word, reading: reading) else { return }
+            let map = recorders.existing(line.segment)?.map, word = layout?.firstWord(on: line, map: map)
+            let character = word == nil ? layout?.firstCharacter(on: line, map: map) : nil
+            guard let (spot, paragraph) = document.place(at: line, word: word, character: character, reading: reading) else { return }
             state.readerMemory.saveSpot(spot, reading: paragraph, bookID: document.bookID)
         }
     }
 
-    /// Goes to your place once the text is laid out: when the page opens, and when another size or font moved the lines.
+    /// Goes to your place once the text is laid out: when the page opens, and when another size, font or width moved the lines.
     private func open(proxy: ScrollViewProxy) async {
         layout.settled = nil
+        let wraps = layout.wraps
         scrolled = false
         course.stop()
         // At least twice: the lazy stack lays out first, and only knows the heights around the place once it has been there.
@@ -247,7 +261,7 @@ struct ReaderTextView: View {
             if scrolled || goToPlace(proxy: proxy) && pass > 0 { break }
         }
         try? await Task.sleep(for: .milliseconds(200))   // the scroll settles before the top is remembered again
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, wraps == layout.wraps else { return }
         opened = true
         layout.settled = look.layoutKey
         layout.rest = scrolled ? nil : layout.top
@@ -345,14 +359,16 @@ struct ReaderTextView: View {
 
 extension ReaderDocument {
     /// What is remembered when a line is on top, and the paragraph read there. Over the first paragraph both are the title,
-    /// for the heading is in view. `word`: the line's first.
-    func place(at line: ChapterTextLayout.Line, word: Int?, reading: Int) -> (spot: ReaderSpot, paragraphID: String)? {
+    /// for the heading is in view. `word`: the line's first; where none is timed, `character`: its first one (UTF-16).
+    func place(at line: ChapterTextLayout.Line, word: Int?, character: Int? = nil, reading: Int) -> (spot: ReaderSpot, paragraphID: String)? {
         guard segments.indices.contains(line.segment), segments.indices.contains(reading) else { return nil }
         if let titleIndex, line.segment == titleIndex + 1, line.fraction < 0 {
             let title = segments[titleIndex].paragraphId
             return (ReaderSpot(paragraphID: title), title)
         }
-        let segment = segments[line.segment], first = word.flatMap { segment.words.indices.contains($0) ? segment.words[$0].start : nil }
+        let segment = segments[line.segment], units = segment.text.utf16
+        let first = word.flatMap { segment.words.indices.contains($0) ? segment.words[$0].start : nil }
+            ?? character.flatMap { units.index(units.startIndex, offsetBy: $0, limitedBy: units.endIndex) }.map { ScalarOffsets.offset(of: $0, in: segment.text) }
         return (ReaderSpot(paragraphID: segment.paragraphId, fraction: line.fraction, character: first), segments[reading].paragraphId)
     }
 }

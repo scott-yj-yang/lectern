@@ -204,7 +204,7 @@ Text or Original. *Back to the usual look* undoes what you chose in the menu, fo
 
 In **Original** the theme, size, width and highlight apply too. The page keeps the book's own line spacing,
 its fonts until you pick one, and its colours in White. It always scrolls, and opens where you were in
-Text. Another size or width keeps your place, or the sentence being read, in both views.
+Text. Another size or width, also of the window, keeps your place, or the sentence being read, in both views.
 
 **Advance: scroll or turn pages.** How the Text view goes on; changing it keeps the line you were on.
 
