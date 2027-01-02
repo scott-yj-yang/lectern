@@ -145,7 +145,7 @@ struct SectionPreview: View {
         Group {
             if let sectionID, let text = state.sectionText(bookID: book.id, sectionID: sectionID) {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {   // not lazy: that one guesses at heights and could go blank
                         ForEach(text.paragraphs) { p in
                             switch p.kind {
                             case .heading:

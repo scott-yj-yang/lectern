@@ -41,7 +41,7 @@ struct VoicesScrollTests {
             case .library: state.voiceLibrary = VoicesWindow.library()
             case .none: state.voiceLibrary?.candidates = []
             }
-            let isThere = try await page.settles { try !page.inSight().isEmpty }, (offset, height) = (try page.offset(), try page.height())
+            let isThere = try await page.settles { try !page.isBlank() && !page.inSight().isEmpty }, (offset, height) = (try page.offset(), try page.height())
             #expect(isThere, "\(steps.prefix(n + 1).map(\.rawValue)): nothing in sight at \(offset) of \(height)")
             if !isThere { return }
         }
@@ -77,9 +77,8 @@ struct VoicesScrollTests {
 
 /// The page over a Studio with 11 voices, a batch of 30 and 154 made earlier.
 @MainActor
-final class VoicesWindow {
-    let state = PreviewData.appState()
-    let tree: AccessibilityTree
+final class VoicesWindow: LongList {
+    let state: AppState
     let earlier = "New voices made earlier, 154"
 
     static func library() -> VoiceLibrary {
@@ -95,41 +94,15 @@ final class VoicesWindow {
     }
 
     init(width: CGFloat = 1600, height: CGFloat = 880) {
+        let state = PreviewData.appState()
         state.voiceLibrary = Self.library()
         state.voicesPage.language = .chinese
         let batch = VoicesModelTests.job("batch", .done, created: 1_000)
         state.jobs = [batch.id: batch]
-        tree = AccessibilityTree(VoicesPage().environment(state).frame(height: height), width: width, height: height)
-    }
-
-    func press(_ label: String) async throws {
-        try #require(await tree.find(label), "\(label)").perform(NSSelectorFromString("accessibilityPerformPress"))
-    }
-
-    func column() throws -> NSScrollView { try #require(tree.views.compactMap { $0 as? NSScrollView }.first) }
-    func offset() throws -> CGFloat { try column().contentView.bounds.minY }
-    func height() throws -> CGFloat { try #require(column().documentView).frame.height }
-
-    /// As far as the page goes.
-    func scroll(to y: CGFloat) throws {
-        let column = try column()
-        column.contentView.scroll(to: CGPoint(x: 0, y: min(max(0, y), max(0, try height() - column.contentView.bounds.height))))
-        column.reflectScrolledClipView(column.contentView)
+        self.state = state
+        super.init(VoicesPage().environment(state), width: width, height: height)
     }
 
     /// The rows with a ▶ in the visible part of the list.
-    func inSight() throws -> [String] {
-        let column = try column()
-        let visible = try #require(column.window).convertToScreen(column.convert(column.bounds, to: nil))
-        return tree.leaves.filter { visible.contains(AccessibilityTree.frame($0)) }.map(AccessibilityTree.label).filter { $0.hasPrefix("Play ") }
-    }
-
-    /// Whether this is so once the page has had time to lay itself out.
-    func settles(_ condition: () throws -> Bool) async throws -> Bool {
-        for _ in 0..<30 {
-            try await Task.sleep(for: .milliseconds(50))
-            if try condition() { return true }
-        }
-        return false
-    }
+    override func inSight() throws -> [String] { try super.inSight().filter { $0.hasPrefix("Play ") } }
 }

@@ -245,7 +245,7 @@ struct PassagePicker: View {
                 .padding(.bottom, 6)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 1) {   // 200 at most; a lazy one guesses at heights and could go blank
                         ForEach(order, id: \.self) { id in
                             Text(found.results[groups[id]![0]].chapterTitle)
                                 .font(.system(size: 11.5, weight: .semibold))
