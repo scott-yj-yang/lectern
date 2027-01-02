@@ -43,7 +43,8 @@ has *Connection settings…*. From another Mac these are the Studio's; offline, 
    * **Details** — the pauses between paragraphs and sentences, whether chapter titles are read, and which
      types of cue the LLM may add (pauses, pace).
 
-   These settings are **per book**. A book you haven't changed starts from its newest render, else its newest
+   These settings are **per book**. A book you haven't changed starts from its newest render (with the default voice, if
+   an old render doesn't say which it had), else its newest
    starred take, else the default voice for its language at expressiveness 35; until the Studio has read
    those, the controls and *Generate* are off. *Use These Settings for the Next Take* copies a take's settings here.
 
