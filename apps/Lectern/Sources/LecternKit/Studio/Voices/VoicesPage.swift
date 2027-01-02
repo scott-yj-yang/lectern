@@ -129,7 +129,7 @@ package struct VoicesPage: View {
         let found = isSearching ? new.matching(query) : []
         let booksVoice = state.selectedBookID.flatMap { state.voice(ofBook: $0) }
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {   // not a lazy one: it guesses at heights, and the page went blank
                 if !isSearching { CandidateList(list: new) }
                 if library.voices.isEmpty, !isSearching {
                     noVoices

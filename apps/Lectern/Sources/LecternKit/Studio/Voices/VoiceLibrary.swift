@@ -330,6 +330,17 @@ public enum VoiceGroups {
         sorted(candidates, first: first) { ($0.language, $0.band) }.map { CandidateGroup(language: $0, band: $1, candidates: $2) }
     }
 
+    /// The first so many of them, in the order they stand.
+    static func first(_ count: Int, of groups: [CandidateGroup]) -> [CandidateGroup] {
+        var left = count
+        return groups.compactMap { group in
+            var part = group
+            part.candidates = Array(group.candidates.prefix(left))
+            left -= part.candidates.count
+            return part.candidates.isEmpty ? nil : part
+        }
+    }
+
     private static func sorted<Item>(_ items: [Item], first: VoiceLanguage, by sound: (Item) -> (VoiceLanguage, VoiceBand))
         -> [(VoiceLanguage, VoiceBand, [Item])] {
         ([first] + VoiceLanguage.allCases.filter { $0 != first }).flatMap { language in

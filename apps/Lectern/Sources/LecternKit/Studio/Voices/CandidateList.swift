@@ -55,7 +55,6 @@ struct EarlierVoices: View {
     @State private var isAsking = false
     @State private var isGoing = false
 
-    // Several views, no stack around them: the page's own builds only those in sight.
     var body: some View {
         let shown = isOpen ?? opens
         HStack(spacing: 8) {
@@ -89,18 +88,27 @@ struct EarlierVoices: View {
     }
 }
 
-/// New voices under headings, as the voices are.
+/// New voices under headings, as the voices are. The page builds every row it has, so a long list comes in parts.
 struct CandidateGroups: View {
+    /// In debug 154 rows take 0.1 s.
+    static let part = 100
+
     var candidates: [VoiceCandidate]
     var first: VoiceLanguage
 
+    @State private var shown = part
+
     var body: some View {
-        ForEach(VoiceGroups.make(candidates, first: first)) { group in
+        ForEach(VoiceGroups.first(shown, of: VoiceGroups.make(candidates, first: first))) { group in
             VStack(alignment: .leading, spacing: 8) {
                 VoicesHeading("\(group.language.title), \(group.title.lowercased())")
                 VoicesCard(group.candidates) { CandidateRow(candidate: $0) }
             }
             .padding(.bottom, 20)
+        }
+        let more = min(Self.part, candidates.count - shown)
+        if more > 0 {
+            Button("Show \(more) more") { shown += Self.part }.buttonStyle(SecondaryActionStyle()).padding(.bottom, 20)
         }
     }
 }
