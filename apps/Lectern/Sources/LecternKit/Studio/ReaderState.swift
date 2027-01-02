@@ -38,15 +38,15 @@ extension AppState {
     // MARK: Chapters
 
     /// What the Read page shows for a chapter: its rendered reading, else the section's text, read
-    /// live (its spoken title first), or played from the finished file once the Studio said that it has no reading of it;
-    /// nil while neither is loaded.
+    /// live (its spoken title first), or played from the finished file when the Studio said why it has no reading of it
+    /// (`readingProblems`); nil while neither is loaded.
     public func readerDocument(bookID: String, sectionID: String) -> ReaderDocument? {
         if let reading = reading(bookID: bookID, sectionID: sectionID), reading.isPlayable {
             return ReaderDocument(bookID: bookID, reading: reading)
         }
         if let text = sectionText(bookID: bookID, sectionID: sectionID) {
             let section = book(id: bookID)?.sections.first { $0.id == sectionID }
-            let file = isOffline || reading(bookID: bookID, sectionID: sectionID) == nil ? nil : section?.rendered
+            let file = isOffline || readingProblems[Self.readingKey(bookID, sectionID)] == nil ? nil : section?.rendered
             return ReaderDocument(bookID: bookID, text: text, title: section?.spokenTitle ?? "", untimed: file?.durationS)
         }
         return nil

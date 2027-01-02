@@ -79,6 +79,14 @@ struct FinishedFileTests {
         #expect(state.player.playbackTime() < 30)
     }
 
+    /// The book lists the render that just ended before the chapter's new reading is here: nothing is gone then.
+    @Test func justRenderedItWaitsForItsReading() async throws {
+        let (state, _) = try await page()
+        await server.on("GET /studio/books/b_off1/sections/s01/reading", json: #"{"section_id": "s01", "rendered": false, "segments": []}"#)
+        await state.loadReading(bookID: "b_off1", sectionID: "s01")
+        #expect(state.readerDocument(bookID: "b_off1", sectionID: "s01")?.isLive == true)
+    }
+
     @Test func neverRenderedItIsReadLive() async throws {
         let (state, document) = try await page(rendered: false)
         defer { state.stopPlayback() }
