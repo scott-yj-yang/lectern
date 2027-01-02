@@ -267,8 +267,9 @@ struct ReaderTextView: View {
         for pass in 0..<8 {
             try? await Task.sleep(for: .milliseconds(pass == 0 ? 30 : 120))
             guard !Task.isCancelled else { return }
+            if scrolled { break }   // meanwhile: it isn't taken back
             looksThere = goToPlace(proxy: proxy) ? looksThere + 1 : 0
-            if scrolled || looksThere > 1 { break }
+            if looksThere > 1 { break }
         }
         try? await Task.sleep(for: .milliseconds(200))   // the scroll settles before the top is remembered again
         guard !Task.isCancelled, wraps == layout.wraps else { return }
