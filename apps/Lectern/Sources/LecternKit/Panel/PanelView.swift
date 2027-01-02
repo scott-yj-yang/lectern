@@ -127,13 +127,26 @@ struct PanelHeader: View {
         }
     }
 
+    /// What the service is at, while a job runs: it is not "Ready".
+    static func doing(_ job: JobSummary) -> String? {
+        guard job.status == .running else { return nil }
+        switch job.kind {
+        case .render: return "Rendering"
+        case .voices: return "Making voices"
+        case .take: return "Making a sample take"
+        case .align: return "Timing a chapter for the reader"
+        case .calibrate: return "Calibrating cues"
+        case .unknown: return nil
+        }
+    }
+
     private var dotColor: Color {
         switch state.connection {
         case .unreachable: return Tint.red
         case .connecting: return .gray
         case .live, .polling:
             if state.connectionProblem != nil { return Tint.orange }
-            if state.status?.zotero.active == true { return Tint.blue }
+            if state.status?.zotero.active == true || state.currentJob.flatMap(Self.doing) != nil { return Tint.blue }
             return Color(hex: 0x34C759)
         }
     }
@@ -148,6 +161,7 @@ struct PanelHeader: View {
         guard let s = state.status else { return state.isRemote ? "Connecting to the Studio…" : "Connecting to the service…" }
         if s.isLoadingModel { return "Loading Drama 3… (about 15 s)" }
         if s.zotero.active { return "Reading for Zotero" }
+        if let doing = s.job.flatMap(Self.doing) { return doing }
         if s.models.loaded.isEmpty { return "Ready · loads on the next request" }
         let pinned = s.models.loaded.contains(where: \.pinned) ? " (kept loaded)" : ""
         return "Ready · Drama 3 in memory" + pinned

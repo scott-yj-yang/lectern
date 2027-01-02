@@ -39,6 +39,14 @@ extension PreviewData {
                                              phase: .voices, phases: ["voices": PhaseProgress(done: 3, total: 9)], progress: 0.33,
                                              current: "Voice 4 of 9", etaS: 130, createdAt: now.timeIntervalSince1970 - 300, settings: nil)
 
+    /// A new voice just kept and another one just discarded, as the page then shows them.
+    @MainActor package static func keptAndDiscarded(in state: AppState) {
+        guard let other = state.voiceLibrary?.candidates.dropFirst().first else { return }
+        state.voicesPage.kept = "drama3-chinese-fern"
+        state.voiceLibrary?.candidates[1].status = .discarded
+        state.voicesPage.discarded = [DiscardedVoices(candidates: [other], isAll: false)]
+    }
+
     /// Its own language's sample is its reference, always there. Only voices made on this Mac can be removed.
     private static func demoVoice(_ id: String, _ name: String, _ language: VoiceLanguage, _ band: VoiceBand, _ f0Hz: Double,
                                   made: VoiceOrigin = .builtin, description: String? = nil, defaultFor: [VoiceLanguage] = [],

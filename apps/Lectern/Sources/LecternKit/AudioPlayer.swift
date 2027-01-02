@@ -40,7 +40,9 @@ public final class AudioPlayer {
 
     public private(set) var item: Item?
     /// Where the loaded take or chapter plays from (nil for live pieces, previews and when stopped).
-    public private(set) var source: AudioSource?
+    public private(set) var source: AudioSource? {
+        didSet { if case .file(let old)? = oldValue, source != oldValue { AudioFiles.drop(old) } }
+    }
     public private(set) var title = ""
     public private(set) var isPlaying = false { didSet { if oldValue, !isPlaying { onPause?() } } }
     /// Play was asked for last, not a pause, and the audio hasn't come to its end. What AVPlayer says of itself comes late

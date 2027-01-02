@@ -149,7 +149,7 @@ extension AppState {
     func newPlaybackRequest() -> Int {
         keepPlaceOfVoice()
         supersedePlayback()
-        sampleToFollow = nil
+        endComparison()
         stopLive()
         if player.item?.isLive == true { player.stop() }
         return playbackRequest
@@ -379,8 +379,8 @@ extension AppState {
             await open(take: take)
         case .sample(let id, let language, _)?:
             // Its row shows it as playing. A new voice's own language is no choice of yours.
-            if voiceLibrary?.voices.contains(where: { $0.id == id }) == true { voicesPage.language = language }
             goVoices()
+            if voiceLibrary?.voices.contains(where: { $0.id == id }) == true { voicesPage.language = language }
         case nil:
             return
         }
@@ -390,6 +390,7 @@ extension AppState {
     public func stopPlayback() {
         keepPlaceOfVoice()
         supersedePlayback()
+        endComparison()
         unloadPlayer()
     }
 

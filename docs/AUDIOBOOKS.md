@@ -374,17 +374,20 @@ here (a click on one of them plays it, a click further on says what it needs).
 the language of the speech they were made from and by pitch (*lower*, *middle*, *higher*), the open book's language first.
 The pitch is measured from the voice's recording and says nothing else about it: listen.
 
-* **Hearing a voice.** ▶ plays its sample in the player. *Samples in* (**English** / **中文**) sets the language for every
-  row. In its own language a voice plays the recording it was made from. In the other one it reads two short sentences; the
-  Studio makes that sample the first time you ask, which takes a moment, and keeps it.
-* **Comparing two.** Tick them and press **Play both**: one and then the other, saying the same two sentences.
+* **Hearing a voice.** ▶ plays its sample in the player. *Samples in* (**English** / **中文**) sets the language for every row:
+  the open book's to begin with, and with no book open the one you chose last. In its own language a voice plays the
+  recording it was made from. In the other one it reads two short sentences; the Studio makes that sample the first time you
+  ask, which takes a moment, and keeps it. For a voice that another model reads (the 8-bit narrator) it loads that model
+  first, and Zotero would wait as long; an ⓘ beside the voice says so.
+* **Comparing two.** Tick them and press **Play both**: one and then the other, saying the same two sentences. **Stop** ends it.
 * **⋯** (or a right-click) has *Use for "…"* (the open book: its next render, its next take, and reading it live, where a paused
   chapter stays paused), *Use as the default for English* or *Mandarin*, *Rename…* and *Remove…*. A default reads the books
   in its language that have no voice yet. Lectern tells the language from a book's text, not from its tag; every text
   that isn't Chinese counts as English here, and without a default for Mandarin, Chinese books get the English one.
   *Settings › Voice and quality* has the same two, and there a default for Mandarin can be taken back.
-* **Remove…** works for voices added on this Mac, not for those that come with Lectern. It is off while the voice is a
-  default, or while a render or take that isn't finished, or a failed render, uses it; the menu says which. The recording is
+* **Remove…** works for voices made on this Mac, not for those that come with Lectern or were added to `config/voices.toml` by
+  hand. It is off while the voice is a default, or while a render or take that isn't finished, or a failed render, uses it; the
+  menu says so, with the books' titles. The recording is
   set aside, not deleted. If Zotero reads with the voice, choose another one there first: with a voice that is gone it stops
   reading.
 * **Find a voice** comes with more than 12 voices. It looks through the new voices as well, and shows only what it finds.
@@ -401,15 +404,19 @@ A way whose model isn't installed on the Studio is off and says so; nothing is d
 wait at the next paragraph; Zotero still goes first. Each one is listed at the top of the page as soon as it is made, with its
 pitch and pace:
 
-* **Keep…** gives it a name and adds it to your voices. It can read at once, in Zotero too.
-* **Discard** takes it off the list.
+* **Keep…** gives it a name and adds it to your voices; the page goes to it there and marks it *Just kept* for a moment. It can
+  read at once, in Zotero too.
+* **Discard** takes it off the list. In its place a line says so for 20 seconds, with **Undo**; it stays while the pointer is
+  over the list, and goes with the page.
 * One that said a word wrong, was too slow or too fast, or was clipped can't be kept. It is under *3 weren't usable*, with the
   reason.
+* The sidebar says how many wait, *3 new*, until you have kept or discarded them.
 * **Cancel** stops the job; the voices made so far stay.
-* If making them breaks off, the page says how many were made. **Resume** makes the rest, **Dismiss** leaves it for good.
+* If making them breaks off, the page says how many were made and what to do. **Resume** makes the rest, **Dismiss** leaves it for good.
 
 New voices from before the last batch, and those made with `lectern voices`, stand under your voices as *New voices made
-earlier*, by language and pitch. **Discard all…** takes them off the list together; their recordings stay on the Studio.
+earlier*, by language and pitch, the first 100 until you ask for more. **Discard all…** takes them off the list together, with
+one **Undo** for all of them; their recordings stay on the Studio.
 
 From another Mac you can listen, compare and choose voices and defaults. Making, keeping, discarding, renaming and removing
 voices is done on the Studio; offline the page says **Needs the Studio**. `lectern voices` makes voices from a terminal

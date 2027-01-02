@@ -108,6 +108,17 @@ struct VoicesModelTests {
         #expect(VoiceText.reasonsToStay(Self.voice(usedBy: [.unknown])) == ["The Studio still uses it"])
     }
 
+    /// The service passes on what its program said.
+    @Test func whyABatchBrokeOffInPlainWords() {
+        for technical in ["RuntimeError: the model gave no audio", "ValueError: shapes (1, 3) (2,)", "", nil] {
+            #expect(VoiceText.whatWentWrong(technical).hasPrefix("The Studio couldn't make the next voice. Press Resume"))
+        }
+        #expect(VoiceText.whatWentWrong("OSError: [Errno 28] No space left on device: '/x'")
+                == "The Studio's disk is full. Free some space there, then press Resume.")
+        #expect(VoiceText.whatWentWrong("RuntimeError: [metal] Insufficient Memory").hasPrefix("The Studio ran out of memory."))
+        #expect(VoiceText.whatWentWrong("The recording is gone.") == "The recording is gone.")   // said for people
+    }
+
     @Test func theLanguageNoteShowsForAVoiceOfAnotherLanguage() {
         #expect(VoiceText.languageNote(voice: .english, book: .chinese)
                 == "This voice was made from English speech. Chinese may sound accented.")
@@ -390,6 +401,36 @@ struct VoicesPageTests {
         #expect(state.sampleToFollow == nil && state.player.item == Self.first)
     }
 
+    /// The button shows that it plays, from the first click to the second voice's end, and stops it.
+    @Test func playBothIsStoppedByASecondPress() async throws {
+        let (_, state) = try await Self.comparing()
+        defer { state.stopPlayback() }
+        let pair = [try VoiceLibraryTests.voice(state), try VoiceLibraryTests.voice(state, "drama3-q0001")]
+        #expect(state.isComparing(pair, language: .chinese))
+        #expect(!state.isComparing(pair, language: .english) && !state.isComparing(pair.reversed(), language: .chinese))
+        state.playbackFinished(Self.first)
+        #expect(await eventually { state.player.item == Self.second && state.player.isPlaying } && state.isComparing(pair, language: .chinese))
+        await state.playSample(voice: pair[1], language: .chinese)   // the same sample, asked for on its own
+        #expect(!state.isComparing(pair, language: .chinese))
+
+        state.voicesPage.language = .chinese
+        for voice in pair { state.voicesPage.ticks.toggle(voice.id) }
+        let tree = page(state)
+        try press(await tree.find("Play Voice 2008, then Harbour"))
+        try press(await tree.find("Stop comparing Voice 2008 and Harbour"))
+        #expect(await tree.find("Play Voice 2008, then Harbour") != nil)
+        #expect(state.nowPlaying == nil && state.sampleToFollow == nil)
+
+        // Stopped once the fetch is under way, and before it has begun: nothing of it is left either way.
+        for isUnderWay in [true, false] {
+            let playing = Task { await state.compareVoices(pair[0], pair[1], language: .chinese) }
+            #expect(await eventually { isUnderWay ? state.sampleToFollow != nil : state.pendingPlayback != nil || state.player.isPlaying })
+            state.stopPlayback()
+            await playing.value
+            #expect(state.sampleToFollow == nil && state.comparedSamples.isEmpty && state.nowPlaying == nil, "\(isUnderWay)")
+        }
+    }
+
     private static let mandarin = "/studio/voices/drama3-zh-d3000/sample"
 
     /// The fixture's Mandarin voice beside an English one, in Mandarin. `reads`: what its short sentences there are.
@@ -573,6 +614,8 @@ struct VoicesPageTests {
         state.jobs[job.id] = job
         let row = try #require(await tree.find("Making voices"))
         #expect(AccessibilityTree.value(row) == "Voice 3 of 12, 16%" && tree.element("Cancel making voices") != nil)
+        state.jobs[job.id]?.etaS = 190   // from the service, once a voice is made
+        #expect(await eventually { AccessibilityTree.value(row) == "Voice 3 of 12, 16%, ≈ 3 min left" })
     }
 
     /// The service keeps the numbers of a job that broke off, to go on with: it is there to resume until you are done with it.
@@ -584,7 +627,8 @@ struct VoicesPageTests {
         state.jobs[job.id] = job
         let tree = page(state)
         #expect(await tree.find("Resume making voices") != nil && tree.says("Stopped with an error, 3 of 9 made"))
-        #expect(!tree.says("RuntimeError"))   // behind ⓘ
+        #expect(tree.says("The Studio couldn't make the next voice. Press Resume to try again.") && !tree.says("RuntimeError"))
+        #expect(tree.element("About what went wrong") == nil)
         // A newer job is what counts then.
         var next = PreviewData.voicesJob
         (next.id, next.status, next.createdAt) = ("later", .done, job.createdAt + 1)
@@ -727,6 +771,49 @@ struct VoicesPageTests {
         #expect(tree.element("▶ Play") == nil)
     }
 
+    /// The 8-bit narrator has a model of its own: what playing it costs is said before, until its sample is made.
+    @Test func aSampleThatLoadsAnotherModelSaysSo() async throws {
+        let state = PreviewData.appState()
+        state.goVoices()
+        let about = "About Narrator (8-bit, faster)'s sample"
+        let index = try #require(state.voiceLibrary?.voices.firstIndex { $0.id == "drama3-narrator-int8" })
+        state.voiceLibrary?.voices[index].samples = ["english": .missing, "chinese": .ready]
+        state.voicesPage.language = .english
+        let tree = AccessibilityTree(VoicesPage().environment(state), width: 800, height: 900)
+        #expect(await eventually { tree.element(about) != nil })
+        #expect(tree.leaves.map(AccessibilityTree.label).filter { $0.hasPrefix("About ") && $0.hasSuffix("'s sample") } == [about])   // the others share the default's model
+        state.voiceLibrary?.voices[index].samples["english"] = .ready
+        #expect(await eventually { tree.element(about) == nil })
+        state.voicesPage.language = .chinese
+        state.voiceLibrary?.voices[index].samples["chinese"] = .missing
+        #expect(await eventually { tree.element(about) != nil })
+        state.status?.models.loaded.append(LoadedModel(key: "drama3-int8", residentGb: 1, idleS: 0, unloadsInS: nil, pinned: false))
+        #expect(await eventually { tree.element(about) == nil })
+    }
+
+    /// The panel's heading says what goes on, in the sidebar's words.
+    @Test func thePanelsHeadingIsNotReadyWhileItWorks() async throws {
+        let state = PreviewData.appState()
+        state.jobs = [PreviewData.voicesJob.id: PreviewData.voicesJob]
+        state.status?.job = PreviewData.voicesJob
+        state.status?.zotero.active = false
+        let tree = AccessibilityTree(PanelHeader().environment(state), width: 340)
+        #expect(await eventually { tree.says("Making voices") } && !tree.says("Ready"))
+        #expect(state.serviceSummary.text == "Making voices")
+        state.status?.job?.status = .paused
+        #expect(await eventually { tree.says("Ready") })
+        func doing(_ kind: JobKind) -> String? {
+            var job = PreviewData.voicesJob
+            job.kind = kind
+            return PanelHeader.doing(job)
+        }
+        #expect([.render, .take, .align, .calibrate, .unknown].map(doing)
+                == ["Rendering", "Making a sample take", "Timing a chapter for the reader", "Calibrating cues", nil])
+        state.status?.job?.status = .running
+        state.status?.zotero.active = true   // goes first
+        #expect(await eventually { tree.says("Reading for Zotero") })
+    }
+
     // MARK: Ways to it
 
     @Test func theSidebarAndThePlayerLeadThere() async {
@@ -744,6 +831,42 @@ struct VoicesPageTests {
         #expect(state.page == .voices && state.voicesPage.language == .chinese)
     }
 
+    /// A voice for the open book is what one comes for: it is heard in the book's language, until you choose the other one.
+    @Test func samplesStartInTheOpenBooksLanguage() throws {
+        let state = PreviewData.appState()
+        let chinese = try #require(state.books.firstIndex { $0.id == PreviewData.walkBook.id })
+        state.books[chinese].textLanguage = .chinese
+        state.goVoices()
+        #expect(state.voicesPage.language == .english)
+        state.selectedBookID = PreviewData.walkBook.id
+        state.goVoices()
+        #expect(state.voicesPage.language == .chinese)
+        state.chooseSamples(in: .english)
+        state.goHome()
+        state.goVoices()
+        #expect(state.voicesPage.language == .english)   // the same book: what you chose
+        state.selectedBookID = PreviewData.bookID
+        state.goVoices()
+        state.selectedBookID = PreviewData.walkBook.id
+        state.goVoices()
+        #expect(state.voicesPage.language == .chinese)
+    }
+
+    @Test func withNoBookOpenSamplesStartInTheLanguageChosenLast() {
+        withTestDefaults { defaults in
+            @MainActor func open() -> AppState {
+                let state = AppState(client: Self.client("http://127.0.0.1:8000"), gpuSource: FixedGPUSource(values: []),
+                                     readerMemory: ReaderMemory(defaults: nil), defaults: defaults)
+                state.goVoices()
+                return state
+            }
+            let state = open()
+            #expect(state.voicesPage.language == .english)
+            state.chooseSamples(in: .chinese)
+            #expect(open().voicesPage.language == .chinese)
+        }
+    }
+
     @Test func anotherStudioStartsThePageAfresh() {
         let state = PreviewData.appState()
         state.goVoices(making: .chinese)
@@ -752,6 +875,17 @@ struct VoicesPageTests {
         state.choosingLiveVoice = LiveVoiceChoice(bookID: PreviewData.bookID)
         state.adopt(localClient(StubServer()))
         #expect(state.voicesPage == VoicesPageState() && state.choosingLiveVoice == nil)
+    }
+
+    /// The last batch's that nobody has decided on.
+    @Test func theSidebarCountsTheNewVoicesThatWait() {
+        let state = busy()
+        #expect(state.newVoicesWaiting == 2)   // not the one that wasn't usable, nor the 8 from before
+        state.voiceLibrary?.candidates[0].status = .kept
+        state.voiceLibrary?.candidates[1].status = .discarded
+        #expect(state.newVoicesWaiting == 0)
+        state.voiceLibrary = nil
+        #expect(state.newVoicesWaiting == 0)
     }
 
     // MARK: A book's voice
