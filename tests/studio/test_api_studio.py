@@ -720,6 +720,18 @@ def test_aligning_a_rendered_chapter(api):
     assert align["id"] not in [j["id"] for j in c.get("/studio/queue").json()["jobs"]]
 
 
+def test_an_id_that_is_no_takes_reads_and_changes_no_file(api):
+    """`..` names the folder above the takes."""
+    c, tmp_path = api
+    above = tmp_path / "studio"
+    (above / "take.m4a").write_bytes(b"not a take")
+    (above / "take.json").write_text('{"id": "..", "favorite": false}')
+    for take_id in ("%2E%2E", "t_ab%00"):
+        for r in (c.get(f"/studio/takes/{take_id}/audio"), c.patch(f"/studio/takes/{take_id}", json={"favorite": True})):
+            assert r.status_code == 404 and "No take" in r.json()["error"]["message"], r.text
+    assert json.loads((above / "take.json").read_text())["favorite"] is False
+
+
 def test_a_chapters_timing_paused_by_hand_is_no_current_job_and_goes_on_when_asked_for(api):
     from .test_reader import GatedAligner
 

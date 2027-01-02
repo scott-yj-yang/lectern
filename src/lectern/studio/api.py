@@ -427,6 +427,8 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
 
     @router.get("/takes/{take_id}/audio")
     async def take_audio(take_id: str):
+        if store.take_record(take_id) is None:
+            raise api_error(404, f"No take '{take_id}'.", param="take_id")
         path = store.path(f"takes/{take_id}/take.m4a")
         if not path.exists():
             raise api_error(404, "This take has no audio yet.")

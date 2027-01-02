@@ -428,7 +428,7 @@ class StudioServices:
     def update_take(self, take_id: str, **fields) -> dict:
         """favorite: bool; name: str (trimmed; empty or None clears it)."""
         with self._take_lock:
-            take = self.store.read_json(f"takes/{take_id}/take.json")
+            take = self.store.take_record(take_id)
             if take is None:
                 raise KeyError(take_id)
             name = take.get("name")
