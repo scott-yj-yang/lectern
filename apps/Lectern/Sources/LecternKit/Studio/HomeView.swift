@@ -94,7 +94,7 @@ private struct ServiceStrip: View {
     }
 
     private func pills(offersLog: Bool) -> some View {
-        HStack(spacing: 8) {
+        FlowLayout(spacing: 8, lineSpacing: 6) {   // a small window has no room for them in one line
             if let s = state.status, state.serviceUp {
                 pill(dot: s.models.loaded.isEmpty ? .gray : Tint.green, icon: "waveform",
                      s.models.loaded.isEmpty ? "Drama 3 not loaded" : "Drama 3 loaded · \(Format.gb(s.residentGb))",
@@ -120,7 +120,6 @@ private struct ServiceStrip: View {
                                           : "The Studio talks to the Lectern service on this Mac")
                 if !state.connection.isReachable { ServiceDownButton(offersLog: offersLog).buttonStyle(SecondaryActionStyle()) }
             }
-            Spacer(minLength: 0)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Service")
@@ -167,7 +166,7 @@ private struct ContinueCard: View {
                     .font(.system(size: 12.5))
                 }
                 progress
-                HStack(spacing: 8) {
+                FlowLayout(spacing: 8, lineSpacing: 8) {
                     Button { Task { await state.open(bookID: book.id, tab: .tune) } } label: {
                         Label("Tune", systemImage: "slider.horizontal.3")
                     }
@@ -185,7 +184,7 @@ private struct ContinueCard: View {
                             .help(abbreviateHome(url.path))
                     }
                 }
-                .controlSize(.regular)
+                .buttonStyle(SecondaryActionStyle(padding: 10))
                 .padding(.top, 4)
             }
             Spacer(minLength: 12)
@@ -230,11 +229,22 @@ private struct ContinueCard: View {
                 let queue = state.liveQueue
                 ProgressBar(fraction: job.progress, color: job.status == .running ? Tint.blue : .gray, height: 6)
                     .frame(maxWidth: 420)
-                HStack(spacing: 10) {
-                    Text(HomeModel.renderLine(job, entry: queue.jobs.first { $0.id == job.id }, held: queue.held, rendered: book.renderedCount,
-                                              of: book.includedSections.count, now: state.now))
-                        .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2)
-                    if let resume = JobControl.resume(job, held: queue.held) { ResumeButton(control: resume) }
+                let line = Text(HomeModel.renderLine(job, entry: queue.jobs.first { $0.id == job.id }, held: queue.held, rendered: book.renderedCount,
+                                                     of: book.includedSections.count, now: state.now))
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                if let resume = JobControl.resume(job, held: queue.held) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            line
+                            ResumeButton(control: resume)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            line.fixedSize(horizontal: false, vertical: true)
+                            ResumeButton(control: resume)
+                        }
+                    }
+                } else {
+                    line.lineLimit(2)
                 }
             }
         } else if !book.includedSections.isEmpty {
