@@ -842,11 +842,8 @@ public final class AppState {
         if isServing || serviceFailure == ConnectionCopy.stillNotAnswering { serviceFailure = nil }
     }
 
-    /// The job the panel shows: the service's active job, else the newest unfinished one.
-    public var currentJob: JobSummary? {
-        if let job = status?.job { return jobs[job.id] ?? job }
-        return jobs.values.filter { $0.status.isActive }.max { $0.createdAt < $1.createdAt }
-    }
+    /// The job the menu bar, the panel and Home show (`CurrentJob`).
+    public var currentJob: JobSummary? { CurrentJob.pick(reported: status?.job, jobs: jobs) }
 
     public func takes(for bookID: String?) -> [Take] {
         guard let bookID else { return [] }

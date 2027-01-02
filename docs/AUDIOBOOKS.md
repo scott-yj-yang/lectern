@@ -139,7 +139,11 @@ renders go first, between two paragraphs. The **Rendering** page (sidebar, with 
 * **History** — renders that finished, failed or were cancelled, with their report.
 
 The panel in the menu bar shows the same: the running render, GPU %, and *Then 2 more · all
-done ≈ 5:20 PM*.
+done ≈ 5:20 PM*. The menu bar, the panel and Home stand for one job: the one that runs, else the next that goes on by
+itself, else a render you paused, which says *Paused by you* with **Resume** beside it (the menu bar says *Paused*; the same for
+a paused queue). A take or a chapter's timing steps in front of a render for a moment, and the panel's button then is
+*Pause render*: neither has a Pause of its own. New voices that you paused are resumed on the Voices page, a take that a restart
+broke off in Tune.
 
 **Estimates.** Narration time is measured: the service keeps the seconds per narrated word of
 the last 10 renders (≥ 100 words each) and adds 7 % for paragraph handling (measured 6–7 % on

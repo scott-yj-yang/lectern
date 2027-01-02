@@ -20,7 +20,8 @@ struct LecternApp: App {
             PanelView()
                 .environment(delegate.state)
         } label: {
-            MenuBarLabel(model: MenuBarLabelModel(status: delegate.state.status, connection: delegate.state.connection))
+            MenuBarLabel(model: MenuBarLabelModel(status: delegate.state.status, connection: delegate.state.connection,
+                                                  job: delegate.state.currentJob))
                 .modifier(LaunchActions(state: delegate.state))
         }
         .menuBarExtraStyle(.window)

@@ -20,6 +20,25 @@ public enum HomeModel {
         Array(takes.values.joined().sorted { ($0.createdAt, $0.number) > ($1.createdAt, $1.number) }.prefix(limit))
     }
 
+    /// Under the progress of the book to continue, while a render of it isn't finished: where that render is, or what it
+    /// waits for, and how much of the book there is. `entry`: its place in the queue.
+    static func renderLine(_ job: JobSummary, entry: QueuedJob?, held: Bool, rendered: Int, of included: Int, now: Date = Date(),
+                           calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let chapters = "\(rendered) of \(included) chapters rendered"
+        if job.isPausedByUser { return "Paused by you at \(Format.percent(job.progress)) · \(chapters)" }
+        if job.status == .queued {
+            return "\(RenderSentence.waiting(entry, held: held, now: now, calendar: calendar, locale: locale)) \(chapters)."
+        }
+        var parts = ["\(job.phase?.title ?? "Rendering") \(Format.percent(job.progress))"]
+        if job.status == .running {
+            if let current = job.current, !current.isEmpty { parts.append(current) }
+            if let eta = job.etaS { parts.append(Format.eta(eta)) }
+        } else {
+            parts.append(PauseText.describe(job))
+        }
+        return (parts + [chapters]).joined(separator: " · ")
+    }
+
     /// The newest renders (running or finished).
     public static func recentRenders(_ jobs: [JobSummary], limit: Int = 3) -> [JobSummary] {
         Array(jobs.filter { $0.kind == .render }.sorted { $0.createdAt > $1.createdAt }.prefix(limit))

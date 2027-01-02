@@ -82,10 +82,10 @@ struct TuneView: View {
             let job = state.activeTakeJob(bookID: book.id)
             let others = state.takes(for: book.id).count
             ContentUnavailableView {
-                Label(job != nil ? "Generating a take…" : (others == 0 ? "No takes yet" : "No takes of this passage yet"),
+                Label(job?.isPausedByUser == true ? "The take is paused" : job != nil ? "Generating a take…" : (others == 0 ? "No takes yet" : "No takes of this passage yet"),
                       systemImage: "text.badge.plus")
             } description: {
-                Text(job != nil
+                Text(job?.isPausedByUser == true ? "Resume it on the right, or cancel it to make another." : job != nil
                      ? "The LLM is adding cues, then Drama 3 reads. Zotero always goes first, so this pauses while you read there."
                      : "Set the voice and expressiveness on the right, then Generate. The LLM adds cues; the book's words never change.")
             } actions: {

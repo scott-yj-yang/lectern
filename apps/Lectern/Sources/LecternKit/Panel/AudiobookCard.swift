@@ -40,7 +40,13 @@ private struct JobContent: View {
     var job: JobSummary
     var openStudio: () -> Void
 
+    private var queue: RenderQueue { state.liveQueue }
+    private var control: JobControl? { .of(job, queue: queue) }
+    /// A take or a chapter's timing has no chapters to play.
+    private var isShort: Bool { job.kind == .take || job.kind == .align }
+
     var body: some View {
+        let control = control
         CardLabel(title: job.kind.title, detail: startedText)
         HStack(spacing: 10) {
             if job.kind == .voices {
@@ -57,13 +63,13 @@ private struct JobContent: View {
         PhaseSteps(job: job).padding(.top, 10).padding(.bottom, 7)
         ProgressBar(fraction: job.progress, color: barColor, height: 6)
         HStack {
-            Text(job.current ?? statusLine).lineLimit(1)
+            Text(JobText.stands(job, held: queue.held) ?? job.current.flatMap { $0.isEmpty ? nil : $0 } ?? statusLine).lineLimit(1)
             Spacer()
             Text(Format.percent(job.progress)).monospacedDigit()
         }
         .font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.top, 5)
         HStack(alignment: .top) {
-            Text(secondLine).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Text(secondLine(control)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer()
             if job.status == .running { Text(Format.eta(job.etaS)).lineLimit(1) }
         }
@@ -71,13 +77,17 @@ private struct JobContent: View {
         .padding(.top, 2)
         queueLine
         HStack(spacing: 7) {
-            if job.status == .paused {
-                Button("▶ Resume") { Task { await state.resume(job) } }
-            } else {
-                Button("❚❚ Pause") { Task { await state.pause(job) } }.disabled(!job.status.isActive)
+            // Nothing renders until you resume it: then that is what the card is for.
+            let isStopped = control.map { $0.act != .pause } ?? false
+            if let control {
+                // Three buttons leave no room for "Resume queue"; the line above says it.
+                Button("\(control.symbol) \(control.act == .resumeQueue && !isShort ? "Resume" : control.title)") { Task { await control.perform(state) } }
+                    .buttonStyle(PanelButtonStyle(prominent: isStopped))
+                    .help(control.spoken)
+                    .accessibilityLabel(control.spoken)
             }
-            if job.kind != .voices { playButton }   // no book, no chapters
-            Button("Open Studio", action: openStudio).buttonStyle(PanelButtonStyle(prominent: true))
+            if job.kind != .voices, !isShort { playButton }
+            Button("Open Studio", action: openStudio).buttonStyle(PanelButtonStyle(prominent: !isStopped))
         }
         .buttonStyle(PanelButtonStyle())
         .padding(.top, 9)
@@ -85,7 +95,9 @@ private struct JobContent: View {
 
     /// "Then 2 more · all done ≈ 9:40 PM"
     @ViewBuilder private var queueLine: some View {
-        if let line = QueueText.panelLine(state.liveQueue, after: job.id, now: state.now) {
+        let queue = queue
+        let isSaid = JobText.stands(job, held: queue.held) != nil && queue.jobs.count < 2   // "Queue paused", once
+        if !isSaid, let line = QueueText.panelLine(queue, after: job.id, now: state.now) {
             HStack(spacing: 5) {
                 Image(systemName: "list.number").font(.system(size: 10))
                 Text(line).lineLimit(1).truncationMode(.middle)
@@ -142,7 +154,10 @@ private struct JobContent: View {
         }
     }
 
-    private var secondLine: String {
+    private func secondLine(_ control: JobControl?) -> String {
+        if job.isPausedByUser { return "Resume goes on where it stopped." }
+        if control?.act == .resumeQueue, !isShort { return "Nothing renders until you resume the queue." }
+        if let after = JobText.after(control) { return after }
         switch job.status {
         case .paused, .waiting:
             return PauseText.describe(job)
@@ -155,12 +170,13 @@ private struct JobContent: View {
             if let done = job.audioDoneS, let total = job.audioTotalS, total > 0 {
                 return "\(Format.duration(done)) of \(Format.duration(total)) narrated"
             }
-            if job.status == .queued { return "Waiting for the current job" }
+            if job.status == .queued { return QueueText.starts(job, after: nil, held: false) ?? "" }
             return job.current == nil ? (job.phase.map { "\($0.title)…" } ?? "") : ""
         }
     }
 
     private var barColor: Color {
+        if job.pauseReason == .held { return .gray }
         switch job.status {
         case .paused, .waiting: return job.pauseReason == .llmUnavailable || job.pauseReason == .memory ? Tint.orange : .gray
         case .failed: return Tint.red
@@ -182,11 +198,13 @@ enum PauseText {
             if let message = job.message { return message }   // it was a voice's sample, not Zotero
             return job.status == .waiting ? "Waiting for a quiet minute in Zotero" : "Paused: you're reading in Zotero"
         case .take?: return job.message ?? "Paused for a sample take"
-        case .user?: return "Paused by you"
+        case .user?: return job.message ?? "Paused by you"   // or what a restart of the service broke off
         case .held?: return "Queue paused: stopped after its paragraph"
         case .llmUnavailable?: return job.message ?? "Paused: the LLM (LM Studio) isn't available"
         case .memory?: return job.message ?? "Paused: not enough free memory for the LLM"
-        default: return job.message ?? (job.status == .waiting ? "Waiting" : "Paused")
+        default:
+            if let message = job.message { return message }
+            return job.status == .waiting ? "Waiting" : job.status == .queued ? "Queued" : "Paused"
         }
     }
 }
