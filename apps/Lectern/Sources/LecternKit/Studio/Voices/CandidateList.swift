@@ -203,12 +203,10 @@ private struct CandidateRow: View {
     var body: some View {
         HStack(spacing: 10) {
             SampleButton(.new(candidate))
-            VStack(alignment: .leading, spacing: 2) {
+            SampleName(.new(candidate)) {
                 Text(candidate.title).font(.system(size: 13, weight: .semibold))
                 Text(VoiceText.line(candidate)).font(.system(size: 12)).foregroundStyle(.secondary).help(VoiceText.line(candidate))
             }
-            .lineLimit(1)
-            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             if state.sampleState(AppState.item(candidate)) == .playing { VoiceLevel() }
             if state.controls.voiceChanges {

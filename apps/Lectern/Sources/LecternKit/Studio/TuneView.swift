@@ -48,7 +48,6 @@ package struct TuneView: View {
                     }
                 }
             }
-            .controlSize(.small)
             if let take = shownTake {
                 HStack(spacing: 10) {
                     if take.isPlayable { TakePlayButton(take: take) }
@@ -77,21 +76,20 @@ package struct TuneView: View {
         .help(state.passages[book.id].map { "\($0.chipText): the passage the next take reads" } ?? "Choose a passage to make takes of")
     }
 
-    @ViewBuilder private var passageButtons: some View {
-        Button("Choose…") { state.choosingPassage = true }
-            .help("Pick the sentences to tune from any chapter, or search the book")
-        Button("Surprise me") { Task { await state.surpriseMe() } }
-            .help("Pick a random passage from the included chapters")
+    private var passageButtons: some View {
+        Group {
+            Button("Choose…") { state.choosingPassage = true }
+                .help("Pick the sentences to tune from any chapter, or search the book")
+            Button("Surprise me") { Task { await state.surpriseMe() } }
+                .help("Pick a random passage from the included chapters")
+        }
+        .buttonStyle(SecondaryActionStyle())
     }
 
     private var textModePicker: some View {
         @Bindable var state = state
-        return Picker("Show", selection: $state.textMode) {
-            ForEach(TextMode.allCases) { Text($0.rawValue).tag($0) }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
+        return ChoiceBar("Show", selection: $state.textMode, items: TextMode.allCases.map { ChoiceItem(value: $0, title: $0.rawValue) },
+                         size: .compact)
         .help("With cues: the book's text with the LLM's cues · Plain text: the book only · Changes: exactly what Drama 3 reads")
     }
 

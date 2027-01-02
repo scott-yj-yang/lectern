@@ -108,7 +108,7 @@ struct SampleButton: View {
         }
         Button {
             before()
-            Task { await toggle() }
+            Task { await state.toggle(sample) }
         } label: {
             Label {
                 Text(title)
@@ -141,11 +141,37 @@ struct SampleButton: View {
         if case .voice(let voice, let language) = sample { return voice.hasSample(in: language) }
         return true
     }
+}
 
-    private func toggle() async {
+extension AppState {
+    /// Plays the sample, or pauses it.
+    func toggle(_ sample: SampleButton.Sample) async {
         switch sample {
-        case .voice(let voice, let language): await state.toggleSample(voice: voice, language: language)
-        case .new(let candidate): await state.toggleCandidate(candidate)
+        case .voice(let voice, let language): await toggleSample(voice: voice, language: language)
+        case .new(let candidate): await toggleCandidate(candidate)
         }
+    }
+}
+
+/// A voice's name and what it is: a click there does what its ▶ does.
+struct SampleName<Name: View>: View {
+    @Environment(AppState.self) private var state
+    var sample: SampleButton.Sample
+    @ViewBuilder var name: Name
+
+    init(_ sample: SampleButton.Sample, @ViewBuilder name: () -> Name) {
+        self.sample = sample
+        self.name = name()
+    }
+
+    var body: some View {
+        Button { Task { await state.toggle(sample) } } label: {
+            VStack(alignment: .leading, spacing: 2) { name }
+                .lineLimit(1)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)   // ▶ beside it is the keyboard's stop
     }
 }

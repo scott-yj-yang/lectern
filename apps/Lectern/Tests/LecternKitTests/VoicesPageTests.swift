@@ -525,6 +525,19 @@ struct VoicesPageTests {
         #expect(tree.says("Default for Mandarin") && tree.element("More for Linden") != nil)
     }
 
+    /// Its name is a bigger thing to hit than ▶, and does the same: once more pauses it.
+    @Test func aClickOnAVoicesNamePlaysIt() async throws {
+        let state = PreviewData.appState()
+        state.voicesPage.language = .chinese
+        let tree = page(state), sample = AudioPlayer.Item.sample(id: "drama3-chinese-linden", language: .chinese)
+        let isName = { (label: String) in label.hasPrefix("Linden") && label.contains("made with Drama 3") }
+        try press(await tree.first(where: isName))
+        #expect(await eventually { state.sampleState(sample) == .playing })
+        try press(tree.element(where: isName))
+        #expect(await eventually { state.sampleState(sample) == .paused })
+        #expect(tree.controls.contains { isName($0.label) && $0.size.height == VoiceRow.height })
+    }
+
     @Test func tickingTwoOffersToPlayBoth() async throws {
         let state = PreviewData.appState()
         let tree = page(state)
@@ -800,7 +813,11 @@ struct VoicesPageTests {
         let tree = AccessibilityTree(PanelHeader().environment(state), width: 340)
         #expect(await eventually { tree.says("Making voices") } && !tree.says("Ready"))
         #expect(state.serviceSummary.text == "Making voices")
-        state.status?.job?.status = .paused
+        func report(_ status: JobStatus) {   // as `handle` takes the service's word
+            state.status?.job?.status = status
+            state.jobs[PreviewData.voicesJob.id]?.status = status
+        }
+        report(.paused)
         #expect(await eventually { tree.says("Ready") })
         func doing(_ kind: JobKind) -> String? {
             var job = PreviewData.voicesJob
@@ -809,7 +826,7 @@ struct VoicesPageTests {
         }
         #expect([.render, .take, .align, .calibrate, .unknown].map(doing)
                 == ["Rendering", "Making a sample take", "Timing a chapter for the reader", "Calibrating cues", nil])
-        state.status?.job?.status = .running
+        report(.running)
         state.status?.zotero.active = true   // goes first
         #expect(await eventually { tree.says("Reading for Zotero") })
     }

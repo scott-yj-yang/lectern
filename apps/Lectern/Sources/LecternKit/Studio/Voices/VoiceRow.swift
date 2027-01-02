@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One voice: a tick to compare it, ▶, its name and what it is, and ⋯.
+/// One voice: a tick to compare it, ▶, its name and what it is (a click there plays it too), and ⋯.
 struct VoiceRow: View {
     static let height: CGFloat = 52
 
@@ -19,7 +19,7 @@ struct VoiceRow: View {
         HStack(spacing: 10) {
             tick
             SampleButton(.voice(voice, language))
-            VStack(alignment: .leading, spacing: 2) {
+            SampleName(.voice(voice, language)) {
                 HStack(spacing: 6) {
                     Text(name).font(.system(size: 13, weight: .semibold)).layoutPriority(1).help(name)
                     if isNew { VoiceBadge("Just kept", symbol: "checkmark") }
@@ -33,8 +33,6 @@ struct VoiceRow: View {
                 }
                 Text(VoiceText.line(voice)).font(.system(size: 12)).foregroundStyle(.secondary).help(VoiceText.line(voice))
             }
-            .lineLimit(1)
-            .accessibilityElement(children: .combine)
             if state.sampleLoadsAnotherModel(voice, in: language) { InfoButton(text: VoiceText.anotherModel, about: "\(name)'s sample") }
             Spacer(minLength: 8)
             if isPlaying { VoiceLevel() }

@@ -42,6 +42,8 @@ package struct HomeView: View {
             HomeNotice(icon: nil, title: state.connection == .connecting ? "Connecting to the service…" : "Loading your library…",
                        text: state.isRemote ? "The Lectern service on the Studio keeps your books, takes and renders."
                                             : "The Lectern service on this Mac keeps your books, takes and renders.")
+        } else if state.connectionProblem != nil {
+            ServiceDownPage()   // it runs, and refuses: why, and what helps
         } else if !state.serviceUp {
             HomeNotice(icon: state.isRemote ? "network.slash" : "power.circle", title: state.serviceDownTitle,
                        text: state.serviceDownDetail(here: "The Studio talks to the Lectern service on this Mac; your books, takes and renders are kept there.")) {
