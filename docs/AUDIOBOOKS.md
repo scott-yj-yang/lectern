@@ -347,7 +347,8 @@ Previous, next and going on pass over the others, and on the Read page of a chap
 downloaded the play button is off and the player says so, as do the contents, a *Next* button that
 leads to one, and a click in its text. *Work Offline* stops live reading and
 audio streamed from the Studio; a downloaded file plays on. When the Studio just stops answering, a
-stream plays until it fails by itself.
+stream plays until it fails by itself, and a chapter read live as far as its sentences are already
+here (a click on one of them plays it, a click further on says what it needs).
 
 ## Voices
 

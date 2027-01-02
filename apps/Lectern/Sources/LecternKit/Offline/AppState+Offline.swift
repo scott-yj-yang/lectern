@@ -20,6 +20,8 @@ extension AppState {
     public static let needsStudio = "Needs the Studio"
     /// Offline, a chapter whose audio and timings aren't stored.
     public nonisolated static let notDownloaded = "This chapter isn't downloaded."
+    /// Offline, for a chapter that isn't rendered: it is read live, so there is nothing to download.
+    public nonisolated static let needsStudioToRead = "This chapter isn't rendered, so reading it needs the Studio."
     static let offlineLog = Logger(subsystem: "local.lectern.app", category: "offline")
 
     /// The one rule for everything that offers an import: the Studio does the importing.

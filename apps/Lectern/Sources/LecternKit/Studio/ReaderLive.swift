@@ -30,6 +30,11 @@ extension AppState {
             alert = Self.notDownloaded   // it can't be read now: what plays goes on, and with nothing playing nothing opens
             return
         }
+        let here = live?.document == document ? live?.ready : nil
+        if isOffline, plays, let here, here[index] == nil, player.livePosition() != nil {
+            alert = Self.needsStudioToRead   // nobody can read it now, and what came before goes on
+            return
+        }
         supersedePlayback()   // a click: whatever was still loading is dropped
         if follow { readerFollow.follow() }
         let ended = readerEnded
@@ -54,7 +59,7 @@ extension AppState {
             live?.voice = voice
             return player.beginLive(item: item, title: title, playing: false)
         }
-        if isOffline {   // the Studio went while Drama 3 read it there: nothing is asked for
+        if isOffline, here?[index] == nil {   // the Studio went while Drama 3 read it there: nothing is asked for
             player.beginLive(item: item, title: title)
             live?.failure = Self.needsStudio
             return

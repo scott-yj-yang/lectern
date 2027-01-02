@@ -12,7 +12,7 @@ struct NowPlayingTests {
     // MARK: Helpers
 
     /// "The Yosemite" (b_off1, s01–s03, all rendered) and another book, which is the selected one.
-    private static func books(rendered: [String] = ["s01", "s02", "s03"]) -> [Book] {
+    static func books(rendered: [String] = ["s01", "s02", "s03"]) -> [Book] {
         var yosemite = offlineBook(rendered: Dictionary(uniqueKeysWithValues: rendered.map { ($0, "j_1") }))
         yosemite.title = "The Yosemite"
         var other = offlineBook(id: "b_other", rendered: ["s01": "j_9"])
@@ -30,7 +30,7 @@ struct NowPlayingTests {
         return take
     }
 
-    private static func state(_ client: APIClient) -> AppState {
+    static func state(_ client: APIClient) -> AppState {
         let state = AppState(client: client, gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
         state.books = books()
         state.selectedBookID = "b_other"
@@ -1025,7 +1025,7 @@ struct NowPlayingTests {
     private static let soundingPiece = sounding(secondUntil: 6)
 
     /// Its first and third sentence take three seconds, its second lasts from the third second until `end`.
-    private static func sounding(secondUntil end: Double) -> String {
+    static func sounding(secondUntil end: Double) -> String {
         #"""
         {"paragraph_id": "s01.p001", "format": "m4a", "voice": "drama3-narrator", "duration_s": \#(LongSilence.seconds),
          "sentences": [{"start": 0, "end": 4, "t0": 0, "t1": 3}, {"start": 5, "end": 9, "t0": 3, "t1": \#(end)},
@@ -1034,14 +1034,14 @@ struct NowPlayingTests {
     }
 
     /// Paragraphs of three sentences.
-    private static func text(_ sid: String, paragraphs: Int = 3) -> SectionText {
+    static func text(_ sid: String, paragraphs: Int = 3) -> SectionText {
         SectionText(id: sid, title: "", paragraphs: (1...paragraphs).map {
             SectionParagraph(id: "\(sid).p00\($0)", kind: .text, text: "One. Two. Three.",
                              sentences: [TextSpan(start: 0, end: 4), TextSpan(start: 5, end: 9), TextSpan(start: 10, end: 16)])
         })
     }
 
-    private static func live(_ sid: String, book: String = "b_off1") -> AudioPlayer.Item { .live(bookID: book, sectionID: sid) }
+    static func live(_ sid: String, book: String = "b_off1") -> AudioPlayer.Item { .live(bookID: book, sectionID: sid) }
 
     /// The app at this Mac's Studio or another's, with the requests to `path` held by `gate`.
     private static func state(_ server: StubServer, holding path: String, gate: RequestGate, remote: Bool) -> AppState {
@@ -1432,7 +1432,7 @@ struct NowPlayingTests {
     // MARK: A chapter read live whose text is another by now
 
     /// The sentence read live, or waited for.
-    private static func sentence(_ state: AppState) -> SentenceRef? {
+    static func sentence(_ state: AppState) -> SentenceRef? {
         let position = state.player.livePosition()
         return (position.flatMap { state.live?.cursor(piece: $0.piece, time: $0.time) } ?? state.live?.waitingCursor)?.sentence
     }

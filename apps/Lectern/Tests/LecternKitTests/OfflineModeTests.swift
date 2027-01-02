@@ -133,10 +133,11 @@ import Testing
         #expect(await server.requests.filter { $0.url?.path.hasSuffix("/live") == true }.isEmpty)
     }
 
-    /// The Studio goes while it reads a chapter live: the chapter stays in the player, which says what a click there needs.
+    /// The Studio goes while it reads a chapter live, and nothing of it is here to play: the chapter stays in the player, which
+    /// says what a click there needs.
     @Test func aChapterReadLiveWhenTheStudioGoesNeedsIt() async throws {
         let server = StubServer()
-        try await server.on("POST /studio/books/b_off1/sections/s02/live", fixture: "live_piece")
+        await server.on("POST /studio/books/b_off1/sections/s02/live", status: 503, json: #"{"error": {"message": "Server busy."}}"#)
         let (s, _) = try offlineAppState(server)
         defer { s.stopPlayback() }
         s.books = [offlineBook(rendered: ["s01": "j_1"])]
