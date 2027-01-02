@@ -254,8 +254,8 @@ lectern start | stop | restart       the service (launchd)
 lectern studio books | sections BOOK the library; a book's sections, what is rendered and still to do
 lectern studio import PATH…          add books (EPUB/PDF files, Apple Books .epub folders, folders)
 lectern studio sample BOOK …         takes at several expressiveness levels + an HTML comparison
-lectern studio render BOOK… --todo   render what is still to do, in several books at once; in the default style
-                                     unless you add --from-take T, or --voice, --expr and --direction
+lectern studio render BOOK…          render what is still to do, in several books at once, each in its own style;
+                                     --again: finished chapters too; --voice, --expr, --direction change the style
 lectern studio jobs | job | queue    what's running and queued, with ETAs; reorder or hold the queue
 lectern studio wait | pause | resume | cancel    one job, several, a book's, or --all
 lectern studio outputs | takes | transcripts     where the audiobooks are; export takes and transcripts

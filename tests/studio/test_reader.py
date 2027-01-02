@@ -308,6 +308,29 @@ def test_asking_again_while_a_chapter_is_aligning_returns_the_same_job(studio):
     assert services.reading(book.id, "s01")["aligning"] is False
 
 
+def _lacks_memory(_manager, job):
+    job.user_paused, job.pause_reason = False, "memory"
+
+
+@pytest.mark.parametrize("stop", [lambda manager, job: manager.pause(job.id),
+                                  _lacks_memory], ids=["by hand", "no memory"])
+def test_asking_for_a_chapters_words_resumes_a_job_that_waits_for_it(studio, stop):
+    """Else the chapter is never timed: the paused job stands for it for good."""
+    services, manager, _ = studio
+    book, _render_job = _render(studio)
+    services.aligner = GatedAligner()
+    job = services.align_chapter(book.id, "s01")
+    manager.pause(job.id)
+    services.aligner.gate.set()
+    assert wait_done(manager, job.id).status == "paused"
+    stop(manager, job)
+    assert services.reading(book.id, "s01")["aligning"] is False              # so the app asks
+    assert services.align_chapter(book.id, "s01").id == job.id
+    assert services.reading(book.id, "s01")["aligning"] or job.status == "done"
+    assert wait_done(manager, job.id).status == "done"
+    assert services.reading(book.id, "s01")["timing"] == "words"
+
+
 def test_align_requests_that_cannot_run(studio):
     from lectern.studio.pipelines import NotRendered
 
@@ -378,9 +401,9 @@ def test_a_render_paused_for_an_align_job_says_so(studio):
     assert idle._interrupt_reason(render) == "take"
     idle._suspend(render, "take")
     assert (render.status, render.pause_reason) == ("paused", "take")
-    assert render.events[-1]["text"] == "Paused while a chapter is timed for the reader"
+    assert render.events[-1]["text"] == "Paused while a chapter is timed; goes on by itself"
     services.manager = idle                         # the chapter picker says the same
-    assert services._render_state(render, {}, 1)["message"] == "Paused while a chapter is timed for the reader"
+    assert services._render_state(render, {}, 1)["message"] == "Paused while a chapter is timed; goes on by itself"
     services.manager = manager
 
 

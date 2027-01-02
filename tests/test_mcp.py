@@ -113,8 +113,17 @@ def test_render_the_todo_of_several_books(server, studio):
     assert result["isError"] is False
     posts = studio.posts("/studio/books/")
     assert [b["sections"] for _p, b in posts] == [["s05", "s06", "s07"], ["s01", "s02"]]
-    assert posts[0][1]["settings"] == {"voice": None, "expressiveness": 60, "direction": ""}
-    assert len(result["structuredContent"]["jobs"]) == 2
+    own = {"voice": "drama3-narrator", "direction": "", "advanced": {}}                   # the book's newest render's
+    assert posts[0][1]["settings"] == {**own, "expressiveness": 60}
+    assert [(j["style"]["source"], j["style"]["changed"]) for j in result["structuredContent"]["jobs"]] == [
+        ("last_render", ["expressiveness"])] * 2
+
+
+def test_render_reads_finished_chapters_again_only_when_asked(server, studio):
+    call(server, "lectern_render", {"books": ["b_aaaa1111"]})
+    call(server, "lectern_render", {"books": ["b_aaaa1111"], "again": True})
+    assert [b["sections"] for _p, b in studio.posts("/studio/books/")] == [["s05", "s06", "s07"],
+                                                                          ["s02", "s03", "s05", "s06", "s07"]]
 
 
 def test_tool_results_never_carry_book_text(server):

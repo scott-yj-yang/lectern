@@ -45,14 +45,16 @@ def add_parsers(ss) -> None:
         x = cmd(name, f"{verb} sections of a book (ids, ranges like s03-s07, comma lists)")
         x.add_argument("book")
         x.add_argument("sections", nargs="+", metavar="SECTION")
-    x = cmd("render", "queue renders of one or more books")
+    x = cmd("render", "queue renders of one or more books: what is still to do, in each book's own style (its newest "
+                      "render's, else its newest favorite take's, else the default one)")
     x.add_argument("books", nargs="+", metavar="BOOK")
-    x.add_argument("--sections", help="ids and ranges, e.g. s03-s07,s09 (default: the included sections)")
-    x.add_argument("--todo", action="store_true", help="only the sections still to do (within --sections if given)")
-    x.add_argument("--from-take", dest="from_take", help="use this take's voice and style")
-    x.add_argument("--expr", type=int, default=35, help="expressiveness 0-100 (default 35)")
-    x.add_argument("--voice")
-    x.add_argument("--direction")
+    x.add_argument("--sections", help="ids and ranges, e.g. s03-s07,s09: these, finished ones too (default: what is still to do)")
+    x.add_argument("--again", action="store_true", help="finished sections too; their new files replace the old ones")
+    x.add_argument("--todo", action="store_true", help="with --sections: only those of them still to do")
+    x.add_argument("--from-take", dest="from_take", help="use this take's style instead of the book's own")
+    x.add_argument("--voice", help="another voice in that style")
+    x.add_argument("--expr", type=int, help="another expressiveness in that style, 0-100")
+    x.add_argument("--direction", help="another direction in that style (\"\": none)")
     x.add_argument("--wait", action="store_true", help="wait for the renders to finish")
     x.add_argument("--timeout", type=float, help="with --wait: give up after this many seconds (exit 124)")
     x = cmd("jobs", "jobs, newest first")
@@ -284,13 +286,24 @@ def _print_finished(res: dict) -> None:
         print("timed out: still running (wait again, or `lectern studio job JOB`)")
 
 
+STYLE_SOURCES = {"last_render": "the book's newest render {id}", "take": "take {id}", "default": "the default one"}
+STYLE_FLAGS = {"voice": "--voice", "expressiveness": "--expr", "direction": "--direction"}
+
+
+def _style_line(style: dict) -> str:
+    direction = f"“{style['direction']}”" if style.get("direction") else "no direction"
+    changed = f", changed by {', '.join(STYLE_FLAGS[k] for k in style['changed'])}" if style["changed"] else ""
+    return (f"  style: {style['voice'] or 'the default voice'}, expressiveness {style['expressiveness']}, {direction} "
+            f"(from {STYLE_SOURCES[style['source']].format(id=style['id'])}{changed})")
+
+
 def h_render(a, api, poll_s) -> int:
-    style = {"voice": a.voice, "expressiveness": a.expr, "direction": a.direction or ""}
-    res = control.render(api, a.books, sections=a.sections, todo=a.todo, settings=style, from_take=a.from_take)
+    style = {"voice": a.voice, "expressiveness": a.expr, "direction": a.direction}
+    res = control.render(api, a.books, sections=a.sections, todo=a.todo, settings=style, from_take=a.from_take, again=a.again)
     if not a.json:
         for j in res["jobs"]:
-            chosen = f" ({', '.join(j['sections'])})" if j.get("sections") else ""
-            print(f"render job {j['id']} queued: {j.get('book_title') or j['book_id']}{chosen}")
+            print(f"render job {j['id']} queued: {j.get('book_title') or j['book_id']} ({', '.join(j['sections'])})")
+            print(_style_line(j["style"]))
         for s in res["skipped"]:
             print(f"skipped {s['book_id']}: {s['reason']}")
         for f in res["failed"]:
@@ -365,7 +378,8 @@ def h_job_action(a, api, _poll) -> int:
         emit(res)
     else:
         for j in res["jobs"]:
-            print(f"{PAST[action]} {j['id']} ({j['kind']} · {j.get('book_title') or ''}): now {j['status']}")
+            print(f"{PAST[action]} {j['id']} ({j['kind']} · {j.get('book_title') or ''}): now {j['status']}"
+                  + (f" ({j['message']})" if j.get("message") else ""))
         for f in res["failed"]:
             print(f"  ✗ {f['id']}: {f['error']}")
         if not res["jobs"] and not res["failed"]:

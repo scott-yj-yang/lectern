@@ -27,6 +27,8 @@ service, the API (including an OpenReader-shaped request) and Tailscale.
 * `lectern logs -f` — the gateway log (one line per request: voice, characters, a hash of the
   text, generation time, audio duration, RTF; never the text itself).
 * `~/Library/Logs/lectern/launchd.err.log` — warnings and crashes.
+* Of an error both hold its kind and the places in the code, never its message. The message of a failed job is in
+  the app, and in `lectern studio job JOB`.
 
 ## Checking a single request
 ```bash

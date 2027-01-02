@@ -74,7 +74,7 @@ stderr, so `--json` output on stdout is always one document.
 | `import PATH… [-r]` | files, `.epub` folders and folders of books |
 | `sections BOOK` | each section's id, title, words, included or not, state, still to do |
 | `include BOOK SEL…` / `exclude BOOK SEL…` | choose sections: `s03`, `s03-s07`, `s03,s05` |
-| `render BOOK… [--sections SEL] [--todo] [style flags] [--wait]` | queue renders of several books |
+| `render BOOK… [--sections SEL] [--todo] [--again] [style flags] [--wait]` | queue renders of several books |
 | `jobs [--book B] [--status S,…] [--kind K,…] [--limit N]` | jobs, newest first |
 | `job JOB [--events N]` | one job: chapters, recent events, ETA |
 | `wait JOB… [--timeout S]` | block until the jobs finish |
@@ -88,6 +88,11 @@ stderr, so `--json` output on stdout is always one document.
 (`reingest`, `sample`, `calibrate`, `status`, `align-takes` are as before, with `--json`.)
 
 ### `--todo` ("still to do")
+
+*Since 1 January 2027 this is what `render` covers without `--sections`, where it used to render every included
+section, finished ones too. `--again` adds the finished ones, and `--todo` matters only with `--sections`. The style is
+the book's own (newest render, else newest favorite take, else the default), where it used to be the default one;
+each job of the result has a `style` that says where it is from.*
 
 The app's rule (`ChapterFilter.toDo`): included, never rendered (no rendered file), and in no
 unfinished render (not rendering, queued or paused). With `--sections`, the still-to-do sections
@@ -115,7 +120,7 @@ books are checked before any render is queued, so an unknown book or section que
 * **Take** — `id, book_id, number, name, status, favorite, created_at, duration_s, section_id,
   passage_title, words, voice, expressiveness, direction, fidelity_ok, wer, job_id`.
 * **Results** — render `{jobs, skipped [{book_id, reason}], failed [{book_id, error}]}` (each job also
-  has the `sections` it asked for, null = the service's default; `--wait` adds `wait`); pause/resume/cancel
+  has the `sections` it asked for and its `style {voice, expressiveness, direction, source, id, changed}`; `--wait` adds `wait`); pause/resume/cancel
   `{action, jobs, failed [{id, error}]}`; include/exclude `{book_id, changed, included, words_included}`; import
   `{imported [Book], failed [{path, error}]}`; delete `{deleted, failed}`; wait `{ok, finished,
   timed_out, jobs}`; takes export `{out, files [{take_id, path, bytes}], skipped}`; outputs

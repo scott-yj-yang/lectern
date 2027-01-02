@@ -262,8 +262,9 @@ passage and switches to Tune, ready for *Generate*.
 first time you open a rendered chapter the Read page asks the service to time it: an *align* job
 runs the forced aligner over that chapter's stored paragraph audio (nothing is re-narrated), on the
 batch lane — Zotero still goes first. It goes before renders, so a running render pauses at its
-next paragraph while it runs (*Paused while a chapter is timed for the reader*). Until a chapter is
-timed, a click plays from the start of its paragraph.
+next paragraph while it runs (*Paused while a chapter is timed; goes on by itself*). Until a chapter is
+timed, a click plays from the start of its paragraph. A timing that you paused goes on when you open its
+chapter again.
 
 **Reading live.** A chapter that isn't rendered plays too: click a sentence (or the title, or ▶)
 and Drama 3 reads it now, the way OpenReader reads a paper in Zotero: the book's words with no
@@ -662,6 +663,12 @@ when a remote caller asks; always `null` for a local caller, whose app reads IOK
 when `ioreg` gives no value). The cost of sampling is unmeasured; a hypothesis to test with
 `bench/priority_test.py` with and without a remote app connected.
 
+`job` in the same answer is the job to show as the current one: the running one, else the next that will run by
+itself, else the first render (or calibration) that waits for Resume or for the queue, else `null`. A sample, a
+timing or new voices that wait for Resume are never it. Asking for a chapter's timing (`POST
+…/sections/{id}/align`) or for a repackage gives a paused job of that kind its Resume, and `aligning` in a
+chapter's `reading` is false while its timing waits for one.
+
 A job's summary (`GET /jobs`, `GET /queue`, the routes that change a job, and the SSE `job` events) says how a
 render is read: `settings`, and `from_take`, the take its style was started from, as `{"id", "name"}` or `null`.
 `name` is the take's own name, else "Take 4", and `null` when the take was deleted or can't be read. Jobs of
@@ -739,7 +746,7 @@ isn't used again when its voice was never made. Its phase is `voices` (`{done, t
 * A render that waits behind it is `queued`. Its `phase` is "extract" from the start, so `started_at` (null) says that nothing
   of it has begun.
 * It runs after takes and chapter timings and before renders: a render steps aside at a paragraph, with `pause_reason:
-  "take"` as for a take and the `message` "Paused while new voices are made". Holding the render queue doesn't hold it.
+  "take"` as for a take and the `message` "Paused while new voices are made; goes on by itself". Holding the render queue doesn't hold it.
 * A render that waits after a voice's sample has `pause_reason: "zotero"` with a `message` that says so; without a
   `message` it is Zotero.
 * When Zotero asks for speech, the take under way stops before its next frame and is made again after the hold-off.
@@ -817,6 +824,8 @@ yet (`""`: the default voice). What a book is in is worked out from its text, no
   120 ms of a silence. If alignment fails, the take is still made and highlights by sentence.
   Takes made before word timings existed, and Chinese takes made before 27 December 2026:
   `lectern studio align-takes` (reads their stored audio). Opening a take in Tune does not time it.
+  It times the takes of `GET /studio/books/{id}/takes?untimed=true`, those with a narrated part that has no
+  timing, one by one with `POST /studio/takes/{id}/align`, whose answer counts the parts left without (`untimed`).
 
 ## How the cues are made (and why the text cannot change)
 
@@ -862,8 +871,8 @@ lectern studio books                             # the library: rendered / to do
 lectern studio import PATH… [-r]                 # EPUB/PDF files, .epub folders (Apple Books), folders of books
 lectern studio sections BOOK                     # each section: state, words, included, still to do
 lectern studio include|exclude BOOK s03-s07 …    # choose what a render covers
-lectern studio render BOOK… [--todo] [--sections s07,s08] [--from-take T | --expr N --voice V --direction TEXT]
-                         [--wait [--timeout S]]  # one render per book; --todo: only the sections still to do
+lectern studio render BOOK… [--sections s07,s08 [--todo] | --again] [--from-take T] [--voice V] [--expr N]
+                         [--direction TEXT] [--wait [--timeout S]]  # one render per book: what is still to do
 lectern studio jobs [--book B] [--status S,…] [--kind K,…] [--limit N]
 lectern studio job JOB                           # chapters, recent events, ETA
 lectern studio wait JOB… [--timeout S]           # until they finish (exit 1 if one fails, 124 on timeout)
@@ -882,9 +891,15 @@ lectern studio status | calibrate [--wait]
 lectern studio align-takes [--book BOOK]         # word timings: takes from before they existed, Chinese takes before 27 Dec 2026
 ```
 
-**Still to do** (`--todo`, and the *to do* count) is the Render page's rule: included, never
-rendered, and not already in an unfinished render. Every book is checked before anything is queued,
-so a typo in a book or section id queues nothing.
+**What `render` covers.** What is still to do, by the Render page's rule (the *to do* count too): included, never
+rendered, and not already in an unfinished render. `--again` renders finished sections again too, and `--sections`
+exactly the ones you name, finished or not (with `--todo`, those of them still to do); new files replace the old ones.
+With nothing to do it says so. Every book is checked before anything is queued, so a typo in a book or section id
+queues nothing.
+
+**In which style.** The book's own, as in the app: its newest render's, else its newest favorite take's, else the
+default one. `--voice`, `--expr` and `--direction` change what they name in that style, and `--from-take T` starts from a
+take's instead. The command prints the style it uses and where it is from.
 
 **Scripts and agents.** Every command takes `--json` and then prints one JSON document (progress goes
 to stderr); exit status 0 ok, 1 refused or failed, 2 usage, 124 `wait` timed out. `lectern mcp` serves
@@ -947,7 +962,7 @@ installed none of them offers it: they lead to *Connection settings…*, to use 
   open the book in Books once so it downloads, then import it again.
 * **A paragraph sounds wrong** — chapters with paragraphs that failed the Whisper check twice show
   under **Need attention** on the Render page (ⓘ lists them; the job report too); listen, and
-  re-render the chapter there if needed (`lectern studio render BOOK --sections sNN` needs the book's style
-  as well: `--from-take T`, or `--voice`, `--expr` and `--direction`).
+  re-render the chapter there if needed (`lectern studio render BOOK --sections sNN`, in the book's own
+  style).
 * **A chapter says "File missing"** — its `.m4a` was deleted or moved out of the book's folder; put
   it back, or render the chapter again.

@@ -200,35 +200,79 @@ def set_included(api, book: str, specs, include: bool) -> dict:
 
 # ---- render -----------------------------------------------------------------------------------
 
+STYLE_KEYS = ("voice", "expressiveness", "direction")
+
+
+def own_style(api, book_id: str, jobs: list[dict]) -> tuple[str, str | None, dict]:
+    """(source, its id, settings) of the style a book renders in when none is named, by the app's rule
+    (`BookStyle.initial`): its newest render's, whatever became of that, else its newest finished favourite take's,
+    else the default one."""
+    renders = [j for j in jobs if j.get("kind") == "render" and j.get("book_id") == book_id and j.get("settings")]
+    if renders:
+        newest = max(renders, key=lambda j: (j.get("created_at") or 0, j["id"]))
+        return "last_render", newest["id"], newest["settings"]
+    takes = [t for t in call(api, "GET", f"/studio/books/{_q(book_id)}/takes")["takes"]
+             if t.get("favorite") and t.get("status") == "done" and t.get("settings")]
+    if takes:
+        newest = max(takes, key=lambda t: (t.get("created_at") or 0, t.get("number") or 0))
+        return "take", newest["id"], newest["settings"]
+    return "default", None, dict(DEFAULT_STYLE)
+
+
+def _nothing_to_do(again: bool, named: bool, waiting: int) -> str:
+    text = "nothing still to do" + (f" ({waiting} in an unfinished render)" if waiting else "")
+    if again:
+        return text
+    return text + (": without --todo (MCP: todo), the sections you name are rendered again" if named
+                   else ": --again (MCP: again: true) renders finished sections again")
+
+
 def render(api, books, sections=None, todo: bool = False, settings: dict | None = None,
-           from_take: str | None = None) -> dict:
-    """Queue a render per book. `sections`: a selection (ids, ranges); `todo`: only what is still to do
-    (included, never rendered, in no unfinished render — the app's rule), within `sections` if given.
+           from_take: str | None = None, again: bool = False) -> dict:
+    """Queue a render per book. Without `sections` (ids, ranges) it covers what is still to do (included, never
+    rendered, in no unfinished render — the app's rule); `again`: the included sections that are rendered, too.
+    `sections` are rendered as they are named, finished or not; with `todo`, those of them still to do.
+    The style is `from_take`'s, else the book's own (`own_style`), with what `settings` names changed in it.
     Every book is checked before anything is queued; a book with nothing left is `skipped`."""
     refs = list(dict.fromkeys(_split(books)))
     if not refs:
         raise UsageError("Name at least one book.")
+    if again and todo:
+        raise UsageError("Use --again or --todo (MCP: again or todo), not both.")
     plans, skipped = [], []
     for ref in refs:
         b = get_book(api, ref)
-        order = [s["id"] for s in b["sections"]]
-        chosen = resolve_sections(sections, order) if _split(sections) else None
-        if todo:
-            left = {s["id"] for s in map(shape_section, b["sections"]) if s["todo"]}
-            chosen = [i for i in (chosen if chosen is not None else order) if i in left]
-            if not chosen:
-                skipped.append({"book_id": b["id"], "reason": "nothing still to do"})
-                continue
+        states = {s["id"]: s for s in map(shape_section, b["sections"])}
+        named = bool(_split(sections))
+        chosen = resolve_sections(sections, list(states)) if named else list(states)
+        waiting = sum(states[i]["include"] and states[i]["state"] in IN_PROGRESS for i in chosen)
+        if again and not named:
+            chosen = [i for i in chosen if states[i]["include"] and states[i]["state"] not in IN_PROGRESS]
+        elif todo or not named:
+            chosen = [i for i in chosen if states[i]["todo"]]
+        if not chosen:
+            skipped.append({"book_id": b["id"], "reason": _nothing_to_do(again, named, waiting)})
+            continue
         plans.append((b["id"], chosen))
-    style = {**DEFAULT_STYLE, **{k: v for k, v in (settings or {}).items() if v is not None}}
+    changes = {k: v for k, v in (settings or {}).items() if v is not None}
+    take = call(api, "GET", f"/studio/takes/{_q(from_take)}") if from_take and plans else None
+    known = call(api, "GET", "/studio/jobs")["jobs"] if plans and take is None else []
+    styles = {book_id: ("take", take["id"], take["settings"]) if take else own_style(api, book_id, known)
+              for book_id, _chosen in plans}
     jobs, failed = [], []
     for book_id, chosen in plans:
-        body = {"settings": None if from_take else style, "sections": chosen, "from_take": from_take}
+        source, origin, style = styles[book_id]
+        whole_take = source == "take" and not changes      # the service then notes which take it is
+        body = {"settings": None if whole_take else {**style, **changes}, "sections": chosen,
+                "from_take": origin if whole_take else None}
         code, job = api("POST", f"/studio/books/{_q(book_id)}/renders", body, timeout=30)
         if code == 0:
             raise ControlError(UNREACHABLE)
         if code == 200:
-            jobs.append({**shape_job(job), "sections": chosen})
+            used = job.get("settings") or {**style, **changes}      # the service's answer names the default voice
+            jobs.append({**shape_job(job), "sections": chosen,
+                         "style": {**{k: used.get(k) for k in STYLE_KEYS}, "source": source, "id": origin,
+                                   "changed": [k for k in STYLE_KEYS if k in changes]}})
         else:
             failed.append({"book_id": book_id, "error": error_message(job)})
     return {"jobs": jobs, "skipped": skipped, "failed": failed}

@@ -384,9 +384,10 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
         return manager().summary(job)
 
     @router.get("/books/{book_id}/takes")
-    async def list_takes(book_id: str):
+    async def list_takes(book_id: str, untimed: bool = False):
+        """`untimed=true`: only the finished takes with a part that `POST /takes/{id}/align` would time."""
         get_book(book_id)
-        return {"takes": await asyncio.to_thread(services.takes, book_id)}
+        return {"takes": await asyncio.to_thread(services.takes, book_id, untimed)}
 
     @router.get("/takes/{take_id}")
     async def take(take_id: str):
@@ -417,7 +418,8 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
 
     @router.post("/takes/{take_id}/align")
     async def align_take(take_id: str):
-        """Word timings for a take made before they existed (reads its stored units)."""
+        """Word timings for a take made before they existed (reads its stored units); `untimed` in the answer: how many
+        of its narrated parts still have none."""
         try:
             return await asyncio.to_thread(services.align_take, take_id)
         except KeyError:
@@ -427,6 +429,8 @@ def build_router(services: StudioServices, authorize, api_error, started: float)
 
     @router.get("/takes/{take_id}/audio")
     async def take_audio(take_id: str):
+        if store.take_record(take_id) is None:
+            raise api_error(404, f"No take '{take_id}'.", param="take_id")
         path = store.path(f"takes/{take_id}/take.m4a")
         if not path.exists():
             raise api_error(404, "This take has no audio yet.")
