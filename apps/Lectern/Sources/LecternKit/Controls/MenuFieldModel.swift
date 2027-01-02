@@ -64,9 +64,11 @@ public enum MenuFieldModel {
 package struct MenuFieldList<Value: Hashable> {
     private(set) var items: [MenuFieldItem<Value>]
     private(set) var selection: Value
-    /// Long lists have a search field, and the keyboard is in it. It stays or stays away as the list opened, whatever its
-    /// items become: the keyboard would be nowhere.
-    let showsSearch: Bool
+    /// Long lists have a search field. One that becomes long while it is open gets it too, and none loses it.
+    private(set) var showsSearch: Bool
+    /// It was long as it opened: the keyboard is in the search field. Otherwise it is in the rows and stays there, whatever
+    /// its items become: it would be nowhere.
+    let openedWithSearch: Bool
     private(set) var query = ""
     private(set) var sections: [MenuFieldSection<Value>]
     /// The row ⏎ chooses. Nil when the current value can't be chosen: ⏎ right after opening never changes the value.
@@ -90,7 +92,8 @@ package struct MenuFieldList<Value: Hashable> {
         self.items = items
         self.selection = selection
         opening = at ?? selection
-        showsSearch = items.count > MenuFieldModel.searchAbove
+        openedWithSearch = items.count > MenuFieldModel.searchAbove
+        showsSearch = openedWithSearch
         sections = MenuFieldModel.rows(items, query: "")
         highlighted = at ?? start
     }
@@ -147,6 +150,7 @@ package struct MenuFieldList<Value: Hashable> {
     mutating func update(items: [MenuFieldItem<Value>], selection: Value) {
         self.items = items
         self.selection = selection
+        if items.count > MenuFieldModel.searchAbove { showsSearch = true }
         sections = MenuFieldModel.rows(items, query: query)
         if !rows.contains(where: { $0.value == highlighted && $0.isEnabled }) { highlighted = start }
     }

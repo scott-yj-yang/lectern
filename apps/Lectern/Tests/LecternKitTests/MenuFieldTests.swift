@@ -81,8 +81,8 @@ private func item(_ value: String, _ title: String? = nil, detail: String? = nil
         #expect(list(letters, selection: "a").showsSearch)
     }
 
-    /// Whatever its items become while it is open: the keyboard is in the search field, or in the list.
-    @Test func theSearchFieldStaysAsTheListOpened() {
+    /// Voices arrive while the list is open: it gets a search field, and keeps the one it has when they become few.
+    @Test func theSearchFieldComesAndStays() {
         let letters = "abcdefghi".map { item(String($0)) }
         var long = MenuFieldList(items: letters, selection: "a")
         long.search("b")
@@ -91,8 +91,9 @@ private func item(_ value: String, _ title: String? = nil, detail: String? = nil
         #expect(long.query == "b")
         #expect(long.sections.flatMap(\.items).map(\.value) == ["b"])
         var short = MenuFieldList(items: Array(letters.prefix(3)), selection: "a")
-        short.update(items: letters, selection: "a")
         #expect(!short.showsSearch)
+        short.update(items: letters, selection: "a")
+        #expect(short.showsSearch && !short.openedWithSearch)
     }
 
     // MARK: ↑ ↓
@@ -486,6 +487,19 @@ private struct Focusable: View {
         window.type("voice 2")
         window.press(.enter)
         #expect(choices.chosen.last == "Voice 2")
+    }
+
+    /// The keyboard stays in the rows; the search field is there to be used.
+    @Test func aListThatGrowsCanBeSearched() async {
+        let voices = (1...12).map { item("Voice \($0)") }
+        let source = Source(Array(voices.prefix(3)), selection: "Voice 1")
+        let window = open(source)
+        #expect(await focuses(window))
+        source.items = voices
+        #expect(await window.edit())
+        window.type("12")
+        window.press(.enter)
+        #expect(choices.chosen == ["Voice 12"])
     }
 
     @Test func aSearchStaysWhenItsItemsBecomeFew() async {

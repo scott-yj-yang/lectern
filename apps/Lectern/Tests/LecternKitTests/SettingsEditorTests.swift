@@ -182,6 +182,56 @@ import Testing
         #expect(editor.errors.isEmpty && editor.shown?.asrCheck == true)
     }
 
+    /// The change was saved and only the answer got lost: once that showed, the message is over for good, also when another Mac
+    /// sets something else later. `isSeenFirst`: the settings with the change were read before the answer was given up.
+    @Test(arguments: [true, false])
+    func aMessageThatIsOverStaysAway(_ isSeenFirst: Bool) async throws {
+        let server = StubServer(), gate = RequestGate()
+        let s = try state(APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: tempDir().appending(path: "api.token"),
+                                    transport: { request in
+                                        await gate.hold()
+                                        _ = try await server.handle(request)
+                                        throw URLError(.networkConnectionLost)
+                                    }))
+        let editor = SettingsEditor(state: s), before = try #require(s.prefs)
+        editor.change(.asrCheck(false))
+        #expect(await eventually { await gate.held == 1 })
+        if isSeenFirst { s.prefs = PrefChange.asrCheck(false).applied(to: before) }
+        await gate.open()
+        await editor.flush()
+        #expect(editor.errors.isEmpty == isSeenFirst)
+        s.prefs = PrefChange.asrCheck(false).applied(to: before)
+        #expect(editor.errors.isEmpty)
+        s.prefs = before
+        #expect(editor.errors.isEmpty)
+    }
+
+    // MARK: Quitting
+
+    @Test func quittingWaitsForWhatIsNotSavedYet() async throws {
+        let server = try await service(), gate = RequestGate()
+        let s = try state(client(server, gate: gate) { $0.httpMethod == "PATCH" }), editor = SettingsEditor(state: s)
+        #expect(!s.hasUnsavedSettings)
+        editor.change(.batchHoldoffS(75), after: .seconds(600))
+        #expect(s.hasUnsavedSettings)
+        let saving = Task { await s.saveSettings(within: .seconds(60)) }
+        #expect(await eventually { await gate.held == 1 })
+        await gate.open()
+        await saving.value
+        #expect(s.prefs?.batchHoldoffS == 75 && !s.hasUnsavedSettings)
+    }
+
+    /// A Studio that doesn't answer never keeps the app from quitting.
+    @Test func quittingDoesNotWaitForLong() async throws {
+        let server = try await service(), gate = RequestGate()
+        let s = try state(client(server, gate: gate) { $0.httpMethod == "PATCH" }), editor = SettingsEditor(state: s)
+        editor.change(.batchHoldoffS(75))
+        await s.saveSettings(within: .milliseconds(50))
+        #expect(editor.saving == [.batchHoldoffS])
+        await gate.open()
+        await editor.flush()
+    }
+
     @Test(arguments: [(PrefChange.outputDir(""), "Choose a folder."), (.appleBooksDir(" \n"), "Choose a folder."),
                       (.llmModel("  "), "Type the model's name.")])
     func blankTextIsNeverSent(_ change: PrefChange, _ problem: String) async throws {

@@ -148,7 +148,7 @@ public struct StudioWindow: View {
             ServiceDownPage()
         } else if state.status?.isLegacy == true {
             ContentUnavailableView("The Studio needs Lectern 0.2", systemImage: "arrow.triangle.2.circlepath",
-                                   description: Text("The running service predates the Audiobook Studio. Update Lectern and restart the service from the menu bar."))
+                                   description: Text(state.outdatedServiceText))
         } else {
             NoBooksView(importAction: importWithPanel)
         }

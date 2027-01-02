@@ -13,7 +13,7 @@ public struct PanelView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             PanelHeader()
-            if let alert = state.alert {
+            if let alert = state.alert, state.serviceUp || alert != state.connectionProblem {   // the card says that one
                 AlertBanner(text: alert) { state.alert = nil }
             }
             if let now = state.nowPlaying { NowPlayingRow(now: now, openStudio: openStudio) }
@@ -28,7 +28,7 @@ public struct PanelView: View {
         }
         .padding(.top, 13)
         .padding(.horizontal, 14)
-        .padding(.bottom, 11)
+        .padding(.bottom, 5)
         .frame(width: 348)
         .font(.system(size: 13))
     }
@@ -119,8 +119,9 @@ struct PanelHeader: View {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.06)))
+                    .frame(width: 28, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.06)))
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Service and app menu")
         }
@@ -131,6 +132,7 @@ struct PanelHeader: View {
         case .unreachable: return Tint.red
         case .connecting: return .gray
         case .live, .polling:
+            if state.connectionProblem != nil { return Tint.orange }
             if state.status?.zotero.active == true { return Tint.blue }
             return Color(hex: 0x34C759)
         }
@@ -140,8 +142,8 @@ struct PanelHeader: View {
         if let note = state.actionNote { return note }
         switch state.connection {
         case .connecting: return state.isRemote ? "Connecting to the Studio…" : "Connecting to the service…"
-        case .unreachable: return ConnectionCopy.serviceDownTitle(remote: state.isRemote)
-        case .live, .polling: break
+        case .unreachable: return state.serviceDownLine
+        case .live, .polling: if state.connectionProblem != nil { return ConnectionCopy.refusedTitle }
         }
         guard let s = state.status else { return state.isRemote ? "Connecting to the Studio…" : "Connecting to the service…" }
         if s.isLoadingModel { return "Loading Drama 3… (about 15 s)" }
@@ -168,8 +170,8 @@ struct ServiceMenu<Label: View>: View {
                 Divider()
             }
             if state.controls.serviceControls, up || hasCommands {
-                Button("Copy API Key") { ServiceControl.copyAPIKey(tokenURL: state.client.tokenURL) }
-                Button("Open Log") { ServiceControl.openLog() }
+                Button("Copy API Key") { state.copyAPIKey() }
+                Button("Open Log") { state.openServiceLog() }
                 Divider()
             }
             if state.isRemote {
@@ -203,15 +205,18 @@ struct ServiceDownCard: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 60)
             } else if state.connection.isReachable {
-                // It answers, but its status can't be read (wrong API key, incompatible version…).
+                // It answers, but refuses, or its status can't be read (incompatible version…).
+                let refusal = state.connectionProblem
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 22, weight: .light))
                         .foregroundStyle(Tint.orange)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Can't read the service's status").font(.system(size: 13, weight: .semibold))
-                        Text(state.isRemote ? "The Studio answered, but its answer wasn't understood. The details are above; check that it runs the same Lectern version."
-                                            : "The service is running but its answer wasn't understood. The details are above; the log may say more.")
+                        Text(refusal == nil ? "Can't read the service's status" : ConnectionCopy.refusedTitle)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(refusal ?? (state.isRemote
+                                         ? "The Studio answered, but its answer wasn't understood. Check that it runs the same Lectern version."
+                                         : "The service is running but its answer wasn't understood. The log may say more."))
                             .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -222,7 +227,7 @@ struct ServiceDownCard: View {
                         Button(state.actionNote ?? ServiceCommand.restart.title) { Task { await state.runService(.restart) } }
                             .buttonStyle(PanelButtonStyle(prominent: true))
                             .disabled(state.actionNote != nil)
-                        Button("Open Log") { ServiceControl.openLog() }
+                        Button("Open Log") { state.openServiceLog() }
                             .buttonStyle(PanelButtonStyle())
                     } else {
                         Button("Retry") { Task { await state.refreshStatus() } }
@@ -249,7 +254,7 @@ struct ServiceDownCard: View {
                 HStack(spacing: 7) {
                     ServiceDownButton(offersLog: false).buttonStyle(PanelButtonStyle(prominent: true))
                     if !state.serviceCommands.isEmpty {
-                        Button("Open Log") { ServiceControl.openLog() }
+                        Button("Open Log") { state.openServiceLog() }
                             .buttonStyle(PanelButtonStyle())
                     }
                 }
@@ -275,9 +280,11 @@ struct AlertBanner: View {
                 .textSelection(.enabled)
             Spacer(minLength: 4)
             Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                .buttonStyle(.plain)
+                .buttonStyle(IconActionStyle(size: 28))
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Dismiss")
+                .padding(.vertical, -6)    // in line with the text
+                .padding(.trailing, -4)
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tint.orange.opacity(0.14)))
@@ -292,11 +299,13 @@ struct PanelFooter: View {
 
     var body: some View {
         HStack {
-            Button { openSettings() } label: { Label("Settings", systemImage: "gearshape") }
-                .buttonStyle(.plain)
+            Button { openSettings() } label: {
+                Label("Settings", systemImage: "gearshape").frame(minHeight: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             Spacer()
             ServiceMenu {
-                Text(serviceText).lineLimit(1)
+                Text(serviceText).lineLimit(1).frame(minHeight: 28).contentShape(Rectangle())
             }
         }
         .font(.system(size: 11.5))
@@ -306,6 +315,9 @@ struct PanelFooter: View {
 
     private var serviceText: String {
         let remote = state.isRemote, hasCommands = !state.serviceCommands.isEmpty
+        if let problem = state.connectionProblem {
+            return problem == ConnectionCopy.studioStopped ? "Studio: service stopped" : remote ? "Studio: refuses requests" : "Service: refuses requests"
+        }
         guard state.serviceUp, let s = state.status else {
             if remote { return "Studio: not answering" }
             return hasCommands ? "Service: stopped · ⋯ start" : "Service: not installed"

@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The direction, in plain English, or a new voice's description: a field that grows with its text, in a box that is all
 /// of it. Not a `TextEditor`: its text view takes files to paste their paths, and AppKit registers it for them again after
-/// the app says otherwise, so a book dropped on it was not imported. A field at rest takes no drags.
+/// the app says otherwise, so a book dropped on it was not imported. A field at rest takes no drags; one being edited lets
+/// books through (`FieldEditorWatch`).
 struct DirectionField: View {
     var label = "Your direction"
     var example = "Calm and unhurried, like a ranger telling a story by the fire."

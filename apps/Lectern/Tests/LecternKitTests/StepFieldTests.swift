@@ -470,7 +470,7 @@ import Testing
     /// Deleted, or another service's now: its style isn't known any more, and a number doesn't make it so.
     @Test func aBookThatIsGoneIsLeftAlone() async {
         let window = await typed()
-        state.adopt(state.client)
+        state.adopt(APIClient(baseURL: URL(string: "https://another.example.ts.net")!, token: state.client.tokenProvider))
         window.settle()
         #expect(!state.tuneDraftIsKnown(book.id) && pause(book.id) == 0.75)
     }

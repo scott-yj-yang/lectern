@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 import SwiftUI
 
@@ -96,24 +96,39 @@ private extension String {
     @ObservationIgnored private var asked: [PrefKey: PrefChange] = [:]
     @ObservationIgnored private var delays: [PrefKey: Task<Void, Never>] = [:]
     @ObservationIgnored private var requests: [PrefKey: Task<Void, Never>] = [:]
+    /// The Settings window it belongs to, once it is open.
+    @ObservationIgnored weak var window: NSWindow?
     /// Waits out a change's delay (tests replace it).
     @ObservationIgnored var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     public init(state: AppState) {
         self.state = state
         generation = state.connectionGeneration
+        state.settingsEditors.add(self)
     }
+
+    /// A change is waiting, or its answer is.
+    var isSaving: Bool { isCurrent && !(waiting.isEmpty && requests.isEmpty) }
+
+    /// One of its window's fields has the keyboard.
+    var isTyping: Bool { (window?.firstResponder as? NSText)?.isFieldEditor == true }
 
     private var isCurrent: Bool { generation == state.connectionGeneration }
 
     /// Why a setting's last change wasn't saved: shown in its row until a change of it is, here or on the Voices page, or
-    /// until the service turns out to hold its value (it was saved, and only the answer got lost).
+    /// until the service turns out to hold its value (`settle`).
     public var errors: [PrefKey: String] {
         guard isCurrent else { return [:] }
-        guard let saved = state.prefs else { return refused }
         return refused.filter { key, _ in
-            asked[key]?.applied(to: saved) != saved && !state.savedChanges.dropFirst(refusedAfter[key] ?? 0).contains { $0.key == key }
+            !state.savedChanges.dropFirst(refusedAfter[key] ?? 0).contains { $0.key == key }
         }
+    }
+
+    /// The service's settings were read: a change they hold was saved, and only its answer got lost. Its message is over,
+    /// whatever another Mac sets later.
+    func settle() {
+        guard isCurrent, !refused.isEmpty, let saved = state.prefs else { return }
+        for (key, change) in asked where refused[key] != nil && change.applied(to: saved) == saved { refused[key] = nil }
     }
 
     /// The settings on their way to the service.
@@ -188,6 +203,7 @@ private extension String {
     private func refuse(_ key: PrefKey, _ why: String?) {
         refused[key] = why
         refusedAfter[key] = state.savedChanges.count
+        if why != nil { settle() }
     }
 
     private func stopDelay(_ key: PrefKey) {

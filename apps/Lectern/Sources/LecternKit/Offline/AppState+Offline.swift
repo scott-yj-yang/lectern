@@ -28,12 +28,12 @@ extension AppState {
     static let importNeedsStudio = "Importing needs the Studio"
 
     /// The Library and the Read page work from the store: a remote app with a store (or the demo, which sets this state
-    /// itself) whose Studio can't be reached, or that works offline.
+    /// itself) whose Studio can't be reached or has its service stopped, or that works offline.
     public var isOffline: Bool {
         guard isRemote, offline != nil || isPreview else { return false }
         if workOffline { return true }
         if case .unreachable = connection { return true }
-        return false
+        return connectionProblem == ConnectionCopy.studioStopped
     }
 
     /// "Work Offline": on, nothing talks to the Studio: the live updates and the downloads stop (the running one stays

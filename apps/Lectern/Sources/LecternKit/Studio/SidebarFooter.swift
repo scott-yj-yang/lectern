@@ -25,13 +25,13 @@ enum ServiceSummary {
     }
 
     /// `connecting`: nothing has answered yet, which is not the same as down. `problem`: why it refuses requests; the
-    /// `status` is then an old one.
+    /// `status` is then an old one. `down`: what to say when it doesn't answer.
     static func line(status: StudioStatus?, serviceUp: Bool, offline: Bool, remote: Bool,
-                     connecting: Bool = false, problem: String? = nil) -> (text: String, level: Level) {
+                     connecting: Bool = false, problem: String? = nil, down: String? = nil) -> (text: String, level: Level) {
         if offline { return ("Offline", .off) }
         if let problem { return (problem, .warning) }
         guard serviceUp, let s = status else {
-            return connecting ? ("Connecting…", .off) : (ConnectionCopy.serviceDownTitle(remote: remote), .warning)
+            return connecting ? ("Connecting…", .off) : (down ?? ConnectionCopy.serviceDownTitle(remote: remote), .warning)
         }
         if s.isLegacy { return ("Studio: needs service 0.2", .warning) }
         let line: (String, Level) = if s.zotero.active {
@@ -54,7 +54,7 @@ enum ServiceSummary {
 extension AppState {
     var serviceSummary: (text: String, level: ServiceSummary.Level) {
         ServiceSummary.line(status: status, serviceUp: serviceUp, offline: isOffline, remote: isRemote,
-                            connecting: connection == .connecting, problem: connectionProblem)
+                            connecting: connection == .connecting, problem: connectionProblem, down: serviceDownLine)
     }
 }
 

@@ -215,6 +215,30 @@ struct BookStyleLoadingTests {
         #expect(await server.calls("GET /studio/jobs") == 6)
     }
 
+    /// Only this list gets no answer, time and again, while the statuses come: the library isn't read again with each of them.
+    @Test(arguments: [ConnectionState.live, .polling])
+    func oneListWithoutAnAnswerIsNotTheWholeConnection(_ connection: ConnectionState) async throws {
+        let server = await server(), isLost = Locked(true)
+        let state = AppState(client: APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
+                                               transport: { request in
+                                                   if request.url?.path == "/studio/jobs", isLost.value {
+                                                       _ = try await server.handle(request)
+                                                       throw URLError(.timedOut)
+                                                   }
+                                                   return try await server.handle(request)
+                                               }))
+        (state.status, state.connection) = (PreviewData.status, connection)
+        for _ in 0..<5 { await status(state) }
+        #expect(await server.calls("GET /studio/books") == 1)
+        #expect(await server.calls("GET /studio/library") == 1)
+        #expect(await server.calls("GET /studio/jobs") == 5)
+        #expect(state.connection == connection && state.styleFailure("b_1") == .style && !state.styleIsKnown("b_1"))
+        isLost.withLock { $0 = false }
+        await status(state)
+        #expect(state.styleIsKnown("b_1") && state.jobsLoaded)
+        #expect(await server.calls("GET /studio/books") == 1)
+    }
+
     @Test func aJobsReadThatFailsAfterAReconnectIsRetried() async throws {
         let server = await server()
         await server.on("GET /studio/jobs", json: #"{"jobs":[]}"#)

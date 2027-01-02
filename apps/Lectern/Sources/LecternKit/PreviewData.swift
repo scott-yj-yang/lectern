@@ -615,10 +615,10 @@ public enum PreviewData {
     @MainActor
     public static func appState(status: StudioStatus? = PreviewData.status, connection: ConnectionState = .live,
                                 tab: StudioTab = .tune, remote: Bool = false) -> AppState {
-        var client = APIClient(baseURL: URL(string: "http://127.0.0.1:9")!)
-        // Never this Mac's real remote.key: a path in the temp folder that holds no key (or, remote, the demo key).
-        // One fixed path each, so runs don't pile up files.
+        // Never this Mac's real api.token or remote.key: paths in the temp folder that hold no key (or, remote, the demo
+        // key). One fixed path each, so runs don't pile up files.
         let demoDir = FileManager.default.temporaryDirectory
+        var client = APIClient(baseURL: URL(string: "http://127.0.0.1:9")!, tokenURL: demoDir.appendingPathComponent("lectern-demo-no-key/api.token"))
         var keyStore = RemoteKeyStore(url: demoDir.appendingPathComponent("lectern-demo-no-key/remote.key"))
         var status = status
         if remote {

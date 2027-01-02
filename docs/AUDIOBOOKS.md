@@ -43,7 +43,8 @@ has *Connection settings…*. From another Mac these are the Studio's; offline, 
    * **Details** — the pauses between paragraphs and sentences, whether chapter titles are read, and which
      types of cue the LLM may add (pauses, pace).
 
-   These settings are **per book**. A book you haven't changed starts from its newest render, else its newest
+   These settings are **per book**. A book you haven't changed starts from its newest render (with the default voice, if
+   an old render doesn't say which it had), else its newest
    starred take, else the default voice for its language at expressiveness 35; until the Studio has read
    those, the controls and *Generate* are off. *Use These Settings for the Next Take* copies a take's settings here.
 
@@ -136,10 +137,16 @@ renders go first, between two paragraphs. The **Rendering** page (sidebar, with 
   paused every render, the first one shows at the top with its **Resume** button and the page's
   button becomes **Resume All** (each render goes back in line where it was and picks up at the
   paragraph where it stopped).
-* **History** — renders that finished, failed or were cancelled, with their report.
+* **History** — renders that finished, failed or were cancelled, with their report. A failed one says why, and **Resume**
+  goes on at the first step it hasn't done (also on the book's Render page), as long as a chapter of it is still missing and
+  no newer render has it.
 
 The panel in the menu bar shows the same: the running render, GPU %, and *Then 2 more · all
-done ≈ 5:20 PM*.
+done ≈ 5:20 PM*. The menu bar, the panel and Home stand for one job: the one that runs, else the next that goes on by
+itself, else a render you paused, which says *Paused by you* with **Resume** beside it (the menu bar says *Paused*; the same for
+a paused queue). A take or a chapter's timing steps in front of a render for a moment, and the panel's button then is
+*Pause render*: neither has a Pause of its own. New voices that you paused are resumed on the Voices page, a take that a restart
+broke off in Tune.
 
 **Estimates.** The length of the audio is counted at 117 words a minute, or 183 characters in Chinese, pauses included:
 measured on 19 finished renders ([results/NARRATION_PACE.md](../results/NARRATION_PACE.md)). Once ten minutes of a book are
@@ -581,7 +588,7 @@ connection to the Studio.
 - **Work Offline** (the panel's ••• menu, Settings › Downloads): the app stops talking to the
   Studio, pauses downloads and shows only the downloaded books (the Library's **Downloaded** collection does the same
   while online).
-  The app also goes offline by itself when the Studio does not answer. Tune, Render and Rendering say **Needs the
+  The app also goes offline by itself when the Studio does not answer, be it asleep or only its service stopped. Tune, Render and Rendering say **Needs the
   Studio**; Read, the original pages and the stored chapters' audio work. The Library's covers show no render state
   then (it would be the Studio's of before), so *In the Queue*, *Needs Attention* and *Done* leave the sidebar; if
   one of them was showing, the Library shows *All Books*.
@@ -930,7 +937,8 @@ contain the book's text, so they go only to the file you name, readable by you a
 
 **⌘,** or a gear (under the sidebar, in the menu bar panel) opens the Settings window: categories on the left
 (↑ ↓), the rows of the chosen one on the right, an explanation behind ⓘ. A change applies at once; there is nothing
-to save. A typed name or number counts when you press ⏎ or leave its field. When the service refuses a change, the
+to save. A typed name or number counts when you press ⏎ or leave its field, and when you quit (the app waits up to 2 s
+for the answer). When the service refuses a change, the
 row goes back to its old value and says why.
 
 | Category | Rows |

@@ -106,6 +106,11 @@ public actor APIClient {
         self.init(baseURL: baseURL, token: .apiToken(tokenURL), transport: transport)
     }
 
+    /// The same service, which is never asked: what a demo connects to.
+    public nonisolated func cutOff() -> APIClient {
+        APIClient(baseURL: baseURL, token: tokenProvider) { _ in throw URLError(.cannotConnectToHost) }
+    }
+
     private static func urlSessionTransport() -> HTTPTransport {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60

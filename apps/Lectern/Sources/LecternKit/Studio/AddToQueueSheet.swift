@@ -135,7 +135,7 @@ public struct AddToQueueSheet: View {
                                            books: chosen.count, placement: held.isEmpty && state.serviceUp ? placement : nil, now: state.now))
                 if let replaces = RenderSentence.replaces(count: chosen.flatMap(\.sections).count { $0.rendered != nil }) { WarningLine(replaces) }
                 ForEach(held, id: \.self) { WarningLine($0) }
-                if !state.serviceUp { WarningLine("\(ConnectionCopy.serviceDownTitle(remote: state.isRemote)).") }
+                if !state.serviceUp { WarningLine("\(state.serviceDownTitle).") }
                 if let cutShort { WarningLine(cutShort) }
             }
             Spacer(minLength: 8)

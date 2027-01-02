@@ -185,7 +185,7 @@ struct RenderPageTests {
         }
     }
 
-    /// A render of the book started elsewhere: the page turns to its progress once the editor is closed.
+    /// A render of the book started elsewhere: the page you were setting one up on stays, with the way to its progress.
     @Test func aRenderStartedElsewhereLeavesTheEditorOpen() async throws {
         let book = PreviewData.secondBook
         state.jobs = [:]
@@ -199,7 +199,13 @@ struct RenderPageTests {
         #expect(await eventually { page.says("Set Up Another…") || page.says("Show Progress") })
         #expect(state.styleEdit == StyleEdit(bookID: book.id) && page.says("What to render"))
         state.styleEdit = nil
-        #expect(await page.find("Set Up Another…") != nil)
+        #expect(await page.find("Show Progress") != nil)
+        #expect(page.says("What to render") && state.renderPage(bookID: book.id) == .setup)
+        // Without a render meanwhile the page still turns to the next one by itself.
+        (state.jobs, state.renderPages) = ([:], [:])
+        state.styleEdit = StyleEdit(bookID: book.id)
+        state.styleEdit = nil
+        #expect(state.renderPage(bookID: book.id) == .automatic)
     }
 
     // MARK: The button

@@ -58,8 +58,9 @@ private struct LastRenderBanner: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: icon).foregroundStyle(color)
-            Text(text).lineLimit(1)
+            Text(text).lineLimit(1).help(text)   // why it failed may be long
             Spacer()
+            ResumeFailedRender(job: job)
             Button(job.status.isActive ? "Show Progress" : "Show Details", action: show)
                 .buttonStyle(SecondaryActionStyle())
         }
@@ -269,6 +270,7 @@ private struct RenderProgress: View {
                 Button("Set Up Another…", action: newRender)
                     .help("Choose more sections; that render queues behind this one")
             } else {
+                ResumeFailedRender(job: job)
                 Button("New Render…", action: newRender)
             }
             Button("Rendering Page") { state.goRendering() }
