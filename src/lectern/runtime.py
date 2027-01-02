@@ -253,12 +253,13 @@ class Runtime:
         return sum(self.settings.models[k].est_memory_gb for k in self.engines)
 
     def _unload(self, key: str, reason: str = "requested") -> None:
+        if key in self.engines:
+            self.last_unload = {"model": key, "reason": reason, "at": time.time()}   # before the status shows it gone
         engine = self.engines.pop(key, None)
         self._for_samples.discard(key)
         if engine is not None:
             engine.unload()
             self.stats[f"unloads:{key}"] += 1
-            self.last_unload = {"model": key, "reason": reason, "at": time.time()}
             log.info("unloaded %s (%s)", key, reason)
 
     def _read_with(self) -> list[str]:
