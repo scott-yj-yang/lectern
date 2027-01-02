@@ -169,6 +169,15 @@ struct SettingsFieldStyle: ViewModifier {
     }
 }
 
+/// The name half typed in a `SettingsNameField`. A field hears a moment late that it lost the focus, and later still in a
+/// busy app: one that quits takes the name itself.
+@MainActor
+enum TypedName {
+    fileprivate static let half = HalfTyped()
+
+    static func take() { half.take() }
+}
+
 /// A name that is saved whole: on ⏎, or when the field loses the focus or goes. Esc puts the old one back. The old one goes
 /// to the binding too, which knows that it is no change: after a refusal it is an answer.
 struct SettingsNameField: View {
@@ -177,6 +186,7 @@ struct SettingsNameField: View {
 
     /// What is being typed; nil shows the saved one.
     @State private var draft: String?
+    @State private var id = UUID()
     @FocusState private var isEditing: Bool
 
     var body: some View {
@@ -193,7 +203,11 @@ struct SettingsNameField: View {
                 return .handled
             }
             .onChange(of: isEditing) { if !isEditing { commit() } }
-            .onDisappear(perform: commit)
+            .onChange(of: draft) { if draft == nil { TypedName.half.isDone(in: id) } else { TypedName.half.isTyped(in: id, commit: commit) } }
+            .onDisappear {
+                commit()
+                TypedName.half.isDone(in: id)
+            }
             .help(draft ?? text)   // a name longer than the field
             .accessibilityLabel(label)
     }

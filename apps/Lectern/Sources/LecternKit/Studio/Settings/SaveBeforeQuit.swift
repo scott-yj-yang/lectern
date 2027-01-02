@@ -12,8 +12,8 @@ extension AppState {
         let end = ContinuousClock.now + limit
         let editors = settingsEditors.allObjects
         TypedNumber.take()
+        TypedName.take()
         for editor in editors where editor.isTyping { editor.window?.makeFirstResponder(nil) }
-        try? await Task.sleep(for: .milliseconds(50))   // a field hands over its text a moment after it lost the keyboard
         for editor in editors { Task { await editor.flush() } }
         repeat { try? await Task.sleep(for: .milliseconds(20)) } while editors.contains(where: \.isSaving) && ContinuousClock.now < end
     }

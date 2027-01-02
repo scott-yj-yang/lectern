@@ -32,6 +32,8 @@ struct ReaderTextView: View {
     @State private var contentHeight: CGFloat = 0
     /// How often the window or what is beside the text made the column another width (`ChapterTextLayout.wraps`).
     @State private var wraps = 0
+    /// How often the page was blank and goes back to its place.
+    @State private var blanks = 0
     @State private var course = ScrollCourse()
     @State private var goingToVoice: Task<Void, Never>?
     /// The page has been at its place: from then on, that is what shows on top.
@@ -88,7 +90,8 @@ struct ReaderTextView: View {
             }
             .scrollIndicators(.automatic)
             .background { ScrollKeys { step, held in scroll(step, held: held, proxy: proxy) } }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in layout.viewport = height }
+            .neverBlank(layout, paragraphs: ((document.titleIndex ?? -1) + 1)..<document.segments.count, proxy: proxy,
+                        place: { state.readerFollow.isFollowing ? state.readerCursor(for: document)?.segment : nil }) { blanks += 1 }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in contentHeight = height }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting {
@@ -98,14 +101,15 @@ struct ReaderTextView: View {
                 }
             }
             .onChange(of: document, initial: true) { _, document in rememberPlace(in: document) }   // its words can be timed later
-            .task(id: Lines(look: look.layoutKey, wraps: wraps)) { await open(proxy: proxy) }
+            .task(id: Lines(look: look.layoutKey, wraps: wraps, blanks: blanks)) { await open(proxy: proxy) }
         }
     }
 
-    /// What decides where the lines are: another size, font or width moves every one.
+    /// What decides where the lines are: another size, font or width moves every one. Or the page had none to show.
     private struct Lines: Equatable {
         var look: ReaderLook.LayoutKey
         var wraps: Int
+        var blanks: Int
     }
 
     /// A click plays from its sentence (and lets go of a selection); ⇧-click selects from the
@@ -263,8 +267,9 @@ struct ReaderTextView: View {
         for pass in 0..<8 {
             try? await Task.sleep(for: .milliseconds(pass == 0 ? 30 : 120))
             guard !Task.isCancelled else { return }
+            if scrolled { break }   // meanwhile: it isn't taken back
             looksThere = goToPlace(proxy: proxy) ? looksThere + 1 : 0
-            if scrolled || looksThere > 1 { break }
+            if looksThere > 1 { break }
         }
         try? await Task.sleep(for: .milliseconds(200))   // the scroll settles before the top is remembered again
         guard !Task.isCancelled, wraps == layout.wraps else { return }

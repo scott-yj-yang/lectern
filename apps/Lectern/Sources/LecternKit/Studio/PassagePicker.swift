@@ -17,7 +17,6 @@ struct PassagePicker: View {
     @State private var sectionID: String?
     @State private var selection = SentenceSelection()
     @State private var recorders = TextHitRecorders()
-    @State private var layout = ChapterTextLayout()
     @State private var scroll: ScrollRequest?
     @State private var index: BookSearchIndex?
     @State private var indexedSections = 0
@@ -288,29 +287,32 @@ struct PassagePicker: View {
         if let text, let section {
             let segments = text.segments
             ScrollViewReader { proxy in
-                ScrollView {
-                    ChapterTextColumn(sourceID: "picker/\(book.id)/\(section.id)", section: section, segments: segments,
-                                      look: look, click: .select, selection: selection.range, recorders: recorders,
-                                      layout: layout,
-                                      tap: { i, target in
-                                          guard case .sentence(let s)? = target else { return }
-                                          selection.click(SentenceRef(segment: i, sentence: s),
-                                                          extend: NSEvent.modifierFlags.contains(.shift))
-                                          shownResult = nil
-                                      },
-                                      drag: { from, to in
-                                          selection.drag(from: from, to: to)
-                                          shownResult = nil
-                                      }) {
-                        EmptyView()
-                    } footer: {
-                        Color.clear.frame(height: 1)
+                ItsLayout(key: look.layoutKey) { layout in
+                    ScrollView {
+                        ChapterTextColumn(sourceID: "picker/\(book.id)/\(section.id)", section: section, segments: segments,
+                                          look: look, click: .select, selection: selection.range, recorders: recorders,
+                                          layout: layout,
+                                          tap: { i, target in
+                                              guard case .sentence(let s)? = target else { return }
+                                              selection.click(SentenceRef(segment: i, sentence: s),
+                                                              extend: NSEvent.modifierFlags.contains(.shift))
+                                              shownResult = nil
+                                          },
+                                          drag: { from, to in
+                                              selection.drag(from: from, to: to)
+                                              shownResult = nil
+                                          }) {
+                            EmptyView()
+                        } footer: {
+                            Color.clear.frame(height: 1)
+                        }
+                        .padding(.trailing, ReaderLook.gutter)
+                        .frame(maxWidth: look.measure + 2 * ReaderLook.gutter)
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 60)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.trailing, ReaderLook.gutter)
-                    .frame(maxWidth: look.measure + 2 * ReaderLook.gutter)
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 60)
-                    .frame(maxWidth: .infinity)
+                    .neverBlank(layout, paragraphs: segments.indices, proxy: proxy)
                 }
                 .id(section.id)
                 .onChange(of: scroll) { _, request in
@@ -330,6 +332,22 @@ struct PassagePicker: View {
             }
         } else {
             ProgressView().controlSize(.small)
+        }
+    }
+
+    /// A chapter's layout is its own: rows of the one before go when this one's have come. Nothing brings the text to a place
+    /// here, so it is at its place whenever it is laid out.
+    private struct ItsLayout<Content: View>: View {
+        var key: ReaderLook.LayoutKey
+        @ViewBuilder var content: (ChapterTextLayout) -> Content
+        @State private var layout = ChapterTextLayout()
+        @State private var wraps = 0
+
+        var body: some View {
+            content(layout)
+                .onAppear { layout.wrapped = { wraps = $0 } }
+                .onChange(of: wraps, initial: true) { layout.settled = key }
+                .onChange(of: key) { layout.settled = key }
         }
     }
 

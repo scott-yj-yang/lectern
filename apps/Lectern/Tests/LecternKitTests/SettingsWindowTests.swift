@@ -548,6 +548,16 @@ import Testing
         #expect(!state.hasUnsavedSettings)
     }
 
+    /// The app is busy just then, and the field hasn't heard yet that it lost the keyboard.
+    @Test(.typing) func quittingWhileTheAppIsBusySavesItToo() async throws {
+        let server = StubServer()
+        let (state, window, _) = try await typing(server)
+        window.type("half")
+        Task { usleep(200_000) }   // begins as soon as the saving waits for something
+        await state.saveSettings(within: .seconds(60))
+        #expect(await names(server) == ["half"])
+    }
+
     @Test(.typing) func escapePutsTheNameBackAndABlankOneIsRefused() async throws {
         let server = StubServer()
         let (state, window, editor) = try await typing(server)

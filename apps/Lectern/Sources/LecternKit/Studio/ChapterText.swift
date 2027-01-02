@@ -9,7 +9,8 @@ import SwiftUI
 /// is the caller's (`tap`): play, or select a sentence and ⇧-click to extend.
 ///
 /// Long chapters stay light: paragraphs are built lazily, each one's text once, and only the
-/// paragraphs whose highlight or selection changed are drawn again.
+/// paragraphs whose highlight or selection changed are drawn again. (A plain stack took 15 s to open 1,500 paragraphs, this
+/// one 0.05 s.) The lazy stack can end up blank, though: a scroll view with this in it is `neverBlank`.
 struct ChapterTextColumn<Notes: View, Footer: View>: View {
 
     var sourceID: String
@@ -68,6 +69,9 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
                                     play: playTitle)
                 notes
             }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(chapterTextSpace)) } action: { layout.ends[.heading] = $0 }
+            .onAppear { layout.appeared(.heading) }
+            .onDisappear { layout.disappeared(.heading) }
             .id(titleIndex ?? -1)
             ForEach(bodyIndices, id: \.self) { i in
                 let segment = segments[i]
@@ -94,11 +98,16 @@ struct ChapterTextColumn<Notes: View, Footer: View>: View {
                 .id(i)
             }
             footer
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(chapterTextSpace)) } action: { layout.ends[.footer] = $0 }
+                .onAppear { layout.appeared(.footer) }
+                .onDisappear { layout.disappeared(.footer) }
+                .id(ChapterTextLayout.End.footer)
         }
         .contentShape(Rectangle())
         .onGeometryChange(for: CGFloat.self) { -$0.frame(in: .scrollView).minY } action: { top in
             layout.top = top
             layout.findLine(in: look)
+            layout.changed()
         }
         .coordinateSpace(.named(chapterTextSpace))
         .simultaneousGesture(selectByDragging)
@@ -131,7 +140,7 @@ private let chapterTextSpace = "chapter-text"
 /// Where a chapter's paragraphs were laid out: frames (for dragging across them) and heights (for
 /// following the voice through tall ones), and the line at the top of the window. A reference:
 /// recording a layout doesn't redraw the page.
-final class ChapterTextLayout {
+@MainActor final class ChapterTextLayout {
     /// Of the paragraphs built now, in the chapter's space: the others needn't be where they were.
     var frames: [Int: CGRect] = [:]
     /// The last ones of paragraphs the lazy stack took away. One that comes back to the same place doesn't say so.
@@ -163,6 +172,7 @@ final class ChapterTextLayout {
         let isMoved = frames[segment] != nil && columns[segment] != nil && columns[segment] != placed.column && placed.column != column
         (frames[segment], columns[segment]) = (placed.frame, placed.column)
         if isMoved || column == nil { column = placed.column }
+        changed()
         guard isMoved else { return }
         gone = [:]
         settled = nil
@@ -170,7 +180,10 @@ final class ChapterTextLayout {
         wrapped?(wraps)
     }
 
-    func disappeared(_ segment: Int) { gone[segment] = frames.removeValue(forKey: segment) }
+    func disappeared(_ segment: Int) {
+        gone[segment] = frames.removeValue(forKey: segment)
+        changed()
+    }
 
     func appeared(_ segment: Int) {
         if let frame = gone.removeValue(forKey: segment), frames[segment] == nil { frames[segment] = frame }
@@ -184,9 +197,18 @@ final class ChapterTextLayout {
 
     /// The line at the top of the window, or was when the text was laid out anew.
     private(set) var line: Line?
+    /// Where the window's top was then.
+    private var lineTop: CGFloat = 0
     /// The look the page is at its place in: until then (it opens, or another size, font or width moved the lines) what shows
     /// on top isn't where you were reading, and isn't remembered.
-    var settled: ReaderLook.LayoutKey?
+    var settled: ReaderLook.LayoutKey? {
+        didSet {
+            holdsLine = false
+            changed()
+        }
+    }
+    /// The page was blank and is on its way back to `line`: what shows meanwhile isn't where you read.
+    var holdsLine = false
 
     /// Where the page went to when it opened or its look changed: while it stays there, you are where you were.
     var rest: CGFloat?
@@ -195,10 +217,10 @@ final class ChapterTextLayout {
 
     /// Remembers the line at the top of the window. `look`: the one the text is laid out in.
     func findLine(in look: ReaderLook) {
-        guard settled == look.layoutKey,
+        guard settled == look.layoutKey, !holdsLine, !isBlank,
               let (segment, frame) = frames.filter({ $0.value.maxY > top && $0.value.height > 0 }).min(by: { $0.key < $1.key }) else { return }
         let line = Line(segment: segment, fraction: (top - frame.minY) / frame.height)
-        self.line = line
+        (self.line, lineTop) = (line, top)
         if let rest, abs(top - rest) < 1 { return }
         rest = nil
         moved?(line, paragraphRead ?? segment)
@@ -209,6 +231,88 @@ final class ChapterTextLayout {
         frames.filter { _, frame in
             min(frame.maxY, top + viewport) - max(frame.minY, top) >= min(frame.height, viewport) / 10
         }.keys.min()
+    }
+
+    // MARK: Nothing in the window
+
+    /// What is over the paragraphs and under them.
+    enum End: Hashable { case heading, footer }
+
+    /// Where they are, or were last, and which are built.
+    var ends: [End: CGRect] = [:] { didSet { changed() } }
+    private var built: Set<End> = []
+    /// The height of all that scrolls, as far as the lazy stack knows or guesses it: it goes on changing its mind for seconds
+    /// while nothing moves. And whether the window is at its end.
+    var contentHeight: CGFloat = 0 { didSet { look() } }
+    var isAtEnd = false
+    /// Told that the window has shown nothing for a moment, each time that it still does, and then that it shows text again.
+    var blank: ((_ times: Int, _ isOver: Bool) -> Void)?
+    private var blanks = 0
+    private var lastChange = ContinuousClock.now
+    private var watch: Task<Void, Never>?
+
+    func appeared(_ end: End) { built.insert(end) }
+
+    func disappeared(_ end: End) {
+        built.remove(end)
+        changed()
+    }
+
+    /// Nothing of the chapter is in the window. The lazy stack goes by heights it guesses: after a jump, or when they changed,
+    /// the window can be past its last paragraph. Then it builds none, and no scroll, width or colour brings any back: only
+    /// being sent to one does.
+    var isBlank: Bool {
+        func shows(_ frame: CGRect) -> Bool { frame.height > 0 && frame.maxY > top && frame.minY < top + viewport }
+        return viewport > 0 && !frames.values.contains(where: shows) && !built.contains { ends[$0].map(shows) == true }
+    }
+
+    /// The window is where it was when `line` was found, or as near as it gets in what has become shorter: you didn't scroll.
+    var isAtItsLine: Bool {
+        guard line != nil else { return false }
+        return abs(top - lineTop) < 1 || rest.map { abs(top - $0) < 1 } == true || isAtEnd && top < lineTop
+    }
+
+    /// The paragraph where the window is, by its share of the height: nothing else tells while none is built.
+    func guess(among paragraphs: Range<Int>) -> Int {
+        guard contentHeight > 0 else { return paragraphs.lowerBound }
+        return max(paragraphs.lowerBound, min(paragraphs.upperBound - 1, paragraphs.lowerBound + Int(max(0, top / contentHeight) * CGFloat(paragraphs.count))))
+    }
+
+    /// What `scrollTo` needs, sent to the heading, to have the window's top where it was with `line` under it.
+    var headingAnchor: UnitPoint {
+        guard let heading = ends[.heading], viewport - heading.height > 1 else { return .top }
+        return UnitPoint(x: 0, y: (heading.minY - lineTop) / (viewport - heading.height))
+    }
+
+    /// Something moved, came or went.
+    func changed() {
+        lastChange = .now
+        look()
+    }
+
+    /// Looks whether anything is in the window, once nothing has moved for a moment, or after half a second all the same.
+    private func look() {
+        guard watch == nil, blank != nil else { return }
+        let begun = ContinuousClock.now, rest = Duration.milliseconds(100)
+        watch = Task { [weak self] in
+            while let since = self?.lastChange.duration(to: .now), since < rest, begun.duration(to: .now) < .milliseconds(500) {
+                try? await Task.sleep(for: rest - since)
+            }
+            self?.watch = nil
+            self?.lookForText()
+        }
+    }
+
+    private func lookForText() {
+        guard isBlank else {
+            if blanks > 0 { blank?(blanks, true) }
+            blanks = 0
+            return
+        }
+        guard settled != nil, blanks < 6 else { return }   // the page is on its way to its place; or nothing helps
+        blanks += 1
+        blank?(blanks, false)
+        changed()
     }
 
     /// The first word on a line; nil: its paragraph's words aren't timed, or not drawn yet. `map`: its paragraph's.

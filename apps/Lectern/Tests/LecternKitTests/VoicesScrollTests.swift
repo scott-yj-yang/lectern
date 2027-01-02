@@ -76,8 +76,11 @@ struct VoicesScrollTests {
             let list = try #require(column.window).convertToScreen(column.contentView.convert(column.contentView.bounds, to: nil))
             let (button, row) = (end("New voices…"), end("Discard Voice 5000"))
             seen = "the list ends at \(list.maxX), \(list.width) wide; New voices… at \(button), Discard at \(row)"
-            // Inside the page's margin; the row also inside its card's.
-            return (list.width < 800) == (style == .legacy) && abs(button - (list.maxX - 24)) < 1 && abs(row - (button - 10)) < 1
+            // Inside the page's margin; the row also inside its card's. Where this Mac always shows scroll bars, SwiftUI goes on
+            // leaving room for one that the test has taken away.
+            let room = list.maxX - 24 - button, bar = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+            let isInside = abs(room) < 1 || style == .overlay && NSScroller.preferredScrollerStyle == .legacy && abs(room - bar) < 1
+            return (list.width < 800) == (style == .legacy) && isInside && abs(row - (button - 10)) < 1
         }
         #expect(lined, "\(seen)")
     }
