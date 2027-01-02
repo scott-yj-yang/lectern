@@ -272,6 +272,8 @@ public final class AppState {
     public var readingProblems: [String: String] = [:]
     /// Per book: the chapter and look the Read page shows (saved in `readerMemory`).
     public internal(set) var readerPlaces: [String: ReaderPlace] = [:]
+    /// The looks the books had before *Use for all books*, while Undo is offered.
+    var readerLooksBefore: ReaderLooksBefore?
     /// The Read page follows the voice (scrolling yourself stops it).
     public var readerFollow = ReaderFollow()
     /// Sentences selected on the Read page's text (Tune this passage makes them the passage).

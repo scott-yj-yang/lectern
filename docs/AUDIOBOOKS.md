@@ -190,7 +190,7 @@ time starts with the look you chose last.
 
 | Choice | What there is |
 |---|---|
-| **Theme** | White, Paper, Sepia, Grey, Night, Black, for the page, the toolbar and the player. Until you pick one it is White or Night, with the app's light or dark appearance |
+| **Theme** | *Auto* (White or Night, with your Mac's light or dark), White, Paper, Sepia, Grey, Night, Black, for the page, the toolbar and the player. It is on *Auto* until you pick another, and can go back to it |
 | **Font** | Iowan, New York, Charter, Georgia, Palatino, Athelas, Avenir Next, Seravek, San Francisco, or *Automatic*, the usual serif. A font this Mac doesn't have isn't listed |
 | **Chinese font** | in a book with Chinese text: Songti, Kaiti, PingFang, Hiragino Sans, or *Automatic*, the one macOS sets beside the font above |
 | **Size** | 13 to 30 pt, also with ⌘+ and ⌘− |
@@ -200,7 +200,10 @@ time starts with the look you chose last.
 | **Highlight** | how what is being read is marked: seven styles in six colours, or not at all, below |
 
 *Use for all books* gives every book this look, and new ones too; each keeps its chapter, its voice, and
-Text or Original. *Back to the usual look* undoes what you chose in the menu, for this book and new ones.
+Text or Original. The line under it says how many other books have a look of their own, which this
+replaces; for two minutes after it *Undo* stands there, also when you closed the menu and opened it
+again. It gives the books their own looks back (but for a book you gave another look since).
+*Back to the usual look* undoes what you chose in the menu, for this book and new ones.
 
 In **Original** the theme, size, width and highlight apply too. The page keeps the book's own line spacing,
 its fonts until you pick one, and its colours in White. It always scrolls, and opens where you were in
