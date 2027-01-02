@@ -220,8 +220,8 @@ pages with ← / → (also ↑ / ↓, Page Up / Down, Space), a swipe on the tra
 click in the margin left or right of the pages; past the last page comes the next chapter, before the
 first the previous chapter's end. The page numbers are under the pages, and on the last spread a *Next*
 link. While the voice reads, the page turns with the word being read, also in the middle of a sentence
-(where words aren't timed, with the sentence); turn pages yourself and it stays where you are until *Back
-to playing*. Selecting sentences for *Tune this passage* is done while scrolling, not in pages. With
+(where words aren't timed, about there: once as much of the sentence's time is over as of its text stands on
+the page); turn pages yourself and it stays where you are until *Back to playing*. Selecting sentences for *Tune this passage* is done while scrolling, not in pages. With
 Reduce Motion on, nothing slides or glides, in Text or in Original: the page changes at once.
 
 **Highlight.** Yellow, green, blue, pink, orange or purple, in one of these styles. None of them changes

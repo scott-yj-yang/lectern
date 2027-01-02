@@ -130,9 +130,11 @@ public enum PageFollow {
     }
 
     /// The character of the paged text whose page shows: the spoken word's first, so a sentence that goes on over the page
-    /// turns it at the word; the sentence's (or the paragraph's) where words aren't timed.
-    public static func character(of cursor: PlaybackCursor, in map: PagedTextMap) -> Int? {
+    /// turns it at the word. Where words aren't timed, the one the voice has come to by now (`offset`, in the paragraph:
+    /// `SpokenPlace`); without it the sentence's first, or the paragraph's.
+    public static func character(of cursor: PlaybackCursor, offset: Int? = nil, in map: PagedTextMap) -> Int? {
         if let w = cursor.highlight.word, let word = map.wordRange(segment: cursor.segment, word: w) { return word.location }
+        if let offset, let here = map.range(segment: cursor.segment, start: offset, end: offset) { return here.location }
         if let s = cursor.highlight.sentence, let sentence = map.sentenceRange(segment: cursor.segment, sentence: s) { return sentence.location }
         return map.paragraphRange(segment: cursor.segment)?.location
     }

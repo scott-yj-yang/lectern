@@ -116,9 +116,11 @@ extension AppState {
     }
 
     /// The sentence read live now, or waited for: a place in the session's own text.
-    var liveCursor: PlaybackCursor? {
+    var liveCursor: PlaybackCursor? { liveSpoken?.cursor }
+
+    private var liveSpoken: SpokenPlace? {
         guard let session = live else { return nil }
-        return player.livePosition().flatMap { session.cursor(piece: $0.piece, time: $0.time) } ?? session.waitingCursor
+        return player.livePosition().flatMap { session.spokenPlace(piece: $0.piece, time: $0.time) } ?? session.waitingPlace
     }
 
     /// The player holds the document's chapter, in its file or read live, whichever of its texts the page shows.
@@ -131,17 +133,20 @@ extension AppState {
 
     /// What the page highlights for a document: the time in its file, or the sentence read live. When the voice reads
     /// another text of the chapter than the page shows by now (it was rendered since, or rendered again), the same words.
-    func readerCursor(for document: ReaderDocument) -> PlaybackCursor? {
+    func readerCursor(for document: ReaderDocument) -> PlaybackCursor? { spokenPlace(for: document)?.cursor }
+
+    /// The same, and how far the voice is in that paragraph.
+    func spokenPlace(for document: ReaderDocument) -> SpokenPlace? {
         guard holds(document) else { return nil }
         if player.item?.isLive == true {
-            guard let session = live, let cursor = liveCursor else { return nil }
-            return document.cursor(cursor, of: session.document)
+            guard let session = live, let place = liveSpoken else { return nil }
+            return document.spokenPlace(place, of: session.document)
         }
         let time = player.isPlaying ? player.playbackTime() : player.currentTime   // as `TimedText.cursor`'s
         if let loaded = readerRender, loaded.item == player.item, document.audio?.isSameRender(as: loaded.audio) != true {
-            return loaded.document.cursor(at: time).flatMap { document.cursor($0, of: loaded.document) }
+            return loaded.document.spokenPlace(at: time).flatMap { document.spokenPlace($0, of: loaded.document) }
         }
-        return document.cursor(at: time)
+        return document.spokenPlace(at: time)
     }
 
     // MARK: Pieces
