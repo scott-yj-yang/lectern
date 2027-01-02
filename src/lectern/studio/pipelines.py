@@ -524,14 +524,18 @@ class StudioServices:
                                                        "from_take": from_take},
                                    book_title=book.title, author=book.author)
 
+    def _going_on(self, job: JobRecord) -> JobRecord:
+        """The unfinished job that does what was asked for now; one that waited for Resume goes on."""
+        return self.manager.resume(job.id) if job.waits_for_resume else job
+
     def start_repackage(self, book_id: str) -> JobRecord:
         """Queue a `repackage` job: the book's rendered chapter files and its .m4b rebuilt from the stored
-        narrated units with the current pauses, in place (or the one already queued or running for the
-        book). Nothing is narrated again. KeyError: no such book; NotRendered: nothing of it is rendered."""
+        narrated units with the current pauses, in place (or the unfinished one for the book, which goes on
+        if it was paused). Nothing is narrated again. KeyError: no such book; NotRendered: nothing of it is rendered."""
         book = self.store.book(book_id)
         for job in self.manager.jobs():
             if job.kind == "repackage" and job.book_id == book_id and job.status not in TERMINAL:
-                return job
+                return self._going_on(job)
         rendered, _states = self.section_states(book_id)
         sections = [s.id for s in book.sections if s.id in rendered]
         if not sections:
@@ -600,7 +604,7 @@ class StudioServices:
         t, jobs = now, []
         for i, job in enumerate(self.manager.queue_order()):
             words, seconds = self._job_estimate(job, spw)
-            scheduled = not (job.status == "paused" and job.pause_reason != "take")
+            scheduled = not job.waits_for_resume
             start = t if scheduled else None
             if scheduled:
                 t += seconds
@@ -738,7 +742,7 @@ class StudioServices:
         return legacy_gaps(units, float(advanced.get("paragraph_pause_s", 0.75)))
 
     def chapter_aligning(self, book_id: str, section_id: str, render_job_id: str) -> JobRecord | None:
-        """The unfinished align job for this rendered chapter, if one is queued or running."""
+        """The unfinished align job for this rendered chapter, if there is one (it may wait for Resume)."""
         for job in self.manager.jobs():
             if (job.kind == "align" and job.book_id == book_id and job.status not in TERMINAL
                     and job.payload.get("section_id") == section_id
@@ -748,7 +752,7 @@ class StudioServices:
 
     def align_chapter(self, book_id: str, section_id: str) -> JobRecord:
         """Queue word timings for the newest rendered file of a chapter (an `align` job), or
-        return the one already queued or running for it. KeyError: no such book or section;
+        return the unfinished one for it, which goes on if it was paused. KeyError: no such book or section;
         NotRendered; ValueError: word timing is turned off."""
         book = self.store.book(book_id)
         book.section(section_id)
@@ -759,7 +763,7 @@ class StudioServices:
             raise ValueError("Word timing is turned off (studio.align_words).")
         existing = self.chapter_aligning(book_id, section_id, rendered["job_id"])
         if existing is not None:
-            return existing
+            return self._going_on(existing)
         return self.manager.submit("align", book_id, {"section_id": section_id, "render_job_id": rendered["job_id"]},
                                    book_title=book.title, author=book.author)
 
@@ -767,7 +771,8 @@ class StudioServices:
         """What the reader needs to play a chapter from any sentence: the newest rendered file of
         the chapter and its text as segments (one per paragraph, the title first when the render
         read it) timed on that file. `timing` is "words" once every text unit has word timings,
-        else "paragraphs" (each sentence then spans its paragraph). KeyError: no such section;
+        else "paragraphs" (each sentence then spans its paragraph). `aligning`: an align job is queued or
+        running; false for one that waits for Resume, which `align_chapter` gives it. KeyError: no such section;
         ValueError: the render's narrated units are gone."""
         section = self.store.book(book_id).section(section_id)
         rendered = self.section_states(book_id)[0].get(section_id)
@@ -784,10 +789,11 @@ class StudioServices:
             raise ValueError("This chapter's narrated paragraphs are missing; render it again to read along.")
         spans, length = unit_layout(units, units_dir, self.file_gaps(job, section_id, units))
         segments, timing = reading_segments(section, units, spans, metas, cues)
+        timed_by = self.chapter_aligning(book_id, section_id, job.id)
         return {"section_id": section_id, "rendered": True,
                 "audio": {"file": rendered["file"], "url": f"/studio/books/{book_id}/chapters/{section_id}/audio",
                           "duration_s": round(length, 3), "job_id": job.id},
-                "timing": timing, "aligning": self.chapter_aligning(book_id, section_id, job.id) is not None,
+                "timing": timing, "aligning": timed_by is not None and not timed_by.waits_for_resume,
                 "segments": segments}
 
     def transcripts(self, book_id: str, sections: list[str] | None = None) -> dict:

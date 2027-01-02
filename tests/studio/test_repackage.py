@@ -181,6 +181,17 @@ def test_asking_again_while_a_book_is_repackaged_returns_the_same_job(studio, mo
     assert services.start_repackage(book.id).id != job.id      # finished: a new one
 
 
+def test_asking_again_resumes_a_repackage_that_a_restart_left_paused(studio):
+    from lectern.studio.jobs import JobRecord
+
+    services, manager, _ = studio
+    book, _render = _rendered_book(studio)
+    manager._jobs["j_rp"] = JobRecord(id="j_rp", kind="repackage", book_id=book.id, payload={"sections": ["s01", "s02"]},
+                                      status="paused", pause_reason="user", message="Interrupted by a restart")
+    assert services.start_repackage(book.id).id == "j_rp"
+    assert wait_done(manager, "j_rp", 60).status == "done"
+
+
 def test_chapters_are_repackaged_in_parallel_up_to_package_workers(studio, monkeypatch):
     from lectern.studio import pipelines
 

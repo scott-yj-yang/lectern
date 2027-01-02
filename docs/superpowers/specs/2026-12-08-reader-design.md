@@ -54,7 +54,7 @@ from any clicked word in Tune. Renders do not time words yet (`narrate_unit(alig
     "audio": {"file": "/abs/path/04 – Snow-Storms.m4a", "url": "/studio/books/{id}/chapters/s05/audio",
               "duration_s": 864.2, "job_id": "j_…"},
     "timing": "words",            // "words" when every text unit has word_times, else "paragraphs"
-    "aligning": false,            // an align job for this chapter is queued or running
+    "aligning": false,            // an align job for this chapter is queued or running (false while it waits for Resume)
     "segments": [ … ]}            // same shape as a take's segments (take_segments)
    ```
    Built from the newest rendered chapter (`section_states` → `rendered[sid]`): re-plan the units

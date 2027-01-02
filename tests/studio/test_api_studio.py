@@ -720,6 +720,25 @@ def test_aligning_a_rendered_chapter(api):
     assert align["id"] not in [j["id"] for j in c.get("/studio/queue").json()["jobs"]]
 
 
+def test_a_chapters_timing_paused_by_hand_is_no_current_job_and_goes_on_when_asked_for(api):
+    from .test_reader import GatedAligner
+
+    c, tmp_path = api
+    base = f"/studio/books/{_import(c, tmp_path)['id']}"
+    render = c.post(f"{base}/renders", json={"sections": ["s01"]}).json()
+    assert _wait_job(c, render["id"], timeout=60)["status"] == "done"
+    aligner = c.app.state.studio.aligner = GatedAligner()
+    align = c.post(f"{base}/sections/s01/align").json()
+    c.post(f"/studio/jobs/{align['id']}/pause")
+    aligner.gate.set()
+    assert _wait_job(c, align["id"])["status"] == "paused"
+    assert c.get("/studio/status").json()["job"] is None
+    assert c.get(f"{base}/sections/s01/reading").json()["aligning"] is False
+    again = c.post(f"{base}/sections/s01/align").json()
+    assert again["id"] == align["id"] and again["status"] != "paused"
+    assert _wait_job(c, align["id"])["status"] == "done"
+
+
 def test_original_pages_and_their_resources(api):
     from lxml import html
 

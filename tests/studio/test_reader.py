@@ -308,6 +308,29 @@ def test_asking_again_while_a_chapter_is_aligning_returns_the_same_job(studio):
     assert services.reading(book.id, "s01")["aligning"] is False
 
 
+def _lacks_memory(_manager, job):
+    job.user_paused, job.pause_reason = False, "memory"
+
+
+@pytest.mark.parametrize("stop", [lambda manager, job: manager.pause(job.id),
+                                  _lacks_memory], ids=["by hand", "no memory"])
+def test_asking_for_a_chapters_words_resumes_a_job_that_waits_for_it(studio, stop):
+    """Else the chapter is never timed: the paused job stands for it for good."""
+    services, manager, _ = studio
+    book, _render_job = _render(studio)
+    services.aligner = GatedAligner()
+    job = services.align_chapter(book.id, "s01")
+    manager.pause(job.id)
+    services.aligner.gate.set()
+    assert wait_done(manager, job.id).status == "paused"
+    stop(manager, job)
+    assert services.reading(book.id, "s01")["aligning"] is False              # so the app asks
+    assert services.align_chapter(book.id, "s01").id == job.id
+    assert services.reading(book.id, "s01")["aligning"] or job.status == "done"
+    assert wait_done(manager, job.id).status == "done"
+    assert services.reading(book.id, "s01")["timing"] == "words"
+
+
 def test_align_requests_that_cannot_run(studio):
     from lectern.studio.pipelines import NotRendered
 

@@ -263,7 +263,8 @@ first time you open a rendered chapter the Read page asks the service to time it
 runs the forced aligner over that chapter's stored paragraph audio (nothing is re-narrated), on the
 batch lane — Zotero still goes first. It goes before renders, so a running render pauses at its
 next paragraph while it runs (*Paused while a chapter is timed for the reader*). Until a chapter is
-timed, a click plays from the start of its paragraph.
+timed, a click plays from the start of its paragraph. A timing that you paused goes on when you open its
+chapter again.
 
 **Reading live.** A chapter that isn't rendered plays too: click a sentence (or the title, or ▶)
 and Drama 3 reads it now, the way OpenReader reads a paper in Zotero: the book's words with no
@@ -661,6 +662,12 @@ refused, so a rotated remote key also closes a stream opened with the old one.
 when a remote caller asks; always `null` for a local caller, whose app reads IOKit itself, and `null`
 when `ioreg` gives no value). The cost of sampling is unmeasured; a hypothesis to test with
 `bench/priority_test.py` with and without a remote app connected.
+
+`job` in the same answer is the job to show as the current one: the running one, else the next that will run by
+itself, else the first render (or calibration) that waits for Resume or for the queue, else `null`. A sample, a
+timing or new voices that wait for Resume are never it. Asking for a chapter's timing (`POST
+…/sections/{id}/align`) or for a repackage gives a paused job of that kind its Resume, and `aligning` in a
+chapter's `reading` is false while its timing waits for one.
 
 A job's summary (`GET /jobs`, `GET /queue`, the routes that change a job, and the SSE `job` events) says how a
 render is read: `settings`, and `from_take`, the take its style was started from, as `{"id", "name"}` or `null`.

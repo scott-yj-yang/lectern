@@ -91,6 +91,12 @@ class JobRecord:
         return (self.priority, self.queue_pos or self.created_at, self.created_at)
 
     @property
+    def waits_for_resume(self) -> bool:
+        """It goes on only when somebody asks: paused by you, or by a fault such as too little memory. Not one that
+        stepped aside for another job, which goes on by itself."""
+        return self.status not in TERMINAL and (self.user_paused or (self.status == "paused" and self.pause_reason != "take"))
+
+    @property
     def progress(self) -> float:
         num = den = 0.0
         for phase, p in self.phases.items():
@@ -264,10 +270,14 @@ class JobManager:
         return sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
 
     def active(self) -> JobRecord | None:
-        if self._active:
-            return self._jobs.get(self._active)
-        waiting = [j for j in self._jobs.values() if j.status in ("queued", "paused")]
-        return min(waiting, key=lambda j: j.order_key) if waiting else None
+        """The job to show as the current one: the running one, else the next that will run by itself, else the first
+        render (or calibration) that waits for Resume or for the queue. A sample, a timing or new voices that wait for
+        Resume are never it: their own pages show them, and nothing is being rendered."""
+        with self._cv:
+            if self._active:
+                return self._jobs.get(self._active)
+            queue = [j for j in self._jobs.values() if j.kind in QUEUE_KINDS and j.status in ("queued", "paused")]
+            return self._pick() or min(queue, key=lambda j: j.order_key, default=None)
 
     # ---- the render queue ----------------------------------------------------------
 

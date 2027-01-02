@@ -574,6 +574,46 @@ def test_summary_reports_queue_position_eta_time_and_speed(tmp_path):
         m.stop()
 
 
+# ---- the current job ----------------------------------------------------------------------------
+
+def _standing(tmp_path, *jobs, held=False):
+    """A manager that runs nothing, with these jobs: (id, kind, status, pause_reason), the oldest first."""
+    store = Store(tmp_path / "studio")
+    store.write_json("queue.json", {"held": held})
+    for i, (jid, kind, status, reason) in enumerate(jobs, 1):
+        job = JobRecord(id=jid, kind=kind, book_id="b_1", payload={}, status=status, pause_reason=reason, created_at=float(i),
+                        started_at=1.0, user_paused=reason == "user")
+        store.write_json(f"jobs/{jid}/state.json", job.to_state())
+    return JobManager(store, FakeRuntime(), type("S", (), {"studio": {}})(), FakeLLM(), {}, keep_awake=False)
+
+
+@pytest.mark.parametrize("reason", ["user", "memory"])
+@pytest.mark.parametrize("kind", ["take", "align", "voices", "repackage"])
+def test_a_job_outside_the_queue_that_waits_for_resume_is_not_the_current_one(tmp_path, kind, reason):
+    """A chapter's timing paused by hand stood as the current job for six days after every render had finished."""
+    assert _standing(tmp_path, ("j_1", kind, "paused", reason), ("j_2", "render", "done", None)).active() is None
+
+
+@pytest.mark.parametrize("kind", ["render", "calibrate"])
+def test_a_render_that_waits_for_resume_is_the_current_job_when_nothing_else_will_run(tmp_path, kind):
+    m = _standing(tmp_path, ("j_1", "align", "paused", "user"), ("j_2", kind, "paused", "user"))
+    assert m.active().id == "j_2"
+
+
+def test_what_runs_next_by_itself_comes_before_what_waits_for_resume(tmp_path):
+    jobs = [("j_1", "align", "paused", "user"), ("j_2", "render", "paused", "user"), ("j_3", "render", "paused", "take")]
+    assert _standing(tmp_path / "a", *jobs).active().id == "j_3"
+    assert _standing(tmp_path / "b", *jobs, ("j_4", "voices", "queued", None)).active().id == "j_4"
+
+
+def test_a_paused_queues_renders_keep_their_order(tmp_path):
+    m = _standing(tmp_path, ("j_1", "take", "paused", "user"), ("j_2", "render", "paused", "user"),
+                  ("j_3", "render", "queued", "held"), held=True)
+    assert m.active().id == "j_2"
+    m.reorder(["j_3"])
+    assert m.active().id == "j_3"
+
+
 # ---- making voices ------------------------------------------------------------------------------
 
 def test_voices_go_after_takes_and_timings_and_before_renders(tmp_path):
