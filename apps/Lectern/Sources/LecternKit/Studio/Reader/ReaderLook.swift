@@ -57,6 +57,8 @@ struct ReaderLook: Equatable {
     var secondaryInk: Color { Color(hex: colors.secondary) }
     /// Text that steps back on a control's own fill, where `secondaryInk` has less than 4.5:1.
     var quietInk: Color { ink.opacity(0.8) }
+    /// Text on a control's raised fill, which is light on the dark themes: Grey's ink has 4:1 there.
+    var strongInk: Color { theme.isDark ? .white : ink }
     var link: Color { Color(hex: colors.link) }
     var hairline: Color { Color(hex: colors.ink, opacity: theme.isDark ? 0.14 : 0.1) }
     /// Symbols; text that is a link takes `link`.

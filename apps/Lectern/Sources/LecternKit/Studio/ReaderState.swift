@@ -572,13 +572,6 @@ extension AppState {
         }
     }
 
-    /// *Use for all books*: every book looks like this one from now on.
-    func useReaderLookForAllBooks(of bookID: String) {
-        let look = readerPlace(bookID: bookID)
-        readerMemory.useLook(look)
-        readerPlaces = readerPlaces.mapValues { look.dressing($0) }
-    }
-
     /// *Back to the usual look*, for this book and new ones.
     func useUsualReaderLook(bookID: String) {
         changeReaderPlace(bookID: bookID) { $0 = ReaderPlace().dressing($0) }

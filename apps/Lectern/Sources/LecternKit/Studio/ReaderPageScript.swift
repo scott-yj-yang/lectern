@@ -244,6 +244,16 @@ enum ReaderPageScript {
         return lines;
       }
 
+      // Gives the sentence read its style, and says where its own text is light, as in a dark box of the book's.
+      function mark() {
+        for (const e of now) e.classList.remove("lectern-now", "lectern-on-dark");
+        const isLight = now.map((e) => {
+          const [r, g, b] = (getComputedStyle(e).color.match(/^rgba?\(([^)]*)/) || ["", "0,0,0"])[1].split(",").map(Number);
+          return 0.3 * r + 0.59 * g + 0.11 * b > 128;
+        });
+        now.forEach((e, i) => { e.classList.add("lectern-now"); e.classList.toggle("lectern-on-dark", isLight[i]); });
+      }
+
       // A frame around each line of the sentence read, which only the Box style shows. Over the page and not in the
       // text: a frame of the pieces' own would go around each word in italics.
       function drawFrames() {
@@ -252,6 +262,7 @@ enum ReaderPageScript {
         const origin = document.body.getBoundingClientRect();
         frames = lines(now).map((line) => {
           const e = document.createElement("lectern-frame");
+          e.classList.toggle("lectern-on-dark", now[0].classList.contains("lectern-on-dark"));
           e.setAttribute("aria-hidden", "true");
           e.style.left = (line.left - origin.left - 2) + "px";
           e.style.top = (line.top - origin.top - 1.5) + "px";
@@ -271,9 +282,9 @@ enum ReaderPageScript {
         following = follow && (following || !!again);
         still = !!stays;
         playing = !!reads;
-        for (const e of now) e.classList.remove("lectern-now");
+        for (const e of now) e.classList.remove("lectern-now", "lectern-on-dark");
         now = pid ? pieces(pid, s) : [];
-        for (const e of now) e.classList.add("lectern-now");
+        mark();
         document.body.classList.toggle("lectern-spotlight", !!spotlight && now.length > 0);
         drawFrames();
         awaitRest();
@@ -295,6 +306,7 @@ enum ReaderPageScript {
           (document.head || document.documentElement).appendChild(style);
         }
         style.textContent = css;
+        mark();
         if (lines() !== before) returnToPlace();   // another colour moves nothing
         drawFrames();
       }

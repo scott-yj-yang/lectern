@@ -416,6 +416,42 @@ struct ReaderChromeTests {
         #expect(!state.readerShowsContents && state.readerKeepsContents)
     }
 
+    private struct Shown: View {
+        @Environment(AppState.self) private var state
+        var body: some View { ReaderView(book: state.selectedBook ?? PreviewData.book) }
+    }
+
+    @Test(arguments: [false, true]) func anotherBookClosesTheContents(kept: Bool) async throws {
+        let state = PreviewData.appState(tab: .read)
+        state.setReaderKeepsContents(kept)
+        state.readerShowsContents = kept
+        let page = AccessibilityTree(Shown().environment(state), width: 1000, height: 556)
+        #expect(await page.first { $0.contains("Snow-Storms") } != nil)
+        state.readerShowsContents = true
+        #expect(await page.first { $0.contains("The Approach") } != nil)
+        PreviewData.openChineseBook(on: state)
+        #expect(await eventually(within: 10) { page.element { $0.contains("The Approach") } == nil && state.readerShowsContents == kept })
+    }
+
+    /// In the smallest window two pages fit at the usual size, and one with large text.
+    @Test func theSmallestWindowHasOneOrTwoPages() async throws {
+        let (state, page) = try await page { $0.changeReaderPlace(bookID: Self.bookID) { $0.advance = .pagesAtOnce } }
+        /// By the numbers under them.
+        func shows(_ pages: Int) async -> Bool {
+            await eventually(within: 10) {
+                let isTwo = (1...60).contains { page.says("\($0)–\($0 + 1) of ") }
+                return pages == 2 ? isTwo : !isTwo && (1...60).contains { page.says("\($0) of ") }
+            }
+        }
+        #expect(await shows(2))
+        state.changeReaderPlace(bookID: Self.bookID) { $0.columns = .one }
+        #expect(await shows(1))
+        state.changeReaderPlace(bookID: Self.bookID) { $0.columns = .two }
+        #expect(await shows(2))
+        state.changeReaderPlace(bookID: Self.bookID) { $0.textSize = 30 }
+        #expect(await shows(1))
+    }
+
     @Test func leavingThePageClosesTheContents() async throws {
         let state = PreviewData.appState(tab: .read)
         state.toggleReaderContents()
@@ -539,19 +575,45 @@ struct ReaderChromeTests {
 
     // MARK: The window
 
-    @Test func theWindowHidesItsLibraryWhileYouRead() async throws {
-        let state = PreviewData.appState(tab: .chapters)
+    private func studio(_ state: AppState) -> CoverableWindow {
         let controller = NSHostingController(rootView: StudioWindow(opensOnHome: false).environment(state))
         controller.sizingOptions = []
         let window = CoverableWindow.make(width: 1100, height: 700)
         window.contentViewController = controller
         window.setContentSize(NSSize(width: 1100, height: 700))
+        return window
+    }
+
+    private func split(in window: CoverableWindow) -> NSSplitViewController? {
+        window.contentView?.layoutSubtreeIfNeeded()
+        return window.views.lazy.compactMap { ($0 as? NSSplitView)?.delegate as? NSSplitViewController }.first
+    }
+
+    /// The window that opens where you quit, on the Read page, has the library on the next page.
+    @Test func aWindowThatOpensOnReadHasItsLibraryAfterwards() async throws {
+        let state = PreviewData.appState(tab: .read), window = studio(state)
+        #expect(await eventually(within: 10) { split(in: window)?.splitViewItems.first?.isCollapsed == true })
+        state.goHome()
+        #expect(await eventually(within: 10) { split(in: window)?.splitViewItems.first?.isCollapsed == false })
+    }
+
+    /// The button in the title bar sends the window this.
+    @Test func theLibrarysButtonShowsItWhileYouRead() async throws {
+        let state = PreviewData.appState(tab: .read), window = studio(state)
+        #expect(await eventually(within: 10) { split(in: window)?.splitViewItems.first?.isCollapsed == true })
+        split(in: window)?.toggleSidebar(nil)
+        #expect(await eventually(within: 10) { split(in: window)?.splitViewItems.first?.isCollapsed == false })
+        state.goHome()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(split(in: window)?.splitViewItems.first?.isCollapsed == false)
+        state.page = .book   // reading starts without it again
+        #expect(await eventually(within: 10) { split(in: window)?.splitViewItems.first?.isCollapsed == true })
+    }
+
+    @Test func theWindowHidesItsLibraryWhileYouRead() async throws {
+        let state = PreviewData.appState(tab: .chapters), window = studio(state)
         func isHidden(_ hidden: Bool) async -> Bool {
-            await eventually(within: 10) {
-                window.contentView?.layoutSubtreeIfNeeded()
-                let split = window.views.lazy.compactMap { ($0 as? NSSplitView)?.delegate as? NSSplitViewController }.first
-                return split?.splitViewItems.first?.isCollapsed == hidden
-            }
+            await eventually(within: 10) { split(in: window)?.splitViewItems.first?.isCollapsed == hidden }
         }
         #expect(await isHidden(false))
         state.tab = .read
@@ -578,6 +640,7 @@ struct ReaderChromeTests {
     @Test(arguments: [(ColorScheme.dark, ReaderTheme.white), (.light, .night)])
     func theMenuKeepsTheAppsInk(_ app: ColorScheme, _ theme: ReaderTheme) async throws {
         let state = PreviewData.appState(tab: .read), book = try #require(state.selectedBook)
+        state.changeReaderPlace(bookID: PreviewData.books[1].id) { $0.theme = .grey }   // or there is nothing to use for all books
         state.changeReaderPlace(bookID: book.id) { $0.theme = theme }
         let menu = ReaderAppearancePopover(book: book, document: nil, maxHeight: 2000, pageSize: CGSize(width: 1000, height: 556)).environment(state)
         let tree = AccessibilityTree(menu.background(app == .dark ? Color(hex: 0x1E1E1E) : .white).environment(\.colorScheme, app)
@@ -621,12 +684,14 @@ struct ReaderChromeTests {
         // The theme goes with the Mac's until one is picked, and the menu says so meanwhile.
         #expect(!menu.says("your Mac's light or dark"))
 
+        state.changeReaderPlace(bookID: PreviewData.books[1].id) { $0.theme = .grey }   // one that looks otherwise
+        #expect(await eventually { menu.element("Use for all books").map(AccessibilityTree.isEnabled) == true })
         press(try #require(menu.element("Use for all books")))
-        #expect(await menu.find("Used for all books") != nil)
+        #expect(await eventually { menu.says("Used for all books") && menu.element("Use for all books").map(AccessibilityTree.isEnabled) == false })
         #expect(state.readerPlace(bookID: "another").theme == .paper)
         press(try #require(menu.element("Back to the usual look")))
         #expect(state.readerPlace(bookID: Self.bookID).hasUsualLook)
-        #expect(await menu.find("Use for all books") != nil)   // another look since
+        #expect(await eventually { menu.element("Use for all books").map(AccessibilityTree.isEnabled) == true })   // another look since
         #expect(await eventually { menu.says("your Mac's light or dark") })
     }
 

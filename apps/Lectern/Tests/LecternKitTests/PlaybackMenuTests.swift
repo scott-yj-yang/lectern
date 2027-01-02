@@ -38,8 +38,8 @@ struct PlaybackMenuTests {
 
     @Test func theItemsInTheirOrder() async {
         #expect(titles(await chapter()) == [
-            "Pause", "Back 15 Seconds", "Ahead 15 Seconds", "Play Previous Chapter", "Play Next Chapter", "Slower", "Faster",
-            "Switch A and B", "Go to What's Playing", "Stop",
+            "Pause", "Back 15 seconds", "Ahead 15 seconds", "Play previous chapter", "Play next chapter", "Slower", "Faster",
+            "Switch A and B", "Go to what's playing", "Stop",
         ])
         #expect(PlaybackCommand.groups.flatMap(\.self) == Self.all)
     }
@@ -49,13 +49,13 @@ struct PlaybackMenuTests {
         state.player.pause()
         #expect(PlaybackCommand.play.title(in: state) == "Play")
         PreviewData.showLoading("s09", on: state)
-        #expect(PlaybackCommand.play.title(in: state) == "Cancel Loading")
+        #expect(PlaybackCommand.play.title(in: state) == "Cancel loading")
     }
 
     @Test func liveReadingStepsBySentence() async throws {
         let state = try await live()
-        #expect(PlaybackCommand.back.title(in: state) == "Previous Sentence")
-        #expect(PlaybackCommand.ahead.title(in: state) == "Next Sentence")
+        #expect(PlaybackCommand.back.title(in: state) == "Previous sentence")
+        #expect(PlaybackCommand.ahead.title(in: state) == "Next sentence")
         let before = state.live?.current, sentence = state.live?.startSentence
         await perform(.ahead, state)
         #expect(await eventually { state.live?.current != before || state.live?.startSentence != sentence })

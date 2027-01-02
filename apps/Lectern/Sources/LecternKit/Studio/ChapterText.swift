@@ -257,6 +257,8 @@ struct ReaderChapterHeader: View {
     var play: () -> Void
     /// The title, while the pointer is on it.
     @State private var pointed: TextTarget?
+    /// The room under it.
+    static let below: CGFloat = 22
 
     var body: some View {
         let label = section.label.trimmingCharacters(in: .whitespaces), palette = look.palette, hovered = pointed != nil
@@ -272,7 +274,7 @@ struct ReaderChapterHeader: View {
                 .spacedForHan(section.title)
                 .font(look.titleFont)
                 .foregroundStyle(isDimmed ? dimmed : voice.ink == .tint ? palette.tint : look.ink)
-                .underline(voice.shape == .underline, color: palette.tint)   // each of its lines
+                .underline(voice.shape == .underline || voice.shape == .hairline, color: palette.tint)   // each of its lines
                 .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 16)
@@ -300,7 +302,7 @@ struct ReaderChapterHeader: View {
         .frame(maxWidth: .infinity)
         .padding(.leading, ReaderLook.gutter)
         .padding(.top, 36)
-        .padding(.bottom, 22)
+        .padding(.bottom, Self.below)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }

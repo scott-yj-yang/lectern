@@ -144,14 +144,16 @@ public final class ReaderMemory {
         }
     }
 
-    public func place(bookID: String) -> ReaderPlace {
-        if let data = value(Self.placePrefix + bookID) as? Data,
-           let place = try? JSONDecoder().decode(ReaderPlace.self, from: data) {
-            return place
-        }
-        guard let data = value(Self.lookKey) as? Data,
-              let last = try? JSONDecoder().decode(ReaderPlace.self, from: data) else { return ReaderPlace() }
-        return last.look
+    public func place(bookID: String) -> ReaderPlace { storedPlace(bookID: bookID) ?? lookOfNewBooks }
+
+    /// nil: the book was never opened.
+    func storedPlace(bookID: String) -> ReaderPlace? {
+        (value(Self.placePrefix + bookID) as? Data).flatMap { try? JSONDecoder().decode(ReaderPlace.self, from: $0) }
+    }
+
+    /// What a book opened for the first time starts with.
+    var lookOfNewBooks: ReaderPlace {
+        (value(Self.lookKey) as? Data).flatMap { try? JSONDecoder().decode(ReaderPlace.self, from: $0) }?.look ?? ReaderPlace()
     }
 
     public func save(_ place: ReaderPlace, bookID: String) {
@@ -160,14 +162,38 @@ public final class ReaderMemory {
         if let lookData = try? JSONEncoder().encode(place.look) { set(lookData, Self.lookKey) }
     }
 
-    /// Every book you have opened looks like this one, and so will new ones. Each keeps its own place (`dressing`).
-    func useLook(_ look: ReaderPlace) {
+    private var storedBookIDs: [String] {
         let stored = defaults.map { Array($0.dictionaryRepresentation().keys) } ?? Array(volatile.keys)
-        for key in stored where key.hasPrefix(Self.placePrefix) {
-            let bookID = String(key.dropFirst(Self.placePrefix.count))
-            save(look.dressing(place(bookID: bookID)), bookID: bookID)
+        return stored.filter { $0.hasPrefix(Self.placePrefix) }.map { String($0.dropFirst(Self.placePrefix.count)) }
+    }
+
+    /// Every book you have opened looks like this one, and so will new ones. Each keeps its own place (`dressing`). Returns the
+    /// looks they had.
+    @discardableResult
+    func useLook(_ look: ReaderPlace) -> ReaderLooksBefore {
+        var before = ReaderLooksBefore(given: look.look, places: [:], ofNewBooks: lookOfNewBooks)
+        for bookID in storedBookIDs {
+            let place = place(bookID: bookID)
+            before.places[bookID] = place
+            save(look.dressing(place), bookID: bookID)
         }
-        if let data = try? JSONEncoder().encode(look.look) { set(data, Self.lookKey) }   // the last one saved wrote its own Text or Original
+        setLookOfNewBooks(look.look)   // the last one saved wrote its own Text or Original
+        return before
+    }
+
+    /// The looks from before `useLook`. A book keeps the chapter it is at by now, and another look it was given since.
+    func takeBack(_ before: ReaderLooksBefore) {
+        let ofNewBooks = lookOfNewBooks
+        for bookID in storedBookIDs {
+            let place = place(bookID: bookID)
+            guard place.looksLike(before.given) else { continue }
+            save((before.places[bookID] ?? before.ofNewBooks).dressing(place), bookID: bookID)
+        }
+        setLookOfNewBooks(ofNewBooks.looksLike(before.given) ? before.ofNewBooks : ofNewBooks)
+    }
+
+    private func setLookOfNewBooks(_ look: ReaderPlace) {
+        if let data = try? JSONEncoder().encode(look) { set(data, Self.lookKey) }
     }
 
     /// The paragraph (`sNN.pNNN`) at the top of the page when you last read the book.

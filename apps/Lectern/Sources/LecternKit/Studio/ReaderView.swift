@@ -12,6 +12,8 @@ package struct ReaderView: View {
     /// The room for the text, under the toolbar.
     @State private var pageSize = CGSize(width: 1000, height: 556)
     @State private var isAppearanceOpen = false
+    /// The toolbar has faded.
+    @State private var isToolbarAway = false
 
     package init(book: Book) { self.book = book }
 
@@ -28,10 +30,12 @@ package struct ReaderView: View {
             }
             VStack(spacing: 0) {
                 ReaderToolbar(book: book, section: section, document: document, place: place, look: look, appScheme: appScheme,
-                              pointer: pointer, pageSize: pageSize, isAppearanceOpen: $isAppearanceOpen)
+                              pointer: pointer, pageSize: pageSize, isAppearanceOpen: $isAppearanceOpen, isAway: $isToolbarAway)
                 ZStack(alignment: .bottom) {
                     if let section {
                         content(section: section, document: document, place: place, look: look)
+                            .overlay(alignment: .top) { SoftEdge(page: look.background, isShown: isToolbarAway) }
+                            .accessibilityHidden(state.readerShowsContents && !state.readerKeepsContents)   // they lie over it
                     }
                     // Over Pages, above the page numbers.
                     let inset: CGFloat = showsPages(place) ? PageGeometry.bottom : 16
@@ -94,18 +98,21 @@ package struct ReaderView: View {
         } else if let document {
             ReaderTextView(book: book, section: section, document: document, look: look)
                 .id(document.textID)
+        } else if let problem = state.missingText(bookID: book.id, sectionID: section.id) {
+            ReaderMissingText(problem: problem) { await state.askAgainForText(bookID: book.id, sectionID: section.id) }
         } else {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    /// Playback stopped at this chapter's end (going on is off): the next chapter, one click away.
+    /// Playback stopped at this chapter's end (going on is off): on with the next one, which plays. The card at the text's end,
+    /// and the link under Pages, only open it.
     @ViewBuilder private func chapterEnded(section: BookSection, look: ReaderLook, inset: CGFloat) -> some View {
         if let next = state.nextOffered(over: section, in: book) {
             Button {
                 Task { await state.playOffered(next.id, bookID: book.id) }
             } label: {
-                Label("Next: \(next.shortTitle)", systemImage: "arrow.right.circle.fill")
+                Label("Play next: \(next.shortTitle)", systemImage: "play.circle.fill")
                     .font(.system(size: 12.5, weight: .medium))
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .background(Capsule().fill(look.chrome).shadow(color: .black.opacity(0.18), radius: 6, y: 2))
@@ -114,7 +121,7 @@ package struct ReaderView: View {
             }
             .buttonStyle(.plain)
             .padding(.bottom, inset)
-            .help("Play the next chapter (⌘] opens it)")
+            .help("Go on listening with the next chapter (⌘] only opens it)")
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }

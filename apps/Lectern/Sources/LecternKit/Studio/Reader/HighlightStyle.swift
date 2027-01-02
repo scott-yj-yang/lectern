@@ -9,7 +9,7 @@ public enum HighlightStyle: String, CaseIterable, Identifiable, Codable, Sendabl
     /// A frame around the word.
     case box
     case underline
-    /// The word in the tint.
+    /// The word in the tint, with a thin line under it: on Sepia no tint is far from the text's own brown.
     case colour
     /// The sentence washed up to the word.
     case readSoFar
@@ -54,7 +54,8 @@ public enum HighlightTint: String, CaseIterable, Identifiable, Codable, Sendable
 
 /// How one piece of the text (a word, or what stands between two) shows what is being read.
 struct PieceLook: Equatable {
-    enum Shape { case fill, outline, underline }
+    /// `hairline`: a thin underline, under text that has the tint as well.
+    enum Shape { case fill, outline, underline, hairline }
     enum Ink { case normal, onMarker, tint, dimmed }
 
     /// A light band of the tint behind it.
@@ -83,7 +84,7 @@ extension HighlightStyle {
             if isSpoken, highlight.word != nil { (look.shape, look.ink) = (.fill, .onMarker) }
         case .box: look.shape = isSpoken ? .outline : nil
         case .underline: look.shape = isSpoken ? .underline : nil
-        case .colour: look.ink = isSpoken ? .tint : .normal
+        case .colour: if isSpoken { (look.shape, look.ink) = (.hairline, .tint) }
         case .readSoFar:
             if let spoken = highlight.word { look.wash = isRead && word.map { $0 <= spoken } ?? false } else { look.wash = isRead }
         case .spotlight:

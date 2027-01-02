@@ -290,6 +290,7 @@ final class PagedTextCanvas: NSView {
         let look = content.look
         let attributed = NSMutableAttributedString(string: map.text)
         let body = look.nsFont(look.body, bold: false)
+        var lineHeights: [NSFont: CGFloat] = [:]   // as SwiftUI makes them, which rounds them by a rule of its own
         for (part, range) in map.parts {
             let style = NSMutableParagraphStyle()
             var font = body
@@ -314,6 +315,11 @@ final class PagedTextCanvas: NSView {
                 if kind != .text {
                     font = look.nsFont(look.body * 1.08, bold: true)
                     style.paragraphSpacingBefore = look.paragraphSpacing * 0.8
+                }
+                if kern != nil {   // with Chinese in it: its lines would be as high as the Chinese font, and aren't in Scroll
+                    let height = lineHeights[font] ?? NSHostingView(rootView: Text(verbatim: "国").font(Font(font))).fittingSize.height
+                    lineHeights[font] = height
+                    (style.minimumLineHeight, style.maximumLineHeight) = (height, height)
                 }
             }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: style]
@@ -695,7 +701,10 @@ final class PagedTextCanvas: NSView {
                 line.length -= 1
             }
             guard line.length > 0 else { return }
-            let box = layoutManager.boundingRect(forGlyphRange: line, in: container)
+            // Not `boundingRect`: Chinese is higher than its line, and then that has the font's widest glyph in it too.
+            var box = CGRect.null
+            layoutManager.enumerateEnclosingRects(forGlyphRange: line, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                                  in: container) { rect, _ in box = box.union(rect) }
             let index = layoutManager.characterIndexForGlyph(at: line.location)
             let font = storage.attribute(.font, at: index, effectiveRange: nil) as? NSFont ?? NSFont.systemFont(ofSize: 17)
             let baseline = fragment.minY + layoutManager.location(forGlyphAt: line.location).y

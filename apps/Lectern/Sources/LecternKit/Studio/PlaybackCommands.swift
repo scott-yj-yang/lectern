@@ -50,16 +50,16 @@ enum PlaybackCommand: CaseIterable {
             switch state.playButton {
             case .paused: "Play"
             case .playing: "Pause"
-            case .loading: "Cancel Loading"
+            case .loading: "Cancel loading"
             }
-        case .back: readsLive(state) ? "Previous Sentence" : "Back 15 Seconds"
-        case .ahead: readsLive(state) ? "Next Sentence" : "Ahead 15 Seconds"
-        case .previous: "Play Previous Chapter"
-        case .next: "Play Next Chapter"
+        case .back: readsLive(state) ? "Previous sentence" : "Back 15 seconds"
+        case .ahead: readsLive(state) ? "Next sentence" : "Ahead 15 seconds"
+        case .previous: "Play previous chapter"
+        case .next: "Play next chapter"
         case .slower: "Slower"
         case .faster: "Faster"
         case .switchAB: "Switch A and B"
-        case .showPlaying: "Go to What's Playing"
+        case .showPlaying: "Go to what's playing"
         case .stop: "Stop"
         }
     }

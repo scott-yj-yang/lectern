@@ -9,9 +9,9 @@ enum HighlightShape {
         neighbour?.isSetSolid == true || !text.isEmpty && text.allSatisfy(\.isHan) ? 0.5 : usual
     }
 
-    /// A shape to fill: a box, a frame of 1.5 points or, under the descenders, a line of 2. `type`: the text's place on a
-    /// line, y downward, from its ascenders to its descenders; `before`, `after`: how far a box or frame reaches past it, and
-    /// `fillReach` how far a box does above and below.
+    /// A shape to fill: a box, a frame of 1.5 points (its sides 1 where there is no room for more, beside Chinese) or, under the
+    /// descenders, a line of 2, or of 1. `type`: the text's place on a line, y downward, from its ascenders to its descenders;
+    /// `before`, `after`: how far a box or frame reaches past it, and `fillReach` how far a box does above and below.
     static func path(_ shape: PieceLook.Shape, around type: CGRect, before: CGFloat, after: CGFloat, fillReach: CGFloat = 1) -> CGPath {
         func box(_ reach: CGFloat) -> CGRect {
             CGRect(x: type.minX - before, y: type.minY - reach, width: type.width + before + after, height: type.height + 2 * reach)
@@ -24,10 +24,12 @@ enum HighlightShape {
         case .fill:
             return rounded(box(fillReach), 4)
         case .outline:
-            return rounded(box(2).insetBy(dx: 0.75, dy: 0.75), 3.25)   // over and under the letters, not on them
-                .copy(strokingWithWidth: 1.5, lineCap: .butt, lineJoin: .miter, miterLimit: 10)
+            // Over, under and beside the letters, not on them.
+            return rounded(box(2), 4).subtracting(rounded(box(2).insetBy(dx: min(before, after) < 1 ? 1 : 1.5, dy: 1.5), 2.5))
         case .underline:
             return CGPath(rect: CGRect(x: type.minX, y: type.maxY + 0.5, width: type.width, height: 2), transform: nil)
+        case .hairline:   // on a whole point: between two, it is a pale line of 2
+            return CGPath(rect: CGRect(x: type.minX, y: (type.maxY + 0.5).rounded(), width: type.width, height: 1), transform: nil)
         }
     }
 }
@@ -48,5 +50,13 @@ extension Character {
         case 0x2014, 0x2018...0x201D, 0x2026, 0x3001...0x30FF, 0xFF01...0xFF60: true
         default: isHan
         }
+    }
+}
+
+extension Character {
+    /// Drawn as a small picture in its own colours.
+    var isEmoji: Bool {
+        guard let first = unicodeScalars.first else { return false }
+        return first.properties.isEmojiPresentation || first.properties.isEmoji && unicodeScalars.contains { $0.value == 0xFE0F }
     }
 }

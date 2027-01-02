@@ -167,7 +167,7 @@ struct ReaderPageTests {
           constructor(el) { this.el = el; }
           names() { return (this.el.attrs["class"] || "").split(/\s+/).filter(Boolean); }
           add(c) { const l = this.names(); if (!l.includes(c)) l.push(c); this.el.attrs["class"] = l.join(" "); }
-          remove(c) { this.el.attrs["class"] = this.names().filter((x) => x !== c).join(" "); }
+          remove(...cs) { this.el.attrs["class"] = this.names().filter((x) => !cs.includes(x)).join(" "); }
           contains(c) { return this.names().includes(c); }
           toggle(c, on) { on ? this.add(c) : this.remove(c); }
         }
@@ -220,6 +220,7 @@ struct ReaderPageTests {
         function clearTimeout() {}
         function scrollTo() {}
         function getSelection() { return ""; }
+        function getComputedStyle() { return { color: "rgb(0, 0, 0)" }; }
         // A paragraph with markup the way books have it, and one whose text isn't what was read.
         var p = new El("p", { "data-pid": "s05.p001" }, [
           "Hello,\n   ", new El("em", {}, ["wide"]), " world!", new El("br"),

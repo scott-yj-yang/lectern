@@ -15,8 +15,6 @@ package struct ReaderAppearancePopover: View {
     private var maxHeight: CGFloat
     /// The room for the text on the page, which decides whether Width changes anything in Pages.
     private var pageSize: CGSize
-    /// The look that was just given to all books: until it changes there is nothing more to give.
-    @State private var givenToAll: ReaderPlace?
     @State private var recorders = TextHitRecorders()
 
     /// `document`: the chapter showing.
@@ -94,21 +92,33 @@ package struct ReaderAppearancePopover: View {
     }
 
     private func themes(_ place: ReaderPlace, _ look: ReaderLook) -> some View {
-        section("Theme", value: look.theme.rawValue, detail: place.theme == nil ? "Follows your Mac's light or dark" : nil) {
-            HStack(spacing: 6) {
+        section("Theme", value: place.theme?.rawValue ?? "Auto", detail: place.theme == nil ? "Follows your Mac's light or dark" : nil) {
+            HStack(spacing: 4) {
+                LookTile(title: "Auto", isSelected: place.theme == nil) { change { $0.theme = nil } } content: {
+                    HStack(spacing: 0) {
+                        Self.sample("A", .matching(dark: false), alignment: .trailing)
+                        Self.sample("a", .matching(dark: true), alignment: .leading)
+                    }
+                }
+                .help("White or Night, with your Mac's light or dark")
+                .accessibilityHint("Follows your Mac's light or dark")
                 ForEach(ReaderTheme.allCases) { theme in
-                    let colors = theme.colors
-                    LookTile(title: theme.rawValue, isSelected: theme == look.theme) { change { $0.theme = theme } } content: {
-                        Text("Aa")
-                            .font(.system(size: 16, design: .serif))
-                            .foregroundStyle(Color(hex: colors.ink))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 36)
-                            .background(Color(hex: colors.page))
+                    LookTile(title: theme.rawValue, isSelected: theme == place.theme) { change { $0.theme = theme } } content: {
+                        Self.sample("Aa", theme)
                     }
                 }
             }
         }
+    }
+
+    /// Letters on a theme's page.
+    private static func sample(_ letters: String, _ theme: ReaderTheme, alignment: Alignment = .center) -> some View {
+        Text(letters)
+            .font(.system(size: 16, design: .serif))
+            .foregroundStyle(Color(hex: theme.colors.ink))
+            .frame(maxWidth: .infinity, alignment: alignment)
+            .frame(height: 36)
+            .background(Color(hex: theme.colors.page))
     }
 
     @ViewBuilder private func fonts(hasChinese: Bool) -> some View {
@@ -153,7 +163,7 @@ package struct ReaderAppearancePopover: View {
 
     private func width(_ place: ReaderPlace, isOriginal: Bool) -> some View {
         let filling = isOriginal || place.layout != .pages ? nil : PageGeometry.pagesFilling(pageSize, textSize: place.textSize, columns: place.columns)
-        return row("Width") { bar("Width", \.width, ReaderWidth.allCases.map { ($0, $0.title) }) }
+        return row("Width", why: filling == nil ? nil : "Fills the window") { bar("Width", \.width, ReaderWidth.allCases.map { ($0, $0.title) }) }
             .disabled(filling != nil)
             .help(Self.widthHelp(filling: filling))
     }
@@ -185,7 +195,7 @@ package struct ReaderAppearancePopover: View {
             if isOriginal {
                 note("Original always scrolls. Choose Text to change it.")
             }
-            row("Columns") { bar("Columns", \.columns, [(.one, "One"), (.two, "Two")]) }
+            row("Columns", why: isOriginal || place.layout == .pages ? nil : "Only in Pages") { bar("Columns", \.columns, [(.one, "One"), (.two, "Two")]) }
                 .disabled(isOriginal || place.layout != .pages)
                 .help(!isOriginal && place.layout != .pages ? "Choose Pages that slide or Pages that change at once to set the columns"
                       : "Pages side by side, where the window is wide enough for two")
@@ -214,9 +224,14 @@ package struct ReaderAppearancePopover: View {
                 }
             }
             .disabled(place.highlight == .off)
-            .help(place.highlight == .spotlight ? "Spotlight has its colour only while paused" : "The highlight's colour")
+            .help("The highlight's colour")
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Highlight colour")
+            switch place.highlight {
+            case .off: note("Off marks nothing, so there is no colour to choose.")
+            case .spotlight: note("Spotlight has its colour only while paused.")
+            default: EmptyView()
+            }
         }
     }
 
@@ -226,21 +241,44 @@ package struct ReaderAppearancePopover: View {
     }
 
     private func forAll(_ place: ReaderPlace) -> some View {
-        let isGiven = givenToAll == place.look
-        return HStack(spacing: 4) {   // both beside a scroll bar that takes room
-            Button(isGiven ? "Used for all books" : "Use for all books") {
-                state.useReaderLookForAllBooks(of: book.id)
-                givenToAll = place.look
-                AccessibilityNotification.Announcement("Used for all books").post()
+        let (others, isAny) = state.readerLooksToReplace(of: book.id)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {   // both beside a scroll bar that takes room
+                Button("Use for all books") {
+                    state.useReaderLookForAllBooks(of: book.id)
+                    AccessibilityNotification.Announcement("Used for all books").post()
+                }
+                .disabled(!isAny)
+                .help("Give every book this look; each keeps its place, and Text or Original")
+                Spacer(minLength: 0)
+                Button("Back to the usual look") { state.useUsualReaderLook(bookID: book.id) }
+                    .disabled(place.hasUsualLook)
+                    .help("Undo everything chosen here, for this book and for new ones")
             }
-            .disabled(isGiven)
-            .help("Give every book this look; each keeps its place, and Text or Original")
-            Spacer(minLength: 0)
-            Button("Back to the usual look") { state.useUsualReaderLook(bookID: book.id) }
-                .disabled(place.hasUsualLook)
-                .help("Undo everything chosen here, for this book and for new ones")
+            HStack(spacing: 8) {
+                if state.readerLooksBefore != nil {
+                    note("Used for all books")
+                    Button("Undo") {
+                        state.takeBackReaderLooks()
+                        AccessibilityNotification.Announcement("The books have their own looks again").post()
+                    }
+                    .help("Give the books back the looks they had")
+                } else {
+                    note(Self.replaces(others, isAny: isAny))
+                }
+            }
+            .frame(minHeight: SecondaryActionStyle.height)   // it stays as high
         }
         .buttonStyle(SecondaryActionStyle(padding: 9))
+    }
+
+    /// What *Use for all books* replaces.
+    static func replaces(_ others: Int, isAny: Bool) -> String {
+        switch others {
+        case 0: isAny ? "New books will have this look too" : "All your books have this look"
+        case 1: "1 other book has its own look"
+        default: "\(others) other books have their own look"
+        }
     }
 
     // MARK: Pieces
@@ -266,9 +304,13 @@ package struct ReaderAppearancePopover: View {
         Text(text).font(.system(size: 11.5)).foregroundStyle(.secondary)
     }
 
-    private func row(_ title: String, @ViewBuilder control: () -> some View) -> some View {
+    /// `why` the control is off: under the title, so that nothing moves for it.
+    private func row(_ title: String, why: String? = nil, @ViewBuilder control: () -> some View) -> some View {
         HStack(spacing: 6) {
-            Text(title).accessibilityHidden(true)   // the control says it
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).accessibilityHidden(true)   // the control says it
+                if let why { Text(why).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize() }
+            }
             Spacer(minLength: 0)
             control()
         }

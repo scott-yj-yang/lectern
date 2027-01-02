@@ -270,8 +270,12 @@ public final class AppState {
     public var readings: [String: SectionReading] = [:]
     /// Why a rendered chapter can't be played (409: its narrated files are gone), by "book/section".
     public var readingProblems: [String: String] = [:]
+    /// Why a chapter's text couldn't be had, by "book/section", until it is asked for again.
+    package var sectionProblems: [String: String] = [:]
     /// Per book: the chapter and look the Read page shows (saved in `readerMemory`).
     public internal(set) var readerPlaces: [String: ReaderPlace] = [:]
+    /// The looks the books had before *Use for all books*, while Undo is offered.
+    var readerLooksBefore: ReaderLooksBefore?
     /// The Read page follows the voice (scrolling yourself stops it).
     public var readerFollow = ReaderFollow()
     /// Sentences selected on the Read page's text (Tune this passage makes them the passage).
@@ -542,7 +546,7 @@ public final class AppState {
         browsing = nil
 
         readings = [:]
-        readingProblems = [:]
+        (readingProblems, sectionProblems) = ([:], [:])
         readerItem = nil
         readerRender = nil
         readerEnded = nil
@@ -1480,10 +1484,13 @@ public final class AppState {
             if let text = offline?.sectionText(bookID: bookID, sectionID: sectionID) { sectionTexts["\(bookID)/\(sectionID)"] = text }
             return
         }
+        let key = Self.readingKey(bookID, sectionID)
+        if sectionProblems[key] != nil { sectionProblems[key] = nil }
         do {
-            sectionTexts["\(bookID)/\(sectionID)"] = try await fromService { try await $0.section(bookID: bookID, sectionID: sectionID) }
+            sectionTexts[key] = try await fromService { try await $0.section(bookID: bookID, sectionID: sectionID) }
         } catch {
             report(error)
+            if !(error is CancellationError) { sectionProblems[key] = message(error) }
         }
     }
 

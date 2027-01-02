@@ -14,7 +14,7 @@ struct RenderedAgainTests {
     private static let bookID = PreviewData.bookID, key = AppState.readingKey(bookID, "s05")
 
     /// The same words by another job, read more slowly: a time in one is another word's in the other.
-    private static func again(_ reading: SectionReading) -> SectionReading {
+    static func again(_ reading: SectionReading) -> SectionReading {
         func later(_ t: Double) -> Double { t * 1.5 + 4 }
         func later(_ timings: [TextTiming]) -> [TextTiming] { timings.map { TextTiming(start: $0.start, end: $0.end, t0: later($0.t0), t1: later($0.t1)) } }
         var new = reading
