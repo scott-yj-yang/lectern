@@ -94,6 +94,18 @@ private func lossless(sampleRate: Double, channels: Int, noise: Int, silence: In
     return try Data(contentsOf: url)
 }
 
+/// Every client a test makes with a transport of its own is made by one of these (the compiler prefers them to the app's, whose
+/// `folder` would be a default): what it fetches goes to a folder of its own, not to the one the app and the other tests use.
+extension APIClient {
+    init(baseURL: URL, token: TokenProvider, transport: @escaping HTTPTransport) {
+        self.init(baseURL: baseURL, token: token, folder: tempDir(), transport: transport)
+    }
+
+    init(baseURL: URL, tokenURL: URL, transport: @escaping HTTPTransport) {
+        self.init(baseURL: baseURL, tokenURL: tokenURL, folder: tempDir(), transport: transport)
+    }
+}
+
 func remoteClient(_ server: StubServer, key: String = "k-123",
                   base: String = "https://studio.example.ts.net") -> APIClient {
     APIClient(baseURL: URL(string: base)!, token: .remoteKey(remoteKeyStore(key)),

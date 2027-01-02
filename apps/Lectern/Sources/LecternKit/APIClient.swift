@@ -93,22 +93,27 @@ public actor APIClient {
     public nonisolated var tokenURL: URL { tokenProvider.fileURL }
     /// True when this client talks to another Mac with the remote key.
     public nonisolated var isRemote: Bool { tokenProvider.isRemoteKey }
+    /// Where fetched audio waits to be played: in `lectern-audio` there, and what is read live in `lectern-live`.
+    nonisolated let folder: URL
     private let transport: HTTPTransport
 
-    public init(baseURL: URL = APIClient.defaultBaseURL, token: TokenProvider, transport: HTTPTransport? = nil) {
+    /// `folder`: the temporary one, but for tests, which would otherwise write over each other's files and the app's.
+    public init(baseURL: URL = APIClient.defaultBaseURL, token: TokenProvider, folder: URL = FileManager.default.temporaryDirectory,
+                transport: HTTPTransport? = nil) {
         self.baseURL = baseURL
         self.tokenProvider = token
+        self.folder = folder
         self.transport = transport ?? Self.urlSessionTransport()
     }
 
     public init(baseURL: URL = APIClient.defaultBaseURL, tokenURL: URL = APIClient.defaultTokenURL,
-                transport: HTTPTransport? = nil) {
-        self.init(baseURL: baseURL, token: .apiToken(tokenURL), transport: transport)
+                folder: URL = FileManager.default.temporaryDirectory, transport: HTTPTransport? = nil) {
+        self.init(baseURL: baseURL, token: .apiToken(tokenURL), folder: folder, transport: transport)
     }
 
     /// The same service, which is never asked: what a demo connects to.
     public nonisolated func cutOff() -> APIClient {
-        APIClient(baseURL: baseURL, token: tokenProvider) { _ in throw URLError(.cannotConnectToHost) }
+        APIClient(baseURL: baseURL, token: tokenProvider, folder: folder) { _ in throw URLError(.cannotConnectToHost) }
     }
 
     private static func urlSessionTransport() -> HTTPTransport {
@@ -615,7 +620,7 @@ public actor APIClient {
         return file
     }
 
-    private var audioFolder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("lectern-audio", isDirectory: true) }
+    private var audioFolder: URL { folder.appendingPathComponent("lectern-audio", isDirectory: true) }
 
     private func audio(_ path: String, query: [URLQueryItem] = []) async throws -> (Data, suffix: String) {
         let (data, response) = try await performWithResponse(request("GET", path, query: query, accept: "audio/*", timeout: 300))

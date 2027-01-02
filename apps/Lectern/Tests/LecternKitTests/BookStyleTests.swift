@@ -171,7 +171,7 @@ struct BookStyleTests {
         await server.on("DELETE /studio/books/b", json: #"{"deleted":"b"}"#)
         let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
                                transport: { try await server.handle($0) })
-        let state = AppState(client: client)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         state.setBookStyle(.custom(Self.settings("x")), bookID: "b")
         state.setTuneDraft(Self.settings("y"), bookID: "b")
         state.jobs["j"] = Self.job("j", created: 1, settings: Self.settings("rendered"))
@@ -296,7 +296,7 @@ struct BookStyleTests {
         try await server.on("POST /studio/books/b_ab12cd34/renders", fixture: "job")
         let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
                                transport: { try await server.handle($0) })
-        let state = AppState(client: client)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         state.status = PreviewData.status
         state.connection = .live
         let book = PreviewData.book
@@ -341,7 +341,7 @@ struct BookStyleTests {
         let server = StubServer()
         let client = APIClient(baseURL: URL(string: "http://127.0.0.1:8000")!, tokenURL: URL(fileURLWithPath: "/nonexistent"),
                                transport: { try await server.handle($0) })
-        let state = AppState(client: client)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         let book = PreviewData.book
         state.books = [book]
         state.selectedBookID = book.id

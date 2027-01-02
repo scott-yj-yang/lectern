@@ -273,13 +273,16 @@ struct ReaderChromeTests {
 
     // MARK: On the page
 
-    /// The Read page of the demo's book, chapter 3, in a window nobody sees.
-    private func page(width: CGFloat = 1000, _ change: (AppState) async throws -> Void = { _ in }) async throws -> (state: AppState, tree: AccessibilityTree) {
+    /// The Read page of the demo's book, chapter 3, in a window nobody sees. `still`: as if Reduce Motion were on or off;
+    /// nil, as this Mac has it.
+    private func page(width: CGFloat = 1000, still: Bool? = nil,
+                      _ change: (AppState) async throws -> Void = { _ in }) async throws -> (state: AppState, tree: AccessibilityTree) {
         let state = PreviewData.appState(tab: .read)
         await state.openReaderSection("s05", bookID: Self.bookID)
         try await change(state)
         let book = state.selectedBook ?? PreviewData.book
-        return (state, AccessibilityTree(ReaderView(book: book).environment(state).frame(height: 556), width: width, height: 556))
+        let reader = ReaderView(book: book).environment(state).transformEnvironment(\._accessibilityReduceMotion) { if let still { $0 = still } }
+        return (state, AccessibilityTree(reader.frame(height: 556), width: width, height: 556))
     }
 
     private func press(_ element: NSObject) { element.perform(NSSelectorFromString("accessibilityPerformPress")) }
@@ -515,9 +518,9 @@ struct ReaderChromeTests {
     }
 
     /// While the voice reads and nobody points, the toolbar's row is only page; the text stays where it was, and the controls
-    /// are still there for the keyboard and Voice Control.
+    /// are still there for the keyboard and Voice Control. With Reduce Motion, which GitHub's Macs have on, it stays.
     @Test func theToolbarFadesAndTheTextStays() async throws {
-        let (state, page) = try await page { state in
+        let (state, page) = try await page(still: false) { state in
             state.changeReaderPlace(bookID: Self.bookID) { $0.layout = .pages }   // where nothing scrolls
             try await play("s05", on: state)
         }

@@ -200,7 +200,7 @@ old preferences domain; `docs/UPGRADING.md` lists what is left behind.
 | `scripts/rename_to_lectern.py` | the scripted rename (idempotent; `--check`): run it on a branch started before the rename, then merge |
 | `bench/` | benchmarks and measurements: `run_benchmark.py`, `priority_test.py`, `normalization_eval.py`, `sentence_gaps.py`, `picker_search.py`, `package_speed.py`, `revoice_check.py`, `chinese_timing.py`, … |
 | `results/` | measured results (BENCHMARKS, PRIORITY, PRIORITY-VOICES, VOICE_DESIGN, MANDARIN_VOICES, NARRATION_PACE, PACKAGE_SPEED, CHINESE_TIMING, cue calibration, samples, app screenshots in `results/app/`) |
-| `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift` | shared Swift test helpers; `withTestDefaults` keeps UserDefaults suites out of `~/Library/Preferences` (use it, never a bare `UserDefaults(suiteName:)`); `tempDir()` is a folder that goes when the run ends (use it, never the temporary directory itself); `CoverableWindow.swift`: windows never on screen, with the sheet or popover a test puts over them |
+| `apps/Lectern/Tests/LecternKitTests/RemoteTestSupport.swift` | shared Swift test helpers; `withTestDefaults` keeps UserDefaults suites out of `~/Library/Preferences` (use it, never a bare `UserDefaults(suiteName:)`); `tempDir()` is a folder that goes when the run ends (use it, never the temporary directory itself), and every `APIClient` with a `transport:` fetches to one of its own; `CoverableWindow.swift`: windows never on screen, with the sheet or popover a test puts over them |
 | `tests/openreader/` | OpenReader's own provider code run against the server (`lectern contract-test`) |
 | `docs/` | user and design docs (`AGENTS.md`: driving Lectern from an AI agent); `docs/superpowers/specs|plans/` hold each round's design and plan |
 
@@ -225,8 +225,11 @@ once the view has been still for a moment; the `wait` in `shot(_:wait:)` is only
 thread, so what one test holds up, all wait for:
 
 - wait for a condition (`eventually`), not for a time, and do long work off the main thread;
+- say what the test needs of the Mac: GitHub's have Reduce Motion on, and three cores;
 - one that has the focus in a text field needs the `.typing` trait, and runs alone among those. When most of it is waiting for
   something else, put only the part with the focus in `Typing.turn { … }`.
+
+GitHub runs them with `scripts/test-app.sh`, which also prints what the main thread is doing when they take three minutes and more.
 
 ## Recipes
 

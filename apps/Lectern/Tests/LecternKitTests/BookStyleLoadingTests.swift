@@ -41,7 +41,7 @@ struct BookStyleLoadingTests {
                                    if request.url?.path == path { await gate.wait() }
                                    return try await server.handle(request)
                                })
-        let state = AppState(client: client)
+        let state = AppState(client: client, readerMemory: ReaderMemory(defaults: nil))
         state.status = PreviewData.status
         state.connection = .live
         return state
@@ -226,7 +226,7 @@ struct BookStyleLoadingTests {
                                                        throw URLError(.timedOut)
                                                    }
                                                    return try await server.handle(request)
-                                               }))
+                                               }), readerMemory: ReaderMemory(defaults: nil))
         (state.status, state.connection) = (PreviewData.status, connection)
         for _ in 0..<5 { await status(state) }
         #expect(await server.calls("GET /studio/books") == 1)

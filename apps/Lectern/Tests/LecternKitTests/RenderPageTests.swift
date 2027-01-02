@@ -216,7 +216,7 @@ struct RenderPageTests {
                                                transport: { request in
                                                    if request.httpMethod == "POST", request.url?.path == path { await gate.hold() }
                                                    return try await server.handle(request)
-                                               }), gpuSource: FixedGPUSource(values: []))
+                                               }), gpuSource: FixedGPUSource(values: []), readerMemory: ReaderMemory(defaults: nil))
         (state.status, state.connection) = (PreviewData.idleStatus, .live)
         (state.books, state.selectedBookID, state.page, state.tab) = ([book], book.id, .book, .render)
         (state.prefs, state.palette, state.voices, state.jobsLoaded) = (PreviewData.prefs, PreviewData.palette, PreviewData.voices, true)

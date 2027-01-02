@@ -243,6 +243,7 @@ import Testing
         let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
         state.prefs = try decodeFixture(StudioPrefs.self, "settings")
         (state.status, state.connection) = (PreviewData.status, .live)
+        state.loadedStudioData = true   // else the next status reads all of it, and what is missing here is an alert of its own
         return state
     }
 
