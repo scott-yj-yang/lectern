@@ -108,6 +108,17 @@ struct VoicesModelTests {
         #expect(VoiceText.reasonsToStay(Self.voice(usedBy: [.unknown])) == ["The Studio still uses it"])
     }
 
+    /// The service passes on what its program said.
+    @Test func whyABatchBrokeOffInPlainWords() {
+        for technical in ["RuntimeError: the model gave no audio", "ValueError: shapes (1, 3) (2,)", "", nil] {
+            #expect(VoiceText.whatWentWrong(technical).hasPrefix("The Studio couldn't make the next voice. Press Resume"))
+        }
+        #expect(VoiceText.whatWentWrong("OSError: [Errno 28] No space left on device: '/x'")
+                == "The Studio's disk is full. Free some space there, then press Resume.")
+        #expect(VoiceText.whatWentWrong("RuntimeError: [metal] Insufficient Memory").hasPrefix("The Studio ran out of memory."))
+        #expect(VoiceText.whatWentWrong("The recording is gone.") == "The recording is gone.")   // said for people
+    }
+
     @Test func theLanguageNoteShowsForAVoiceOfAnotherLanguage() {
         #expect(VoiceText.languageNote(voice: .english, book: .chinese)
                 == "This voice was made from English speech. Chinese may sound accented.")
@@ -584,7 +595,8 @@ struct VoicesPageTests {
         state.jobs[job.id] = job
         let tree = page(state)
         #expect(await tree.find("Resume making voices") != nil && tree.says("Stopped with an error, 3 of 9 made"))
-        #expect(!tree.says("RuntimeError"))   // behind ⓘ
+        #expect(tree.says("The Studio couldn't make the next voice. Press Resume to try again.") && !tree.says("RuntimeError"))
+        #expect(tree.element("About what went wrong") == nil)
         // A newer job is what counts then.
         var next = PreviewData.voicesJob
         (next.id, next.status, next.createdAt) = ("later", .done, job.createdAt + 1)

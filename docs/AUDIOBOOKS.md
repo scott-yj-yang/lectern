@@ -364,8 +364,9 @@ The pitch is measured from the voice's recording and says nothing else about it:
   in its language that have no voice yet. Lectern tells the language from a book's text, not from its tag; every text
   that isn't Chinese counts as English here, and without a default for Mandarin, Chinese books get the English one.
   *Settings › Voice and quality* has the same two, and there a default for Mandarin can be taken back.
-* **Remove…** works for voices added on this Mac, not for those that come with Lectern. It is off while the voice is a
-  default, or while a render or take that isn't finished, or a failed render, uses it; the menu says which. The recording is
+* **Remove…** works for voices made on this Mac, not for those that come with Lectern or were added to `config/voices.toml` by
+  hand. It is off while the voice is a default, or while a render or take that isn't finished, or a failed render, uses it; the
+  menu says so, with the books' titles. The recording is
   set aside, not deleted. If Zotero reads with the voice, choose another one there first: with a voice that is gone it stops
   reading.
 * **Find a voice** comes with more than 12 voices. It looks through the new voices as well, and shows only what it finds.
@@ -388,7 +389,7 @@ pitch and pace:
 * One that said a word wrong, was too slow or too fast, or was clipped can't be kept. It is under *3 weren't usable*, with the
   reason.
 * **Cancel** stops the job; the voices made so far stay.
-* If making them breaks off, the page says how many were made. **Resume** makes the rest, **Dismiss** leaves it for good.
+* If making them breaks off, the page says how many were made and what to do. **Resume** makes the rest, **Dismiss** leaves it for good.
 
 New voices from before the last batch, and those made with `lectern voices`, stand under your voices as *New voices made
 earlier*, by language and pitch, the first 100 until you ask for more. **Discard all…** takes them off the list together, with

@@ -166,8 +166,12 @@ private struct FailedVoicesRow: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Tint.orange).accessibilityHidden(true)
-            Text(VoiceText.progress(job)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-            if let message = job.message { InfoButton(text: message, about: "what went wrong") }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(VoiceText.progress(job)).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(VoiceText.whatWentWrong(job.message)).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
             Button("Resume") { Task { await state.resume(job) } }
                 .buttonStyle(SecondaryActionStyle())

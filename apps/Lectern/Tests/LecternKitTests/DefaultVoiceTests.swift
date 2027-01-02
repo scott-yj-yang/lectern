@@ -89,6 +89,26 @@ import Testing
         #expect(await server.calls(Self.patch) == 2)
     }
 
+    /// The old default may be Zotero's voice too, which the service doesn't tell of a language's default: until the list is
+    /// read again nothing offers to remove it. One that was read as no default is free again at once.
+    @Test func anOldDefaultIsNotRemovableBeforeTheListIsReadAgain() throws {
+        func voice(_ id: String, _ of: [VoiceLanguage], _ uses: [VoiceUse]) -> StudioVoice {
+            StudioVoice(id: id, name: id, language: .english, band: .lower, defaultFor: of, removable: true, usedBy: uses)
+        }
+        var library = VoiceLibrary(voices: [voice("old", [.english, .chinese], [.render, .default]), voice("free", [], []), voice("zotero", [], [.default])],
+                                   defaults: .init(english: "old", chinese: "old"))
+        var prefs = PreviewData.prefs
+        func choose(_ id: String) -> [[VoiceUse]] {
+            (prefs.defaultVoice, prefs.defaultVoiceChinese) = (id, id)
+            library.follow(prefs)
+            return library.voices.map(\.usedBy)
+        }
+        #expect(choose("free") == [[.render, .unsure], [.default], [.default]])
+        #expect(VoiceText.reasonsToStay(library.voices[0])[1] == "It was a default until just now, and the voices haven't been read again since")
+        #expect(choose("zotero") == [[.render, .unsure], [], [.default]])
+        #expect(choose("old") == [[.render, .default], [], [.default]])   // still Zotero's
+    }
+
     /// The Studio's rule for a default voice that is gone (`default_voice_for`).
     @Test func aDefaultThatIsGoneHasTheDefaultVoiceInItsPlace() throws {
         var library = VoiceLibrary(voices: [Self.narrator, Self.fern].map { StudioVoice(id: $0, name: $0, language: .english, band: .lower) },

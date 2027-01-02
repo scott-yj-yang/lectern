@@ -51,6 +51,7 @@ enum VoiceText {
     private static func made(_ voice: StudioVoice) -> String? {
         switch voice.made {
         case .builtin: voice.removable ? "added by hand" : "comes with Lectern"
+        case .hand: "added by hand"
         case .drama: "made with Drama 3"
         case .qwen: voice.description.map { "made from “\($0)”" } ?? "made from a description"
         case .unknown: nil
@@ -85,19 +86,41 @@ enum VoiceText {
     /// ", 4 of 12 made"
     static func made(_ job: JobSummary) -> String { job.phases["voices"].map { ", \($0.done) of \($0.total) made" } ?? "" }
 
+    /// What made a job break off, and what to do: the service says it as its program does ("RuntimeError: …").
+    static func whatWentWrong(_ message: String?) -> String {
+        let message = message ?? "", lowercased = message.lowercased()
+        if lowercased.contains("no space left") { return "The Studio's disk is full. Free some space there, then press Resume." }
+        if lowercased.contains("memory") { return "The Studio ran out of memory. Close other big apps there, then press Resume." }
+        if !message.isEmpty, message.prefixMatch(of: /[A-Za-z_.]+:/) == nil { return message }
+        return "The Studio couldn't make the next voice. Press Resume to try again. If it stops again, restart the service first."
+    }
+
     /// Why Remove is off; empty when it isn't.
     static func reasonsToStay(_ voice: StudioVoice) -> [String] {
-        guard voice.removable else { return ["It comes with Lectern"] }
+        guard voice.removable else {
+            return [voice.made == .builtin ? "It comes with Lectern" : "It was added by hand, to config/voices.toml: take it out there"]
+        }
         return voice.usedBy.map { use in
             switch use {
-            case .render: "An unfinished render or take, or a failed render, uses it"
+            case .render: neededBy(voice.usedByBooks)
             case .default:
                 // The service's own default is no language's.
                 voice.defaultFor.isEmpty ? "It is the voice Zotero uses by default"
                     : "It is the default for " + voice.defaultFor.map(\.title).joined(separator: " and ")
+            case .unsure: "It was a default until just now, and the voices haven't been read again since"
             case .unknown: "The Studio still uses it"
             }
         }
+    }
+
+    /// The books by name, each once; from a service that doesn't say, none.
+    private static func neededBy(_ books: [String]) -> String {
+        let names = books.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            .map { "“\($0.count > 40 ? $0.prefix(39).trimmingCharacters(in: .whitespaces) + "…" : $0)”" }
+        guard !names.isEmpty else { return "An unfinished render or take, or a failed render, uses it" }
+        let shown = names.count > 3 ? names.prefix(2) + ["\(names.count - 2) more books"] : names[...]
+        return "\(shown.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))) \(names.count == 1 ? "needs" : "need") it: "
+            + "a render or take isn't finished, or a render failed"
     }
 
     /// Asked before a voice is removed. Which voice Zotero reads with is set in OpenReader, so nothing here can tell.

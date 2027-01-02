@@ -36,15 +36,17 @@ public enum VoiceBand: String, LenientStringEnum, CaseIterable {
     }
 }
 
-/// How a voice was made: it came with Lectern, is one of Drama 3's own, or was described to Qwen.
+/// How a voice was made: it came with Lectern, is one of Drama 3's own, was described to Qwen, or was put into the Studio's
+/// list of voices by hand.
 public enum VoiceOrigin: String, LenientStringEnum, CaseIterable {
-    case builtin, drama, qwen, unknown
+    case builtin, drama, qwen, hand, unknown
     public static var fallback: VoiceOrigin { .unknown }
 }
 
 /// What keeps a voice from being removed: a render that isn't finished, or failed and can be resumed, or being a default.
+/// `unsure` is the app's own: a default until now that may still be Zotero's, which only the list read again tells.
 public enum VoiceUse: String, LenientStringEnum, CaseIterable {
-    case render, `default`, unknown
+    case render, `default`, unsure, unknown
     public static var fallback: VoiceUse { .unknown }
 }
 
@@ -66,6 +68,10 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
     public var defaultFor: [VoiceLanguage]
     public var removable: Bool
     public var usedBy: [VoiceUse]
+    /// The titles of the books whose renders and takes need it. Empty from a service that doesn't say.
+    public var usedByBooks: [String] = []
+    /// As read: whether it is the service's own default, which Zotero gets. nil: it is a language's, which hides that.
+    private(set) var isServiceDefault: Bool?
     /// By language (`VoiceLanguage`'s raw value).
     public var samples: [String: VoiceSampleState]
     /// The short sentences in its own language, where its sample is the whole recording it was made from (in the other
@@ -90,10 +96,11 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
         self.usedBy = usedBy
         self.samples = samples
         self.shortSample = shortSample
+        isServiceDefault = defaultFor.isEmpty ? usedBy.contains(.default) : nil
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, language, band, f0Hz, made, description, defaultFor, removable, usedBy, samples, shortSample
+        case id, name, language, band, f0Hz, made, description, defaultFor, removable, usedBy, usedByBooks, samples, shortSample
     }
 
     public init(from decoder: any Decoder) throws {
@@ -108,8 +115,10 @@ public struct StudioVoice: Decodable, Sendable, Equatable, Identifiable {
         defaultFor = c.lenientList(VoiceLanguage.self, forKey: .defaultFor)
         removable = c.readable(Bool.self, forKey: .removable) ?? false
         usedBy = c.lenientList(VoiceUse.self, forKey: .usedBy)
+        usedByBooks = c.readable([String].self, forKey: .usedByBooks) ?? []
         samples = c.readable([String: VoiceSampleState].self, forKey: .samples) ?? [:]
         shortSample = c.readable(VoiceSampleState.self, forKey: .shortSample)
+        isServiceDefault = defaultFor.isEmpty ? usedBy.contains(.default) : nil
     }
 }
 
@@ -262,8 +271,12 @@ public struct VoiceLibrary: Decodable, Sendable, Equatable {
             let id = voices[i].id, was = voices[i].defaultFor
             voices[i].defaultFor = [(VoiceLanguage.english, defaults.english), (.chinese, defaults.chinese)].filter { $0.1 == id }.map(\.0)
             guard voices[i].defaultFor.isEmpty != was.isEmpty else { continue }
-            voices[i].usedBy.removeAll { $0 == .default }
-            if was.isEmpty { voices[i].usedBy.append(.default) }
+            voices[i].usedBy.removeAll { $0 == .default || $0 == .unsure }
+            if was.isEmpty || voices[i].isServiceDefault == true {
+                voices[i].usedBy.append(.default)
+            } else if voices[i].isServiceDefault == nil {
+                voices[i].usedBy.append(.unsure)
+            }
         }
     }
 
