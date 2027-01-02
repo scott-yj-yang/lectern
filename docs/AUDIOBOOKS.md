@@ -344,7 +344,8 @@ when neither is.
 
 **Media keys, headphones and Control Centre** act on what is playing or loading: play and pause,
 previous and next chapter (read live: sentence), 15 s back and ahead, and moving to a position (not
-read live). They don't start anything while the player is empty.
+read live). Their clock stands still while a stream waits for the Studio. They don't start anything while
+the player is empty.
 
 **Offline** (another Mac without its Studio, or *Work Offline*) only downloaded chapters play.
 Previous, next and going on pass over the others, and on the Read page of a chapter that isn't

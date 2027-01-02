@@ -12,6 +12,8 @@ struct SystemNowPlaying: Equatable, Sendable {
     var rate: Double
     /// What the player's button says: loading counts as playing (a press cancels it).
     var isPlaying: Bool
+    /// Playing, but the sound waits for data from the Studio: the clock stands still.
+    var isWaiting = false
     var isLive = false
     var canSeek = false
     var hasPrevious = false
@@ -50,7 +52,8 @@ extension SystemNowPlaying {
         guard let now = state.nowPlaying else { return nil }
         self.init(title: now.title, book: now.subtitle,
                   duration: now.canSeek && state.player.duration > 0 ? state.player.duration : nil, elapsed: 0,
-                  rate: Double(state.player.rate), isPlaying: state.playButton != .paused, isLive: now.isLive, canSeek: now.canSeek,
+                  rate: Double(state.player.rate), isPlaying: state.playButton != .paused,
+                  isWaiting: now.canSeek && state.player.isPlaying && state.player.isStalled, isLive: now.isLive, canSeek: now.canSeek,
                   hasPrevious: now.isLive ? now.canSkip : now.canPlayPrevious, hasNext: now.isLive ? now.canSkip : now.canPlayNext)
     }
 }
