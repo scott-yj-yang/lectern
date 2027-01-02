@@ -75,7 +75,10 @@ def test_the_queue_goes_by_each_language_as_it_was_measured(api):  # noqa: F811
     assert services.seconds_per_word("english") == pytest.approx(0.4 * 1.07)
     _narrated(services, chinese["id"], 1000, 200.0)
     assert services.seconds_per_word("chinese") == pytest.approx(0.2 * 1.07)
-    assert services.seconds_per_word() == pytest.approx(0.3 * 1.07)                          # what the app is told
+    assert services.seconds_per_word() == pytest.approx(0.3 * 1.07)                          # what an older app reads
+    view = services.queue_view()                                                             # and this one
+    assert view["seconds_per_word"] == pytest.approx(0.3 * 1.07, abs=1e-3)
+    assert view["seconds_per_word_in"] == {"english": pytest.approx(0.4 * 1.07, abs=1e-3), "chinese": pytest.approx(0.2 * 1.07, abs=1e-3)}
     c.post("/studio/queue/hold")
     for book in (english, chinese):
         c.post(f"/studio/books/{book['id']}/renders", json={"settings": {"expressiveness": 0}})

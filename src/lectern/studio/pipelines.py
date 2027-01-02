@@ -648,6 +648,7 @@ class StudioServices:
             jobs.append({**self.manager.summary(job), "position": i + 1, "words": words, "est_remaining_s": round(seconds),
                          "est_start_at": start, "est_finish_at": t if scheduled else None})
         return {"held": self.manager.held, "seconds_per_word": round(self.seconds_per_word(), 3),
+                "seconds_per_word_in": {lang: round(self.seconds_per_word(lang), 3) for lang in SECONDS_PER_WORD_GUESS},
                 "est_finish_at": t if any(j["est_finish_at"] for j in jobs) else None, "jobs": jobs}
 
     def section_states(self, book_id: str) -> tuple[dict, dict]:

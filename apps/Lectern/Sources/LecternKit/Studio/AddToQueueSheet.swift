@@ -125,7 +125,8 @@ public struct AddToQueueSheet: View {
                                        failed: unknown.filter { $0.style.failure != nil }.map(\.book.title))
         // The LLM's time only for the books whose style has cues.
         let cueWords = chosen.filter { $0.style.style.settings.usesLLM(palette: state.palette) }.reduce(0) { $0 + $1.words }
-        let placement = QueuePlacement.estimate(queue: state.liveQueue, words: chosen.reduce(0) { $0 + $1.words },
+        let placement = QueuePlacement.estimate(queue: state.liveQueue,
+                                                narrateS: QueuePlacement.narrateS(chosen.map { ($0.book.textLanguage, $0.words) }, in: state.liveQueue),
                                                 extraS: Double(cueWords) / RenderEstimate.enrichWordsPerMinute * 60,
                                                 now: state.now.timeIntervalSince1970)
         return HStack(alignment: .center, spacing: 10) {

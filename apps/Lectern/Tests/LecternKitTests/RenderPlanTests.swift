@@ -179,11 +179,25 @@ struct RenderPlanTests {
         let sel = SectionSelection(order: Self.ids, selected: ["s2", "s3", "s4"])
         let plan = RenderPlan(book: Self.book, selection: sel, settings: .defaults(), enrich: true)
         for queue in [RenderQueue(secondsPerWord: 0.308), RenderQueue(), RenderQueue(secondsPerWord: 0)] {
-            let placement = QueuePlacement.estimate(queue: queue, words: plan.words, extraS: plan.enrichS, now: 1_000)
-            let time = plan.narrateS(secondsPerWord: queue.secondsPerWord) + plan.enrichS
+            let placement = QueuePlacement.estimate(queue: queue, narrateS: plan.narrateS(in: queue), extraS: plan.enrichS, now: 1_000)
+            let time = plan.narrateS(in: queue) + plan.enrichS
             #expect(abs(time - (placement.finishAt - placement.startAt)) < 0.01)
         }
-        #expect(abs(plan.narrateS(secondsPerWord: 0.308) - 14_995 * 0.308) < 0.01)
+        #expect(abs(plan.narrateS(in: RenderQueue(secondsPerWord: 0.308)) - 14_995 * 0.308) < 0.01)
+    }
+
+    /// A Chinese character takes less time than an English word: a Chinese book after English ones isn't timed as they were.
+    @Test func eachLanguageHasItsOwnSpeed() {
+        let sel = SectionSelection(order: Self.ids, selected: ["s2", "s3", "s4"])
+        var chinese = Self.book
+        chinese.textLanguage = .chinese
+        let plan = RenderPlan(book: chinese, selection: sel, settings: .defaults(), enrich: false)
+        func time(_ queue: RenderQueue) -> Double { plan.narrateS(in: queue) }
+        #expect(abs(time(RenderQueue(secondsPerWord: 0.3, secondsPerWordIn: [.english: 0.4, .chinese: 0.2])) - 14_995 * 0.2) < 0.01)
+        #expect(abs(time(RenderQueue(secondsPerWord: 0.3, secondsPerWordIn: [.english: 0.4])) - 14_995 * 0.3) < 0.01)   // an older service
+        #expect(abs(time(RenderQueue()) - 14_995.0 / 183 * 60 * RenderEstimate.realTimeFactor) < 0.01)                  // nothing measured
+        let both = QueuePlacement.narrateS([(.english, 100), (.chinese, 1_000)], in: RenderQueue(secondsPerWordIn: [.english: 0.4, .chinese: 0.2]))
+        #expect(abs(both - 240) < 0.01)   // several books added at once
     }
 
     @Test func takeChoicesPutFavoritesFirst() {

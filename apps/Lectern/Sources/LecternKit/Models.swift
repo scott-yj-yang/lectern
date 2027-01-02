@@ -1846,15 +1846,19 @@ public struct RenderQueue: Decodable, Sendable, Equatable {
     public var held: Bool
     /// Measured narration seconds per word (nil until measured).
     public var secondsPerWord: Double?
+    /// The same for books in one language; a Chinese character counts as a word (empty: an older service).
+    public var secondsPerWordIn: [VoiceLanguage: Double]
     /// When the last job is expected to finish (nil: empty or not estimated).
     public var estFinishAt: Double?
     public var jobs: [QueuedJob]
 
-    enum CodingKeys: String, CodingKey { case held, secondsPerWord, estFinishAt, jobs }
+    enum CodingKeys: String, CodingKey { case held, secondsPerWord, secondsPerWordIn, estFinishAt, jobs }
 
-    public init(held: Bool = false, secondsPerWord: Double? = nil, estFinishAt: Double? = nil, jobs: [QueuedJob] = []) {
+    public init(held: Bool = false, secondsPerWord: Double? = nil, secondsPerWordIn: [VoiceLanguage: Double] = [:], estFinishAt: Double? = nil,
+                jobs: [QueuedJob] = []) {
         self.held = held
         self.secondsPerWord = secondsPerWord
+        self.secondsPerWordIn = secondsPerWordIn
         self.estFinishAt = estFinishAt
         self.jobs = jobs
     }
@@ -1863,6 +1867,10 @@ public struct RenderQueue: Decodable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         held = ((try? c.decodeIfPresent(Bool.self, forKey: .held)) ?? nil) ?? false
         secondsPerWord = (try? c.decodeIfPresent(Double.self, forKey: .secondsPerWord)) ?? nil
+        let speeds = (try? c.decodeIfPresent([String: Double?].self, forKey: .secondsPerWordIn)) ?? nil
+        secondsPerWordIn = (speeds ?? [:]).reduce(into: [:]) { known, speed in
+            if let language = VoiceLanguage(rawValue: speed.key), let seconds = speed.value { known[language] = seconds }
+        }
         estFinishAt = (try? c.decodeIfPresent(Double.self, forKey: .estFinishAt)) ?? nil
         let listed = c.lenientList(QueuedJob.self, forKey: .jobs)
         // Run order: by position when the service gives one (stable for the rest).

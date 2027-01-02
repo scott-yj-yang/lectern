@@ -153,7 +153,7 @@ private struct RenderDetails: View {
             if isKnown {
                 if !plan.isEmpty {
                     if plan.enrich { row("Adding cues", "About \(Format.duration(plan.enrichS))") }
-                    row("Reading aloud", "About \(Format.duration(plan.narrateS(secondsPerWord: state.liveQueue.secondsPerWord)))")
+                    row("Reading aloud", "About \(Format.duration(plan.narrateS(in: state.liveQueue)))")
                 }
                 row("Pauses", StyleText.pauses(advanced))
                 row("Chapter titles", StyleText.titles(advanced))

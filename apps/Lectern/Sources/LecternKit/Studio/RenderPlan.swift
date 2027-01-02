@@ -117,23 +117,23 @@ public struct RenderPlan: Equatable, Sendable {
     public var settings: StyleSettings
     /// The level allows cues, so the LLM runs first.
     public var enrich: Bool
+    public var language: VoiceLanguage
 
     public init(book: Book, selection: SectionSelection, settings: StyleSettings, enrich: Bool) {
         let chosen = Set(selection.ordered)
         sections = book.sections.filter { chosen.contains($0.id) }
         self.settings = settings
         self.enrich = enrich
+        language = book.textLanguage
     }
 
     public var isEmpty: Bool { sections.isEmpty }
     public var words: Int { sections.reduce(0) { $0 + $1.words } }
     public var audioS: Double { sections.reduce(0) { $0 + $1.estimatedAudioS } }
     public var enrichS: Double { enrich ? Double(words) / RenderEstimate.enrichWordsPerMinute * 60 : 0 }
-    /// Narration at the service's measured seconds per word (`/studio/queue`), or the default rate
-    /// before it has measured any: the same rate the queue's start and finish times use.
-    public func narrateS(secondsPerWord spw: Double?) -> Double {
-        Double(words) * (spw.flatMap { $0 > 0 ? $0 : nil } ?? QueuePlacement.defaultSecondsPerWord)
-    }
+    /// Narration at the speed the service measured for the book's language (`/studio/queue`): the same the queue's start and
+    /// finish times use.
+    public func narrateS(in queue: RenderQueue?) -> Double { QueuePlacement.narrateS([(language, words)], in: queue) }
     /// Selected sections that already have a chapter file (it is replaced).
     public var replaced: [BookSection] { sections.filter { $0.rendered != nil } }
 
