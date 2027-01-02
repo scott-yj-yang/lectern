@@ -625,7 +625,9 @@ public final class AppState {
                 failedReads = [:]
                 prefsFailed = false
             }
+            let isBack = !connection.isReachable && state.isReachable
             connection = state
+            if isBack, !offlineShown { refreshLoadedReading() }   // else `leftOffline` does
             if case .unreachable = state {
                 status = nil
                 connectionProblem = nil

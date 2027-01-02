@@ -291,7 +291,7 @@ plays, the Read page's toolbar has **Play this chapter**.
 
 A chapter rendered again while it is in the player goes on in the new render, from the same sentence (one
 that played without its text, from as far into it). If the Studio doesn't answer then, the old one stays,
-at its place, and the next play asks again.
+at its place, and the next play asks again, as does the app once the Studio is back.
 
 * **Previous / next chapter** move through the book that is playing and pass over left-out sections;
   a chapter that isn't rendered is read live. Previous starts the chapter again when you are more

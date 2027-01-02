@@ -517,6 +517,30 @@ struct ReloadTests {
         #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
     }
 
+    /// The service here was stopped when the new one should have come: back while the old one plays, it comes without another
+    /// ▶. `missed`: what nobody answered.
+    @Test(arguments: ["the reload", "the render's end"])
+    func theServiceBackTheNewOneComes(_ missed: String) async throws {
+        let state = try await playsHere(paused: missed == "the reload")
+        defer { state.stopPlayback() }
+        if missed == "the reload" {
+            try await renderAgain(state)
+            try #require(await answered(state))
+            await server.failAll(URLError(.cannotConnectToHost))
+            await state.togglePlayback()
+            try #require(await eventually { state.staleRender?.isReloading == false && state.isUnreachable })
+        } else {
+            await server.failAll(URLError(.cannotConnectToHost))
+            try await renderAgain(state)
+            try #require(await eventually { state.isUnreachable })
+        }
+        #expect(state.player.item == Self.item && state.player.isPlaying && state.readerRender?.audio.jobId == "j_1")
+        await server.recover()
+        state.handle(.connection(.live))
+        #expect(await reloaded(state))
+        #expect(state.player.isPlaying && (150..<300).contains(state.player.currentTime))
+    }
+
     private func served(_ reading: SectionReading) async throws {
         var here = reading
         here.audio?.file = file.path
@@ -526,11 +550,14 @@ struct ReloadTests {
     /// The chapter plays from its file on this Mac, or is paused, at 120 s, in its second sentence, and is rendered again.
     /// `without`: why its reading can't be had; its file plays alone then, half of it.
     private func renderedAgainHere(paused: Bool, without why: String? = nil) async throws -> AppState {
+        let state = try await playsHere(paused: paused, without: why)
+        try await renderAgain(state)
+        try #require(await answered(state))
+        return state
+    }
+
+    private func playsHere(paused: Bool, without why: String? = nil) async throws -> AppState {
         try LongSilence.audio.write(to: file)
-        func job(_ status: JobStatus, _ chapter: ChapterStatus) -> JobSummary {
-            JobSummary(id: "j_2", kind: .render, bookId: "b_1", bookTitle: "B", author: nil, status: status, phase: .narrate, phases: [:],
-                       progress: 0, createdAt: 1, chapters: [ChapterProgress(sectionId: "s01", title: "1", status: chapter, progress: 0, durationS: nil)])
-        }
         let state = AppState(client: localClient(server), readerMemory: ReaderMemory(defaults: nil))
         state.books = [offlineBook(id: "b_1", rendered: ["s01": "j_1"])]
         await server.on("GET /studio/books/b_1", json: try jsonText(state.books[0]))   // read again at a render's end
@@ -545,12 +572,17 @@ struct ReloadTests {
         try #require(await eventually { state.player.duration > 0 && state.player.isPlaying })
         state.player.seek(to: why == nil ? 120 : LongSilence.half)
         if paused { state.player.pause() }
+        return state
+    }
 
+    private func renderAgain(_ state: AppState) async throws {
+        func job(_ status: JobStatus, _ chapter: ChapterStatus) -> JobSummary {
+            JobSummary(id: "j_2", kind: .render, bookId: "b_1", bookTitle: "B", author: nil, status: status, phase: .narrate, phases: [:],
+                       progress: 0, createdAt: 1, chapters: [ChapterProgress(sectionId: "s01", title: "1", status: chapter, progress: 0, durationS: nil)])
+        }
         state.merge(job(.running, .running))
         try LongSilence.audio.write(to: file, options: .atomic)
         try await served(Self.new)
         state.merge(job(.running, .done))
-        try #require(await answered(state))
-        return state
     }
 }

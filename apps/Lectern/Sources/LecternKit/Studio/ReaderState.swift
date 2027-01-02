@@ -154,12 +154,20 @@ extension AppState {
     /// goes on in its place: now if it plays, else once it is to play. A stream finds out for itself (`onChanged`).
     private func refreshReading(bookID: String, sectionID: String) async {
         await loadReading(bookID: bookID, sectionID: sectionID)
-        guard !isOffline, staleRender == nil, let loaded = readerRender, player.item == loaded.item,
-              loaded.item == .chapter(bookID: bookID, sectionID: sectionID),
-              let fresh = reading(bookID: bookID, sectionID: sectionID), fresh.isPlayable, !isLoaded(fresh.audio) else { return }
+        guard !isOffline, let loaded = readerRender, player.item == loaded.item,
+              loaded.item == .chapter(bookID: bookID, sectionID: sectionID) else { return }
+        if staleRender != nil { return reloadToPlay() }   // known already
+        guard let fresh = reading(bookID: bookID, sectionID: sectionID), fresh.isPlayable, !isLoaded(fresh.audio) else { return }
         if case .stream? = player.source { return }
         staleRender = (loaded.document, isReloading: false)
         reloadToPlay()
+    }
+
+    /// The Studio answers again: whether it has another render of the chapter in the player was perhaps never heard, or the
+    /// new one couldn't be loaded.
+    func refreshLoadedReading() {
+        guard let (bookID, sectionID) = readerRender?.item.chapter else { return }
+        Task { await refreshReading(bookID: bookID, sectionID: sectionID) }
     }
 
     // MARK: Selecting a passage
