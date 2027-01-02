@@ -54,12 +54,26 @@ lists what `failed`) · 2 usage · 124 `wait` timed out.
 **Render what is still to do in every book**
 
 ```bash
-lectern studio render $(lectern studio books --json | jq -r '.books[] | select(.todo > 0) | .id') --todo --json
+lectern studio render $(lectern studio books --json | jq -r '.books[] | select(.todo > 0) | .id') --json
 ```
 
-MCP: `lectern_list_books`, then `lectern_render {"books": [ids with todo > 0], "todo": true}`. All
-books are checked before anything is queued; books with nothing left come back under `skipped`. Without a style
-(`--from-take T`, or `--voice`, `--expr`, `--direction`) every render uses the default one, not the book's own.
+MCP: `lectern_list_books`, then `lectern_render {"books": [ids with todo > 0]}`. All
+books are checked before anything is queued; books with nothing left come back under `skipped` (exit 0).
+
+Each book is rendered in its own style, as in the app: its newest render's, else its newest favorite take's, else the
+default one (the default voice, expressiveness 35, no direction). `--voice`, `--expr` and `--direction` change only what
+they name in that style; `--from-take T` starts from that take's instead. Each job in the answer has its `style`:
+`{voice, expressiveness, direction, source: last_render | take | default, id: the job or take it is from, changed: [what
+you changed]}`.
+
+**Render finished sections again** (ask the user first: the new files replace the old ones)
+
+```bash
+lectern studio render BOOK --again --expr 50     # all included ones, but those in an unfinished render
+lectern studio render BOOK --sections s04,s09    # exactly these, finished or not; --todo: only those still to do
+```
+
+MCP: `"again": true`, or `"sections": ["s04", "s09"]`.
 
 **Watch the queue**
 
@@ -85,7 +99,7 @@ lectern studio resume --all
 
 ```bash
 lectern studio sections BOOK --json | jq -r '[.sections[] | select(.attention) | .id] | join(",")'
-lectern studio render BOOK --sections s04,s09 --from-take T   # T: a take in the book's style
+lectern studio render BOOK --sections s04,s09    # in the book's own style
 ```
 
 **Choose the sections first**
@@ -133,7 +147,7 @@ clients: a stdio server whose command is `lectern` with the argument `mcp`.
 | `lectern_list_sections` | `sections BOOK` |
 | `lectern_include_sections`, `lectern_exclude_sections` | `include` / `exclude BOOK SECTION…` |
 | `lectern_import` (absolute paths) | `import PATH… [-r]` |
-| `lectern_render` | `render BOOK… [--sections] [--todo]` |
+| `lectern_render` | `render BOOK… [--sections] [--todo] [--again] [style flags]` |
 | `lectern_list_jobs`, `lectern_get_job` | `jobs`, `job JOB` |
 | `lectern_wait_jobs` (≤ 300 s a call) | `wait JOB… [--timeout]` |
 | `lectern_pause_jobs`, `lectern_resume_jobs` | `pause`, `resume` |

@@ -869,8 +869,8 @@ lectern studio books                             # the library: rendered / to do
 lectern studio import PATH… [-r]                 # EPUB/PDF files, .epub folders (Apple Books), folders of books
 lectern studio sections BOOK                     # each section: state, words, included, still to do
 lectern studio include|exclude BOOK s03-s07 …    # choose what a render covers
-lectern studio render BOOK… [--todo] [--sections s07,s08] [--from-take T | --expr N --voice V --direction TEXT]
-                         [--wait [--timeout S]]  # one render per book; --todo: only the sections still to do
+lectern studio render BOOK… [--sections s07,s08 [--todo] | --again] [--from-take T] [--voice V] [--expr N]
+                         [--direction TEXT] [--wait [--timeout S]]  # one render per book: what is still to do
 lectern studio jobs [--book B] [--status S,…] [--kind K,…] [--limit N]
 lectern studio job JOB                           # chapters, recent events, ETA
 lectern studio wait JOB… [--timeout S]           # until they finish (exit 1 if one fails, 124 on timeout)
@@ -889,9 +889,15 @@ lectern studio status | calibrate [--wait]
 lectern studio align-takes [--book BOOK]         # word timings: takes from before they existed, Chinese takes before 27 Dec 2026
 ```
 
-**Still to do** (`--todo`, and the *to do* count) is the Render page's rule: included, never
-rendered, and not already in an unfinished render. Every book is checked before anything is queued,
-so a typo in a book or section id queues nothing.
+**What `render` covers.** What is still to do, by the Render page's rule (the *to do* count too): included, never
+rendered, and not already in an unfinished render. `--again` renders finished sections again too, and `--sections`
+exactly the ones you name, finished or not (with `--todo`, those of them still to do); new files replace the old ones.
+With nothing to do it says so. Every book is checked before anything is queued, so a typo in a book or section id
+queues nothing.
+
+**In which style.** The book's own, as in the app: its newest render's, else its newest favorite take's, else the
+default one. `--voice`, `--expr` and `--direction` change what they name in that style, and `--from-take T` starts from a
+take's instead. The command prints the style it uses and where it is from.
 
 **Scripts and agents.** Every command takes `--json` and then prints one JSON document (progress goes
 to stderr); exit status 0 ok, 1 refused or failed, 2 usage, 124 `wait` timed out. `lectern mcp` serves
@@ -954,7 +960,7 @@ installed none of them offers it: they lead to *Connection settings…*, to use 
   open the book in Books once so it downloads, then import it again.
 * **A paragraph sounds wrong** — chapters with paragraphs that failed the Whisper check twice show
   under **Need attention** on the Render page (ⓘ lists them; the job report too); listen, and
-  re-render the chapter there if needed (`lectern studio render BOOK --sections sNN` needs the book's style
-  as well: `--from-take T`, or `--voice`, `--expr` and `--direction`).
+  re-render the chapter there if needed (`lectern studio render BOOK --sections sNN`, in the book's own
+  style).
 * **A chapter says "File missing"** — its `.m4a` was deleted or moved out of the book's folder; put
   it back, or render the chapter again.

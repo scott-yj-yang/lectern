@@ -101,8 +101,83 @@ def test_render_todo_within_a_selection_and_nothing_left(studio, capsys):
     rc, body = run_json(capsys, "render", "b_aaaa1111", "--todo", "--sections", "s02-s05")
     assert rc == 0 and studio.posts()[-1][1]["sections"] == ["s05"]
     rc, body = run_json(capsys, "render", "b_aaaa1111", "--todo", "--sections", "s02-s04")
-    assert rc == 0 and body["jobs"] == [] and body["skipped"] == [{"book_id": "b_aaaa1111",
-                                                                   "reason": "nothing still to do"}]
+    assert rc == 0 and body["jobs"] == [] and [s["book_id"] for s in body["skipped"]] == ["b_aaaa1111"]
+    assert body["skipped"][0]["reason"].startswith("nothing still to do") and "--todo" in body["skipped"][0]["reason"]
+
+
+def test_render_covers_what_is_still_to_do_unless_told_otherwise(studio, capsys):
+    """It used to read finished chapters again, and the new files took the old ones' place."""
+    def sent(*argv):
+        rc, body = run_json(capsys, "render", "b_aaaa1111", *argv)
+        assert rc == 0 and len(body["jobs"]) == 1
+        return studio.posts("/studio/books/")[-1][1]["sections"]
+    assert sent() == sent("--todo") == ["s05", "s06", "s07"]
+    assert sent("--again") == ["s02", "s03", "s05", "s06", "s07"]                 # not s04: a render has it already
+    assert sent("--sections", "s01-s03") == ["s01", "s02", "s03"]                 # named: finished or left out, all the same
+    assert cli.main(["studio", "render", "b_aaaa1111", "--again", "--todo"]) == 2
+
+
+def test_render_with_nothing_to_do_says_how_to_render_again(studio, capsys):
+    for s in studio.books["b_bbbb2222"]["sections"]:
+        s["rendered"] = {"file": "/x.m4a"}
+    assert cli.main(["studio", "render", "b_bbbb2222"]) == 0
+    out = capsys.readouterr().out
+    assert "nothing still to do" in out and "--again" in out and studio.posts() == []
+
+
+# ---- the style of a render ----
+
+STYLE = {"voice": "drama3-warm", "expressiveness": 60, "direction": "Slow.", "advanced": {"paragraph_pause_s": 1.0}}
+
+
+def _sent(studio):
+    return {k: studio.posts("/studio/books/")[-1][1][k] for k in ("settings", "from_take")}
+
+
+def test_render_uses_the_style_of_the_books_newest_render(studio, capsys):
+    """Whatever became of it, as in the app; not a sample's or another book's."""
+    studio.jobs["j_6"] = _job("j_6", "render", "b_aaaa1111", "Ace of Spades", "cancelled", created_at=9e9, settings=STYLE)
+    studio.jobs["j_7"] = _job("j_7", "take", "b_aaaa1111", "Ace of Spades", "done", created_at=9.1e9)
+    studio.jobs["j_8"] = _job("j_8", "render", "b_bbbb2222", "Book of Rain", "done", created_at=9.2e9)
+    rc, body = run_json(capsys, "render", "b_aaaa1111")
+    assert rc == 0 and _sent(studio) == {"settings": STYLE, "from_take": None}
+    assert body["jobs"][0]["style"] == {"voice": "drama3-warm", "expressiveness": 60, "direction": "Slow.",
+                                        "source": "last_render", "id": "j_6", "changed": []}
+    rc, body = run_json(capsys, "render", "b_aaaa1111", "--expr", "20", "--direction", "")
+    assert _sent(studio) == {"settings": {**STYLE, "expressiveness": 20, "direction": ""}, "from_take": None}
+    assert body["jobs"][0]["style"]["changed"] == ["expressiveness", "direction"]
+
+
+def test_render_without_an_earlier_one_uses_a_favourite_take_and_else_the_default(studio, capsys):
+    studio.jobs = {k: j for k, j in studio.jobs.items() if j["kind"] != "render"}
+    for n in (2, 3):
+        studio.takes[f"t_aaaa1111_00{n}"].update(favorite=True, settings=STYLE)            # the third isn't finished
+    rc, body = run_json(capsys, "render", "b_aaaa1111")
+    assert rc == 0 and _sent(studio) == {"settings": None, "from_take": "t_aaaa1111_002"}   # so the app names the take
+    assert (body["jobs"][0]["style"]["source"], body["jobs"][0]["style"]["id"]) == ("take", "t_aaaa1111_002")
+    studio.jobs = {k: j for k, j in studio.jobs.items() if j["kind"] != "render"}
+    rc, body = run_json(capsys, "render", "b_aaaa1111", "--voice", "drama3-calm")
+    assert _sent(studio) == {"settings": {**STYLE, "voice": "drama3-calm"}, "from_take": None}
+    rc, body = run_json(capsys, "render", "b_bbbb2222")
+    assert _sent(studio) == {"settings": {"voice": None, "expressiveness": 35, "direction": ""}, "from_take": None}
+    assert (body["jobs"][0]["style"]["source"], body["jobs"][0]["style"]["id"]) == ("default", None)
+
+
+def test_render_from_a_take_comes_before_the_books_own_style(studio, capsys):
+    studio.takes["t_aaaa1111_002"]["settings"] = STYLE
+    assert cli.main(["studio", "render", "b_aaaa1111", "--from-take", "t_aaaa1111_002", "--expr", "10"]) == 0
+    assert _sent(studio) == {"settings": {**STYLE, "expressiveness": 10}, "from_take": None}
+    before = len(studio.posts())
+    assert cli.main(["studio", "render", "b_aaaa1111", "--from-take", "t_nope"]) == 1
+    assert "No take" in capsys.readouterr().out and len(studio.posts()) == before
+
+
+def test_render_says_which_style_it_uses_and_where_it_is_from(studio, capsys):
+    studio.jobs["j_6"] = _job("j_6", "render", "b_aaaa1111", "Ace of Spades", "done", created_at=9e9, settings=STYLE)
+    assert cli.main(["studio", "render", "b_aaaa1111", "--expr", "20"]) == 0
+    style = next(line for line in capsys.readouterr().out.splitlines() if "style" in line)
+    for said in ("drama3-warm", "expressiveness 20", "“Slow.”", "newest render", "j_6", "--expr"):
+        assert said in style, style
 
 
 def test_render_checks_every_book_before_queueing_any(studio, capsys):
@@ -112,9 +187,9 @@ def test_render_checks_every_book_before_queueing_any(studio, capsys):
     assert studio.posts() == []
 
 
-def test_render_without_a_selection_leaves_it_to_the_service(studio, capsys):
+def test_render_from_a_take_names_it_to_the_service(studio, capsys):
     assert cli.main(["studio", "render", "b_bbbb2222", "--from-take", "t_aaaa1111_001"]) == 0
-    assert studio.posts()[-1][1] == {"settings": None, "sections": None, "from_take": "t_aaaa1111_001"}
+    assert studio.posts()[-1][1] == {"settings": None, "sections": ["s01", "s02"], "from_take": "t_aaaa1111_001"}
     assert "queued" in capsys.readouterr().out
 
 

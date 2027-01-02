@@ -5,7 +5,7 @@
   lectern menubar
   lectern cache-clear | token [--show | --rotate] | remote-key [--show | --rotate]
   lectern doctor | contract-test [VOICE...] | benchmark [ARGS...]
-  lectern studio books | sections BOOK | import PATH… | render BOOK… [--sections s03-s07] [--todo] [--wait]
+  lectern studio books | sections BOOK | import PATH… | render BOOK… [--sections s03-s07] [--again] [--wait]
               | jobs | job JOB | wait JOB… | pause|resume|cancel [JOB…|--book B|--all] | queue [order|hold|release]
               | include|exclude BOOK SECTION… | takes BOOK [--export DIR] | delete ID… | outputs BOOK
               | transcripts BOOK --out FILE.jsonl | sample BOOK --section S --paras A:B --expr 0,35,60,85

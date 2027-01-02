@@ -720,6 +720,31 @@ def test_aligning_a_rendered_chapter(api):
     assert align["id"] not in [j["id"] for j in c.get("/studio/queue").json()["jobs"]]
 
 
+def test_a_render_from_the_command_line_goes_on_in_the_books_style(api):
+    """`lectern studio render BOOK` against the service itself: what its jobs and takes answer is what it takes."""
+    from lectern import control
+
+    c, tmp_path = api
+
+    def call(method, path, body=None, timeout=30):
+        r = c.request(method, path, json=body)
+        return r.status_code, r.json()
+    book = _import(c, tmp_path)["id"]
+    sample = {"passage": {"section_id": "s01", "start": 0, "end": 1}, "settings": {"expressiveness": 0, "direction": "Slow."}}
+    take = c.post(f"/studio/books/{book}/takes", json=sample).json()
+    assert _wait_job(c, take["id"])["status"] == "done"
+    c.patch(f"/studio/takes/{take['take_id']}", json={"favorite": True})
+    first, = control.render(call, [book], sections=["s01"])["jobs"]
+    assert (first["style"]["source"], first["style"]["direction"]) == ("take", "Slow.")
+    done = _wait_job(c, first["id"], timeout=60)
+    assert done["status"] == "done" and done["from_take"]["id"] == take["take_id"]
+    second, = control.render(call, [book], settings={"direction": "Calm."})["jobs"]
+    assert second["sections"] == ["s02"] and second["style"]["source"] == "last_render"
+    now = _wait_job(c, second["id"], timeout=60)
+    assert now["status"] == "done" and now["settings"] == {**done["settings"], "direction": "Calm."}
+    assert control.render(call, [book])["jobs"] == []
+
+
 def test_an_id_that_is_no_takes_reads_and_changes_no_file(api):
     """`..` names the folder above the takes."""
     c, tmp_path = api

@@ -188,7 +188,9 @@ class FakeStudio:
                 if bid not in self.books:
                     return self._missing(f"book '{bid}'")
                 jid = f"j_new_{len(self.jobs) + 1}"
-                self.jobs[jid] = _job(jid, "render", bid, self.books[bid]["title"], "queued", progress=0.0)
+                style = self.takes[body["from_take"]]["settings"] if body.get("from_take") else body.get("settings")
+                self.jobs[jid] = _job(jid, "render", bid, self.books[bid]["title"], "queued", progress=0.0,
+                                      settings={**style, "voice": style["voice"] or "drama3-narrator"})
                 return 200, copy.deepcopy(self.jobs[jid])
             case ["books", bid, "reingest"]:
                 return (200, copy.deepcopy(self.books[bid])) if bid in self.books else self._missing(f"book '{bid}'")

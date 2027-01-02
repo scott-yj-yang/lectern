@@ -25,8 +25,8 @@ WAIT_MAX_S = 300
 
 INSTRUCTIONS = (
     "Lectern renders audiobooks from the user's EPUB and PDF books on this Mac (the Audiobook Studio). "
-    "Usual flow: lectern_list_books, lectern_list_sections, lectern_render with todo: true (the sections "
-    "still to do), then lectern_get_queue or lectern_wait_jobs. Renders run one at a time and take hours; "
+    "Usual flow: lectern_list_books, lectern_list_sections, lectern_render (the sections still to do, in "
+    "the book's own style), then lectern_get_queue or lectern_wait_jobs. Renders run one at a time and take hours; "
     "reading in Zotero always goes first, so a job may sit 'waiting'. Results never contain the book's "
     "text. lectern_cancel_jobs and lectern_delete do nothing without confirm: true: ask the user first. "
     "Files are written only to absolute paths inside the user's home folder.")
@@ -138,7 +138,7 @@ def _delete(server: "Server", args: dict) -> dict:
 def _render(server: "Server", args: dict) -> dict:
     style = {k: args[k] for k in ("voice", "expressiveness", "direction") if k in args}
     return control.render(server.api, args["books"], sections=args.get("sections"), todo=bool(args.get("todo")),
-                          settings=style, from_take=args.get("from_take"))
+                          settings=style, from_take=args.get("from_take"), again=bool(args.get("again")))
 
 
 def _import(server: "Server", args: dict) -> dict:
@@ -173,16 +173,21 @@ TOOLS = [
          {"paths": _a("Absolute paths."), "recursive": _b("Also search the folders' subfolders.")},
          _import, ("paths",)),
     Tool("lectern_render", "Queue renders",
-         "Queue one render per book. todo: true renders only the sections still to do (included, never "
-         "rendered, in no unfinished render) - the usual choice; sections narrows the selection. Every book is "
-         "checked before anything is queued; a book with nothing left is listed under skipped. Renders run one "
-         "at a time and take hours: follow them with lectern_get_queue or lectern_wait_jobs.",
-         {"books": _a("Book ids."), "sections": SECTIONS, "todo": _b("Only the sections still to do."),
+         "Queue one render per book of the sections still to do (included, never rendered, in no unfinished "
+         "render), in the book's own style: its newest render's, else its newest favorite take's, else the "
+         "default one. voice, expressiveness and direction change only what they name in that style; each job's "
+         "style says what it uses and where it is from. Sections you name are rendered even when finished, and "
+         "their new files replace the old ones. Every book is checked before anything is queued; a book with "
+         "nothing left is listed under skipped. Renders run one at a time and take hours: follow them with "
+         "lectern_get_queue or lectern_wait_jobs.",
+         {"books": _a("Book ids."), "sections": SECTIONS,
+          "todo": _b("With sections: only those of them still to do."),
+          "again": _b("Render finished sections again too. Ask the user first: the new files replace the old ones."),
           "expressiveness": {"type": "integer", "minimum": 0, "maximum": 100,
-                             "description": "0 = plain reading, default 35."},
-          "voice": _s("A voice id (default: the Studio's default voice)."),
-          "direction": _s("A short style direction for the narrator."),
-          "from_take": _s("Use this take's voice and style (a take id, t_…).")},
+                             "description": "0 = plain reading. Default: as in the book's own style."},
+          "voice": _s("A voice id. Default: as in the book's own style."),
+          "direction": _s("A short style direction for the narrator. Default: as in the book's own style; \"\": none."),
+          "from_take": _s("Start from this take's style (a take id, t_…) instead of the book's own.")},
          _render, ("books",)),
     Tool("lectern_list_jobs", "List jobs",
          "Jobs, newest first: id, kind, status, book, phase, progress, current step, ETA seconds, output.",
