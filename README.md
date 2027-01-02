@@ -214,7 +214,7 @@ lectern doctor              # check dependencies, GPU, weights, memory, API, Tai
 
 The installer leaves out two models. Without the one that times words, no word is highlighted or clickable:
 a take follows the voice by sentence, a rendered chapter by paragraph. Without the one that makes a voice from
-your description, `lectern doctor` reports `qwen3-voicedesign: missing` as a problem. Everything else works
+your description, *Describe a voice* is off. `lectern doctor` notes both as missing. Everything else works
 without them; [how to add them](https://scottyang.org/lectern/docs/install.html#optional).
 
 Then [docs/TAILSCALE.md](docs/TAILSCALE.md) for other devices. A second Mac that uses this service needs only the
