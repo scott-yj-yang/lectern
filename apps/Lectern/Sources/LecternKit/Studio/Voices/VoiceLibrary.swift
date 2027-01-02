@@ -598,7 +598,9 @@ extension AppState {
     /// app has gone to another Studio since.
     @discardableResult
     public func keepCandidate(_ candidate: VoiceCandidate, name: String) async -> StudioVoice? {
-        await changeVoices { try await $0.keepCandidate(id: candidate.id, name: name) }
+        let voice = await changeVoices { try await $0.keepCandidate(id: candidate.id, name: name) }
+        if let voice { voicesPage.kept = voice.id }
+        return voice
     }
 
     @discardableResult

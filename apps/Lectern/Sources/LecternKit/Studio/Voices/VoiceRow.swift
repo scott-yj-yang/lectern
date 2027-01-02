@@ -11,6 +11,8 @@ struct VoiceRow: View {
     var language: VoiceLanguage
     /// The open book, when it is read with this voice.
     var book: Book?
+    /// Just kept: marked, so that you see where it went.
+    var isNew = false
     var remove: () -> Void
 
     var body: some View {
@@ -20,6 +22,7 @@ struct VoiceRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(name).font(.system(size: 13, weight: .semibold)).layoutPriority(1).help(name)
+                    if isNew { VoiceBadge("Just kept", symbol: "checkmark") }
                     if let defaults { VoiceBadge(defaults) }
                     if let book {
                         VoiceBadge(book.title, symbol: "book").frame(maxWidth: 200, alignment: .leading)
@@ -43,6 +46,7 @@ struct VoiceRow: View {
         }
         .padding(.horizontal, 10)
         .frame(height: Self.height)
+        .background { if isNew { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Tint.blue.opacity(0.14)).padding(3) } }
         .contentShape(Rectangle())
         .contextMenu { VoiceActions(voice: voice, remove: remove) }
     }

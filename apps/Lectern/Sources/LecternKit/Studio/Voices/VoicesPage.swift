@@ -6,10 +6,15 @@ package struct VoicesPage: View {
     @FocusState private var isFiltering: Bool
     @State private var filterBox = DirectionBox()
     @State private var removing: StudioVoice?
-    /// How long Undo is offered after Discard.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How long Undo is offered after Discard, and how long a voice just kept is marked.
     private let undoFor: Duration
+    private let marksFor: Duration
 
-    package init(undoFor: Duration = .seconds(20)) { self.undoFor = undoFor }
+    package init(undoFor: Duration = .seconds(20), marksFor: Duration = .seconds(6)) {
+        self.undoFor = undoFor
+        self.marksFor = marksFor
+    }
 
     package var body: some View {
         @Bindable var state = state
@@ -37,6 +42,7 @@ package struct VoicesPage: View {
             state.voicesPage.sheet = nil
             state.voicesPage.query = ""
             state.voicesPage.discarded = []
+            state.voicesPage.kept = nil
         }
         .sheet(item: $state.voicesPage.sheet) { VoicesPageSheet(sheet: $0).environment(state) }
         .confirmationDialog("Remove \(removing.map(name) ?? "this voice")?", isPresented: Binding(
@@ -133,7 +139,7 @@ package struct VoicesPage: View {
         let isSearching = !query.allSatisfy(\.isWhitespace)
         let found = isSearching ? new.matching(query) : []
         let booksVoice = state.selectedBookID.flatMap { state.voice(ofBook: $0) }
-        return ScrollView {
+        return ScrollViewReader { proxy in ScrollView {
             VStack(alignment: .leading, spacing: 0) {   // not a lazy one: it guesses at heights, and the page went blank
                 if !isSearching { CandidateList(list: new) }
                 if library.voices.isEmpty, !isSearching {
@@ -148,7 +154,8 @@ package struct VoicesPage: View {
                         VoicesHeading("\(group.language.title), \(group.title.lowercased())")
                         VoicesCard(group.voices) { voice in
                             VoiceRow(voice: voice, name: name(voice), language: state.voicesPage.language,
-                                     book: voice.id == booksVoice ? state.selectedBook : nil) { removing = voice }
+                                     book: voice.id == booksVoice ? state.selectedBook : nil,
+                                     isNew: voice.id == state.voicesPage.kept) { removing = voice }
                         }
                     }
                     .padding(.bottom, 20)
@@ -166,6 +173,18 @@ package struct VoicesPage: View {
             .onPage()
         }
         .modifier(DiscardedLinesGo(after: undoFor))
+        .task(id: state.voicesPage.kept) { await showKept(in: library, proxy) }
+        }
+    }
+
+    /// After Keep: to the voice among yours, which is marked for a moment. A search it isn't in would hide it.
+    private func showKept(in library: VoiceLibrary, _ proxy: ScrollViewProxy) async {
+        guard let id = state.voicesPage.kept else { return }
+        if !library.voices(matching: state.voicesPage.query).contains(where: { $0.id == id }) { state.voicesPage.query = "" }
+        try? await Task.sleep(for: .milliseconds(50))   // its row is there
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
+        guard (try? await Task.sleep(for: marksFor)) != nil else { return }
+        state.voicesPage.kept = nil
     }
 
     // MARK: Nothing to list

@@ -412,7 +412,7 @@ struct VoiceLibraryTests {
         await server.on(Self.list, json: #"{"voices":[{"id":"drama3-zh-d3001","name":"Fern","language":"chinese"}]}"#)
         await server.on("GET /v1/audio/voices", json: #"{"voices":[{"id":"drama3-zh-d3001","name":"Fern","model":"drama3-bf16"}]}"#)
         let voice = await state.keepCandidate(try Self.candidate(state), name: "  Fern ")
-        #expect(voice?.id == "drama3-zh-d3001" && voice?.name == "Fern")
+        #expect(voice?.id == "drama3-zh-d3001" && voice?.name == "Fern" && state.voicesPage.kept == voice?.id)
         #expect(bodyJSON(await server.requests.first { $0.url?.path.hasSuffix("/keep") == true })?["name"] as? String == "Fern")
         #expect(state.voiceLibrary?.voices.map(\.name) == ["Fern"] && state.voices.map(\.name) == ["Fern"])
     }

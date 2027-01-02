@@ -832,6 +832,17 @@ struct VoicesPageTests {
         #expect(state.voicesPage == VoicesPageState() && state.choosingLiveVoice == nil)
     }
 
+    /// The last batch's that nobody has decided on.
+    @Test func theSidebarCountsTheNewVoicesThatWait() {
+        let state = busy()
+        #expect(state.newVoicesWaiting == 2)   // not the one that wasn't usable, nor the 8 from before
+        state.voiceLibrary?.candidates[0].status = .kept
+        state.voiceLibrary?.candidates[1].status = .discarded
+        #expect(state.newVoicesWaiting == 0)
+        state.voiceLibrary = nil
+        #expect(state.newVoicesWaiting == 0)
+    }
+
     // MARK: A book's voice
 
     @Test func aVoiceForTheOpenBookLeavesTheRestOfItsStyle() async throws {

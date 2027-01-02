@@ -47,6 +47,21 @@ struct VoicesScrollTests {
         }
     }
 
+    /// Kept from far down in a search, the voice stands among yours, which is where the page goes.
+    @Test func thePageGoesToTheVoiceJustKept() async throws {
+        let page = VoicesWindow(marksFor: .seconds(1)), state = page.state
+        try await page.press(page.earlier)
+        try page.scroll(to: .infinity)
+        #expect(try await page.settles { try page.offset() > 5_000 })
+        state.voicesPage.query = "mandarin, higher"
+        #expect(try await page.settles { try !page.inSight().isEmpty && !page.inSight().contains("Play Juniper") })
+        state.voiceLibrary?.voices.append(VoicesModelTests.voice("juniper", .english, .lower))
+        state.voicesPage.kept = "juniper"
+        #expect(try await page.settles { try page.inSight().contains("Play Juniper") })
+        #expect(state.voicesPage.query.isEmpty && page.tree.says("Just kept"))
+        #expect(await eventually { state.voicesPage.kept == nil && !page.tree.says("Just kept") })
+    }
+
     /// The scroll bar tells the truth from the start: what is further down has its height already.
     @Test func theListsHeightIsNoGuess() async throws {
         let page = VoicesWindow(), height = try page.height()
@@ -93,14 +108,14 @@ final class VoicesWindow: LongList {
         return library
     }
 
-    init(width: CGFloat = 1600, height: CGFloat = 880) {
+    init(width: CGFloat = 1600, height: CGFloat = 880, marksFor: Duration = .seconds(6)) {
         let state = PreviewData.appState()
         state.voiceLibrary = Self.library()
         state.voicesPage.language = .chinese
         let batch = VoicesModelTests.job("batch", .done, created: 1_000)
         state.jobs = [batch.id: batch]
         self.state = state
-        super.init(VoicesPage().environment(state), width: width, height: height)
+        super.init(VoicesPage(marksFor: marksFor).environment(state), width: width, height: height)
     }
 
     /// The rows with a ▶ in the visible part of the list.

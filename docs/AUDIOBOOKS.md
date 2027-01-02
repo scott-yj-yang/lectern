@@ -383,11 +383,13 @@ A way whose model isn't installed on the Studio is off and says so; nothing is d
 wait at the next paragraph; Zotero still goes first. Each one is listed at the top of the page as soon as it is made, with its
 pitch and pace:
 
-* **Keep…** gives it a name and adds it to your voices. It can read at once, in Zotero too.
+* **Keep…** gives it a name and adds it to your voices; the page goes to it there and marks it *Just kept* for a moment. It can
+  read at once, in Zotero too.
 * **Discard** takes it off the list. In its place a line says so for 20 seconds, with **Undo**; it stays while the pointer is
   over the list, and goes with the page.
 * One that said a word wrong, was too slow or too fast, or was clipped can't be kept. It is under *3 weren't usable*, with the
   reason.
+* The sidebar says how many wait, *3 new*, until you have kept or discarded them.
 * **Cancel** stops the job; the voices made so far stay.
 * If making them breaks off, the page says how many were made and what to do. **Resume** makes the rest, **Dismiss** leaves it for good.
 

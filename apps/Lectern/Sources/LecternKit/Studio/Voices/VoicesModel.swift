@@ -19,6 +19,8 @@ public struct VoicesPageState: Equatable, Sendable {
     /// Jobs that broke off and that you are done with (`DismissedJobs`).
     var dismissedJobs: Set<String> = []
     public var sheet: VoiceSheet?
+    /// The voice just kept: the page goes to it and marks it for a moment.
+    package var kept: String?
     /// Just discarded, each with its Undo.
     var discarded: [DiscardedVoices] = []
 
@@ -242,6 +244,13 @@ struct NewVoiceList: Equatable {
     var rejectedTitle: String {
         if noneUsable { return rejected.count == 1 ? "The last one wasn't usable" : "None of the last \(rejected.count) were usable" }
         return rejected.count == 1 ? "1 wasn't usable" : "\(rejected.count) weren't usable"
+    }
+}
+
+extension AppState {
+    /// How many new voices of the last batch wait for you to keep or discard them (the sidebar's badge).
+    var newVoicesWaiting: Int {
+        NewVoiceList(voiceLibrary?.candidates ?? [], jobs: jobs.values.filter { $0.kind == .voices }).fresh.count
     }
 }
 
