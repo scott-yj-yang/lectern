@@ -392,6 +392,8 @@ public final class AppState {
     @ObservationIgnored private var awaitingLanding = false
     /// The Studio window is open.
     private(set) var studioIsOpen = false
+    /// That window, once it is there (`studioIsSeen`).
+    @ObservationIgnored weak var studioWindow: NSWindow?
     /// The window about to open shows what is playing, not its landing page.
     @ObservationIgnored private var opensAtPlaying = false
     @ObservationIgnored private var queueRefreshTask: Task<Void, Never>?

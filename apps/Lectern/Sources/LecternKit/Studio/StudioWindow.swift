@@ -71,6 +71,7 @@ public struct StudioWindow: View {
         }
         .onChange(of: state.readerKeepsLibrary) { _, keeps in sidebar = sidebarMemory.keeps(open: keeps, current: sidebar) }
         .background { SpacePlays() }
+        .background { WindowReader { [weak state] in if let window = $0 { state?.studioWindow = window } } }
         .sheet(item: $state.tagSheet) { sheet in
             switch sheet {
             case .new(let keys): NewTagSheet(keys: keys).environment(state)

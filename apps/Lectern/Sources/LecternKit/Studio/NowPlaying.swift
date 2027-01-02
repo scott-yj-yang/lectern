@@ -155,12 +155,16 @@ extension AppState {
         return playbackRequest
     }
 
+    /// The Studio window is open, and some of it is on the screen: not minimized, nor behind other windows.
+    private var studioIsSeen: Bool { studioIsOpen && studioWindow?.occlusionState.contains(.visible) != false }
+
     /// The chapter is about to leave the player, stops, or the app quits. Listened to from another page, or with the window
-    /// closed, it went on without the Read page, which would have remembered where it is: back there, you go on from that
-    /// paragraph. Not when you had left the voice for a place of your own, nor when you only listened (`readAlongChapter`).
+    /// closed or out of sight (the page stands still then), it went on without the Read page, which would have remembered
+    /// where it is: back there, you go on from that paragraph. Not when you had left the voice for a place of your own, nor
+    /// when you only listened (`readAlongChapter`).
     package func keepPlaceOfVoice() {
         guard let (bookID, sectionID) = readerPlayingItem()?.chapter, readerFollow.isFollowing,
-              !(studioIsOpen && showsReadPage && selectedBookID == bookID),
+              !(studioIsSeen && showsReadPage && selectedBookID == bookID),
               let book = book(id: bookID), readPageGoesOn(from: sectionID, in: book),
               let document = readerDocument(bookID: bookID, sectionID: sectionID), let cursor = readerCursor(for: document) else { return }
         rememberReaderParagraph(document.segments[cursor.segment].paragraphId, bookID: bookID)

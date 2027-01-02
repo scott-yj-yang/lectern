@@ -554,6 +554,7 @@ struct ReaderChromeTests {
             }
         }
         #expect(await isHidden(false))
+        #expect(state.studioWindow === window)
         state.tab = .read
         #expect(await isHidden(true))
         state.goHome()
