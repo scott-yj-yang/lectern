@@ -1,20 +1,20 @@
 import Foundation
 
-/// The audio files the app downloads to play. They are in the temporary folder; a voice's sample goes once it isn't in the
-/// player any more.
+/// The audio files the app downloads to play: a voice's sample goes once it isn't in the player any more.
 enum AudioFiles {
-    static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-audio", isDirectory: true)
-    private static let samples = folder.appendingPathComponent("samples", isDirectory: true)
+    /// Only samples are in a folder of this name.
+    private static let samples = "lectern-voice-samples"
 
     /// Each sample in a file of its own: the same one asked for twice isn't taken from the player that has it.
-    static func newSample() throws -> URL {
+    static func newSample(in folder: URL) throws -> URL {
+        let samples = folder.appendingPathComponent(samples, isDirectory: true)
         try FileManager.default.createDirectory(at: samples, withIntermediateDirectories: true)
         return samples.appendingPathComponent(UUID().uuidString)
     }
 
     /// Nothing plays this any more.
     static func drop(_ file: URL) {
-        guard file.deletingLastPathComponent().standardizedFileURL == samples.standardizedFileURL else { return }
+        guard file.deletingLastPathComponent().lastPathComponent == samples else { return }
         try? FileManager.default.removeItem(at: file)
     }
 

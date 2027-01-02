@@ -595,9 +595,9 @@ public actor APIClient {
     /// its URL (AVPlayer then plays the local file). It is named for what it holds: AVFoundation goes by the extension.
     public func downloadAudio(path: String) async throws -> URL {
         let (data, suffix) = try await audio(path)
-        try FileManager.default.createDirectory(at: AudioFiles.folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: audioFolder, withIntermediateDirectories: true)
         let name = path.split(separator: "/").map(String.init).filter { $0 != "studio" && $0 != "audio" }.joined(separator: "-")
-        let file = AudioFiles.folder.appendingPathComponent(name.isEmpty ? UUID().uuidString : name).appendingPathExtension(suffix)
+        let file = audioFolder.appendingPathComponent(name.isEmpty ? UUID().uuidString : name).appendingPathExtension(suffix)
         try data.write(to: file, options: .atomic)
         return file
     }
@@ -605,10 +605,12 @@ public actor APIClient {
     /// The same for a voice's sample, which goes once the player has let go of it (`AudioFiles.drop`).
     private func downloadSample(path: String, query: [URLQueryItem] = []) async throws -> URL {
         let (data, suffix) = try await audio(path, query: query)
-        let file = try AudioFiles.newSample().appendingPathExtension(suffix)
+        let file = try AudioFiles.newSample(in: audioFolder).appendingPathExtension(suffix)
         try data.write(to: file, options: .atomic)
         return file
     }
+
+    private var audioFolder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("lectern-audio", isDirectory: true) }
 
     private func audio(_ path: String, query: [URLQueryItem] = []) async throws -> (Data, suffix: String) {
         let (data, response) = try await performWithResponse(request("GET", path, query: query, accept: "audio/*", timeout: 300))
