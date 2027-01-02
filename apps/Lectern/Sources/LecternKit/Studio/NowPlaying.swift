@@ -279,7 +279,10 @@ extension AppState {
         if !player.isPlaying { readerEnded = nil }   // played again after its end: the page's "Next: …" goes
         player.togglePlay()
         reloadToPlay()
-        if player.isPlaying, player.isStarved { enqueueLive() }   // paused before a last piece with nothing to say: the end
+        if player.isPlaying, player.isStarved {   // a sentence chosen while it was paused, or a last piece with nothing to say: the end
+            enqueueLive()
+            pumpLive()
+        }
     }
 
     /// Asks for the live piece to go on with when nobody has: it failed, or another voice was chosen while it was paused.

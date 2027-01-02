@@ -296,7 +296,8 @@ at its place, and the next play asks again, as does the app once the Studio is b
 * **Previous / next chapter** move through the book that is playing and pass over left-out sections;
   a chapter that isn't rendered is read live. Previous starts the chapter again when you are more
   than 3 s into it, or nothing comes before it. A take has no previous or next.
-* **15 s back and ahead** (read live: the sentence before or after).
+* **15 s back and ahead** (read live: the sentence before or after; paused, it stays paused, and Play goes on from
+  there).
 * **The position bar:** click or drag it. A stream from another Mac moves when you let go. Drag to
   the end and the next chapter waits until you let go. A click on the time at the right shows the
   whole length instead of the time left. A chapter read live has no bar to drag: a line says what

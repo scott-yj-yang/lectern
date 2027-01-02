@@ -55,8 +55,9 @@ extension AppState {
         let title = book(id: document.bookID)?.sections.first { $0.id == document.sectionID }?.shortTitle
             ?? (player.item == item ? player.title : document.sectionID)
         guard plays else {
-            let voice = live?.requestedVoice ?? ownLiveVoice(document.bookID)?.voice   // no answer names it yet
+            let voice = live?.voice ?? live?.requestedVoice ?? ownLiveVoice(document.bookID)?.voice   // no answer names it yet
             live?.voice = voice
+            if isPreview { live?.ready = [:] }   // nothing to play in them: Play "reads" its piece anew
             return player.beginLive(item: item, title: title, playing: false)
         }
         if isOffline, here?[index] == nil {   // the Studio went while Drama 3 read it there: nothing is asked for
@@ -99,7 +100,8 @@ extension AppState {
         if live != nil { live = nil }
     }
 
-    /// The sentence before (-1) or after (+1) the one being read live (the player's ⏪ / ⏩).
+    /// The sentence before (-1) or after (+1) the one being read live (the player's ⏪ / ⏩). Paused, or over, it is only
+    /// chosen: Play reads on from there.
     public func skipLiveSentence(_ offset: Int) async {
         guard let session = live, let now = liveCursor?.sentence else { return }
         let counts = session.document.segments.map(\.sentences.count)
@@ -117,7 +119,9 @@ extension AppState {
                 target = SentenceRef(segment: previous, sentence: counts[previous] - 1)
             } else { return }
         }
-        await playLive(session.document, from: target, follow: readerFollow.isFollowing, marksReading: playingMarksReading)
+        let plays = player.isPlaying
+        await playLive(session.document, from: target, follow: readerFollow.isFollowing, marksReading: playingMarksReading, plays: plays)
+        if !plays { readerEnded = nil }
     }
 
     /// The sentence read live now, or waited for: a place in the session's own text.
