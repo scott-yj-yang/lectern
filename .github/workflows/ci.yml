@@ -38,5 +38,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Toolchain
         run: swift --version
-      - name: swift test
-        run: swift test --package-path apps/Lectern
+      - name: swift test   # and, when it takes too long, what holds it up
+        run: scripts/test-app.sh
