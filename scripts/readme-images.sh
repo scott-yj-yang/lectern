@@ -33,5 +33,5 @@ frame $src/voices-candidates-light.png  $out/voices.png  2055:1375:425:105 1600
 frame $src/takes-library-light.png       $out/takes.png   none 420
 frame $src/panel-light.png               $out/panel.png   none 420
 frame $src/panel-dark.png                $out/panel-dark.png none 420
-frame $src/read-aa-light.png             $out/aa.png      680:1998:32:32 420   # the popover without the room around it
+frame $src/read-aa-light.png             $out/aa.png      680:2062:32:32 420   # the popover without the room around it
 echo "wrote $(ls $out | wc -l | tr -d ' ') images to $out"
