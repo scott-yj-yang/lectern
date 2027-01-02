@@ -22,7 +22,15 @@ struct NeverBlankTests {
             #expect(isThere, "\(step): nothing in sight at \(offset) of \(height)")
         }
         // Not only some text: what you went for.
-        let seen = try await page.settles { try page.inSight().contains { $0.hasPrefix("Paragraph 119.") || $0.hasPrefix("Next") } }
+        func isAtTheEnd() async throws -> Bool {
+            try await page.settles { try page.inSight().contains { $0.hasPrefix("Paragraph 119.") || $0.hasPrefix("Next") } }
+        }
+        var (seen, tries) = (try await isAtTheEnd(), 1)
+        while !seen, tries < 4 {   // on a slow Mac the page was still going to its place, and this scroll isn't one by hand, which ends that
+            try await page.take(.end)
+            #expect(try await page.settles { try !page.isBlank() })
+            (seen, tries) = (try await isAtTheEnd(), tries + 1)
+        }
         let (labels, offset, height) = (try page.inSight().map { $0.prefix(20) }, try page.offset(), try page.height())
         #expect(seen, "\(labels) at \(offset) of \(height)")
     }

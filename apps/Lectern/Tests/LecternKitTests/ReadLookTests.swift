@@ -192,7 +192,8 @@ struct ReadLookTests {
         #expect(try ink(edge, of: page.tree, in: look) > 0.7 && ink(below, of: page.tree, in: look) > 0.7)
         let top = try page.top(), line = try page.line(of: top)
         state.setReaderFadesToolbar(true)
-        #expect(await eventually { (try? ink(0..<44, of: page.tree, in: look)).map { $0 < 0.05 } == true }, "the toolbar goes")
+        #expect(await eventually { (try? ink(0..<44, of: page.tree, in: look)).map { $0 < 0.05 } == true },
+                "the toolbar goes: playing \(state.player.isPlaying) at \(state.player.currentTime) of \(state.player.duration)")
         #expect(await eventually { (try? ink(edge, of: page.tree, in: look)).map { $0 < 0.3 } == true }, "the line is still cut off")
         #expect(try ink(below, of: page.tree, in: look) > 0.7)
         #expect(try page.line(of: top) == line && page.offset() == y)
