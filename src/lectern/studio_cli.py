@@ -378,7 +378,8 @@ def h_job_action(a, api, _poll) -> int:
         emit(res)
     else:
         for j in res["jobs"]:
-            print(f"{PAST[action]} {j['id']} ({j['kind']} · {j.get('book_title') or ''}): now {j['status']}")
+            print(f"{PAST[action]} {j['id']} ({j['kind']} · {j.get('book_title') or ''}): now {j['status']}"
+                  + (f" ({j['message']})" if j.get("message") else ""))
         for f in res["failed"]:
             print(f"  ✗ {f['id']}: {f['error']}")
         if not res["jobs"] and not res["failed"]:

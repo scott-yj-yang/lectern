@@ -438,3 +438,9 @@ def test_errors_are_json_too(studio, capsys):
 def test_the_older_commands_speak_json(studio, capsys, argv):
     rc, body = run_json(capsys, *argv)
     assert rc == 0 and isinstance(body, dict)
+
+
+def test_resume_says_why_a_render_that_stepped_aside_stays_paused(studio, capsys):
+    studio.jobs["j_1"].update(status="running", message="Paused while new voices are made; goes on by itself")   # the fake leaves it
+    assert cli.main(["studio", "resume", "j_1"]) == 0
+    assert "goes on by itself" in capsys.readouterr().out
