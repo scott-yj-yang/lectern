@@ -315,7 +315,9 @@ struct PanelFooter: View {
 
     private var serviceText: String {
         let remote = state.isRemote, hasCommands = !state.serviceCommands.isEmpty
-        if state.connectionProblem != nil { return remote ? "Studio: refuses requests" : "Service: refuses requests" }
+        if let problem = state.connectionProblem {
+            return problem == ConnectionCopy.studioStopped ? "Studio: service stopped" : remote ? "Studio: refuses requests" : "Service: refuses requests"
+        }
         guard state.serviceUp, let s = state.status else {
             if remote { return "Studio: not answering" }
             return hasCommands ? "Service: stopped · ⋯ start" : "Service: not installed"

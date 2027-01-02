@@ -317,7 +317,38 @@ extension OfflineModeTests {
                   })
     }
 
-    /// I1: a poll the Studio answers with an error (a rotated key, a 502 while it restarts) means it is back: offline ends
+    /// The Studio is awake and its service is stopped: nothing can be had from it, so the downloaded books come up by
+    /// themselves, and go once the service runs. The Settings window still says what to do.
+    @Test(arguments: [false, true]) func aStoppedServiceOnTheStudioIsOfflineToo(_ wasAsleep: Bool) async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let down = Locked(true)
+        let (s, store) = try offlineAppState(server, client: flakyClient(server, down: down))
+        s.downloads?.downloadChapters(["s02"], bookID: "b_off1")
+        await s.downloads?.idle()                                            // stopped: no Studio
+        (s.status, s.connection) = (PreviewData.status, .live)
+        s.books = [offlineBook(rendered: ["s01": "j_1"]), offlineBook(id: "b_2", rendered: [:])]
+        if wasAsleep { s.handle(.connection(.unreachable("no route"))) }
+        for _ in 0..<2 {
+            s.handle(.problem(ConnectionCopy.studioStopped))                 // every 4 s
+            #expect(s.isOffline && s.books.map(\.id) == ["b_off1"])
+            #expect(s.alert == nil && !s.serviceUp && s.serviceSummary.text == "Offline")
+        }
+        #expect(s.connectionLine.text == ConnectionCopy.studioStopped && s.settingsNotice?.text == ConnectionCopy.studioStopped)
+        down.withLock { $0 = false }
+        s.handle(.connection(.live))
+        s.handle(.event(.status(PreviewData.status)))
+        #expect(!s.isOffline && s.connectionProblem == nil)
+        #expect(await eventually { s.books.map(\.id) != ["b_off1"] || store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil })
+    }
+
+    /// Without a store (another Mac that never has one) it is said as any refusal is.
+    @Test func aStoppedServiceWithoutAStoreIsAProblem() {
+        let s = AppState(client: remoteClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
+        s.handle(.problem(ConnectionCopy.studioStopped))
+        #expect(!s.isOffline && s.alert == ConnectionCopy.studioStopped && s.serviceIsAway)
+    }
+
+    /// I1: a poll the Studio answers with an error (a rotated key) means it is back: offline ends
     /// as on any answer, and the next drop shows the store again.
     @Test func anAnswerWithAProblemEndsOfflineAndTheNextDropShowsTheStoreAgain() async throws {
         let server = StubServer(); try await stubOfflineStudio(server)

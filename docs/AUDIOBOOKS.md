@@ -581,7 +581,7 @@ connection to the Studio.
 - **Work Offline** (the panel's ••• menu, Settings › Downloads): the app stops talking to the
   Studio, pauses downloads and shows only the downloaded books (the Library's **Downloaded** collection does the same
   while online).
-  The app also goes offline by itself when the Studio does not answer. Tune, Render and Rendering say **Needs the
+  The app also goes offline by itself when the Studio does not answer, be it asleep or only its service stopped. Tune, Render and Rendering say **Needs the
   Studio**; Read, the original pages and the stored chapters' audio work. The Library's covers show no render state
   then (it would be the Studio's of before), so *In the Queue*, *Needs Attention* and *Done* leave the sidebar; if
   one of them was showing, the Library shows *All Books*.

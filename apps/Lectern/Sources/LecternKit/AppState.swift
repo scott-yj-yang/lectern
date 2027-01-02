@@ -651,16 +651,24 @@ public final class AppState {
                 downloads?.retryStalled()       // a download a lost request stopped while the app stayed online
             }
         case .problem(let message):
+            if isRemote, message == ConnectionCopy.studioStopped { connectionProblem = message }   // still away: offline goes on
             if !connection.isReachable { handle(.connection(.polling)) }  // it answered
-            if alert != message { alert = message }
             connectionProblem = message
             clearServiceFailure()
+            if isOffline {
+                status = nil
+                statusGPU.update(nil)
+                if !offlineShown { enterOffline() }   // the Studio is awake, its service stopped
+            } else if alert != message {
+                alert = message
+            }
         case .event(.status(let s)):
             if case .unreachable = connection { handle(.connection(.polling)) }   // it answered
             if !isOffline { downloads?.retryStalled() }   // the stream may stay up while one download request failed
             if let old = status, s.service.uptimeS + 1 < old.service.uptimeS { forgetStudioData() }  // restarted
             status = s
             connectionProblem = nil
+            if offlineShown, !isOffline { leftOffline() }   // its service runs again
             clearServiceFailure()
             statusGPU.update(s.gpuPercent)
             if let job = s.job { merge(job) }
@@ -819,16 +827,27 @@ public final class AppState {
         } catch {
             guard generation == connectionGeneration, !Task.isCancelled else { return }
             jobsToRetry = true
-            reportRead(error, of: .jobs)
+            await reportRead(error, of: .jobs)
         }
     }
 
     /// A read that goes on being retried says what is wrong once, and again when it is something else. An unreachable
-    /// service is always passed on.
-    private func reportRead(_ error: any Error, of read: StyleRead) {
+    /// service is always passed on, unless it was this answer alone that got lost: then the library isn't read again, only
+    /// this list, with the next status.
+    private func reportRead(_ error: any Error, of read: StyleRead) async {
         let why = message(error)
         let isNew = failedReads.updateValue(why, forKey: read) != why
-        if case APIClientError.unreachable? = error as? APIClientError { report(error) } else if isNew { report(error) }
+        if case APIClientError.unreachable? = error as? APIClientError {
+            if await !answersStatus() { report(error) }
+        } else if isNew {
+            report(error)
+        }
+    }
+
+    /// Asks for the status, to see whether the service is there. An answer with an error is one; so is a switch to another.
+    private func answersStatus() async -> Bool {
+        do { _ = try await fromService { try await $0.status() } } catch APIClientError.unreachable { return false } catch {}
+        return true
     }
 
     public func refreshStatus() async {
@@ -1529,7 +1548,7 @@ public final class AppState {
         } catch {
             guard !Task.isCancelled else { return }
             takesToRetry.insert(bookID)
-            reportRead(error, of: .takes(bookID))
+            await reportRead(error, of: .takes(bookID))
         }
     }
 
