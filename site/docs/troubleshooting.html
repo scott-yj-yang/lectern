@@ -136,7 +136,7 @@ curl -s -o /tmp/t.mp3 -D - -H "Authorization: Bearer $TOKEN" \
 
     <h2 id="offline">Offline use</h2>
     <p>The service runs with Hugging Face downloads switched off and finds every model in the local cache by its pinned revision. If <code>lectern doctor</code> reports a model as missing, run <code>scripts/install.sh</code> again while online (with <code>--int8</code> for <code>drama3-int8</code>).</p>
-    <p>The installer doesn’t fetch <code>qwen3-voicedesign</code>, the optional model that makes a voice from your description. Without it, <code>lectern doctor</code> always reports it as missing and counts one problem; that is expected, and nothing else needs it. To add it, see <a href="install.html#optional">Word timings and described voices</a>.</p>
+    <p>The installer doesn’t fetch <code>qwen3-voicedesign</code>, the optional model that makes a voice from your description. Without it, <code>lectern doctor</code> notes it as missing, which is no problem: nothing else needs it. To add it, see <a href="install.html#optional">Word timings and described voices</a>.</p>
 
   <nav class="pager" aria-label="Previous and next page">
     <a class="prev" href="cli.html"><span>Previous</span><strong>Command line</strong></a>

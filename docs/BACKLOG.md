@@ -24,7 +24,7 @@ words or characters correctly.
 - **Done since (28 December 2026):** voices made from Mandarin speech, a default voice for Chinese books, and symbols
   read in Chinese inside Chinese text (see *Voices for Chinese books* in `docs/AUDIOBOOKS.md`).
 - **Done since (1 January 2027):** a measured narration pace for Han characters, 183 a minute, and for English words, 117
-  (`results/NARRATION_PACE.md`).
+  (`results/NARRATION_PACE.md`); the language of a PDF, told from its text when it is imported.
 - **Still open:**
   - whether Drama 3's Mandarin is good enough for the ear. The words are right: 72 of 72 takes in 12 voices
     (`results/MANDARIN_VOICES.md`, 29 December 2026);
@@ -34,7 +34,8 @@ words or characters correctly.
     that `bench/mandarin_voices.py` wrote (`voices/candidates/mandarin-check/index.html`: 4 English and 8 Mandarin voices,
     the same texts and seeds). Two voices differ in more than their language, so one pair can't settle it;
   - Japanese and Korean;
-  - setting the book's language for PDFs.
+  - Chinese PDFs: each line break becomes a space inside the sentence (`_join_lines`, `studio/ingest.py`). Read in the code;
+    whether it is heard as a pause hasn't been tried.
 
 ### Why it happens
 
@@ -97,9 +98,8 @@ These come from reading the code. None has been tested on a Chinese book.
 This is a sketch, not a plan.
 
 - **Use the book's `language` field.**
-  - Book records already have one: EPUB import reads it from `dc:language` (`ingest.py:437`), and PDF import always
-    sets `"en"` (`ingest.py:591`). Nothing uses it yet for counting or splitting.
-  - Fill it in properly for PDFs.
+  - Book records already have one: EPUB import reads it from `dc:language`, and PDF import tells Chinese from the text.
+    Nothing uses it yet for counting or splitting.
   - Let the Studio override it. If that changes the `/studio` contract, change both sides: the Python side with a
     pytest test, and the Swift model with lenient decoding and a decoding test.
   - Add a line to `docs/AUDIOBOOKS.md`.
