@@ -57,6 +57,20 @@ struct RenderingStateTests {
         #expect(state.renderingBadge == nil)
     }
 
+    /// First in line while the queue is paused: one that never ran can't run "again".
+    @Test func whenARenderThatWaitsWillFinish() async throws {
+        let state = PreviewData.appState()
+        var job = PreviewData.renderJob
+        (job.status, job.pauseReason, job.startedAt) = (.queued, .held, nil)
+        state.queue?.held = true
+        state.jobs[job.id] = job
+        let page = AccessibilityTree(RenderingView().environment(state), width: 1000, height: 1400)
+        #expect(await eventually { page.says("once it runs") } && !page.says("once it runs again"))
+        job.startedAt = job.createdAt + 1
+        state.jobs[job.id] = job
+        #expect(await eventually { page.says("once it runs again") })
+    }
+
     @Test func runNextAndPauseQueueInTheDemo() async {
         let state = PreviewData.appState()
         let ids = state.liveQueue.jobs.map(\.id)

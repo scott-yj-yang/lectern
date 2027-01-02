@@ -265,7 +265,7 @@ private struct NowRenderingCard: View {
                  detail: wpm.map { "\(Format.count(Int($0))) words a minute" } ?? "after a minute of narration")
             stat("Time left", left.map { "≈ \(Format.duration($0))" } ?? "—", detail: running ? "at this speed" : "while it waits")
             stat("Finishes", finish.map { "≈ \(Format.clockTime($0, now: state.now))" } ?? "—",
-                 detail: running ? "if nothing pauses it" : "once it runs again")
+                 detail: running ? "if nothing pauses it" : job.startedAt == nil ? "once it runs" : "once it runs again")
         }
         .fixedSize(horizontal: false, vertical: true)
     }
