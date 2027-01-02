@@ -6,6 +6,9 @@ package struct VoicesPage: View {
     @FocusState private var isFiltering: Bool
     @State private var filterBox = DirectionBox()
     @State private var removing: StudioVoice?
+    /// The page's width, and the list's: narrower where the Mac always shows scroll bars.
+    @State private var width: CGFloat = 0
+    @State private var listWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// How long Undo is offered after Discard, and how long a voice just kept is marked.
     private let undoFor: Duration
@@ -25,6 +28,7 @@ package struct VoicesPage: View {
                 let hasFilter = max(library.voices.count, new.earlier.count) > VoiceSearch.above
                 VStack(spacing: 0) {
                     header(library, hasFilter: hasFilter)
+                        .padding(.trailing, listWidth > 0 ? max(0, width - listWidth) : 0)   // ends where the rows do
                     Divider()
                     list(library, new, query: hasFilter ? state.voicesPage.query : "")   // no field to clear it with
                 }
@@ -37,6 +41,7 @@ package struct VoicesPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .task(id: state.connectionGeneration) { await read() }
         .onDisappear {
             state.voicesPage.sheet = nil
@@ -171,6 +176,7 @@ package struct VoicesPage: View {
             .padding(.horizontal, Self.margin)
             .padding(.top, 16)
             .onPage()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         }
         .modifier(DiscardedLinesGo(after: undoFor))
         .task(id: state.voicesPage.kept) { await showKept(in: library, proxy) }

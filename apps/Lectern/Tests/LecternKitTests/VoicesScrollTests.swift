@@ -62,6 +62,26 @@ struct VoicesScrollTests {
         #expect(await eventually { state.voicesPage.kept == nil && !page.tree.says("Just kept") })
     }
 
+    /// With scroll bars always shown the rows are narrower than the page: the header's buttons end where they do.
+    @Test(arguments: [NSScroller.Style.overlay, .legacy])
+    func theHeaderEndsWhereTheRowsDo(_ style: NSScroller.Style) async throws {
+        let page = VoicesWindow(width: 800), column = try page.column()
+        func end(_ label: String) -> CGFloat { page.tree.element(label).map { AccessibilityTree.frame($0).maxX } ?? 0 }
+        var seen = ""
+        let lined = try await page.settles {
+            if column.scrollerStyle != style || column.autohidesScrollers {   // macOS sets it back once it has seen the mouse
+                (column.scrollerStyle, column.hasVerticalScroller, column.autohidesScrollers) = (style, true, false)
+                column.tile()
+            }
+            let list = try #require(column.window).convertToScreen(column.contentView.convert(column.contentView.bounds, to: nil))
+            let (button, row) = (end("New voices…"), end("Discard Voice 5000"))
+            seen = "the list ends at \(list.maxX), \(list.width) wide; New voices… at \(button), Discard at \(row)"
+            // Inside the page's margin; the row also inside its card's.
+            return (list.width < 800) == (style == .legacy) && abs(button - (list.maxX - 24)) < 1 && abs(row - (button - 10)) < 1
+        }
+        #expect(lined, "\(seen)")
+    }
+
     /// The scroll bar tells the truth from the start: what is further down has its height already.
     @Test func theListsHeightIsNoGuess() async throws {
         let page = VoicesWindow(), height = try page.height()
