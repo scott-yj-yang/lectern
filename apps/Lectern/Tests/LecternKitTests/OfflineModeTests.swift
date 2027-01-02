@@ -341,6 +341,24 @@ extension OfflineModeTests {
         #expect(await eventually { s.books.map(\.id) != ["b_off1"] || store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil })
     }
 
+    /// A download under way when the service stops waits for it, as it does for a Studio that is asleep.
+    @Test func aDownloadWaitsForAStoppedService() async throws {
+        let server = StubServer(); try await stubOfflineStudio(server)
+        let isStopped = Locked(true)
+        let (s, store) = try offlineAppState(server, client: APIClient(baseURL: URL(string: "https://studio.example.ts.net")!,
+                                                                       token: .remoteKey(remoteKeyStore()), transport: { request in
+            if isStopped.value { return (Data(), HTTPURLResponse(url: request.url!, statusCode: 502, httpVersion: nil, headerFields: nil)!) }
+            return try await server.handle(request)
+        }))
+        s.downloads?.downloadChapters(["s02"], bookID: "b_off1")
+        await s.downloads?.idle()
+        #expect(s.downloads?.queue.isEmpty == false && s.downloads?.lastError == nil)
+        s.handle(.problem(ConnectionCopy.studioStopped))
+        isStopped.withLock { $0 = false }
+        s.handle(.event(.status(PreviewData.status)))
+        #expect(await eventually { store.chapterAudio(bookID: "b_off1", sectionID: "s02") != nil })
+    }
+
     /// Without a store (another Mac that never has one) it is said as any refusal is.
     @Test func aStoppedServiceWithoutAStoreIsAProblem() {
         let s = AppState(client: remoteClient(StubServer()), readerMemory: ReaderMemory(defaults: nil))
