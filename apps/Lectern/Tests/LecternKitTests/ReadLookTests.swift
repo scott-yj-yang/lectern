@@ -298,4 +298,24 @@ struct ReadLookTests {
         state.changeReaderPlace(bookID: Self.bookID) { $0.highlight = .marker }
         #expect(await eventually { !pages.says("no colour to choose") && !pages.says("only while paused") })
     }
+
+    // MARK: A chapter that can't be had
+
+    /// The service answers, but not for this chapter: the page says why and can ask again, where it only had a wheel that turned.
+    @Test(arguments: [500, 404]) func aChapterThatCantBeLoadedSaysWhy(_ status: Int) async throws {
+        let server = StubServer(), path = "GET /studio/books/b_off1/sections/s02"
+        await server.on("\(path)/reading", status: status, json: #"{"detail":"No such chapter"}"#)
+        await server.on(path, sequence: [.json(#"{"detail":"The chapter's text is missing"}"#, status: status),
+                                         .json(#"{"id":"s02","title":"Chapter 2","paragraphs":[{"id":"s02.p001","kind":"text","text":"Here it is."}]}"#)])
+        let state = AppState(client: remoteClient(server), readerMemory: ReaderMemory(defaults: nil))
+        (state.connection, state.books, state.selectedBookID) = (.live, [offlineBook(rendered: [:])], "b_off1")
+        (state.page, state.tab) = (.book, .read)
+        state.changeReaderPlace(bookID: "b_off1") { $0.sectionID = "s02" }
+        let page = AccessibilityTree(ReaderView(book: state.books[0]).environment(state).frame(height: 556), width: 1000, height: 556)
+        #expect(await eventually { page.says("The chapter couldn't be loaded") && page.says("The chapter's text is missing") })
+        let again = try #require(page.element("Try again"))
+        #expect(AccessibilityTree.frame(again).height >= 28)
+        press(again)
+        #expect(await eventually { page.says("Here it is.") && !page.says("couldn't be loaded") })
+    }
 }

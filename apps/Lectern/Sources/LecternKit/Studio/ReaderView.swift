@@ -98,6 +98,8 @@ package struct ReaderView: View {
         } else if let document {
             ReaderTextView(book: book, section: section, document: document, look: look)
                 .id(document.textID)
+        } else if let problem = state.missingText(bookID: book.id, sectionID: section.id) {
+            ReaderMissingText(problem: problem) { await state.askAgainForText(bookID: book.id, sectionID: section.id) }
         } else {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         }

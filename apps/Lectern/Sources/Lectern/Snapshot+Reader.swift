@@ -57,6 +57,9 @@ extension Snapshot {
             let refused = PreviewData.appState(status: nil, connection: .live, tab: .read)
             refused.handle(.problem(APIClientError.unauthorized.localizedDescription))
             host(missing(refused, theme), size: smallest, to: dir.appendingPathComponent("read-refused\(suffix).png"))
+            let failed = PreviewData.appState(tab: .read)
+            failed.sectionProblems["\(PreviewData.bookID)/s11"] = "The book's text couldn't be read."
+            host(missing(failed, theme), size: smallest, to: dir.appendingPathComponent("read-not-loaded\(suffix).png"))
         }
         let original = dir.appendingPathComponent("read-original-missing.png")
         if draws(original) {

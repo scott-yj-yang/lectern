@@ -181,7 +181,7 @@ until the Read page shows the chapter that plays and follows the voice: from the
 The lines keep their place when a render of the chapter you are reading finishes, and when its words have been timed. If the
 service is stopped or refuses requests, the page says so, with *Start Service* or *Restart Service* (from another Mac *Retry* or
 *Connection settings…*), unless the chapter is already there; once the service answers, the chapter comes by itself, and so does
-the book's own page in *Original*.
+the book's own page in *Original*. A chapter whose text can't be loaded says why, with *Try again*.
 
 ### Reading your way: the Aa menu
 
