@@ -77,7 +77,8 @@ struct ReaderTextView: View {
                         if advance == .scrollByScreen {
                             if !moveScreen(to: new, proxy: proxy) { goToVoice(proxy: proxy) }
                         } else if old.map(TextFollow.Key.init) != TextFollow.Key(new) {
-                            if !follow(new, newParagraph: new.segment != old?.segment, proxy: proxy) { goToVoice(proxy: proxy) }
+                            let knew = follow(new, newParagraph: new.segment != old?.segment, proxy: proxy)
+                            if !knew || !state.isReadAloud(document) { goToVoice(proxy: proxy) }
                         }
                     }
                     .onChange(of: state.readerFollow.isFollowing) { _, following in
@@ -227,7 +228,13 @@ struct ReaderTextView: View {
             for _ in 0..<8 {
                 guard !Task.isCancelled, state.readerFollow.isFollowing, let cursor = state.readerCursor(for: document) else { return }
                 let isThere = advance == .scrollByScreen ? moveScreen(to: cursor, proxy: proxy) : follow(cursor, newParagraph: true, proxy: proxy)
-                if isThere { return }
+                if isThere {
+                    guard advance == .scrollWithVoice else { return }
+                    // The heights it went by may have been the lazy stack's guesses, and SwiftUI drops a scroll now and then.
+                    try? await Task.sleep(for: .seconds(reduceMotion ? 0.06 : 0.45))
+                    if shows(cursor) { return }
+                    continue
+                }
                 try? await Task.sleep(for: .milliseconds(60))
             }
         }
@@ -252,10 +259,12 @@ struct ReaderTextView: View {
         course.stop()
         // At least twice: the lazy stack lays out first, and only knows the heights around the place once it has been there.
         // A page that doesn't move needn't be there: until it is laid out, no scroll moves it.
+        var looksThere = 0
         for pass in 0..<8 {
             try? await Task.sleep(for: .milliseconds(pass == 0 ? 30 : 120))
             guard !Task.isCancelled else { return }
-            if scrolled || goToPlace(proxy: proxy) && pass > 0 { break }
+            looksThere = goToPlace(proxy: proxy) ? looksThere + 1 : 0
+            if scrolled || looksThere > 1 { break }
         }
         try? await Task.sleep(for: .milliseconds(200))   // the scroll settles before the top is remembered again
         guard !Task.isCancelled, wraps == layout.wraps else { return }
@@ -274,6 +283,7 @@ struct ReaderTextView: View {
     private func goToPlace(proxy: ScrollViewProxy) -> Bool {
         if state.readerFollow.isFollowing, let cursor = state.readerCursor(for: document) {
             if advance == .scrollByScreen { return moveScreen(to: cursor, animated: false, proxy: proxy) }
+            if layout.top > -Self.margin, shows(cursor) { return true }   // asked for again, the lazy stack may end up elsewhere
             if opened || TextFollow.isTall(layout.heights[cursor.segment] ?? 0, viewport: viewport) {
                 follow(cursor, newParagraph: true, animated: false, proxy: proxy)
             } else {
