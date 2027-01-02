@@ -135,14 +135,16 @@ struct SystemPlaybackTests {
         state.player.rate = 2
         state.player.load(asset: asset, retaining: loader, source: .stream(path: path),
                           item: .chapter(bookID: PreviewData.bookID, sectionID: "s05"), title: "")
-        try #require(await eventually { state.player.currentTime > 0.3 })
+        try #require(await eventually { state.player.currentTime > 0.3 && state.player.duration > 0 })   // its length is an update too
+        // Where it stands says nothing: short of cores, the clock runs on past the audio (to 26 s, with four there) until
+        // AVPlayer notices that it has run out.
         var stood = 0.0
         try #require(await eventually {
             stood = state.player.playbackTime()
             try? await Task.sleep(for: .milliseconds(300))
-            return state.player.playbackTime() == stood
+            return state.player.playbackTime() == stood && state.player.player.timeControlStatus == .waitingToPlayAtSpecifiedRate
         })
-        try #require(stood < 10 && state.player.isPlaying)   // in the noise
+        try #require(await gate.held > 0 && state.player.isPlaying)
         await settle()
         let shown = center.shown.count
         if held { state.player.hold() }
