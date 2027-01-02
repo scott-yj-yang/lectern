@@ -129,6 +129,32 @@ def test_needs_timing():
         assert not needs_timing(bare, None)
 
 
+def test_half_of_the_letters_timed_is_enough():
+    """The border of the rule, for timings of the old mapper: its count is of letters and digits, not of words."""
+    for text, half in (("月亮升起", 2), ("abcd", 2), ("「月亮」，升起。", 3)):   # a span may take punctuation in
+        assert not needs_timing(text, {"word_times": [[0, half, 0, 1]]}), text
+        assert needs_timing(text, {"word_times": [[0, half - 1, 0, 1]]}), text
+    assert needs_timing("月亮升起来", {"word_times": [[0, 2, 0, 1]]})                # 2 of 5
+
+
+def test_cantonese_keeps_its_name_whatever_the_text():
+    """The aligner knows it as a language of its own; half Han makes a text Chinese only under other codes."""
+    for code in ("yue", "yue-Hant-HK", "yue_HK", "YUE"):
+        assert _language_name(code) == _language_name(code, "佢哋話今日落雪。") == "Cantonese", code
+    assert _language_name("Cantonese", "佢哋話今日落雪。") == "Cantonese"
+    assert _language_name("en", "月亮ab") == "Chinese" and _language_name("en", "月亮abc") == "English"   # half, and under
+
+
+def test_punctuated_latin_words_keep_their_offsets():
+    """In a token with Han the outer punctuation is left out; in one without, it belongs to the word."""
+    text = "他用C++和“state-of-the-art”方法，don’t问。 (U.S.A.) ok!"
+    spans = [(text[a:b], w) for a, b, w in word_spans(text)]
+    assert spans == [("他", "他"), ("用", "用"), ("C", "C"), ("和", "和"), ("state-of-the-art", "stateoftheart"), ("方", "方"),
+                     ("法", "法"), ("don’t", "dont"), ("问", "问"), ("(U.S.A.)", "USA"), ("ok!", "ok")]
+    words = map_alignment(text, [(w, i * 0.2, i * 0.2 + 0.2) for i, (_a, _b, w) in enumerate(word_spans(text))])
+    assert spoken(text, words) == [shown for shown, _ in spans]
+
+
 def test_the_language_follows_the_text_when_it_is_han():
     assert [_language_name(c) for c in ("zh", "zh-CN", "zh_CN", "zho", "chi", "cmn", "ZH-Hant")] == ["Chinese"] * 7
     assert _language_name("yue") == "Cantonese"
