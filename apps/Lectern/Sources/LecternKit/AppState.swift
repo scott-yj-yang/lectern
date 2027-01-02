@@ -1839,9 +1839,10 @@ public final class AppState {
         }
     }
 
-    /// A chapter's audio without its text: streamed from another Mac, downloaded on this one; offline, its stored copy.
+    /// A chapter's audio without its text: streamed from another Mac, downloaded on this one; offline, its stored copy. One
+    /// that plays this way already is moved in.
     /// `readsAlong`: as `startedPlaying`'s.
-    func playChapterFile(bookID: String, sectionID: String, title: String, follow: Bool, marksReading: Bool,
+    func playChapterFile(bookID: String, sectionID: String, title: String, at seconds: Double = 0, follow: Bool, marksReading: Bool,
                          readsAlong along: Bool? = nil, request: Int) async {
         let item = AudioPlayer.Item.chapter(bookID: bookID, sectionID: sectionID)
         let route = "/studio/books/\(bookID)/chapters/\(sectionID)/audio"
@@ -1860,13 +1861,20 @@ public final class AppState {
         if marksReading { Task { await markPlaybackStarted(bookID: bookID) } }
         if isPreview {
             startedPlaying(item, marksReading: marksReading, readsAlong: along)
-            player.showPreview(item: item, title: title, duration: 0, at: 0, playing: true)
+            player.showPreview(item: item, title: title, duration: 0, at: seconds, playing: true)
             return
         }
         // The render it is now: one that comes while it plays is another.
         let render = isOffline ? nil : book(id: bookID)?.sections.first { $0.id == sectionID }?.rendered
+        if let render, player.item == item, staleRender == nil, let loaded = readerRender, loaded.item == item,
+           loaded.document.segments.isEmpty, loaded.audio.jobId == render.jobId {
+            finishPlayback(request)
+            startedPlaying(item, marksReading: marksReading, readsAlong: along)
+            player.seek(to: seconds)
+            return player.play()
+        }
         do {
-            if try await load(source, item: item, title: title, marksReading: marksReading, request: request) {
+            if try await load(source, item: item, title: title, startAt: seconds, marksReading: marksReading, request: request) {
                 startedPlaying(item, marksReading: marksReading, readsAlong: along)
                 if let render {
                     readerRender = (item, ReadingAudio(file: render.file, durationS: render.durationS, jobId: render.jobId),

@@ -111,7 +111,7 @@ package struct PlaybackBar: View {
                        page: ReadPage?) -> (audio: NowPlaying.Kind?, isLoaded: Bool, canSeek: Bool, length: Double) {
         switch content {
         case .playing(let now): (now.kind, !now.isLoading, now.canSeek, length(now))
-        case .ready(let sectionID, _, _): (.chapter(sectionID: sectionID), false, false, page?.document?.audio?.durationS ?? 0)
+        case .ready(let sectionID, _, _): (.chapter(sectionID: sectionID), false, false, page?.document?.audio?.durationS ?? page?.document?.untimedLength ?? 0)
         case .hidden: (nil, false, false, 0)
         }
     }

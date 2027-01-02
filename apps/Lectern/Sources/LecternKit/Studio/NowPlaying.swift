@@ -348,6 +348,8 @@ extension AppState {
             if document.isLive {
                 await playLive(document, from: SentenceRef(segment: 0, sentence: 0), follow: false,
                                marksReading: playingMarksReading)
+            } else if document.untimedLength != nil {
+                await playUntimed(document, from: SentenceRef(segment: 0, sentence: 0), follow: false, marksReading: playingMarksReading)
             } else {   // rendered since it was started live
                 await playReader(document, at: 0, follow: false, marksReading: playingMarksReading)
             }

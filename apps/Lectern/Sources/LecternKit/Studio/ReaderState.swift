@@ -38,14 +38,16 @@ extension AppState {
     // MARK: Chapters
 
     /// What the Read page shows for a chapter: its rendered reading, else the section's text, read
-    /// live (its spoken title first); nil while neither is loaded.
+    /// live (its spoken title first), or played from the finished file once the Studio said that it has no reading of it;
+    /// nil while neither is loaded.
     public func readerDocument(bookID: String, sectionID: String) -> ReaderDocument? {
         if let reading = reading(bookID: bookID, sectionID: sectionID), reading.isPlayable {
             return ReaderDocument(bookID: bookID, reading: reading)
         }
         if let text = sectionText(bookID: bookID, sectionID: sectionID) {
-            let title = book(id: bookID)?.sections.first { $0.id == sectionID }?.spokenTitle ?? ""
-            return ReaderDocument(bookID: bookID, text: text, title: title)
+            let section = book(id: bookID)?.sections.first { $0.id == sectionID }
+            let file = isOffline || reading(bookID: bookID, sectionID: sectionID) == nil ? nil : section?.rendered
+            return ReaderDocument(bookID: bookID, text: text, title: section?.spokenTitle ?? "", untimed: file?.durationS)
         }
         return nil
     }
@@ -423,9 +425,20 @@ extension AppState {
         let paragraph = readerMemory.paragraph(bookID: document.bookID)
         if document.isLive {
             await playLive(document, from: document.liveStart(fromParagraph: paragraph))
+        } else if document.untimedLength != nil {
+            await playUntimed(document, from: document.liveStart(fromParagraph: paragraph))
         } else {
             await playReader(document, at: document.startTime(fromParagraph: paragraph))
         }
+    }
+
+    /// Plays the finished file of a chapter whose text isn't timed on it, from about there.
+    func playUntimed(_ document: ReaderDocument, from ref: SentenceRef, follow: Bool = true, marksReading: Bool = true) async {
+        let request = newPlaybackRequest()
+        defer { finishPlayback(request) }
+        let title = book(id: document.bookID)?.sections.first { $0.id == document.sectionID }?.shortTitle ?? document.sectionID
+        await playChapterFile(bookID: document.bookID, sectionID: document.sectionID, title: title, at: document.untimedStart(ref),
+                              follow: follow, marksReading: marksReading, request: request)
     }
 
     /// A chapter the Read page played came to its end: on with the next chapter (`continueReading`).

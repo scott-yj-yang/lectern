@@ -263,7 +263,9 @@ first time you open a rendered chapter the Read page asks the service to time it
 runs the forced aligner over that chapter's stored paragraph audio (nothing is re-narrated), on the
 batch lane — Zotero still goes first. It goes before renders, so a running render pauses at its
 next paragraph while it runs (*Paused while a chapter is timed for the reader*). Until a chapter is
-timed, a click plays from the start of its paragraph.
+timed, a click plays from the start of its paragraph. When that stored audio is gone, the words can't
+be timed: Play and a click then play the finished file from about there, and nothing is highlighted.
+Render the chapter again to read along.
 
 **Reading live.** A chapter that isn't rendered plays too: click a sentence (or the title, or ▶)
 and Drama 3 reads it now, the way OpenReader reads a paper in Zotero: the book's words with no

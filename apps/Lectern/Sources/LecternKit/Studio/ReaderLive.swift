@@ -7,11 +7,15 @@ import Foundation
 extension AppState {
     // MARK: Playing
 
-    /// Plays a chapter from a click: a rendered chapter from its file, one read live from the sentence.
+    /// Plays a chapter from a click: a rendered chapter from its file (from about there, when its text isn't timed on it), one
+    /// read live from the sentence.
     public func playReader(_ document: ReaderDocument, segment: Int, target: TextTarget?, follow: Bool = true) async {
         if document.isLive {
             guard let ref = document.liveStart(segment: segment, target: target) else { return }
             await playLive(document, from: ref, follow: follow)
+        } else if document.untimedLength != nil {
+            guard let ref = document.liveStart(segment: segment, target: target) else { return }
+            await playUntimed(document, from: ref, follow: follow)
         } else if let start = document.startTime(segment: segment, target: target) {
             await playReader(document, at: start, follow: follow)
         }

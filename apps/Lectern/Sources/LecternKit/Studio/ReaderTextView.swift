@@ -334,6 +334,9 @@ struct ReaderTextView: View {
                     "Drama 3 reads it now, as OpenReader does in Zotero: the book's words with no cues. Render it (Render tab) for the audiobook's voice and cues.")
         }
         guard document.isPlayable else { return ("speaker.slash", "Nothing to read in this section", "") }
+        if document.untimedLength != nil {
+            return ("text.alignleft", PlaybackBarModel.untimed, state.readingProblems[AppState.readingKey(book.id, section.id)] ?? "")
+        }
         guard document.timing != .words else { return nil }
         return document.aligning ? ("hourglass", "Timing the words… until then, a click plays from the start of its paragraph", "")
                                  : ("text.alignleft", "Timed by paragraph: a click plays from the start of its paragraph", "")

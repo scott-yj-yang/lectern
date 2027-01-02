@@ -253,6 +253,9 @@ public struct ReaderDocument: Equatable, Sendable {
     public var aligning: Bool
     /// Nothing rendered: read live, piece by piece (`LivePlan`), sentence by sentence.
     public var isLive: Bool
+    /// Rendered, but its text can't be timed on the file (the narrated paragraphs are gone): the finished file plays, which
+    /// is this long, and a place in the text is found in it only roughly (`untimedStart`).
+    var untimedLength: Double?
 
     public init(bookID: String, reading: SectionReading) {
         self.bookID = bookID
@@ -265,8 +268,9 @@ public struct ReaderDocument: Equatable, Sendable {
     }
 
     /// A chapter that isn't rendered: its text, read live, its spoken `title` first ("": none), as
-    /// a render reads it. Its sentences can be selected like a rendered chapter's.
-    public init(bookID: String, text: SectionText, title: String) {
+    /// a render reads it. Its sentences can be selected like a rendered chapter's. `untimed`: how long its file is, when it
+    /// is rendered after all (`untimedLength`).
+    public init(bookID: String, text: SectionText, title: String, untimed: Double? = nil) {
         self.bookID = bookID
         sectionID = text.id
         let n = title.unicodeScalars.count
@@ -276,7 +280,8 @@ public struct ReaderDocument: Equatable, Sendable {
         audio = nil
         timing = .paragraphs
         aligning = false
-        isLive = true
+        isLive = untimed == nil
+        untimedLength = untimed
     }
 
     /// A rendered chapter whose file plays although its text couldn't be had.
@@ -284,7 +289,7 @@ public struct ReaderDocument: Equatable, Sendable {
         self.init(bookID: bookID, reading: SectionReading(sectionId: sectionID, rendered: false, audio: nil, timing: .paragraphs, segments: []))
     }
 
-    public var isPlayable: Bool { (audio != nil || isLive) && !segments.isEmpty }
+    public var isPlayable: Bool { (audio != nil || isLive || untimedLength != nil) && !segments.isEmpty }
 
     /// Played from its rendered file (times on it).
     var isRendered: Bool { audio != nil && !segments.isEmpty }
@@ -340,7 +345,7 @@ public struct ReaderDocument: Equatable, Sendable {
     /// Where a click reads from in a chapter read live: the sentence clicked, else its paragraph's
     /// first. nil when it isn't read live.
     public func liveStart(segment: Int, target: TextTarget?) -> SentenceRef? {
-        guard isLive, segments.indices.contains(segment), !segments[segment].sentences.isEmpty else { return nil }
+        guard audio == nil, segments.indices.contains(segment), !segments[segment].sentences.isEmpty else { return nil }
         if case .sentence(let s)? = target, segments[segment].sentences.indices.contains(s) {
             return SentenceRef(segment: segment, sentence: s)
         }
@@ -352,6 +357,15 @@ public struct ReaderDocument: Equatable, Sendable {
     public func liveStart(fromParagraph id: String?) -> SentenceRef {
         guard let i = index(ofParagraph: id), i > (titleIndex ?? -1) else { return SentenceRef(segment: 0, sentence: 0) }
         return SentenceRef(segment: i, sentence: 0)
+    }
+
+    /// About where a sentence is in a file the text isn't timed on: as far into it as into the text.
+    func untimedStart(_ ref: SentenceRef) -> Double {
+        let lengths = segments.map { $0.text.unicodeScalars.count }, whole = lengths.reduce(0, +)
+        guard let untimedLength, whole > 0, segments.indices.contains(ref.segment) else { return 0 }
+        let sentences = segments[ref.segment].sentences
+        let before = lengths[..<ref.segment].reduce(0, +) + (sentences.indices.contains(ref.sentence) ? sentences[ref.sentence].start : 0)
+        return untimedLength * Double(before) / Double(whole)
     }
 
     /// What the text highlights at a time in its rendered file (a live chapter's cursor comes

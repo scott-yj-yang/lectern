@@ -77,9 +77,10 @@ struct ReaderPagesView: View {
 
     @ViewBuilder private var note: some View {
         let problem = document.isLive ? state.readingProblem(document) : nil
-        if document.isLive, state.readerPlayingItem() != document.item {
-            Label(problem ?? "Not rendered: click a sentence to hear it read live",
-                  systemImage: problem == nil ? "waveform.badge.mic" : "exclamationmark.triangle")
+        let isUntimed = document.untimedLength != nil
+        if document.isLive || isUntimed, state.readerPlayingItem() != document.item {
+            Label(problem ?? (isUntimed ? PlaybackBarModel.untimed : "Not rendered: click a sentence to hear it read live"),
+                  systemImage: problem != nil ? "exclamationmark.triangle" : isUntimed ? "text.alignleft" : "waveform.badge.mic")
                 .font(.system(size: 11))
                 .foregroundStyle(look.secondaryInk)
                 .lineLimit(1)
