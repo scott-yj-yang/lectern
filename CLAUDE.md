@@ -15,7 +15,8 @@ Until December 2026 it was called Academic TTS (`academic_tts`, `atts`, `apps/Ac
 
 ```bash
 uv sync --extra dev                       # environment (.venv at the repo root; never pip into system Python)
-uv run pytest -q                          # service tests: hermetic, fakes for every model, ~50 s
+scripts/test-service.sh                   # service tests: hermetic, fakes for every model; 4 processes, ~30 s
+uv run pytest -q                          # the same tests in one process
 swift test --package-path apps/Lectern    # app tests
 swift build --package-path apps/Lectern   # debug build of the app
 apps/Lectern/.build/debug/Lectern --demo --snapshot DIR   # PNGs of every screen with demo data
@@ -83,7 +84,7 @@ lectern migrate --dry-run   # a Mac still on the old names: what the migration w
 
 - SourceKit in editors reports "No such module 'Testing'" and missing types in test files —
   noise; `swift test` is the truth.
-- Window snapshots can't draw the sidebar or the toolbar's selected segment (glass controls).
+- Window snapshots can't draw the sidebar: it comes out black (glass).
 - LM Studio returns JSON-schema output in `reasoning_content` when thinking can't be disabled
   (`studio/llm.py` reads whichever field is filled).
 - Whisper invents text on the zero padding past a clip's end: `checks.transcript_from_segments`
