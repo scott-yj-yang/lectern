@@ -187,8 +187,10 @@ enum ReaderPageStyle {
         let read = look.highlight.look(word: nil, sentence: 0, inPlayingParagraph: true, highlight: .sentence(0), playing: false)
         let line = String(format: "#%06x", look.tint.line(on: look.theme))
         let wash = read.wash ? "background-color: \(look.tint.shades(on: look.theme).original.css) !important;" : ""
-        let shape = read.shape != .underline ? ""
-            : "text-decoration: underline 2px \(line) !important; text-underline-offset: 0.25em !important; text-decoration-skip-ink: none !important;"
+        let thick: Int? = switch read.shape { case .underline: 2; case .hairline: 1; default: nil }
+        let shape = thick.map {
+            "text-decoration: underline \($0)px \(line) !important; text-underline-offset: 0.25em !important; text-decoration-skip-ink: none !important;"
+        } ?? ""
         var css = """
             .lectern-now { \(wash) \(shape) border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
             """
@@ -196,6 +198,12 @@ enum ReaderPageStyle {
             css += "\nlectern-frame { z-index: 2147483646; border-radius: 4px; box-shadow: inset 0 0 0 1.5px \(line); }"
         }
         if read.ink == .tint { css += "\n.lectern-now, .lectern-now * { color: \(line) !important; }" }
+        if look.theme == .white {   // the book's dark boxes stay, and the line is made for the page
+            let bright = String(format: "#%06x", look.tint.bright)
+            if read.shape != nil { css += "\n.lectern-on-dark { text-decoration-color: \(bright) !important; }" }
+            if read.shape == .outline { css += "\nlectern-frame.lectern-on-dark { box-shadow: inset 0 0 0 1.5px \(bright); }" }
+            if read.ink == .tint { css += "\n.lectern-on-dark, .lectern-on-dark * { color: \(bright) !important; }" }
+        }
         let ink = String(format: "#%06x", look.colors.ink)
         if read.wash {
             // A link's colour is made for the page and is too faint on the wash; there its line says what it is. In White it is the book's.

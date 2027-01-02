@@ -235,7 +235,7 @@ the text or moves a word.
 | Marker | the word with a marker, its sentence with a light tint |
 | Box | the word with a frame |
 | Underline | the word with a line under it |
-| Colour | the word by its colour |
+| Colour | the word by its colour and a thin line under it, for on Sepia no colour is far from the text's own |
 | Read so far | the sentence with a light tint, up to the word |
 | Spotlight | the sentence, by dimming everything else (paused, with a light tint instead) |
 | Sentence | the sentence with a light tint |

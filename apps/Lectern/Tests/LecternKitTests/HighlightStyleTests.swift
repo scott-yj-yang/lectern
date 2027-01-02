@@ -11,9 +11,9 @@ struct HighlightStyleTests {
 
     // MARK: What a style does to a piece of text
 
-    /// "wash", "fill", "outline", "underline", and the ink when it isn't the page's.
+    /// "wash", "fill", "outline", "underline", "hairline", and the ink when it isn't the page's.
     private static func describe(_ look: PieceLook) -> String {
-        let shape: String? = switch look.shape { case .fill: "fill"; case .outline: "outline"; case .underline: "underline"; case nil: nil }
+        let shape: String? = switch look.shape { case .fill: "fill"; case .outline: "outline"; case .underline: "underline"; case .hairline: "hairline"; case nil: nil }
         let ink: String? = switch look.ink { case .normal: nil; case .onMarker: "on marker"; case .tint: "tint"; case .dimmed: "dimmed" }
         return [look.wash ? "wash" : nil, shape, ink].compactMap { $0 }.joined(separator: " ")
     }
@@ -29,7 +29,7 @@ struct HighlightStyleTests {
         (HighlightStyle.marker, spoken: "wash fill on marker", before: "wash", after: "wash", space: "wash", others: ""),
         (.box, "outline", "", "", "", ""),
         (.underline, "underline", "", "", "", ""),
-        (.colour, "tint", "", "", "", ""),
+        (.colour, "hairline tint", "", "", "", ""),
         (.readSoFar, "wash", "wash", "", "", ""),
         (.spotlight, "", "", "", "", "dimmed"),
         (.sentence, "wash", "wash", "wash", "wash", ""),
@@ -47,7 +47,7 @@ struct HighlightStyleTests {
     }
 
     @Test(arguments: [
-        (HighlightStyle.marker, read: "wash", others: ""), (.box, "outline", ""), (.underline, "underline", ""), (.colour, "tint", ""),
+        (HighlightStyle.marker, read: "wash", others: ""), (.box, "outline", ""), (.underline, "underline", ""), (.colour, "hairline tint", ""),
         (.readSoFar, "wash", ""), (.spotlight, "", "dimmed"), (.sentence, "wash", ""), (.off, "", ""),
     ])
     func whenOnlySentencesOrParagraphsAreTimed(_ style: HighlightStyle, read: String, others: String) {
@@ -187,6 +187,20 @@ struct HighlightStyleTests {
             #expect(ReaderLook(theme: .night, tint: tint).palette.tint == Color(hex: tint.bright))
         }
         #expect(Set(HighlightTint.allCases.map(\.bright)).count == 6 && Set(HighlightTint.allCases.map(\.deep)).count == 6)
+    }
+
+    /// The word isn't told by its colour alone: on Sepia the six are at most 2.1 times as light as the brown of the text, whatever
+    /// they are, for they also have to be read on the page. Its line stands out from the page on every theme.
+    @Test(arguments: ReaderTheme.allCases) func colourIsMoreThanAColour(_ theme: ReaderTheme) throws {
+        for tint in HighlightTint.allCases {
+            let look = ReaderLook(theme: theme, highlight: .colour, tint: tint), page = Self.hex(Self.over((0, 0, 0), look.background))
+            #expect(contrast(tint.line(on: theme), over: page) >= 4.5)
+            if theme == .sepia { #expect(contrast(tint.line(on: theme), over: theme.colors.ink) < 2.2) }
+            let scroll = try Self.scroll(look, cursor: Self.cursor()), pages = try Self.picture(Self.canvas(look, Self.segments, cursor: Self.cursor()))
+            #expect(Self.lines(scroll, of: look.palette.tint, atLeast: 30) == 1, "\(tint), Scroll")
+            #expect(Self.lines(pages, of: look.palette.tint, atLeast: 30) == 1, "\(tint), Pages")
+        }
+        #expect(ReaderPageStyle.css(ReaderLook(theme: theme, highlight: .colour), isChinese: false).contains("text-decoration: underline 1px"))
     }
 
     // MARK: What is remembered
