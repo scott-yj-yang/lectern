@@ -14,7 +14,7 @@ extension Snapshot {
             state.status?.job = first ?? render
             state.goHome()
             host(PanelView().environment(state), to: dir.appendingPathComponent("panel-\(name)-\(suffix).png"))
-            host(HomeView(importAction: {}).environment(state), size: CGSize(width: 1000, height: 640),
+            host(HomeView(importAction: {}).environment(state), size: CGSize(width: name == "timing" ? 1000 : 700, height: 640),
                  to: dir.appendingPathComponent("home-\(name)-\(suffix).png"))
         }
         picture("paused") { ($0.status, $0.pauseReason) = (.paused, .user); return nil }
@@ -27,5 +27,16 @@ extension Snapshot {
             (timing.audioDoneS, timing.audioTotalS, timing.etaS) = (nil, nil, 20)
             return timing
         }
+        // Renders that failed: the book's Render page, its report, and Rendering's history in the smallest window.
+        let failed = PreviewData.appState(status: PreviewData.idleStatus, tab: .render), id = PreviewData.bookID
+        let book = failed.books.first { $0.id == id } ?? PreviewData.book
+        let size = CGSize(width: 700, height: 560)
+        host(RenderView(book: book).environment(failed), size: size, to: dir.appendingPathComponent("render-failed-\(suffix).png"))
+        if let job = failed.renderJob(bookID: id) {
+            failed.setRenderPage(.progress(jobID: job.id), bookID: id)
+            host(RenderView(book: book).environment(failed), size: size, to: dir.appendingPathComponent("render-failed-report-\(suffix).png"))
+        }
+        host(RenderingView().environment(failed), size: CGSize(width: 700, height: 1100),
+             to: dir.appendingPathComponent("rendering-history-\(suffix).png"))
     }
 }

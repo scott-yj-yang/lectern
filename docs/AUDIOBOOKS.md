@@ -136,7 +136,9 @@ renders go first, between two paragraphs. The **Rendering** page (sidebar, with 
   paused every render, the first one shows at the top with its **Resume** button and the page's
   button becomes **Resume All** (each render goes back in line where it was and picks up at the
   paragraph where it stopped).
-* **History** — renders that finished, failed or were cancelled, with their report.
+* **History** — renders that finished, failed or were cancelled, with their report. A failed one says why, and **Resume**
+  goes on at the first step it hasn't done (also on the book's Render page), as long as a chapter of it is still missing and
+  no newer render has it.
 
 The panel in the menu bar shows the same: the running render, GPU %, and *Then 2 more · all
 done ≈ 5:20 PM*. The menu bar, the panel and Home stand for one job: the one that runs, else the next that goes on by
