@@ -327,7 +327,8 @@ public final class AppState {
 
     // Jobs and settings
     public var jobs: [String: JobSummary] = [:]
-    public var prefs: StudioPrefs?
+    public var prefs: StudioPrefs? { didSet { settingsEditors.allObjects.forEach { $0.settle() } } }
+    @ObservationIgnored let settingsEditors = NSHashTable<SettingsEditor>.weakObjects()
     /// What the Settings window shows: set it, then open the window. Left alone, that is the category used last.
     public var settingsCategory: SettingsCategory = .voice
     /// The settings saved from here, in the order they were answered (`changePref`, `takePrefs`).
@@ -483,6 +484,9 @@ public final class AppState {
         queueRefreshTask = nil
         bookReloadTask = nil
         pendingBookReloads = []
+        // A new key for the same Studio: what was typed for its books is as good as before.
+        let isSameStudio = ConnectionSettings.normalizedAddress(client.baseURL.absoluteString)
+            == ConnectionSettings.normalizedAddress(self.client.baseURL.absoluteString)
         self.client = client
 
         status = nil
@@ -512,9 +516,11 @@ public final class AppState {
         selectedTakeID = nil
         passages = [:]
         comparison = TakeComparison()
-        tuneDrafts = [:]   // their voices and takes may exist only there
-        bookStyles = [:]
-        customStyles = [:]
+        if !isSameStudio {
+            tuneDrafts = [:]   // their voices and takes may exist only there
+            bookStyles = [:]
+            customStyles = [:]
+        }
         styleEdit = nil
         jobsLoaded = false
         failedReads = [:]

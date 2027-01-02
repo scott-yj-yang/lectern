@@ -906,7 +906,8 @@ contain the book's text, so they go only to the file you name, readable by you a
 
 **⌘,** or a gear (under the sidebar, in the menu bar panel) opens the Settings window: categories on the left
 (↑ ↓), the rows of the chosen one on the right, an explanation behind ⓘ. A change applies at once; there is nothing
-to save. A typed name or number counts when you press ⏎ or leave its field. When the service refuses a change, the
+to save. A typed name or number counts when you press ⏎ or leave its field, and when you quit (the app waits up to 2 s
+for the answer). When the service refuses a change, the
 row goes back to its old value and says why.
 
 | Category | Rows |

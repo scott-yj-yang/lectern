@@ -57,6 +57,7 @@ public struct SettingsWindow: View {
         .frame(minWidth: Self.size.width, idealWidth: Self.size.width, maxWidth: .infinity,
                minHeight: Self.size.height, idealHeight: Self.size.height, maxHeight: .infinity)
         .environment(state)
+        .background { WindowReader { [editor] in editor.window = $0 } }
         .navigationTitle("Settings")
         .task {
             async let settings: Void = state.refreshPrefs()

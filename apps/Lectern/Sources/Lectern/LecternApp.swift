@@ -144,6 +144,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A setting changed a moment ago, or half typed, is saved first.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard state.hasUnsavedSettings else { return .terminateNow }
+        Task {
+            await state.saveSettings(within: .seconds(2))
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        // Asked to quit from a block of the main queue, no task runs until that is over: the app quits all the same.
+        let limit = Timer(timeInterval: 2.5, repeats: false) { _ in
+            MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        RunLoop.main.add(limit, forMode: .common)
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) { state.keepPlaceOfVoice() }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

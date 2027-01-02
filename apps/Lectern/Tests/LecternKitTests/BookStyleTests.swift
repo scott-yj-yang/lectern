@@ -91,7 +91,7 @@ struct BookStyleTests {
         var section = try #require(PreviewData.walkBook.sections.first)
         section.rendered = rendered
         let info = AccessibilityTree(ChapterInfoView(book: PreviewData.walkBook, section: section).environment(PreviewData.appState()), width: 400, height: 400)
-        #expect(await info.first { $0.contains("50") } != nil || info.says("50"))
+        #expect(await eventually { info.says("50") })
         #expect(!info.says("Narrator"))
     }
 
@@ -152,6 +152,17 @@ struct BookStyleTests {
         state.adopt(APIClient(baseURL: URL(string: "http://127.0.0.1:9")!))
         #expect(state.bookStyle("b").source == .standard && state.tuneDraft("b") == .defaults())
         #expect(state.styleState("b").custom.direction == "")   // the typed one was not kept either
+    }
+
+    /// The Studio's key changed, not the Studio.
+    @Test func aNewKeyForTheSameStudioKeepsWhatWasTyped() {
+        let address = URL(string: "https://mac-studio.example.ts.net")!
+        let state = AppState(client: APIClient(baseURL: address), preview: true)
+        state.setBookStyle(.custom(Self.settings("x")), bookID: "b")
+        state.setTuneDraft(Self.settings("y"), bookID: "b")
+        state.adopt(APIClient(baseURL: URL(string: "https://Mac-Studio.example.ts.net/")!))
+        #expect(state.tuneDraft("b").direction == "y" && state.bookStyle("b").settings.direction == "x")
+        #expect(state.styleState("b").custom.direction == "x")
     }
 
     /// A book's id is its file's hash: importing the same file again must not bring its old direction back.
