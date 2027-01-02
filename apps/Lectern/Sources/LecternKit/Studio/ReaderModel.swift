@@ -491,7 +491,8 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
     public var isRendered: Bool
     /// Offline, and there is nothing of it to play.
     var isMissing: Bool
-    /// "41:15" for a rendered chapter, "Rendering 22%" / "Queued" / "Paused" while one is under way.
+    /// "41:15" for a rendered chapter, "Rendering 22%" / "Queued" / "Paused" while one is under way. Offline the stored book
+    /// says what was under way when it was downloaded: nothing now.
     public var detail: String?
     /// Not included in the audiobook (front matter, a table, one you switched off).
     public var isExcluded: Bool
@@ -513,8 +514,10 @@ public struct ReaderChapterRow: Equatable, Sendable, Identifiable {
         let state = ChapterState(section)
         if isMissing {
             detail = nil   // its length is no use now
-        } else if let rendered = section.rendered, !state.isInProgress {
+        } else if let rendered = section.rendered, stored != nil || !state.isInProgress {
             detail = rendered.durationS > 0 ? Format.clock(rendered.durationS) : nil
+        } else if stored != nil {
+            detail = nil
         } else if case .queued = state {
             detail = "Queued"   // the contents are narrow: no queue position
         } else if state.isInProgress {

@@ -305,6 +305,17 @@ struct ReaderTests {
         #expect(try next("s09", stored: ["s09"]) == "Rendered · plays next")
     }
 
+    /// The stored book says what was rendered on the day of the download: offline that is over, and the chapter is here.
+    @Test(arguments: [SectionRenderKind.rendering, .queued, .paused])
+    func offlineAStoredChapterSaysNothingOfAnOldRender(_ state: SectionRenderKind) throws {
+        var section = try #require(PreviewData.book.sections.first { $0.id == "s05" })
+        section.renderState = SectionRenderState(state: state, jobId: "j_2", progress: 0.22)
+        #expect(ReaderChapterRow(section).detail != Format.clock(729))
+        #expect(ReaderChapterRow(section, stored: ["s05"]).detail == Format.clock(729))
+        section.rendered = nil
+        #expect(ReaderChapterRow(section, stored: ["s05"]).detail == nil)
+    }
+
     /// The page itself says it, not only its model.
     @Test func offlineTheReadPageSaysWhatIsntDownloaded() async throws {
         let state = PreviewData.appState(tab: .read), book = PreviewData.book
