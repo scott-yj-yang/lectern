@@ -262,7 +262,7 @@ passage and switches to Tune, ready for *Generate*.
 first time you open a rendered chapter the Read page asks the service to time it: an *align* job
 runs the forced aligner over that chapter's stored paragraph audio (nothing is re-narrated), on the
 batch lane — Zotero still goes first. It goes before renders, so a running render pauses at its
-next paragraph while it runs (*Paused while a chapter is timed for the reader*). Until a chapter is
+next paragraph while it runs (*Paused while a chapter is timed; goes on by itself*). Until a chapter is
 timed, a click plays from the start of its paragraph. A timing that you paused goes on when you open its
 chapter again.
 
@@ -746,7 +746,7 @@ isn't used again when its voice was never made. Its phase is `voices` (`{done, t
 * A render that waits behind it is `queued`. Its `phase` is "extract" from the start, so `started_at` (null) says that nothing
   of it has begun.
 * It runs after takes and chapter timings and before renders: a render steps aside at a paragraph, with `pause_reason:
-  "take"` as for a take and the `message` "Paused while new voices are made". Holding the render queue doesn't hold it.
+  "take"` as for a take and the `message` "Paused while new voices are made; goes on by itself". Holding the render queue doesn't hold it.
 * A render that waits after a voice's sample has `pause_reason: "zotero"` with a `message` that says so; without a
   `message` it is Zotero.
 * When Zotero asks for speech, the take under way stops before its next frame and is made again after the hold-off.

@@ -499,11 +499,11 @@ def test_a_render_waits_for_the_voices_and_says_so(studio, tmp_path, gate, monke
     _until(lambda: gate.started)
     waiting = _job(studio, render)
     assert (waiting["status"], waiting["pause_reason"]) == ("paused", "take")
-    assert waiting["message"] == "Paused while new voices are made"   # the app would call it a sample take
-    assert waiting["events"][-1]["text"] == "Paused while new voices are made"
+    assert waiting["message"] == "Paused while new voices are made; goes on by itself"   # the app would call it a sample take
+    assert waiting["events"][-1]["text"] == "Paused while new voices are made; goes on by itself"
     assert studio.get("/studio/status").json()["job"]["id"] == voices["id"]
     states = [s["render_state"] for s in studio.get(f"/studio/books/{book['id']}").json()["sections"]]
-    assert "Paused while new voices are made" in {s["message"] for s in states if s}
+    assert "Paused while new voices are made; goes on by itself" in {s["message"] for s in states if s}
     gate.open.set()
     assert _wait_job(studio, voices["id"])["status"] == "done"
     assert _until(lambda: _job(studio, render)["status"] == "done", timeout=30)

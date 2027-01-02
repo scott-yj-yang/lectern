@@ -643,7 +643,7 @@ def test_a_render_steps_aside_for_voices_and_says_so(tmp_path):
         voices = m.submit("voices", None, {})
         assert wait_for(lambda: m.job(voices.id).status == "running")
         assert (m.job(render.id).status, m.job(render.id).pause_reason) == ("paused", "take")
-        assert m.job(render.id).events[-1]["text"] == "Paused while new voices are made"
+        assert m.job(render.id).events[-1]["text"] == "Paused while new voices are made; goes on by itself"
         assert m.active().id == voices.id
         gate.set()
         assert wait_for(lambda: m.job(render.id).status == "done")
@@ -654,6 +654,36 @@ def test_a_render_steps_aside_for_voices_and_says_so(tmp_path):
         m.stop()
 
 
+def test_resume_leaves_a_render_that_stepped_aside_as_it_is_and_it_says_that_it_goes_on(tmp_path):
+    """Else it says "queued" and no longer what it waits for, and nothing else has changed."""
+    block = threading.Event()
+    m = manager(tmp_path, {"render": FakePipeline(n=10, delay=0.01), "voices": FakePipeline(n=1, block=block, name="v")})
+
+    def says(job):
+        return job.status, job.pause_reason, job.message
+    try:
+        render = m.submit("render", "b_1", {"settings": {}})
+        assert wait_for(lambda: m.job(render.id).status == "running")
+        voices = m.submit("voices", None, {})
+        assert wait_for(lambda: m.job(voices.id).status == "running")
+        aside = ("paused", "take", "Paused while new voices are made; goes on by itself")
+        assert says(m.job(render.id)) == aside and says(m.resume(render.id)) == aside
+        block.set()
+        assert wait_for(lambda: m.job(render.id).status == "done")
+    finally:
+        block.set()
+        m.stop()
+
+
+@pytest.mark.parametrize("action", ["pause", "resume", "cancel"])
+@pytest.mark.parametrize("status", ["done", "cancelled"])
+def test_a_button_pressed_on_a_finished_job_changes_and_sends_nothing(tmp_path, action, status):
+    m = _standing(tmp_path, ("j_1", "render", status, None))
+    live, before = m.subscribe(), m.store.read_json("jobs/j_1/state.json")
+    assert getattr(m, action)("j_1").status == status
+    assert live.empty() and m.store.read_json("jobs/j_1/state.json") == before
+
+
 @pytest.mark.parametrize("action, status", [("pause", "paused"), ("cancel", "cancelled")])
 def test_a_render_that_stepped_aside_forgets_why_once_you_stop_it(tmp_path, action, status):
     block = threading.Event()
@@ -662,7 +692,7 @@ def test_a_render_that_stepped_aside_forgets_why_once_you_stop_it(tmp_path, acti
         render = m.submit("render", "b_1", {"settings": {}})
         assert wait_for(lambda: m.job(render.id).status == "running")
         m.submit("voices", None, {})
-        assert wait_for(lambda: m.job(render.id).message == "Paused while new voices are made")
+        assert wait_for(lambda: m.job(render.id).message == "Paused while new voices are made; goes on by itself")
         getattr(m, action)(render.id)   # the worker may still be letting go of it, and settles it then
         assert wait_for(lambda: (m.job(render.id).status, m.job(render.id).message) == (status, None))
     finally:
@@ -693,7 +723,7 @@ def test_pausing_the_queue_while_voices_are_made_stops_the_render_that_waits_for
         assert wait_for(lambda: m.job(render.id).status == "running")
         voices = m.submit("voices", None, {})
         assert wait_for(lambda: m.job(voices.id).status == "running")
-        assert m.job(render.id).message == "Paused while new voices are made"
+        assert m.job(render.id).message == "Paused while new voices are made; goes on by itself"
         live = m.subscribe()
         m.hold()
         assert m.job(voices.id).status == "running"
@@ -777,7 +807,7 @@ def test_a_button_pressed_as_a_render_steps_aside_counts(tmp_path, monkeypatch, 
 
     def telling(job, text):
         event(job, text)
-        if moment == "after" and text == "Paused while new voices are made":
+        if moment == "after" and text == "Paused while new voices are made; goes on by itself":
             press(job)
 
     monkeypatch.setattr(m, "_suspend", suspending)
@@ -819,7 +849,7 @@ def test_what_was_asked_for_before_a_crash_still_counts(tmp_path, status, reason
     """Else the render waits in the queue for good: it never runs, and nothing says why."""
     store = Store(tmp_path / "studio")
     job = JobRecord(id="j_1", kind="render", book_id="b_1", payload={}, status=status, pause_reason=reason,
-                    message="Paused while new voices are made" if reason else None, **{flag: True})
+                    message="Paused while new voices are made; goes on by itself" if reason else None, **{flag: True})
     store.write_json("jobs/j_1/state.json", job.to_state())
     settings = type("S", (), {"studio": {}})()
     job = JobManager(store, FakeRuntime(), settings, FakeLLM(), {}, keep_awake=False).job("j_1")
@@ -844,7 +874,7 @@ def test_a_render_that_stepped_aside_says_what_goes_first_now(tmp_path):
         m.submit("voices", None, {})
         live = m.subscribe()
         take.set()
-        assert wait_for(lambda: says() == ("paused", "take", "Paused while new voices are made"))
+        assert wait_for(lambda: says() == ("paused", "take", "Paused while new voices are made; goes on by itself"))
         assert wait_for(lambda: any(e["id"] == render.id and e["message"] for e in list(live.queue)))
         m.pipelines["render"] = FakePipeline(n=1, block=other)
         first = m.submit("render", "b_2", {"settings": {}})

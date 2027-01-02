@@ -33,7 +33,8 @@ log = logging.getLogger("lectern.studio.jobs")
 KIND_PRIORITY = {"take": 0, "align": 0.5, "voices": 0.6, "render": 1, "calibrate": 2}
 RESUMABLE_KINDS = ("render", "align", "voices")  # queued again by themselves after a restart
 # What a job that stepped aside waits for, by the kind of the job that goes first (any other: a sample).
-WAITS_FOR = {"align": "Paused while a chapter is timed for the reader", "voices": "Paused while new voices are made"}
+WAITS_FOR = {"align": "Paused while a chapter is timed; goes on by itself",
+             "voices": "Paused while new voices are made; goes on by itself"}
 WAITS_FOR_SAMPLE = "Paused for a voice's sample; goes on after a quiet minute"
 QUEUE_KINDS = ("render", "calibrate")   # the render queue; takes always go first and are not queued
 PHASE_WEIGHT = {"extract": 0.01, "enrich": 0.15, "narrate": 0.80, "package": 0.04}
@@ -338,18 +339,22 @@ class JobManager:
     def pause(self, job_id: str) -> JobRecord:
         job = self._jobs[job_id]
         with self._cv:
-            if job.status not in TERMINAL:
-                job.user_paused = True
-                if job.id != self._active:
-                    self._settle(job)
-                self._write(job)
-                self._cv.notify_all()
+            if job.status in TERMINAL:
+                return job
+            job.user_paused = True
+            if job.id != self._active:
+                self._settle(job)
+            self._write(job)
+            self._cv.notify_all()
         self._publish(job)
         return job
 
     def resume(self, job_id: str) -> JobRecord:
+        """One that stepped aside for another job goes on by itself, and still says so."""
         job = self._jobs[job_id]
         with self._cv:
+            if job.status in ("done", "cancelled") or (job.status == "paused" and not job.waits_for_resume):
+                return job
             job.user_paused = False
             if job.status in ("paused", "failed"):   # a failed job resumes from its next undone step
                 job.status, job.pause_reason, job.message, job.finished_at = "queued", None, None, None
@@ -363,12 +368,13 @@ class JobManager:
     def cancel(self, job_id: str) -> JobRecord:
         job = self._jobs[job_id]
         with self._cv:
-            if job.status not in TERMINAL:
-                job.cancel_requested = True
-                if job.id != self._active:
-                    self._settle(job)
-                self._write(job)
-                self._cv.notify_all()
+            if job.status in TERMINAL:
+                return job
+            job.cancel_requested = True
+            if job.id != self._active:
+                self._settle(job)
+            self._write(job)
+            self._cv.notify_all()
         self._publish(job)
         return job
 

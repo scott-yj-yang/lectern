@@ -401,9 +401,9 @@ def test_a_render_paused_for_an_align_job_says_so(studio):
     assert idle._interrupt_reason(render) == "take"
     idle._suspend(render, "take")
     assert (render.status, render.pause_reason) == ("paused", "take")
-    assert render.events[-1]["text"] == "Paused while a chapter is timed for the reader"
+    assert render.events[-1]["text"] == "Paused while a chapter is timed; goes on by itself"
     services.manager = idle                         # the chapter picker says the same
-    assert services._render_state(render, {}, 1)["message"] == "Paused while a chapter is timed for the reader"
+    assert services._render_state(render, {}, 1)["message"] == "Paused while a chapter is timed; goes on by itself"
     services.manager = manager
 
 
